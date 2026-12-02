@@ -1,9 +1,11 @@
 # pochi
 
-目的・技術スタックは未確定 (docs/decisions/0001)。
+macOS で動く GitHub Actions のセルフホストランナーを、簡単に構築・運用するための支援ツールです (開発中)。
+ランナーの構成とキャラクターを 1 つの設定リポジトリで管理し、ジョブの状態とマシンの負荷を、キャラクターが働く様子として全画面に表示します。
 
 ## 構成
 
+- `docs/design/` — 設計の叩き台 (全体像は [overview.md](docs/design/overview.md))
 - `docs/decisions/` — 設計判断の記録 (ADR)
 - `scripts/` — CI とローカルで共用する検査スクリプト
 

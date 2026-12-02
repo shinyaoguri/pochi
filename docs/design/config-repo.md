@@ -1,0 +1,62 @@
+# 設定リポジトリ
+
+研究室で 1 つの GitHub リポジトリ (private を想定) を、全マシンの設定の正本にします。
+方針は [ADR-0003](../decisions/0003-gitops-config-repository.md) を参照してください。
+この文書のスキーマは叩き台で、M2 の実装で確定させます。
+
+## 構成
+
+```
+pochi-config/
+├── pochi.yaml              # 共通設定
+├── machines/
+│   ├── mac-mini-1.yaml     # マシンごとの設定 (ファイル名 = マシン ID)
+│   └── mac-studio.yaml
+└── characters/
+    ├── shiba/              # キャラクターパック (character-pack.md)
+    │   ├── character.json
+    │   └── *.png
+    └── neko/
+```
+
+設定リポジトリは template リポジトリ (`pochi-config-template`) から作れるようにします。
+`pochi validate` をその CI で動かし、壊れた設定をマージ前に止めます。
+
+## `pochi.yaml` (共通設定)
+
+```yaml
+version: 1
+sync:
+  interval: 60s          # 設定を取りに行く間隔
+github:
+  app_id: 123456         # GitHub App の ID (秘密鍵はマシン側にだけ置く)
+defaults:
+  character: shiba
+  runner:
+    labels: [pochi]
+```
+
+## `machines/<id>.yaml` (マシンごとの設定)
+
+```yaml
+version: 1
+character: shiba               # このマシンのキャラクター (characters/ 配下の名前)
+display_name: ぽち 1 号
+runners:
+  - scope: org:mylab           # org 単位
+    group: lab-default         # runner group (省略時は Default)
+    count: 2                   # このマシンで並列に動かす数
+    labels: [macos, arm64, gpu]
+  - scope: repo:mylab/paper    # repo 単位
+    count: 1
+    labels: [latex]
+```
+
+- `scope` は `org:<org>` か `repo:<owner>/<repo>`
+- ランナー名は `<マシン ID>-<連番>` を既定にする
+- 書かれていないランナーは、pochi が作ったものに限って削除する (手で登録したランナーには触れない)
+
+## 秘密情報の扱い
+
+- トークンや秘密鍵は設定リポジトリに**書かない**。マシン側の `_pochi` ユーザーだけが読める場所に置く ([ADR-0004](../decisions/0004-github-app-authentication.md))
+- `pochi validate` は、秘密情報らしき文字列 (トークンの接頭辞や PEM ブロック) を見つけたら失敗にする
