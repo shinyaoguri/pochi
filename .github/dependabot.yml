@@ -1,5 +1,5 @@
-# GitHub Actions のバージョンを週次で監視する。
-# 技術スタックが決まったら、そのエコシステム (npm / pip / swift 等) の updates も足す。
+# GitHub Actions と Swift Package の依存を週次で監視する。
+# 標準 renderer は npm の依存を持たないので、エコシステムはこの 2 つだけ (docs/decisions/0008)。
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -11,5 +11,13 @@ updates:
     cooldown:
       default-days: 7
     # PR タイトルは scripts/check-pr-title.sh (Conventional Commits) を通す必要があるので prefix を固定する
+    commit-message:
+      prefix: build
+  - package-ecosystem: swift
+    directory: "/"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: build

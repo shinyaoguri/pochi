@@ -8,23 +8,35 @@ pochi で作業する AI エージェント (Claude Code・Codex など) に共�
 
 - 目的と全体設計は [docs/design/overview.md](docs/design/overview.md)、技術スタックは
   [docs/decisions/0002](docs/decisions/0002-swift-and-web-rendering.md) (Swift + Web 描画) で確定済み
-- ただし [0001](docs/decisions/0001-record-decisions-and-defer-stack.md) の「影響」にある一式
-  (CI ジョブ・テストディレクトリ・dependabot・検証コマンドの記載・required checks) はまだ入っていない。
-  M0 の骨格づくり (#2) で、骨格と同じ PR でそろえる。0001 が「CLAUDE.md の検証コマンド」と書く箇所は、
+- M0 の骨格 (Swift Package・CI の `swift` ジョブ・テスト・dependabot) まで入っている。実行ファイルはまだ殻で、
+  中身があるのは `PochiKit` の状態の語彙だけ。各マイルストーンの範囲は overview.md の表を参照
+- [0001](docs/decisions/0001-record-decisions-and-defer-stack.md) が「CLAUDE.md の検証コマンド」と書く箇所は、
   いまはこのファイルの「検証コマンド」節を指す
+- 描画 (renderer) はビルド不要の素の JS で、npm の依存は持たない
+  ([0008](docs/decisions/0008-replaceable-renderer.md))。ツールチェーンは Swift の 1 系統だけに保つ
 
 ## 検証コマンド
 
-スタック確定まではスタックに依存しない検査だけ。CI の `lint` / `pr-policy` ジョブと同じ:
+CI の `swift` / `lint` / `pr-policy` ジョブと同じ:
 
 ```bash
+swift build
+swift test
 shellcheck scripts/*.sh
 actionlint
 PR_TITLE="feat: 例" ./scripts/check-pr-title.sh
 ```
 
+`Package.swift` の `swift-tools-version` は、ci.yml の `swift` ジョブの `runs-on` に入っている Xcode で通る版に
+合わせてある。上げるときはイメージ側の Swift の版を先に確かめる。
+
 ## 構成
 
+- `Package.swift` — Swift Package の定義。依存を足したら `Package.resolved` もコミットする
+- `Sources/pochi/` — CLI と `pochi agent` (1 つの実行ファイル)
+- `Sources/PochiKit/` — CLI・エージェント・表示アプリが共有するライブラリ
+- `Sources/PochiDisplay/` — 表示アプリ (殻。実装は M4)
+- `Tests/` — Swift Testing によるテスト (`<ターゲット名>Tests/`)
 - `docs/design/` — 設計の叩き台
 - `docs/decisions/` — ADR (状態 / 文脈 / 決定 / 影響)。設計判断はここへ残す
 - `scripts/` — CI とローカルで共用する検査スクリプト
