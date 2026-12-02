@@ -1,0 +1,41 @@
+# PR CI。技術スタックが未確定のため、今はスタックに依存しない検査だけを回す。
+# スタックが決まったら検証コマンド (lint / test) のジョブをここへ足し、
+# ruleset の required_status_checks に登録する (docs/decisions/0001 参照)。
+name: CI
+
+on:
+  pull_request:
+    # edited も対象: pr-policy は PR タイトルを lint するため、タイトルの変更でも再検査が必要
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# push 直後にタイトルを編集すると synchronize と edited で run が二重に立つので 1 本に絞る
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: workflow の静的検査 (actionlint)
+        run: |
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash) 1.7.7
+          ./actionlint -color
+      - name: シェルスクリプトの静的検査 (shellcheck)
+        run: shellcheck scripts/*.sh
+
+  pr-policy:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      PR_TITLE: ${{ github.event.pull_request.title }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: PR タイトルの Conventional Commits lint
+        run: ./scripts/check-pr-title.sh

@@ -1,0 +1,21 @@
+name: 不具合報告
+description: 期待どおりに動かないものの報告
+labels: [bug]
+body:
+  - type: textarea
+    id: steps
+    attributes:
+      label: 再現手順
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期待した結果と実際の結果
+    validations:
+      required: true
+  - type: textarea
+    id: env
+    attributes:
+      label: 環境
+      description: OS・バージョンなど
