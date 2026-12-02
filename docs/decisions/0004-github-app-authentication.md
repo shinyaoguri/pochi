@@ -2,7 +2,7 @@
 
 ## 状態
 
-採用 (2026-12-02)。fine-grained PAT に対応する部分は [0009](0009-github-app-only-in-v1.md) で置き換え
+採用 (2026-12-02)。fine-grained PAT に対応する部分は [0009](0009-github-app-only-in-v1.md) で、repo 単位のランナーに対応する部分は [0010](0010-org-runners-only-in-v1.md) で置き換え
 
 ## 文脈
 

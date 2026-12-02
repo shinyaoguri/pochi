@@ -47,12 +47,9 @@ runners:
     group: lab-default         # runner group (省略時は Default)
     count: 2                   # このマシンで並列に動かす数
     labels: [macos, arm64, gpu]
-  - scope: repo:mylab/paper    # repo 単位
-    count: 1
-    labels: [latex]
 ```
 
-- `scope` は `org:<org>` か `repo:<owner>/<repo>`
+- `scope` は `org:<org>` だけ。v1 の `pochi validate` はそれ以外を弾く ([ADR-0010](../decisions/0010-org-runners-only-in-v1.md))
 - ランナー名は `<マシン ID>-<連番>` を既定にする
 - 書かれていないランナーは、pochi が作ったものに限って削除する (手で登録したランナーには触れない)
 

@@ -2,7 +2,7 @@
 
 ## 状態
 
-採用 (2026-12-02)。[0004](0004-github-app-authentication.md) のうち、fine-grained PAT にも対応する部分を置き換える
+採用 (2026-12-02)。[0004](0004-github-app-authentication.md) のうち、fine-grained PAT にも対応する部分を置き換える。「個人利用もこの経路で賄う」は [0010](0010-org-runners-only-in-v1.md) で成り立たなくなった
 
 ## 文脈
 
