@@ -57,7 +57,7 @@ CLI とエージェントは 1 つのバイナリで、配るもの・版を合�
 
 1. エージェントが設定リポジトリの最新コミットを確かめ、変わっていれば tarball を取得して検証する ([config-repo.md](config-repo.md))
 2. ランナーの実際の構成を設定に揃える (登録・削除。変わったランナーは作り直す)
-3. ランナーの job hooks から、ジョブを受け取った・終わったというイベントを受け取る。結果や URL は API で補完する ([ADR-0007](../decisions/0007-job-status-from-runner-hooks.md))
+3. ランナーの job hooks から、ジョブを受け取った・終わったというイベントと、誰が起こしたジョブかを受け取る。結果や URL は API で補完する ([ADR-0007](../decisions/0007-job-status-from-runner-hooks.md))
 4. CPU・メモリ・熱状態を定期的に取得する
 5. 1〜4 をまとめた状態を HTTP + SSE で配信する ([state-protocol.md](state-protocol.md))
 6. renderer は状態に応じてキャラクターを動かす。標準 renderer はキャラクターパックの宣言に従う ([character-pack.md](character-pack.md))
