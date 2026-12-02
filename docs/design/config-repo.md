@@ -1,7 +1,7 @@
 # 設定リポジトリ
 
 研究室で 1 つの GitHub リポジトリ (private を想定) を、全マシンの設定の正本にします。
-方針は [ADR-0002](../adr/0002-gitops-config-repository.md) を参照してください。
+方針は [ADR-0003](../decisions/0003-gitops-config-repository.md) を参照してください。
 この文書のスキーマは叩き台で、M2 の実装で確定させます。
 
 ## 構成
@@ -58,5 +58,5 @@ runners:
 
 ## 秘密情報の扱い
 
-- トークンや秘密鍵は設定リポジトリに**書かない**。マシン側の `_pochi` ユーザーだけが読める場所に置く ([ADR-0003](../adr/0003-github-app-authentication.md))
+- トークンや秘密鍵は設定リポジトリに**書かない**。マシン側の `_pochi` ユーザーだけが読める場所に置く ([ADR-0004](../decisions/0004-github-app-authentication.md))
 - `pochi validate` は、秘密情報らしき文字列 (トークンの接頭辞や PEM ブロック) を見つけたら失敗にする

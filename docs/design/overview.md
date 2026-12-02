@@ -7,11 +7,11 @@ pochi は、macOS で動く GitHub Actions のセルフホストランナーを�
 
 ## 前提
 
-- 対象 OS は macOS だけ ([ADR-0001](../adr/0001-swift-and-web-rendering.md))
+- 対象 OS は macOS だけ ([ADR-0002](../decisions/0002-swift-and-web-rendering.md))
 - ランナーは repo 単位と org 単位の両方に対応する。1 台の Mac に複数のランナーを置いてもよい
 - **物理マシン 1 台にキャラクター 1 体**を割り当てる。1 台のマシンに複数のランナーがあれば、1 体のキャラクターが複数のジョブを同時に抱える
-- 設定はすべて 1 つの設定リポジトリで管理し、遠隔から変更できる ([ADR-0002](../adr/0002-gitops-config-repository.md))
-- セキュリティは研究室での性善説を前提に、使い勝手を落とさない範囲で対策する ([ADR-0004](../adr/0004-security-baseline.md))
+- 設定はすべて 1 つの設定リポジトリで管理し、遠隔から変更できる ([ADR-0003](../decisions/0003-gitops-config-repository.md))
+- セキュリティは研究室での性善説を前提に、使い勝手を落とさない範囲で対策する ([ADR-0005](../decisions/0005-security-baseline.md))
 
 ## 構成要素
 
@@ -46,7 +46,7 @@ CLI とエージェントは同じ Swift Package の中で、ロジックを共�
 
 1. エージェントが設定リポジトリから `machines/<id>.yaml` と、そこで指定されたキャラクターパックを取得する ([config-repo.md](config-repo.md))
 2. ランナーの実際の構成を設定に揃える (登録・削除・ラベル変更)
-3. ランナーのログを監視し、ジョブを受け取った・終わったなどのイベントを拾う。リポジトリ名や結果は API で補完する ([ADR-0005](../adr/0005-job-status-sources.md))
+3. ランナーのログを監視し、ジョブを受け取った・終わったなどのイベントを拾う。リポジトリ名や結果は API で補完する ([ADR-0006](../decisions/0006-job-status-sources.md))
 4. CPU・メモリ・熱状態を定期的に取得する
 5. 1〜4 をまとめた状態を WebSocket で配信する ([state-protocol.md](state-protocol.md))
 6. 描画側はキャラクターパックの宣言に従ってキャラクターを動かす ([character-pack.md](character-pack.md))

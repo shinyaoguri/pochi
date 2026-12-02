@@ -1,6 +1,18 @@
 # pochi
 
-macOS で動く GitHub Actions のセルフホストランナーを、簡単に構築・運用するための支援ツールです。
+macOS で動く GitHub Actions のセルフホストランナーを、簡単に構築・運用するための支援ツールです (開発中)。
 ランナーの構成とキャラクターを 1 つの設定リポジトリで管理し、ジョブの状態とマシンの負荷を、キャラクターが働く様子として全画面に表示します。
 
-開発中です。設計は [docs/design/overview.md](docs/design/overview.md)、設計判断は [docs/adr/](docs/adr/) を参照してください。
+## 構成
+
+- `docs/design/` — 設計の叩き台 (全体像は [overview.md](docs/design/overview.md))
+- `docs/decisions/` — 設計判断の記録 (ADR)
+- `scripts/` — CI とローカルで共用する検査スクリプト
+
+## 開発
+
+開発フローと検証コマンドは [CONTRIBUTING.md](CONTRIBUTING.md) を参照。
+
+## License
+
+[MIT](LICENSE)
