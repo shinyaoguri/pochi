@@ -1,7 +1,7 @@
 # キャラクターパック
 
 キャラクターの見た目と動きは、ユーザーが自由に差し替えられる「キャラクターパック」で定義します。
-パックは設定リポジトリの `characters/<name>/` に置き、エージェントが各マシンへ配ります ([config-repo.md](config-repo.md))。
+パックは設定リポジトリの `characters/<name>/` に置き、エージェントがそのマシンへ配ります ([config-repo.md](config-repo.md))。
 
 この書式は**標準 renderer の書式**です ([ADR-0008](../decisions/0008-replaceable-renderer.md))。エージェントはパックの中身を解釈せず、ファイルとして配るだけです。
 別の renderer を作るときは、この書式に従っても、独自の書式を使ってもかまいません。

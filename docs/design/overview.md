@@ -5,12 +5,18 @@ pochi は、macOS で動く GitHub Actions のセルフホストランナーを�
 
 想定する利用者は、自分と研究室です。OSS として公開して開発します。
 
+## 想定する使い方
+
+- 研究室に 1 台以上の Mac を分散して置き、それぞれにディスプレイをつなぐ
+- どの Mac も organization のセルフホストランナーで、1 台ごとに独立して管理する ([ADR-0011](../decisions/0011-independent-machines.md))
+- 1 台にランナーが複数あっても、キャラクターは 1 体
+
 ## 前提
 
 - 対象 OS は macOS だけ ([ADR-0002](../decisions/0002-swift-and-web-rendering.md))
 - ランナーは org 単位だけに対応する ([ADR-0010](../decisions/0010-org-runners-only-in-v1.md))。1 台の Mac に複数のランナーを置いてもよい
 - **物理マシン 1 台にキャラクター 1 体**を割り当てる。1 台のマシンに複数のランナーがあれば、1 体のキャラクターが複数のジョブを同時に抱える ([ジョブの見せ方](character-pack.md#ジョブの見せ方))
-- 設定はすべて 1 つの設定リポジトリで管理し、遠隔から変更できる ([ADR-0003](../decisions/0003-gitops-config-repository.md))
+- 設定は Mac ごとに 1 つの設定リポジトリで管理し、遠隔から変更できる ([ADR-0003](../decisions/0003-gitops-config-repository.md)・[ADR-0011](../decisions/0011-independent-machines.md))
 - セキュリティは研究室での性善説を前提に、使い勝手を落とさない範囲で対策する ([ADR-0005](../decisions/0005-security-baseline.md))
 
 ## 設計の方針
@@ -27,8 +33,8 @@ pochi は、macOS で動く GitHub Actions のセルフホストランナーを�
 
 ```
 GitHub
-├── 設定リポジトリ (研究室で 1 つ)  … machines/*.yaml・characters/*・pochi.yaml
-├── GitHub App (研究室で 1 つ)       … 秘密鍵はマシンごとに発行
+├── 設定リポジトリ (Mac ごとに 1 つ)  … pochi.yaml・characters/*
+├── GitHub App (Mac ごとに 1 つ)       … 秘密鍵はその Mac にだけ置く
 └── Actions API / ランナーサービス
         ▲  1 分ごとに pull・API の補完
         │
@@ -74,4 +80,4 @@ CLI とエージェントは 1 つのバイナリで、配るもの・版を合�
 | M3 収集と配信 | job hooks・API・負荷の収集、状態プロトコル v1 の配信 |
 | M4 全画面表示 | 表示アプリ (殻)、標準 renderer、標準キャラクター |
 | M5 キャラクターパック | パックの読み込み・ホットリロード・配布 |
-| Backlog | `pochi doctor`、別端末からの閲覧、JIT ランナー、renderer の設定リポジトリ経由の配布、PAT 対応、repo 単位のランナー |
+| Backlog | `pochi doctor`、別端末からの閲覧、JIT ランナー、renderer の設定リポジトリ経由の配布、PAT 対応、repo 単位のランナー、キャラクター同士の連携 |

@@ -1,17 +1,14 @@
 # 設定リポジトリ
 
-研究室で 1 つの GitHub リポジトリ (private を想定) を、全マシンの設定の正本にします。
-方針は [ADR-0003](../decisions/0003-gitops-config-repository.md) を参照してください。
+Mac 1 台につき 1 つの GitHub リポジトリ (private を想定) を、そのマシンの設定の正本にします。ほかの Mac とは共有しません。
+方針は [ADR-0003](../decisions/0003-gitops-config-repository.md) と [ADR-0011](../decisions/0011-independent-machines.md) を参照してください。
 この文書のスキーマは叩き台で、M2 の実装で確定させます。
 
 ## 構成
 
 ```
 pochi-config/
-├── pochi.yaml              # 共通設定
-├── machines/
-│   ├── mac-mini-1.yaml     # マシンごとの設定 (ファイル名 = マシン ID)
-│   └── mac-studio.yaml
+├── pochi.yaml              # このマシンの設定
 └── characters/
     ├── shiba/              # キャラクターパック (character-pack.md)
     │   ├── character.json
@@ -22,26 +19,19 @@ pochi-config/
 設定リポジトリは template リポジトリ (`pochi-config-template`) から作れるようにします。
 `pochi validate` をその CI で動かし、壊れた設定をマージ前に止めます。
 
-## `pochi.yaml` (共通設定)
+## `pochi.yaml`
+
+設定はリポジトリ直下の `pochi.yaml` 1 つにまとめます。
 
 ```yaml
 version: 1
-sync:
-  interval: 60s          # 設定を取りに行く間隔
-github:
-  app_id: 123456         # GitHub App の ID (秘密鍵はマシン側にだけ置く)
-defaults:
-  character: shiba
-  runner:
-    labels: [pochi]
-```
-
-## `machines/<id>.yaml` (マシンごとの設定)
-
-```yaml
-version: 1
-character: shiba               # このマシンのキャラクター (characters/ 配下の名前)
+id: mac-mini-1                 # マシン ID (organization の中で重ならないようにする)
 display_name: ぽち 1 号
+character: shiba               # このマシンのキャラクター (characters/ 配下の名前)
+sync:
+  interval: 60s                # 設定を取りに行く間隔
+github:
+  app_id: 123456               # このマシンの GitHub App の ID (秘密鍵はマシン側にだけ置く)
 runners:
   - scope: org:mylab           # org 単位
     group: lab-default         # runner group (省略時は Default)
@@ -50,7 +40,8 @@ runners:
 ```
 
 - `scope` は `org:<org>` だけ。v1 の `pochi validate` はそれ以外を弾く ([ADR-0010](../decisions/0010-org-runners-only-in-v1.md))
-- ランナー名は `<マシン ID>-<連番>` を既定にする
+- `id` はマシン ID で、ランナー名と GitHub App の名前に使う
+- ランナー名は `<id>-<連番>` を既定にする (例: `mac-mini-1-1`)
 - 書かれていないランナーは、pochi が作ったものに限って削除する (手で登録したランナーには触れない)
 
 ## 取得と反映
