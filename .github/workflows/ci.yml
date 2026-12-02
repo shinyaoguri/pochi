@@ -1,6 +1,6 @@
-# PR CI。技術スタックが未確定のため、今はスタックに依存しない検査だけを回す。
-# スタックが決まったら検証コマンド (lint / test) のジョブをここへ足し、
-# ruleset の required_status_checks に登録する (docs/decisions/0001 参照)。
+# PR CI。スタックに依存しない検査 (lint・pr-policy) と、Swift Package のビルド・テスト (swift) を回す。
+# ジョブ名は ruleset の required_status_checks に登録する名前なので、変えるときは ruleset も直す
+# (docs/decisions/0001 参照)。
 name: CI
 
 on:
@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: workflow の静的検査 (actionlint)
         run: |
-          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash) 1.7.7
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
           ./actionlint -color
       - name: シェルスクリプトの静的検査 (shellcheck)
         run: shellcheck scripts/*.sh
@@ -39,3 +39,16 @@ jobs:
       - uses: actions/checkout@v7
       - name: PR タイトルの Conventional Commits lint
         run: ./scripts/check-pr-title.sh
+
+  swift:
+    # macOS のイメージは版を固定する (macos-latest は移行期に Xcode ごと入れ替わる)。
+    # Package.swift の swift-tools-version は、このイメージの既定の Xcode に入っている Swift で通る版にする
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+      - name: Swift の版を表示
+        run: swift --version
+      - name: ビルド
+        run: swift build
+      - name: テスト
+        run: swift test

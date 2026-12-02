@@ -11,9 +11,11 @@
 
 ## 検証コマンド
 
-技術スタックは未確定 (docs/decisions/0001)。今は次の検査だけを CI で回している:
+本体は Swift Package (docs/decisions/0002)。CI は次の検査を回している:
 
 ```bash
+swift build
+swift test
 shellcheck scripts/*.sh
 actionlint
 PR_TITLE="feat: 例" ./scripts/check-pr-title.sh

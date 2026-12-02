@@ -5,6 +5,8 @@ macOS で動く GitHub Actions のセルフホストランナーを、簡単に�
 
 ## 構成
 
+- `Sources/` — Swift Package のソース (`pochi`: CLI とエージェント / `PochiKit`: 共有ライブラリ / `PochiDisplay`: 表示アプリ)
+- `Tests/` — テスト
 - `docs/design/` — 設計の叩き台 (全体像は [overview.md](docs/design/overview.md))
 - `docs/decisions/` — 設計判断の記録 (ADR)
 - `scripts/` — CI とローカルで共用する検査スクリプト
