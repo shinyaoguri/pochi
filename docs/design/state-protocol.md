@@ -44,6 +44,9 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
         "repo": "mylab/paper",
         "workflow": "build",
         "job": "latex",
+        "actor": "alice",
+        "event": "pull_request",
+        "ref": "feat/login",
         "startedAt": "2026-12-02T12:34:56Z",
         "url": "https://github.com/mylab/paper/actions/runs/1/job/2"
       }
@@ -51,22 +54,51 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
     { "name": "mac-mini-1-2", "scope": "org:mylab", "status": "idle", "job": null }
   ],
   "recent": [
-    { "repo": "mylab/paper", "workflow": "build", "conclusion": "success", "finishedAt": "2026-12-02T12:30:00Z" }
+    {
+      "repo": "mylab/paper",
+      "workflow": "build",
+      "actor": "dependabot[bot]",
+      "event": "push",
+      "ref": "main",
+      "conclusion": "success",
+      "finishedAt": "2026-12-02T12:30:00Z"
+    }
   ],
   "host": { "cpu": 0.82, "mem": 0.61, "thermal": "nominal" },
   "sync": { "status": "ok", "revision": "9b8e7d6", "checkedAt": "2026-12-02T12:35:00Z" }
 }
 ```
 
-- `state` はマシン全体の状態で、[状態の語彙](#状態の語彙)のいずれか
-- `runners[].status` は `idle` / `busy` / `offline`
+- `state` はマシン全体の状態で、[状態の語彙](#状態の語彙)のいずれか。ランナーが複数あるときの決め方は[マシン全体の state の決め方](#マシン全体の-state-の決め方)
+- `runners[].status` はランナー 1 つずつの状態で、`idle` / `busy` / `offline`
 - `runners[].job` の `job`・`url` は API の補完が済むまで `null` のことがある
+- `runners[].job` と `recent[]` の `actor`・`event`・`ref` は、誰が・何をきっかけに・どのブランチで起こしたジョブかを表す ([誰のジョブか](#誰のジョブか))
 - `host.cpu`・`host.mem` は 0〜1、`host.thermal` は macOS の `ProcessInfo.ThermalState` に合わせて `nominal` / `fair` / `serious` / `critical`
 - `sync.status` は `ok` / `syncing` / `error`
+
+### 誰のジョブか
+
+`runners[].job` と `recent[]` には、ジョブを起こした人ときっかけを載せます。
+
+| フィールド | 出どころ | 例 |
+|---|---|---|
+| `actor` | `GITHUB_TRIGGERING_ACTOR` (無ければ `GITHUB_ACTOR`) | `"alice"`・`"dependabot[bot]"` |
+| `event` | `GITHUB_EVENT_NAME` | `"push"`・`"pull_request"`・`"workflow_dispatch"`・`"schedule"` |
+| `ref` | PR のときは `GITHUB_HEAD_REF`、無ければ `GITHUB_REF_NAME` | `"feat/login"` |
+
+- どれも job hooks の環境変数だけで取れ、API の補完を待たない ([ADR-0007](../decisions/0007-job-status-from-runner-hooks.md))
+- `actor` は GitHub のログイン名のまま出す
+
+次のものは入れません。
+
+- アバター画像: renderer が GitHub から画像を読むことになり、[ADR-0008](../decisions/0008-replaceable-renderer.md) の「renderer が使ってよいのは状態プロトコルとキャラクターパックの素材だけ」という契約を広げる必要がある。まず名前だけで始める
+- ログイン名から表示名への読み替え: 欲しくなったら設定リポジトリに足す
+- ステップ単位の進捗: [ADR-0007](../decisions/0007-job-status-from-runner-hooks.md) のとおり出さない
 
 ## 状態の語彙
 
 状態は pochi 本体が定義し、renderer はそれぞれに見た目を割り当てます。
+ここでの状態はマシン全体の `state` の値で、ランナー 1 つずつの `runners[].status` とは別のものです。
 割り当てが無い状態は、近い状態 (括弧内) にフォールバックさせることを推奨します。
 
 | 状態 | 意味 |
@@ -77,9 +109,20 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
 | `success` | ジョブが成功した直後 (`idle`) |
 | `failure` | ジョブが失敗した直後 (`idle`) |
 | `cancelled` | ジョブがキャンセルされた直後 (`failure`) |
-| `offline` | ランナーが GitHub に接続していない (`idle`) |
+| `offline` | すべてのランナーが GitHub に接続していない (`idle`) |
 | `syncing` | 設定を反映中 (`idle`) |
 | `error` | 設定の反映に失敗、last-known-good で動作中 (`offline`) |
+
+### マシン全体の state の決め方
+
+1 台にランナーが複数あっても、キャラクターは 1 体なので、`state` は次の規則で 1 つに決めます (叩き台で、M3 の実装で確定させます)。
+
+- **続く状態**は、次の順で最初に当てはまるものにする:
+  `working` (busy のランナーが 1 つ以上) → `error` → `syncing` → `offline` (すべてのランナーが未接続) → `idle`
+- **一瞬の状態** (`picking_up`・`success`・`failure`・`cancelled`) は、起きてから数秒だけ、続く状態より優先して出す。重なったら新しい方を出す
+  - 例: 2 つ走っていて 1 つが成功した → 数秒 `success` を出してから `working` に戻る
+
+一部のランナーだけが未接続のときは `state` を `offline` にせず、そのランナーの `runners[].status` が `offline` になるだけです。
 
 ## 互換性
 

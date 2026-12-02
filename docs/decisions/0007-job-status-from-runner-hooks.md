@@ -12,6 +12,7 @@
 actions/runner には、ジョブの前後にスクリプトを実行する公式の仕組み (job hooks) がある。
 環境変数 `ACTIONS_RUNNER_HOOK_JOB_STARTED` / `ACTIONS_RUNNER_HOOK_JOB_COMPLETED` にスクリプトのパスを指定すると、
 ジョブの開始時と終了時にそれが実行され、スクリプトからは `GITHUB_REPOSITORY`・`GITHUB_WORKFLOW`・`GITHUB_RUN_ID` などを読める。
+誰が起こしたジョブか (`GITHUB_TRIGGERING_ACTOR`・`GITHUB_EVENT_NAME`・`GITHUB_HEAD_REF` / `GITHUB_REF_NAME`) も同じ環境変数から読めるので、誰の・どのリポジトリのジョブかは hook だけで分かる。
 
 ## 決定
 
@@ -23,5 +24,6 @@ actions/runner には、ジョブの前後にスクリプトを実行する公�
 ## 影響
 
 - ランナーの更新でログ形式が変わっても表示は壊れない。依存するのは公式に文書化された hook と API だけになる
+- 誰の・どのリポジトリのジョブかは hook だけで分かるので、API の補完を待たずに表示できる ([state-protocol.md](../design/state-protocol.md#誰のジョブか))
 - hook スクリプトはジョブと同じ `_pochi` ユーザーで動く。中身は「追記して `exit 0`」だけに保ち、ジョブの時間をほとんど延ばさない
 - ステップ名を表示できなくなる。必要になったら、ログ解析を「失敗してもよい追加情報」として足す
