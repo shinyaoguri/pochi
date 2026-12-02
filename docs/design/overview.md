@@ -8,7 +8,7 @@ pochi は、macOS で動く GitHub Actions のセルフホストランナーを�
 ## 前提
 
 - 対象 OS は macOS だけ ([ADR-0002](../decisions/0002-swift-and-web-rendering.md))
-- ランナーは repo 単位と org 単位の両方に対応する。1 台の Mac に複数のランナーを置いてもよい
+- ランナーは org 単位だけに対応する ([ADR-0010](../decisions/0010-org-runners-only-in-v1.md))。1 台の Mac に複数のランナーを置いてもよい
 - **物理マシン 1 台にキャラクター 1 体**を割り当てる。1 台のマシンに複数のランナーがあれば、1 体のキャラクターが複数のジョブを同時に抱える ([ジョブの見せ方](character-pack.md#ジョブの見せ方))
 - 設定はすべて 1 つの設定リポジトリで管理し、遠隔から変更できる ([ADR-0003](../decisions/0003-gitops-config-repository.md))
 - セキュリティは研究室での性善説を前提に、使い勝手を落とさない範囲で対策する ([ADR-0005](../decisions/0005-security-baseline.md))
@@ -74,4 +74,4 @@ CLI とエージェントは 1 つのバイナリで、配るもの・版を合�
 | M3 収集と配信 | job hooks・API・負荷の収集、状態プロトコル v1 の配信 |
 | M4 全画面表示 | 表示アプリ (殻)、標準 renderer、標準キャラクター |
 | M5 キャラクターパック | パックの読み込み・ホットリロード・配布 |
-| Backlog | `pochi doctor`、別端末からの閲覧、JIT ランナー、renderer の設定リポジトリ経由の配布、PAT 対応 |
+| Backlog | `pochi doctor`、別端末からの閲覧、JIT ランナー、renderer の設定リポジトリ経由の配布、PAT 対応、repo 単位のランナー |
