@@ -1,0 +1,15 @@
+# GitHub Actions のバージョンを週次で監視する。
+# 技術スタックが決まったら、そのエコシステム (npm / pip / swift 等) の updates も足す。
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    # リリース公開から PR 起票までの待機。悪意あるリリースが取り下げられる猶予を取る
+    # (security update には適用されない)
+    cooldown:
+      default-days: 7
+    # PR タイトルは scripts/check-pr-title.sh (Conventional Commits) を通す必要があるので prefix を固定する
+    commit-message:
+      prefix: build

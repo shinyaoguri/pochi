@@ -1,0 +1,19 @@
+# 秘密情報 (実値は .env にだけ置き、コミットしない)
+.env
+.env.*
+!.env.example
+
+# OS / エディタ
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# Claude Code のローカル設定と worktree
+.claude/settings.local.json
+.claude/worktrees/
+
+# ログ・一時ファイル
+*.log
+tmp/

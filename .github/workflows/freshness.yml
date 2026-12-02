@@ -1,0 +1,53 @@
+# 週次の陳腐化検知: 全 Markdown のリンク切れをチェックし、
+# 検知したら label:freshness の Issue へ起票する (open が既にあればコメント追記)。
+name: Freshness
+
+on:
+  schedule:
+    - cron: '0 0 * * 1' # 毎週月曜 09:00 JST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  freshness:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: リンク切れチェック (lychee)
+        id: lychee
+        uses: lycheeverse/lychee-action@v2
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          args: --no-progress './**/*.md'
+          output: lychee-report.md
+          fail: false
+
+      - name: ドリフトを Issue へ起票
+        if: steps.lychee.outputs.exit_code != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLE: "freshness: 週次チェックがドリフトを検知"
+        run: |
+          {
+            echo "週次 freshness チェックがドリフトを検知した。"
+            echo
+            echo "## リンクチェック (lychee)"
+            cat lychee-report.md
+            echo
+            echo "workflow run: $RUN_URL"
+          } > issue-body.md
+          gh label create freshness --description "陳腐化・ドリフトの検知/報告" --color C2E0C6 --force
+          # 自動レポート Issue (タイトル完全一致) だけを重複判定の対象にし、手動起票の報告に相乗りしない
+          existing=$(gh issue list --label freshness --state open --json number,title \
+            --jq "[.[] | select(.title == env.TITLE)][0].number // empty")
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file issue-body.md
+          else
+            gh issue create --title "$TITLE" --label freshness --body-file issue-body.md
+          fi
