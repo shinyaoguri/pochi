@@ -2,7 +2,7 @@
 
 Mac 1 台につき 1 つの GitHub リポジトリ (private を想定) を、そのマシンの設定の正本にします。ほかの Mac とは共有しません。
 方針は [ADR-0003](../decisions/0003-gitops-config-repository.md) と [ADR-0011](../decisions/0011-independent-machines.md) を参照してください。
-`pochi.yaml` のスキーマは v1 として確定しています (実装は `internal/config`)。取得と反映の節は叩き台で、M2 の残りの実装で確定させます。
+`pochi.yaml` のスキーマは v1 として確定しています (実装は `internal/config`)。取得と反映の節のうち、取得から差し替えまで (1〜3) は実装済みです (`internal/configsync`。[ADR-0021](../decisions/0021-config-sync-and-last-known-good.md))。ランナーの構成を揃える部分 (4) は叩き台で、M2 の残りの実装で確定させます。
 
 ## 構成
 
@@ -118,15 +118,32 @@ GitHub にもマシンの状態にも触れないので、設定リポジトリ�
 
 ## 取得と反映
 
-1. `sync.interval` ごとに、main の最新コミットを GitHub API の conditional request (ETag) で確かめる。変わっていなければ 304 で終わる
-2. 変わっていたら、そのコミットの tarball を 1 回だけ取得する。ファイルごとに取らないので、途中でコミットが入っても別々のリビジョンが混ざらない
-3. 取得したリビジョン丸ごとを `pochi validate` と同じ検査で検証し、通ったら一括で差し替える。通らなければ last-known-good のまま動き続け、`sync.status` を `error` にする
+1. `sync.interval` ごとに、main の先頭のコミットを GitHub API の conditional request (ETag) で確かめる
+   (`GET /repos/{owner}/{repo}/commits/heads/main`)。変わっていなければ 304 で終わり、レート制限を消費しない
+2. 変わっていたら、そのコミットの tarball を 1 回だけ取得する (`GET /repos/{owner}/{repo}/tarball/{sha}`)。
+   ファイルごとに取らないので、途中でコミットが入っても別々のリビジョンが混ざらない
+   - 展開するのは `pochi.yaml` と `display/` の下だけ。ほかのファイルはマシンに置かない
+   - 展開先の外を指す名前、`pochi.yaml` と `display/` の下のシンボリックリンクなど、上限を超える tarball は受け付けない
+     (上限の既定は、項目の数 10,000・1 ファイル 16 MiB・合計 128 MiB)
+3. 展開したリビジョン丸ごとを `pochi validate` と同じ検査で検証し、通ったら last-known-good として保存して一括で差し替える
+   (`/var/pochi/config/`。再起動したあとは、保存済みの設定から始まる)。
+   通らなければ last-known-good のまま動き続け、`sync.status` を `error` にする。直したコミットが入れば `ok` に戻る
 4. ランナーの構成を揃える
    - 足りないランナーを登録し、書かれていないランナーを削除する
    - scope・group・labels が変わったランナーは、その場で変更せず、idle になるのを待って削除・再登録する (作り直す)
    - ジョブを実行中のランナーは止めない。反映はジョブが終わってから行う
 
 どの手順も、途中で失敗しても次の周期で同じ手順をやり直せば収束するようにします。
+
+取得の失敗は、同期の状態に次のように映します ([ADR-0021](../decisions/0021-config-sync-and-last-known-good.md))。どの場合も、動作は last-known-good のまま続きます。
+
+| 何が起きたか | `sync.status` |
+|---|---|
+| 取得したコミットが検査を通らない (設定が壊れている・tarball を受け付けない) | `error` |
+| 設定リポジトリを読めない (認証の失敗・権限不足・リポジトリやブランチが無い) | `error` |
+| ネットワークや GitHub の一時的な失敗 (接続できない・5xx・レート制限) | 変えない。`sync.checkedAt` が進まなくなる |
+
+どの設定リポジトリを見るか (owner/repo) は、設定リポジトリの中には書けないので、マシンの側に持ちます。置き場は `pochi init` (#8) で決めます。
 
 `display/` 配下は、検証で秘密情報の検査だけをかけ、エージェントが解釈せずにそのまま配ります (`GET /v1/display/...` — [state-protocol.md](state-protocol.md#接続))。
 書式は表示側が定めます ([character-pack.md](character-pack.md))。
