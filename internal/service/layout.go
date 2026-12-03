@@ -42,6 +42,14 @@ type Layout struct {
 	// SecretsDir は秘密鍵・トークンの置き場。この値が正本で、ghauth.DefaultPrivateKeyPath はこの下を指す
 	// (import ではつながず、値をそろえる。docs/decisions/0015・0017)。
 	SecretsDir string
+	// HooksDir は job hooks のスクリプト (internal/jobhook の Install が書く 2 本) の置き場。ランナーのディレクトリの
+	// 外に置く (actions/runner の文書が、中に置かないよう求めている)。全ランナーで共有する。
+	HooksDir string
+	// HookInboxDir は job hooks の受け口 (docs/decisions/0018)。hook が <ランナー名>.jsonl へ追記し、エージェントが読む。
+	// `pochi agent` の --hook-inbox の既定と同じ場所にする。
+	HookInboxDir string
+	// MachineFile はマシン側の設定 (internal/machine。docs/decisions/0025) の置き場。
+	MachineFile string
 	// LogDir は LaunchDaemon の標準出力・標準エラーの出力先。
 	LogDir string
 	// LaunchDaemonsDir は plist の置き場。
@@ -57,6 +65,9 @@ func DefaultLayout() Layout {
 		HomeDir:          "/var/pochi/home",
 		RunnersDir:       "/var/pochi/runners",
 		SecretsDir:       "/var/pochi/secrets",
+		HooksDir:         "/var/pochi/hooks",
+		HookInboxDir:     "/var/pochi/hooks/inbox",
+		MachineFile:      "/var/pochi/machine.json",
 		LogDir:           "/Library/Logs/pochi",
 		LaunchDaemonsDir: "/Library/LaunchDaemons",
 	}
