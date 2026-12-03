@@ -56,8 +56,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "app":
 		return runApp(fs.Args()[1:], stdout, stderr)
 	case "agent":
-		fmt.Fprintln(stderr, "pochi agent はまだ実装されていません")
-		return exitError
+		return runAgent(fs.Args()[1:], stdout, stderr)
 	case "validate":
 		return runValidate(fs.Args()[1:], stdout, stderr)
 	case "service":
@@ -78,7 +77,7 @@ func usage(w io.Writer, fs *flag.FlagSet) {
   pochi [フラグ] <サブコマンド>
 
 サブコマンド:
-  agent    常駐エージェントを起動する (未実装)
+  agent    常駐エージェントを起動し、状態を配る (pochi agent --help)
   validate 設定リポジトリを検査する (pochi validate --help)
   app      このマシン専用の GitHub App を作る (pochi app create)
   service  ランナーとエージェントを LaunchDaemon として登録・操作する
