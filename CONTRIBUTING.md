@@ -21,6 +21,7 @@ go test ./...
 GOOS=linux go vet ./...
 shellcheck scripts/*.sh internal/jobhook/*.sh
 actionlint
+actionlint templates/config/.github/workflows/*.yml
 PR_TITLE="feat: 例" ./scripts/check-pr-title.sh
 ```
 

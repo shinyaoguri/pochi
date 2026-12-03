@@ -1,0 +1,12 @@
+# display/
+
+表示側 (pochi の表示アプリ) へ渡すファイルを置くディレクトリです。
+pochi のエージェントは中身を解釈せず、この Mac の表示アプリへそのまま配ります。
+
+- `display.json` — どのキャラクターを使うか
+- `characters/<名前>/` — キャラクターパック (`character.json` とスプライトシート)
+
+どちらも置かなければ、表示アプリに同梱の標準キャラクターで描きます。
+書式は [キャラクターパック](https://github.com/shinyaoguri/pochi/blob/main/docs/design/character-pack.md) を参照してください。
+
+トークンや秘密鍵はここにも置きません (`pochi validate` が弾きます)。

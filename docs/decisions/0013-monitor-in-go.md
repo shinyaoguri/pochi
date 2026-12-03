@@ -2,7 +2,8 @@
 
 ## 状態
 
-採用 (2026-12-03)。[0002](0002-swift-and-web-rendering.md) の「CLI とエージェントを Swift で書く」部分を置き換える。経緯は #37
+採用 (2026-12-03)。[0002](0002-swift-and-web-rendering.md) の「CLI とエージェントを Swift で書く」部分を置き換える。経緯は #37。
+YAML の扱い (表の「依存が 1 つ要る」と、影響の「#9 で決める」) は [0019](0019-yaml-subset-and-config-template.md) で決めた (依存は足さない)
 
 ## 文脈
 
