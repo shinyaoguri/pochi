@@ -2,7 +2,7 @@
 
 Mac 1 台につき 1 つの GitHub リポジトリ (private を想定) を、そのマシンの設定の正本にします。ほかの Mac とは共有しません。
 方針は [ADR-0003](../decisions/0003-gitops-config-repository.md) と [ADR-0011](../decisions/0011-independent-machines.md) を参照してください。
-`pochi.yaml` のスキーマは v1 として確定しています (実装は `internal/config`)。取得と反映の節のうち、取得から差し替えまで (1〜3) は実装済みです (`internal/configsync`。[ADR-0021](../decisions/0021-config-sync-and-last-known-good.md))。ランナーの構成を揃える部分 (4) は叩き台で、M2 の残りの実装で確定させます。
+`pochi.yaml` のスキーマは v1 として確定しています (実装は `internal/config`)。取得と反映の節のうち、取得から差し替えまで (1〜3) は `internal/configsync` ([ADR-0021](../decisions/0021-config-sync-and-last-known-good.md))、ランナーの構成を揃える部分 (4) は `internal/reconcile` ([ADR-0024](../decisions/0024-reconcile.md)) が実装しています。4 は `pochi agent` へのつなぎ込みと、実機での確認がまだです。
 
 ## 構成
 
@@ -128,12 +128,27 @@ GitHub にもマシンの状態にも触れないので、設定リポジトリ�
 3. 展開したリビジョン丸ごとを `pochi validate` と同じ検査で検証し、通ったら last-known-good として保存して一括で差し替える
    (`/var/pochi/config/`。再起動したあとは、保存済みの設定から始まる)。
    通らなければ last-known-good のまま動き続け、`sync.status` を `error` にする。直したコミットが入れば `ok` に戻る
-4. ランナーの構成を揃える
-   - 足りないランナーを登録し、書かれていないランナーを削除する
-   - scope・group・labels が変わったランナーは、その場で変更せず、idle になるのを待って削除・再登録する (作り直す)
-   - ジョブを実行中のランナーは止めない。反映はジョブが終わってから行う
+4. ランナーの構成を揃える (リコンサイル。60 秒ごとと、設定が替わったとき・待っていたランナーが空いたとき)
+   - 足りないランナーを登録し、書かれていないランナーを削除する。対象は pochi が作ったランナー (印のあるもの) だけ
+   - scope・group・labels が変わったランナーは、その場で変更せず、idle になるのを待って削除・再登録する (作り直す)。
+     先に消してから作るので、作り直しの間もランナーの数は `count` の合計を超えない
+   - ジョブを実行中のランナーは止めない。反映はジョブが終わってから行う。実行中かどうかを確かめられない間も止めない
+   - `count` を減らしたときは、動いていないもの・idle のもの・連番の大きいものの順に消す
+   - 追加は「ランナーの登録 → LaunchDaemon の登録」、削除は「LaunchDaemon の解除 → ランナーの削除」の順。
+     LaunchDaemon の操作は、sudoers が `_pochi` に許した `pochi service install|uninstall runner/<名前>` を `sudo -n` で呼ぶ
 
-どの手順も、途中で失敗しても次の周期で同じ手順をやり直せば収束するようにします。
+どの手順も、途中で失敗しても次の周期で同じ手順をやり直せば収束するようにします。リコンサイルは周期のたびにマシンの状態を読み直して操作を決め直し、途中経過を覚えません。
+
+`runners[]` の項目とランナーは、形 (scope・group・labels) で対応付けます。labels の順序と大文字・小文字、scope の大文字・小文字は区別しません。
+同じ形の項目を複数書くと、`count` を足した 1 つの項目として扱います。
+
+リコンサイルの状況も `sync.status` に映します (設定の取得が `ok` のとき)。
+
+| 何が起きているか | `sync.status` |
+|---|---|
+| 操作を実行している・ジョブが終わるのを待っている・失敗をやり直している | `syncing` |
+| 失敗した周期が 3 回続いた (runner group が無い・権限が足りないなど) | `error` |
+| LaunchDaemon を操作できない (sudoers の規則が無い)。人が `sudo pochi service …` を打つまで進まない | `error` |
 
 取得の失敗は、同期の状態に次のように映します ([ADR-0021](../decisions/0021-config-sync-and-last-known-good.md))。どの場合も、動作は last-known-good のまま続きます。
 
