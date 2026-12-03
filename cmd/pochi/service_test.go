@@ -18,11 +18,16 @@ import (
 type recordingCommander struct {
 	calls  []string
 	loaded map[string]string
+	// failOn が空でなければ、それを含むコマンドを失敗させる。
+	failOn string
 }
 
 func (c *recordingCommander) Run(_ context.Context, argv []string) ([]byte, error) {
 	line := service.Quote(argv)
 	c.calls = append(c.calls, line)
+	if c.failOn != "" && strings.Contains(line, c.failOn) {
+		return []byte("boom"), &service.ExitError{Argv: argv, Code: 1, Output: "boom"}
+	}
 	switch {
 	case strings.Contains(line, "launchctl print system/"):
 		out, ok := c.loaded[strings.TrimPrefix(argv[2], "system/")]

@@ -63,6 +63,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runService(fs.Args()[1:], stdout, stderr)
 	case "runner":
 		return runRunner(fs.Args()[1:], stdout, stderr)
+	case "init":
+		return runInit(fs.Args()[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "pochi: 未知のサブコマンド %q\n", cmd)
 		usage(stderr, fs)
@@ -77,6 +79,7 @@ func usage(w io.Writer, fs *flag.FlagSet) {
   pochi [フラグ] <サブコマンド>
 
 サブコマンド:
+  init     この Mac を organization のランナーにする (最初の 1 回の設定。pochi init --help)
   agent    常駐エージェントを起動し、状態を配る (pochi agent --help)
   validate 設定リポジトリを検査する (pochi validate --help)
   app      このマシン専用の GitHub App を作る (pochi app create)

@@ -1,0 +1,985 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shinyaoguri/pochi/internal/config"
+	"github.com/shinyaoguri/pochi/internal/configsync"
+	"github.com/shinyaoguri/pochi/internal/ghapp"
+	"github.com/shinyaoguri/pochi/internal/ghauth"
+	"github.com/shinyaoguri/pochi/internal/machine"
+	"github.com/shinyaoguri/pochi/internal/runner"
+	"github.com/shinyaoguri/pochi/internal/service"
+)
+
+// fakeInitGitHub は GitHub にもマシンにも触らない initGitHub。AddRunner は、置き場に印だけを置く。
+type fakeInitGitHub struct {
+	layout service.Layout
+	names  []string
+	// sync は SyncConfig が順に返す結果。最後の 1 つは繰り返す。
+	sync    []func() (*config.Config, error)
+	synced  int
+	added   []runner.Spec
+	failAdd int // 0 でなければ、その回数目の AddRunner を失敗させる
+	closed  int
+}
+
+func (g *fakeInitGitHub) InstallationID() int64 { return 777 }
+
+func (g *fakeInitGitHub) RunnerNames(context.Context) ([]string, error) { return g.names, nil }
+
+func (g *fakeInitGitHub) SyncConfig(context.Context) (*config.Config, error) {
+	i := min(g.synced, len(g.sync)-1)
+	g.synced++
+	return g.sync[i]()
+}
+
+func (g *fakeInitGitHub) AddRunner(_ context.Context, spec runner.Spec) (runner.Instance, error) {
+	g.added = append(g.added, spec)
+	if g.failAdd == len(g.added) {
+		return runner.Instance{}, errors.New("config.sh が失敗した")
+	}
+	entries, _ := os.ReadDir(g.layout.RunnersDir)
+	name := fmt.Sprintf("%s-%d", spec.MachineID, len(entries)+1)
+	dir := g.layout.RunnerDir(name)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return runner.Instance{}, err
+	}
+	labels := `[]`
+	if len(spec.Labels) > 0 {
+		labels = `["` + strings.Join(spec.Labels, `","`) + `"]`
+	}
+	marker := fmt.Sprintf(`{"version":1,"name":%q,"machine_id":%q,"scope":%q,"group":%q,"labels":%s,"runner_version":"2.338.2","registered":true}`,
+		name, spec.MachineID, spec.Scope, spec.Group, labels)
+	if err := os.WriteFile(filepath.Join(dir, runner.MarkerName), []byte(marker), 0o600); err != nil {
+		return runner.Instance{}, err
+	}
+	return runner.Instance{Name: name, MachineID: spec.MachineID, Scope: spec.Scope, Group: spec.Group,
+		Labels: spec.Labels, RunnerVersion: "2.338.2", Registered: true, Dir: dir}, nil
+}
+
+func (g *fakeInitGitHub) Close() { g.closed++ }
+
+type initFixture struct {
+	t      *testing.T
+	layout service.Layout
+	cmd    *recordingCommander
+	gh     *fakeInitGitHub
+	deps   initDeps
+
+	// created は createApp に渡された Options。createErr は、鍵を保存したあとに createApp が返すエラー。
+	created   []ghapp.Options
+	createErr error
+	// openErr は、隠しユーザーの段が GitHub への口を開くときのエラー。
+	openErr error
+	// ranAs は、隠しユーザーとして起こしたコマンド。
+	ranAs  [][]string
+	waited int
+}
+
+// goodConfig は、fixture のマシン (mac-mini・App ID 123456) の、ランナー 1 つの設定を返す。
+func goodConfig() (*config.Config, error) {
+	return &config.Config{
+		Version: config.Version, ID: "mac-mini",
+		Sync:    config.Sync{Interval: config.DefaultSyncInterval},
+		GitHub:  config.GitHub{AppID: testApp.ID},
+		Runners: []config.Runner{{Scope: "org:mylab", Group: config.DefaultRunnerGroup, Count: 1}},
+	}, nil
+}
+
+// newInitFixture は、一時ディレクトリを置き場にした initDeps を返す。root として実行した形にしてある。
+func newInitFixture(t *testing.T) *initFixture {
+	t.Helper()
+	root := t.TempDir()
+	layout := service.DefaultLayout()
+	layout.RunnersDir = filepath.Join(root, "runners")
+	layout.SecretsDir = filepath.Join(root, "secrets")
+	layout.HooksDir = filepath.Join(root, "hooks")
+	layout.HookInboxDir = filepath.Join(root, "hooks", "inbox")
+	layout.MachineFile = filepath.Join(root, "machine.json")
+	layout.SudoersFile = filepath.Join(root, "sudoers.d", "pochi")
+	layout.LaunchDaemonsDir = filepath.Join(root, "LaunchDaemons")
+	for _, dir := range []string{layout.RunnersDir, layout.SecretsDir, layout.LaunchDaemonsDir, filepath.Dir(layout.SudoersFile)} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := &initFixture{t: t, layout: layout, cmd: &recordingCommander{loaded: map[string]string{}}}
+	f.gh = &fakeInitGitHub{layout: layout, sync: []func() (*config.Config, error){goodConfig}}
+	f.deps = initDeps{
+		goos:       "darwin",
+		euid:       0,
+		username:   func() (string, error) { return "root", nil },
+		hostname:   func() (string, error) { return "Mac-mini.local", nil },
+		executable: func() (string, error) { return "/usr/local/bin/pochi", nil },
+		service: &service.Manager{Layout: layout, Cmd: f.cmd, Sleep: func(time.Duration) {},
+			CheckBinary: func(string) error { return nil }},
+		local: &runner.Manager{Layout: layout},
+		createApp: func(ctx context.Context, opts ghapp.Options) (ghapp.Result, error) {
+			f.created = append(f.created, opts)
+			if err := opts.SaveKey(ctx, testApp, []byte(testPEM())); err != nil {
+				return ghapp.Result{App: testApp}, fmt.Errorf("%w: %w", ghapp.ErrKeyNotSaved, err)
+			}
+			return ghapp.Result{App: testApp, InstallationID: 777}, f.createErr
+		},
+		openBrowser: func(string) error {
+			t.Error("テストでブラウザを開こうとした")
+			return nil
+		},
+		rootOwned: func(string) bool { return true },
+		github: func(context.Context, machine.Machine) (initGitHub, error) {
+			if f.openErr != nil {
+				return nil, f.openErr
+			}
+			return f.gh, nil
+		},
+		after: func(time.Duration) <-chan time.Time {
+			if f.waited++; f.waited > 100 {
+				t.Fatal("設定リポジトリを待ち続けている")
+			}
+			ch := make(chan time.Time, 1)
+			ch <- time.Time{}
+			return ch
+		},
+	}
+	// 隠しユーザーとして同じコマンドを起こす代わりに、ユーザーだけを変えて入り直す
+	f.deps.runAs = func(ctx context.Context, user string, argv []string, stdout, stderr io.Writer) error {
+		f.ranAs = append(f.ranAs, argv)
+		child := f.deps
+		child.euid = 250
+		child.username = func() (string, error) { return user, nil }
+		if code := initMain(ctx, child, argv[2:], stdout, stderr); code != exitOK {
+			return fmt.Errorf("exit status %d", code)
+		}
+		return nil
+	}
+	return f
+}
+
+func (f *initFixture) run(args ...string) (code int, stdout, stderr string) {
+	f.t.Helper()
+	var out, errOut bytes.Buffer
+	code = initMain(context.Background(), f.deps, args, &out, &errOut)
+	if all := out.String() + errOut.String(); strings.Contains(all, "PRIVATE KEY") {
+		f.t.Errorf("出力に秘密鍵が出ている:\n%s", all)
+	}
+	return code, out.String(), errOut.String()
+}
+
+func (f *initFixture) keyPath() string {
+	return filepath.Join(f.layout.SecretsDir, "app-private-key.pem")
+}
+
+// markLoaded は、置かれた plist の LaunchDaemon を、launchd に登録済みとして扱わせる。
+func (f *initFixture) markLoaded() {
+	f.t.Helper()
+	entries, err := os.ReadDir(f.layout.LaunchDaemonsDir)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for _, entry := range entries {
+		f.cmd.loaded[strings.TrimSuffix(entry.Name(), ".plist")] = "\tstate = running\n"
+	}
+}
+
+func (f *initFixture) machine() machine.Machine {
+	f.t.Helper()
+	m, err := machine.Load(f.layout.MachineFile)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return m
+}
+
+func (f *initFixture) hasCall(sub string) bool {
+	for _, call := range f.cmd.calls {
+		if strings.Contains(call, sub) {
+			return true
+		}
+	}
+	return false
+}
+
+func accessFailure() (*config.Config, error) {
+	return nil, &configsync.Failure{Kind: configsync.FailureAccess, Message: "リポジトリが無い (404)"}
+}
+
+// 新しいマシンで、App の作成からランナーの LaunchDaemon までを 1 回で終える。やり直しても何も作り直さない。
+func TestInitFreshThenRerun(t *testing.T) {
+	f := newInitFixture(t)
+	code, out, errOut := f.run("--org", "mylab")
+	if code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)\n%s", code, errOut, out)
+	}
+	// マシン ID はホスト名から作る
+	want := machine.Machine{ID: "mac-mini", Org: "mylab", AppID: testApp.ID, AppSlug: testApp.Slug,
+		ConfigRepo: machine.Repo{Owner: "mylab", Name: "pochi-config-mac-mini", Branch: "main"}}
+	if got := f.machine(); got != want {
+		t.Errorf("machine.json = %+v, want %+v", got, want)
+	}
+	if _, err := ghauth.LoadPrivateKey(f.keyPath()); err != nil {
+		t.Errorf("秘密鍵を読めない: %v", err)
+	}
+	if len(f.created) != 1 || f.created[0].Org != "mylab" || f.created[0].MachineID != "mac-mini" {
+		t.Errorf("createApp の呼ばれ方 = %+v", f.created)
+	}
+	// 隠しユーザーの段は、同じ引数の同じコマンド
+	if len(f.ranAs) != 1 || strings.Join(f.ranAs[0], " ") != "/usr/local/bin/pochi init --org mylab" {
+		t.Errorf("隠しユーザーとして起こしたコマンド = %q", f.ranAs)
+	}
+	if len(f.gh.added) != 1 || f.gh.added[0].MachineID != "mac-mini" || f.gh.added[0].Scope != "org:mylab" ||
+		f.gh.added[0].Group != config.DefaultRunnerGroup {
+		t.Errorf("AddRunner = %+v", f.gh.added)
+	}
+	if f.gh.closed != 1 {
+		t.Errorf("Close の回数 = %d", f.gh.closed)
+	}
+	agent := f.layout.PlistPath(agentLabel)
+	run := f.layout.PlistPath("io.github.shinyaoguri.pochi.runner.mac-mini-1")
+	for _, path := range []string{agent, run, f.layout.SudoersFile} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("置かれていない: %v", err)
+		}
+	}
+	// 順序: ユーザー → 鍵の所有者 → sudoers の検査 → エージェント → ランナー
+	order := []string{
+		"/usr/bin/dscl . -create /Groups/_pochi",
+		"/usr/sbin/chown -R -h _pochi:_pochi " + f.keyPath(),
+		"/usr/sbin/visudo -cf " + f.layout.SudoersFile + ".tmp",
+		"/bin/launchctl bootstrap system " + agent,
+		"/bin/launchctl bootstrap system " + run,
+	}
+	at := -1
+	calls := f.cmd.mutations()
+	for _, want := range order {
+		found := -1
+		for i, call := range calls {
+			if call == want {
+				found = i
+				break
+			}
+		}
+		if found <= at {
+			t.Errorf("%q が順序どおりに実行されていない (位置 %d、前の位置 %d): %q", want, found, at, calls)
+		}
+		at = found
+	}
+	// 隠しユーザーが置ける木を、root として再帰的に chown しない
+	if f.hasCall("chown -R -h _pochi:_pochi " + f.layout.RunnersDir) {
+		t.Errorf("ランナーのディレクトリを chown した: %q", calls)
+	}
+	checkAll(t, "stdout", out, "1. [root]", "GitHub App \"pochi-mylab-mac-mini\" をこの Mac のブラウザで作り",
+		"マシン ID mac-mini は、mylab のランナー名と重なっていません", "pochi.yaml を確かめました",
+		"mac-mini-1 を登録しました", "初期設定が終わりました")
+
+	// やり直し: 何も作り直さない
+	f.markLoaded()
+	f.cmd.calls = nil
+	code, out, errOut = f.run("--org", "mylab")
+	if code != exitOK {
+		t.Fatalf("2 回目の終了コード = %d (stderr: %s)", code, errOut)
+	}
+	if len(f.created) != 1 || len(f.gh.added) != 1 {
+		t.Errorf("やり直しで作り直した: createApp %d 回、AddRunner %d 回", len(f.created), len(f.gh.added))
+	}
+	for _, call := range f.cmd.mutations() {
+		// 置き場の install -d と、鍵の所有者の当て直しだけは毎回行う (何度行っても同じ)
+		if !strings.HasPrefix(call, "/usr/bin/install -d ") && !strings.Contains(call, f.keyPath()) &&
+			!strings.Contains(call, "dscl") {
+			t.Errorf("やり直しで実行した: %q", call)
+		}
+	}
+	checkAll(t, "stdout", out, "済み (App ID 123456)", "ランナーは pochi.yaml の数だけそろっています")
+
+	// 保存済みの内容と食い違う指定では止まる
+	code, _, errOut = f.run("--org", "mylab", "--id", "other")
+	if code != exitError {
+		t.Errorf("別の --id の終了コード = %d", code)
+	}
+	checkAll(t, "stderr", errOut, "すでに別の内容で初期設定されています", "マシン ID が mac-mini (指定は other)")
+	for args, want := range map[string]string{
+		"--org otherlab":                      "organization が mylab (指定は otherlab)",
+		"--org mylab --app-id 5":              "App ID が 123456 (指定は 5)",
+		"--org mylab --config-repo elsewhere": "設定リポジトリが mylab/pochi-config-mac-mini (main) (指定は mylab/elsewhere (main))",
+		"--org mylab --config-branch dev":     "(指定は mylab/pochi-config-mac-mini (dev))",
+	} {
+		if code, _, errOut := f.run(strings.Fields(args)...); code != exitError || !strings.Contains(errOut, want) {
+			t.Errorf("%s: 終了コード %d、stderr が %q を含まない:\n%s", args, code, want, errOut)
+		}
+	}
+	if len(f.ranAs) != 2 {
+		t.Errorf("食い違いのあとで隠しユーザーの段を起こした: %d 回", len(f.ranAs))
+	}
+	// organization の大文字と小文字の違いは、食い違いにしない
+	if code, _, errOut := f.run("--org", "MyLab"); code != exitOK {
+		t.Errorf("--org MyLab の終了コード = %d (stderr: %s)", code, errOut)
+	}
+}
+
+// --id を省いたやり直しは、ホスト名ではなく保存済みのマシン ID を使う。
+func TestInitRerunUsesSavedID(t *testing.T) {
+	f := newInitFixture(t)
+	lab := func() (*config.Config, error) {
+		cfg, _ := goodConfig()
+		cfg.ID = "lab-1"
+		return cfg, nil
+	}
+	f.gh.sync = []func() (*config.Config, error){lab}
+	if code, _, errOut := f.run("--org", "mylab", "--id", "lab-1", "--config-repo", "infra"); code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, errOut)
+	}
+	f.markLoaded()
+	code, out, errOut := f.run("--org", "mylab")
+	if code != exitOK {
+		t.Fatalf("やり直しの終了コード = %d (stderr: %s)", code, errOut)
+	}
+	checkAll(t, "stdout", out, "マシン ID: lab-1", "mylab/infra (main)")
+	if got := f.machine(); got.ID != "lab-1" || got.ConfigRepo.Name != "infra" || len(f.gh.added) != 1 || f.gh.added[0].MachineID != "lab-1" {
+		t.Errorf("machine.json = %+v、AddRunner = %+v", got, f.gh.added)
+	}
+}
+
+// 管理者権限が無い・--dry-run のときは、行う操作を見せるだけで何も変えない。
+func TestInitShowsPlanOnly(t *testing.T) {
+	for name, tc := range map[string]struct {
+		euid     int
+		args     []string
+		wantCode int
+	}{
+		"非 root":           {501, []string{"--org", "mylab", "--id", "lab-1"}, exitError},
+		"root の --dry-run": {0, []string{"--org", "mylab", "--id", "lab-1", "--dry-run"}, exitOK},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newInitFixture(t)
+			f.deps.euid = tc.euid
+			f.deps.username = func() (string, error) { return "admin", nil }
+			code, out, errOut := f.run(tc.args...)
+			if code != tc.wantCode {
+				t.Fatalf("終了コード = %d, want %d (stderr: %s)", code, tc.wantCode, errOut)
+			}
+			checkAll(t, "stdout", out, "マシン ID: lab-1", "1. [root]", "6. [root]", "pochi-config-lab-1",
+				"/usr/bin/dscl . -create /Groups/_pochi", "sudo で許す", "launchctl bootstrap")
+			if tc.euid != 0 {
+				checkAll(t, "stderr", errOut, "sudo を付けて実行し直してください")
+			}
+			if got := f.cmd.mutations(); len(got) != 0 {
+				t.Errorf("実行した: %q", got)
+			}
+			if len(f.created) != 0 || len(f.ranAs) != 0 || len(f.gh.added) != 0 {
+				t.Error("App の作成か、隠しユーザーの段に進んだ")
+			}
+			for _, path := range []string{f.layout.MachineFile, f.keyPath(), f.layout.SudoersFile} {
+				if _, err := os.Lstat(path); err == nil {
+					t.Errorf("%s を作った", path)
+				}
+			}
+		})
+	}
+}
+
+// 隠しユーザーが --dry-run を付けたときも、表示するだけ。
+func TestInitDryRunAsRunnerUser(t *testing.T) {
+	f := newInitFixture(t)
+	f.deps.euid = 250
+	f.deps.username = func() (string, error) { return "_pochi", nil }
+	if code, out, _ := f.run("--org", "mylab", "--dry-run"); code != exitOK || !strings.Contains(out, "1. [root]") {
+		t.Errorf("終了コード = %d\n%s", code, out)
+	}
+	if f.gh.synced != 0 {
+		t.Error("--dry-run で GitHub に問い合わせた")
+	}
+	// 初期設定の前に隠しユーザーとして呼ぶと、先に行うことを案内する
+	code, _, errOut := f.run("--org", "mylab")
+	if code != exitError || !strings.Contains(errOut, "先に sudo pochi init --org mylab") {
+		t.Errorf("終了コード = %d、stderr:\n%s", code, errOut)
+	}
+}
+
+func TestInitUsageErrors(t *testing.T) {
+	for args, want := range map[string]string{
+		"":                            "--org は必須です",
+		"--org mylab extra":           "余分な引数",
+		"--org mylab --timeout 0s":    "--timeout は正の時間",
+		"--org mylab --app-id -1":     "--app-id は正の整数",
+		"--org mylab --template nope": "<owner>/<repo> の形",
+		"--org mylab --id Bad_ID":     "--id:",
+		"--org mylab --id a-very-long-machine-id-123": "--id:",
+		"--org my_lab":                  "my_lab",
+		"--org mylab --config-repo a/b": "a/b",
+		"--org mylab --app-name x":      "マシン ID",
+		"--org mylab --nope":            "使い方:",
+	} {
+		f := newInitFixture(t)
+		code, _, errOut := f.run(strings.Fields(args)...)
+		if code != exitUsage || !strings.Contains(errOut, want) || !strings.Contains(errOut, "使い方:") {
+			t.Errorf("%q: 終了コード = %d、stderr が %q を含まない:\n%s", args, code, want, errOut)
+		}
+		if len(f.cmd.calls) != 0 || len(f.created) != 0 {
+			t.Errorf("%q: 使い方の誤りなのに実行した", args)
+		}
+	}
+	f := newInitFixture(t)
+	if code, out, _ := f.run("--help"); code != exitOK || !strings.Contains(out, "使い方:") {
+		t.Errorf("--help: 終了コード = %d\n%s", code, out)
+	}
+}
+
+func TestInitHostnameDefault(t *testing.T) {
+	f := newInitFixture(t)
+	f.deps.hostname = func() (string, error) { return "---", nil }
+	code, _, errOut := f.run("--org", "mylab", "--dry-run")
+	if code != exitUsage || !strings.Contains(errOut, "--id で指定してください") {
+		t.Errorf("終了コード = %d、stderr:\n%s", code, errOut)
+	}
+	f.deps.hostname = func() (string, error) { return "", errors.New("no hostname") }
+	code, _, errOut = f.run("--org", "mylab", "--dry-run")
+	if code != exitUsage || !strings.Contains(errOut, "ホスト名を取れません") {
+		t.Errorf("終了コード = %d、stderr:\n%s", code, errOut)
+	}
+	// --id を付ければ、ホスト名は要らない
+	if code, out, errOut := f.run("--org", "mylab", "--id", "lab-2", "--dry-run"); code != exitOK || !strings.Contains(out, "マシン ID: lab-2") {
+		t.Errorf("終了コード = %d、stderr:\n%s", code, errOut)
+	}
+}
+
+func TestInitRefusesOtherOS(t *testing.T) {
+	f := newInitFixture(t)
+	f.deps.goos = "linux"
+	code, _, errOut := f.run("--org", "mylab")
+	if code != exitError || !strings.Contains(errOut, "macOS でだけ使えます") || len(f.cmd.calls) != 0 {
+		t.Errorf("終了コード = %d、stderr:\n%s", code, errOut)
+	}
+	if code, _, _ := f.run("--org", "mylab", "--id", "Bad"); code != exitUsage {
+		t.Errorf("誤った --id の終了コード = %d", code)
+	}
+}
+
+// App を作ったあとインストールを見届けられなくても、鍵と設定は残り、やり直しで続きから進む。
+func TestInitResumeAfterNotInstalled(t *testing.T) {
+	f := newInitFixture(t)
+	f.createErr = fmt.Errorf("%w: 時間切れ", ghapp.ErrNotInstalled)
+	code, _, errOut := f.run("--org", "mylab")
+	if code != exitError {
+		t.Fatalf("終了コード = %d", code)
+	}
+	checkAll(t, "stderr", errOut, "インストールを確認できませんでした", testApp.InstallURL)
+	if f.machine().AppID != testApp.ID || len(f.ranAs) != 0 {
+		t.Errorf("machine.json が無いか、先の段へ進んだ (ranAs %d)", len(f.ranAs))
+	}
+
+	// まだインストールされていない間は、隠しユーザーの段がインストール先を案内して止まる
+	f.createErr = nil
+	f.openErr = fmt.Errorf("%w: mylab", ghauth.ErrNotInstalled)
+	code, _, errOut = f.run("--org", "mylab")
+	if code != exitError {
+		t.Fatalf("終了コード = %d", code)
+	}
+	checkAll(t, "stderr", errOut, "https://github.com/apps/"+testApp.Slug+"/installations/new", "同じコマンドをやり直してください")
+	if f.hasCall("launchctl bootstrap") {
+		t.Error("隠しユーザーの段が終わっていないのに LaunchDaemon を登録した")
+	}
+
+	f.openErr = nil
+	if code, _, errOut := f.run("--org", "mylab"); code != exitOK {
+		t.Fatalf("やり直しの終了コード = %d (stderr: %s)", code, errOut)
+	}
+	if len(f.created) != 1 || len(f.gh.added) != 1 {
+		t.Errorf("createApp %d 回、AddRunner %d 回", len(f.created), len(f.gh.added))
+	}
+}
+
+// 鍵は置けたがマシン側の設定を書けなかったら、--app-id で続きから進める。
+func TestInitResumeAfterMachineFileFailure(t *testing.T) {
+	f := newInitFixture(t)
+	good := f.layout.MachineFile
+	bad := filepath.Join(filepath.Dir(good), "missing", "machine.json")
+	f.layout.MachineFile = bad
+	f.deps.service.Layout.MachineFile = bad
+	code, _, errOut := f.run("--org", "mylab")
+	if code != exitError {
+		t.Fatalf("終了コード = %d", code)
+	}
+	checkAll(t, "stderr", errOut, "マシン側の設定を書けませんでした", "--app-id 123456", testApp.InstallURL)
+	if _, err := os.Lstat(f.keyPath()); err != nil {
+		t.Fatalf("鍵が残っていない: %v", err)
+	}
+
+	f.layout.MachineFile = good
+	f.deps.service.Layout.MachineFile = good
+	// 鍵だけがある: どの App の鍵か分からないので、--app-id を求める
+	code, _, errOut = f.run("--org", "mylab")
+	if code != exitError || !strings.Contains(errOut, "どの App の鍵かが分かりません") || len(f.created) != 1 {
+		t.Fatalf("終了コード = %d (createApp %d 回)、stderr:\n%s", code, len(f.created), errOut)
+	}
+	code, out, errOut := f.run("--org", "mylab", "--app-id", "123456")
+	if code != exitOK {
+		t.Fatalf("--app-id の終了コード = %d (stderr: %s)", code, errOut)
+	}
+	checkAll(t, "stdout", out, "既にある GitHub App (App ID 123456) を使う", "マシン側の設定を")
+	if m := f.machine(); m.AppID != 123456 || m.AppSlug != "" || len(f.created) != 1 {
+		t.Errorf("machine.json = %+v (createApp %d 回)", m, len(f.created))
+	}
+	// 隠しユーザーの段にも --app-id が渡る
+	if got := strings.Join(f.ranAs[len(f.ranAs)-1], " "); got != "/usr/local/bin/pochi init --org mylab --app-id 123456" {
+		t.Errorf("隠しユーザーとして起こしたコマンド = %q", got)
+	}
+}
+
+// 鍵を保存できなかったら、発行し直した鍵を --app-id --key で渡して続きから進める。
+func TestInitResumeAfterKeyFailure(t *testing.T) {
+	f := newInitFixture(t)
+	if err := os.Chmod(f.layout.SecretsDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(f.layout.SecretsDir, 0o700) })
+	code, _, errOut := f.run("--org", "mylab")
+	if code != exitError {
+		t.Fatalf("終了コード = %d", code)
+	}
+	checkAll(t, "stderr", errOut, "秘密鍵を保存できませんでした", "--app-id 123456 --key", testApp.SettingsURL)
+	// 鍵を置けなかったら、App ID だけを残すこともしない
+	if _, err := os.Lstat(f.layout.MachineFile); err == nil {
+		t.Error("鍵が無いのに machine.json を書いた")
+	}
+	if err := os.Chmod(f.layout.SecretsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// --key が無ければ求める
+	code, _, errOut = f.run("--org", "mylab", "--app-id", "123456")
+	if code != exitUsage || !strings.Contains(errOut, "--key で指定してください") {
+		t.Fatalf("終了コード = %d、stderr:\n%s", code, errOut)
+	}
+	src := filepath.Join(t.TempDir(), "new.pem")
+	if err := os.WriteFile(src, []byte(testPEM()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := f.run("--org", "mylab", "--app-id", "123456", "--key", src)
+	if code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, errOut)
+	}
+	if !f.hasCall("/usr/bin/install -o _pochi -g _pochi -m 600 " + src + " " + f.keyPath()) {
+		t.Errorf("鍵を写していない: %q", f.cmd.mutations())
+	}
+	checkAll(t, "stdout", out, "元の秘密鍵 ("+src+") は消してください")
+	if len(f.created) != 1 {
+		t.Errorf("createApp %d 回", len(f.created))
+	}
+}
+
+// マシン側の設定はあるのに鍵が無いときは、発行し直した鍵を求める。
+func TestInitMissingKey(t *testing.T) {
+	f := newInitFixture(t)
+	if code, _, errOut := f.run("--org", "mylab"); code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, errOut)
+	}
+	if err := os.Remove(f.keyPath()); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut := f.run("--org", "mylab")
+	if code != exitError {
+		t.Fatalf("終了コード = %d", code)
+	}
+	checkAll(t, "stderr", errOut, "秘密鍵が "+f.keyPath()+" にありません", "--key <取得した PEM>",
+		"https://github.com/organizations/mylab/settings/apps/"+testApp.Slug)
+	if len(f.created) != 1 || len(f.ranAs) != 1 {
+		t.Errorf("作り直したか、先の段へ進んだ: createApp %d 回、ranAs %d 回", len(f.created), len(f.ranAs))
+	}
+	src := filepath.Join(t.TempDir(), "new.pem")
+	if err := os.WriteFile(src, []byte(testPEM()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := f.run("--org", "mylab", "--key", src); code != exitOK {
+		t.Fatalf("--key の終了コード = %d (stderr: %s)", code, errOut)
+	}
+	// 鍵が通常のファイルでなければ止まる
+	if err := os.Mkdir(f.keyPath(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := f.run("--org", "mylab"); code != exitError || !strings.Contains(errOut, "通常のファイルでない") {
+		t.Errorf("終了コード = %d、stderr:\n%s", code, errOut)
+	}
+}
+
+// 隠しユーザーが置いた鍵 (root の所有でない・ほかに名前がある) の所有者を、root として変えない。
+func TestInitDoesNotChownForeignKey(t *testing.T) {
+	f := newInitFixture(t)
+	f.deps.rootOwned = func(path string) bool {
+		if path != f.keyPath() {
+			t.Errorf("rootOwned(%q)", path)
+		}
+		return false
+	}
+	if code, _, errOut := f.run("--org", "mylab"); code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, errOut)
+	}
+	if f.hasCall("chown") || f.hasCall("chmod") {
+		t.Errorf("chown / chmod した: %q", f.cmd.mutations())
+	}
+}
+
+// organization に、このマシンに無い <マシン ID>-<連番> のランナーがあれば止まる。
+func TestInitRunnerNameCollision(t *testing.T) {
+	f := newInitFixture(t)
+	f.gh.names = []string{"other-1", "mac-mini-10", "Mac-Mini-2", "mac-mini-x", "mac-mini-3-1", "xmac-mini-1"}
+	code, _, errOut := f.run("--org", "mylab")
+	if code != exitError {
+		t.Fatalf("終了コード = %d", code)
+	}
+	checkAll(t, "stderr", errOut, "このマシンには無いランナー Mac-Mini-2・mac-mini-10 が登録されています", "--allow-existing-runners", "--id <別の ID>")
+	for _, not := range []string{"other-1", "mac-mini-x", "mac-mini-3-1", "xmac-mini-1"} {
+		if strings.Contains(errOut, not) {
+			t.Errorf("%s を重なりとして扱った:\n%s", not, errOut)
+		}
+	}
+	if len(f.gh.added) != 0 || f.gh.synced != 0 || f.hasCall("launchctl bootstrap") {
+		t.Error("重なっているのに先へ進んだ")
+	}
+
+	code, out, errOut := f.run("--org", "mylab", "--allow-existing-runners")
+	if code != exitOK {
+		t.Fatalf("--allow-existing-runners の終了コード = %d (stderr: %s)", code, errOut)
+	}
+	checkAll(t, "stdout", out, "このマシンの以前の登録として扱います")
+
+	// このマシンにあるランナーの名前は、重なりにしない
+	f.gh.names = []string{"mac-mini-1"}
+	if code, _, errOut := f.run("--org", "mylab"); code != exitOK {
+		t.Errorf("自分のランナーで止まった: %d (stderr: %s)", code, errOut)
+	}
+}
+
+// 設定リポジトリが用意されるまで、作り方を表示して待つ。
+func TestInitWaitsForConfigRepo(t *testing.T) {
+	f := newInitFixture(t)
+	other := func() (*config.Config, error) {
+		cfg, _ := goodConfig()
+		cfg.ID, cfg.GitHub.AppID = "your-machine-id", 1
+		return cfg, nil
+	}
+	invalid := func() (*config.Config, error) {
+		return nil, &configsync.Failure{Kind: configsync.FailureInvalid, Message: "pochi.yaml:3: version が無い"}
+	}
+	temporary := func() (*config.Config, error) {
+		return nil, &configsync.Failure{Kind: configsync.FailureTemporary, Message: "GitHub が 503 を返した"}
+	}
+	f.gh.sync = []func() (*config.Config, error){accessFailure, accessFailure, temporary, other, invalid, goodConfig}
+	code, out, errOut := f.run("--org", "mylab")
+	if code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, errOut)
+	}
+	if f.gh.synced != 6 || f.waited != 5 {
+		t.Errorf("SyncConfig %d 回、待ち %d 回", f.gh.synced, f.waited)
+	}
+	checkAll(t, "stdout", out,
+		"設定リポジトリ mylab/pochi-config-mac-mini (main) を読めません",
+		"https://github.com/new?owner=mylab&name=pochi-config-mac-mini&visibility=private&template_owner=shinyaoguri&template_name=pochi-config-template",
+		"B. 空のリポジトリを作り",
+		"https://github.com/organizations/mylab/settings/installations/777",
+		"id: mac-mini\n", "app_id: 123456\n", "scope: org:mylab\n",
+		"一時的な失敗", "GitHub が 503 を返した",
+		"このマシンのものになっていません", `id が "your-machine-id"`,
+		"検査を通りません", "     pochi.yaml:3: version が無い",
+		"pochi.yaml を確かめました")
+	// 同じ案内を繰り返し表示しない
+	if n := strings.Count(out, "を読めません"); n != 1 {
+		t.Errorf("読めない案内を %d 回表示した", n)
+	}
+	// 表示する雛形は、このマシンの設定として検査を通る
+	yaml, err := initialConfig(f.machine())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, string(yaml)) {
+		t.Errorf("雛形がそのまま表示されていない:\n%s", yaml)
+	}
+	cfg, problems := config.Parse(yaml)
+	if len(problems) > 0 || len(cfg.Validate()) > 0 {
+		t.Fatalf("雛形が検査を通らない: %v %v\n%s", problems, cfg.Validate(), yaml)
+	}
+	if err := f.machine().CheckConfig(cfg); err != nil || len(cfg.Runners) != 1 || cfg.Runners[0].Count != 1 {
+		t.Errorf("雛形がこのマシンのものでない: %v, %+v", err, cfg)
+	}
+}
+
+func TestInitConfigRepoFlags(t *testing.T) {
+	f := newInitFixture(t)
+	f.gh.sync = []func() (*config.Config, error){accessFailure, goodConfig}
+	code, out, errOut := f.run("--org", "mylab", "--id", "mac-mini", "--config-repo", "infra", "--config-branch", "prod", "--template", "")
+	if code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, errOut)
+	}
+	if got := f.machine().ConfigRepo; got != (machine.Repo{Owner: "mylab", Name: "infra", Branch: "prod"}) {
+		t.Errorf("ConfigRepo = %+v", got)
+	}
+	checkAll(t, "stdout", out, "https://github.com/new?owner=mylab&name=infra&visibility=private\n", "ブランチ prod がある", "(prod ブランチの直下に置く)")
+	if strings.Contains(out, "template_owner") || strings.Contains(out, "A. template") {
+		t.Errorf("--template を空にしたのに template を案内した:\n%s", out)
+	}
+
+	g := newInitFixture(t)
+	g.gh.sync = []func() (*config.Config, error){accessFailure, goodConfig}
+	_, out, _ = g.run("--org", "mylab", "--template", "acme/tpl")
+	checkAll(t, "stdout", out, "&template_owner=acme&template_name=tpl\n")
+}
+
+// 待つ時間を過ぎたら止まり、やり直せば続きから進む。
+func TestInitConfigRepoTimeout(t *testing.T) {
+	f := newInitFixture(t)
+	f.gh.sync = []func() (*config.Config, error){accessFailure}
+	f.deps.after = func(time.Duration) <-chan time.Time { return nil }
+	code, _, errOut := f.run("--org", "mylab", "--timeout", "30ms")
+	if code != exitError {
+		t.Fatalf("終了コード = %d", code)
+	}
+	checkAll(t, "stderr", errOut, "待つのをやめました", "_pochi として行う段が終わりませんでした")
+	if len(f.gh.added) != 0 || f.hasCall("launchctl bootstrap") || f.gh.closed != 1 {
+		t.Errorf("先へ進んだか、片付けていない (closed %d)", f.gh.closed)
+	}
+	f.gh.sync = []func() (*config.Config, error){goodConfig}
+	if code, _, errOut := f.run("--org", "mylab"); code != exitOK || len(f.created) != 1 || len(f.gh.added) != 1 {
+		t.Errorf("やり直しの終了コード = %d (stderr: %s)", code, errOut)
+	}
+}
+
+// ランナーの導入が途中で失敗したら、やり直しで足りない分だけを足す。
+func TestInitResumeAfterRunnerFailure(t *testing.T) {
+	f := newInitFixture(t)
+	three := func() (*config.Config, error) {
+		cfg, _ := goodConfig()
+		cfg.Runners = []config.Runner{
+			{Scope: "org:mylab", Group: "default", Count: 2},
+			{Scope: "org:mylab", Group: "gpu", Labels: []string{"GPU", "macos"}, Count: 1},
+			{Scope: "org:elsewhere", Group: "default", Count: 1},
+		}
+		return cfg, nil
+	}
+	f.gh.sync = []func() (*config.Config, error){three}
+	f.gh.failAdd = 2
+	code, out, errOut := f.run("--org", "mylab")
+	if code != exitError || !strings.Contains(errOut, "config.sh が失敗した") {
+		t.Fatalf("終了コード = %d、stderr:\n%s", code, errOut)
+	}
+	if len(f.gh.added) != 2 || f.hasCall("launchctl bootstrap") {
+		t.Errorf("AddRunner %d 回 / LaunchDaemon を登録した", len(f.gh.added))
+	}
+	checkAll(t, "stdout", out, "mac-mini-1 を登録しました")
+
+	f.gh.failAdd = 0
+	code, out, errOut = f.run("--org", "mylab")
+	if code != exitOK {
+		t.Fatalf("やり直しの終了コード = %d (stderr: %s)", code, errOut)
+	}
+	// 1 回目に入った 1 つは数え、残りの default 1 つと gpu 1 つだけを足す
+	if len(f.gh.added) != 4 || f.gh.added[2].Group != "default" || f.gh.added[3].Group != "gpu" ||
+		strings.Join(f.gh.added[3].Labels, ",") != "GPU,macos" {
+		t.Errorf("AddRunner = %+v", f.gh.added)
+	}
+	checkAll(t, "stdout", out, "runners[2] (org:elsewhere) は mylab 以外への登録なので")
+	for _, name := range []string{"mac-mini-1", "mac-mini-2", "mac-mini-3"} {
+		if !f.hasCall("launchctl bootstrap system " + f.layout.PlistPath("io.github.shinyaoguri.pochi.runner."+name)) {
+			t.Errorf("%s を LaunchDaemon にしていない", name)
+		}
+	}
+
+	// ラベルの並びと大文字小文字が違うだけなら、同じランナーとして数える。数が減っても消さない
+	f.markLoaded()
+	f.gh.sync = []func() (*config.Config, error){func() (*config.Config, error) {
+		cfg, _ := goodConfig()
+		cfg.Runners = []config.Runner{{Scope: "org:mylab", Group: "gpu", Labels: []string{"MacOS", "gpu"}, Count: 1}}
+		return cfg, nil
+	}}
+	if code, out, _ := f.run("--org", "mylab"); code != exitOK || len(f.gh.added) != 4 || !strings.Contains(out, "そろっています") {
+		t.Errorf("終了コード = %d、AddRunner %d 回\n%s", code, len(f.gh.added), out)
+	}
+	// 指定 (group) の違うランナーは数に入れず、足りない分を足す
+	f.gh.sync = []func() (*config.Config, error){func() (*config.Config, error) {
+		cfg, _ := goodConfig()
+		cfg.Runners = []config.Runner{{Scope: "org:mylab", Group: "other", Count: 1}}
+		return cfg, nil
+	}}
+	if code, _, _ := f.run("--org", "mylab"); code != exitOK || len(f.gh.added) != 5 || f.gh.added[4].Group != "other" {
+		t.Errorf("終了コード = %d、AddRunner = %+v", code, f.gh.added)
+	}
+	// runners が空なら置かない
+	f.gh.sync = []func() (*config.Config, error){func() (*config.Config, error) {
+		cfg, _ := goodConfig()
+		cfg.Runners = nil
+		return cfg, nil
+	}}
+	if code, out, _ := f.run("--org", "mylab"); code != exitOK || !strings.Contains(out, "runners が空なので") {
+		t.Errorf("終了コード = %d\n%s", code, out)
+	}
+}
+
+// 登録の途中で止まった作りかけのランナーは、起動しない。
+func TestInitSkipsIncompleteRunner(t *testing.T) {
+	f := newInitFixture(t)
+	dir := f.layout.RunnerDir("mac-mini-1")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	marker := `{"version":1,"name":"mac-mini-1","machine_id":"mac-mini","scope":"org:mylab","group":"Default","labels":[],"runner_version":"2.338.2","registered":false}`
+	if err := os.WriteFile(filepath.Join(dir, runner.MarkerName), []byte(marker), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut := f.run("--org", "mylab")
+	if code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, errOut)
+	}
+	checkAll(t, "stderr", errOut, "mac-mini-1 は登録の途中で止まった作りかけ")
+	// 作りかけは数に入れず、新しく 1 つ足す
+	if len(f.gh.added) != 1 || f.hasCall("pochi.runner.mac-mini-1.plist") || !f.hasCall("pochi.runner.mac-mini-2.plist") {
+		t.Errorf("AddRunner %d 回: %q", len(f.gh.added), f.cmd.mutations())
+	}
+}
+
+// LaunchDaemon の登録に失敗したら、やり直しで登録だけを行う。
+func TestInitResumeAfterLaunchctlFailure(t *testing.T) {
+	f := newInitFixture(t)
+	f.cmd.failOn = "launchctl bootstrap"
+	code, _, errOut := f.run("--org", "mylab")
+	if code != exitError || !strings.Contains(errOut, "pochi init:") {
+		t.Fatalf("終了コード = %d、stderr:\n%s", code, errOut)
+	}
+	f.cmd.failOn = ""
+	f.cmd.calls = nil
+	code, out, errOut := f.run("--org", "mylab")
+	if code != exitOK {
+		t.Fatalf("やり直しの終了コード = %d (stderr: %s)", code, errOut)
+	}
+	if len(f.created) != 1 || len(f.gh.added) != 1 || !f.hasCall("launchctl bootstrap system "+f.layout.PlistPath(agentLabel)) {
+		t.Errorf("createApp %d 回、AddRunner %d 回: %q", len(f.created), len(f.gh.added), f.cmd.mutations())
+	}
+	checkAll(t, "stdout", out, "初期設定が終わりました")
+}
+
+// 隠しユーザーへ切り替えられなければ、バイナリの置き場を案内して止まる。
+func TestInitRunAsFailure(t *testing.T) {
+	f := newInitFixture(t)
+	f.deps.runAs = func(context.Context, string, []string, io.Writer, io.Writer) error {
+		return errors.New("fork/exec /usr/local/bin/pochi: permission denied")
+	}
+	code, _, errOut := f.run("--org", "mylab")
+	if code != exitError || f.hasCall("launchctl bootstrap") {
+		t.Fatalf("終了コード = %d", code)
+	}
+	checkAll(t, "stderr", errOut, "permission denied", "_pochi が実行できる場所")
+}
+
+// sudoers を置けない場所のバイナリでも、初期設定は進める (警告を出す)。
+func TestInitContinuesWithoutSudoers(t *testing.T) {
+	f := newInitFixture(t)
+	f.deps.service.CheckBinary = func(string) error { return errors.New("所有者が uid 0 でない") }
+	code, _, errOut := f.run("--org", "mylab")
+	if code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, errOut)
+	}
+	checkAll(t, "stderr", errOut, "所有者が uid 0 でない")
+	if _, err := os.Lstat(f.layout.SudoersFile); err == nil {
+		t.Error("検査を通らないのに sudoers を置いた")
+	}
+	if !f.hasCall("launchctl bootstrap system " + f.layout.PlistPath(agentLabel)) {
+		t.Error("エージェントを登録していない")
+	}
+}
+
+// job hook の受け口の既定が、エージェントの読む場所と同じ。
+func TestHookInboxMatchesAgentDefault(t *testing.T) {
+	if got, want := service.DefaultLayout().HookInboxDir, defaultHookInbox(); got != want {
+		t.Errorf("Layout.HookInboxDir = %q、エージェントの既定は %q", got, want)
+	}
+}
+
+// checkAll は、got が wants のすべてを含むことを確かめる。
+func checkAll(t *testing.T, name, got string, wants ...string) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(got, want) {
+			t.Errorf("%s が %q を含まない:\n%s", name, want, got)
+		}
+	}
+}
+
+// liveGitHub は、マシン側の設定と秘密鍵から、インストール ID を引き、ランナーの一覧と設定リポジトリを同じトークンで読む。
+func TestOpenInitGitHub(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.Method+" "+r.URL.Path)
+		switch r.URL.Path {
+		case "/orgs/mylab/installation":
+			if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ey") {
+				t.Errorf("App の JWT で呼んでいない")
+			}
+			fmt.Fprint(w, `{"id":777,"app_id":123456,"account":{"login":"mylab"}}`)
+		case "/app/installations/777/access_tokens":
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprintf(w, `{"token":"ghs_dummy","expires_at":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+		case "/orgs/mylab/actions/runners":
+			fmt.Fprint(w, `{"total_count":1,"runners":[{"id":1,"name":"mac-mini-1"}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	f := newInitFixture(t)
+	if err := ghauth.SavePrivateKey(f.keyPath(), []byte(testPEM())); err != nil {
+		t.Fatal(err)
+	}
+	m := machine.Machine{ID: "mac-mini", Org: "mylab", AppID: testApp.ID,
+		ConfigRepo: machine.Repo{Owner: "mylab", Name: "pochi-config-mac-mini", Branch: "main"}}
+	gh, err := openInitGitHub(f.layout, srv.URL)(context.Background(), m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := gh.(*liveGitHub)
+	if gh.InstallationID() != 777 {
+		t.Errorf("InstallationID = %d", gh.InstallationID())
+	}
+	names, err := gh.RunnerNames(context.Background())
+	if err != nil || len(names) != 1 || names[0] != "mac-mini-1" {
+		t.Errorf("RunnerNames = %v, %v", names, err)
+	}
+	// 設定リポジトリが無ければ、読めない (access) として返る。待てば直る失敗と区別できる
+	var failure *configsync.Failure
+	if _, err := gh.SyncConfig(context.Background()); !errors.As(err, &failure) || failure.Kind != configsync.FailureAccess {
+		t.Errorf("SyncConfig のエラー = %v", err)
+	}
+	if !slices.ContainsFunc(paths, func(p string) bool { return strings.Contains(p, "/repos/mylab/pochi-config-mac-mini/") }) {
+		t.Errorf("設定リポジトリを読みに行っていない: %q", paths)
+	}
+	// 設定の確認は使い捨てのディレクトリへ取り、片付ける (エージェントの置き場には触らない)
+	if _, err := os.Stat(live.tmp); err != nil {
+		t.Fatal(err)
+	}
+	gh.Close()
+	if _, err := os.Stat(live.tmp); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("使い捨てのディレクトリが残っている: %v", err)
+	}
+
+	// App が organization に入っていなければ、ghauth.ErrNotInstalled で分かる
+	m.Org = "elsewhere"
+	if _, err := openInitGitHub(f.layout, srv.URL)(context.Background(), m); !errors.Is(err, ghauth.ErrNotInstalled) {
+		t.Errorf("インストールされていないときのエラー = %v", err)
+	}
+	// 鍵が無ければ、GitHub へ行かずに止まる
+	if err := os.Remove(f.keyPath()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openInitGitHub(f.layout, srv.URL)(context.Background(), m); err == nil {
+		t.Error("鍵が無いのに開けた")
+	}
+}

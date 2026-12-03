@@ -1,0 +1,72 @@
+//go:build unix
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/user"
+	"sort"
+	"strconv"
+	"syscall"
+
+	"github.com/shinyaoguri/pochi/internal/service"
+)
+
+// execAs は、argv を別のユーザーとして実行する関数を返す。root から呼ぶ (ユーザーの切り替えは root にしかできない)。
+//
+// sudo は呼ばず、子プロセスの uid・gid を直接決める (docs/decisions/0025)。作業ディレクトリと環境変数は、
+// LaunchDaemon のエージェントに渡すもの (service.Layout.AgentJob) にそろえ、呼んだ管理者のシェルの環境は引き継がない。
+// 補助グループは持たせない (LaunchDaemon として動くときと同じにする)。
+func execAs(layout service.Layout) func(ctx context.Context, username string, argv []string, stdout, stderr io.Writer) error {
+	return func(ctx context.Context, username string, argv []string, stdout, stderr io.Writer) error {
+		u, err := user.Lookup(username)
+		if err != nil {
+			return fmt.Errorf("ユーザー %s が見つからない: %w", username, err)
+		}
+		uid, err := strconv.ParseUint(u.Uid, 10, 32)
+		if err != nil {
+			return fmt.Errorf("ユーザー %s の uid %q を読めない", username, u.Uid)
+		}
+		gid, err := strconv.ParseUint(u.Gid, 10, 32)
+		if err != nil {
+			return fmt.Errorf("ユーザー %s の gid %q を読めない", username, u.Gid)
+		}
+		if uid == 0 {
+			return fmt.Errorf("ユーザー %s が root になっている", username)
+		}
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
+		cmd.Dir = layout.HomeDir
+		cmd.Env = jobEnv(layout, argv[0])
+		cmd.Stdout, cmd.Stderr = stdout, stderr
+		return cmd.Run()
+	}
+}
+
+// rootOwnedFile は、path が root の所有で、ほかに名前 (ハードリンク) を持たない通常のファイルかを返す。
+// シンボリックリンクはたどらない。隠しユーザーが書ける場所にあるものを root として chown する前に確かめる。
+func rootOwnedFile(path string) bool { return ownedSingleFile(path, 0) }
+
+// ownedSingleFile は rootOwnedFile の本体。テストできるよう、期待する所有者を引数で受け取る。
+func ownedSingleFile(path string, uid uint32) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && st.Uid == uid && st.Nlink == 1
+}
+
+// jobEnv は、LaunchDaemon のエージェントに渡すのと同じ環境変数を KEY=value の列で返す。
+func jobEnv(layout service.Layout, bin string) []string {
+	var env []string
+	for key, value := range layout.AgentJob(bin).Environment {
+		env = append(env, key+"="+value)
+	}
+	sort.Strings(env)
+	return env
+}
