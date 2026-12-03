@@ -2,6 +2,7 @@ package config
 
 import (
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -106,7 +107,8 @@ func TestParseProblems(t *testing.T) {
 		{"id に大文字", "id: mac-mini-1 ", "id: Mac-Mini ", 2, "id", "英小文字"},
 		{"id にアンダースコア", "id: mac-mini-1 ", "id: mac_mini ", 2, "id", "英小文字"},
 		{"id の先頭がハイフン", "id: mac-mini-1 ", "id: \"-mac\" ", 2, "id", "英小文字"},
-		{"id のハイフンが連続", "id: mac-mini-1 ", "id: mac--mini ", 2, "id", "英小文字"},
+		{"id の末尾がハイフン", "id: mac-mini-1 ", "id: mac- ", 2, "id", "英小文字"},
+		{"id がハイフンだけ", "id: mac-mini-1 ", "id: \"-\" ", 2, "id", "英小文字"},
 		{"id が長すぎる (25 文字)", "id: mac-mini-1 ", "id: " + strings.Repeat("a", MaxIDLength+1) + " ", 2, "id", "24 文字以内"},
 		{"id がマップ", "id: mac-mini-1 ", "id:\n  name: x ", 2, "id", "文字列"},
 
@@ -181,6 +183,8 @@ func TestParseBoundaries(t *testing.T) {
 	}{
 		{"id が上限の長さ", "id: mac-mini-1 ", "id: " + strings.Repeat("a", MaxIDLength) + " "},
 		{"id が数字で始まる", "id: mac-mini-1 ", "id: 1f-mac "},
+		{"id のハイフンが連続", "id: mac-mini-1 ", "id: mac--mini "},
+		{"id が 1 文字", "id: mac-mini-1 ", "id: m "},
 		{"id が引用符付き", "id: mac-mini-1 ", "id: \"123\" "},
 		{"interval が下限", "interval: 5m", "interval: 10s"},
 		{"interval が上限", "interval: 5m", "interval: 24h"},
@@ -197,6 +201,23 @@ func TestParseBoundaries(t *testing.T) {
 				t.Errorf("通るはず: %v", problems)
 			}
 		})
+	}
+}
+
+// id の文字種の規則は、`pochi app create` (internal/ghapp。#4) が検査するマシン ID の正規表現と一致させる。
+// 片方だけが通す ID があると、App は作れるのに設定が通らない (またはその逆) になる。
+func TestIDRuleMatchesMachineIDRule(t *testing.T) {
+	machineID := regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+	ids := []string{
+		"m", "1", "mac-mini-1", "1f-mac", "mac--mini", "a-b-c", "0",
+		"", "-", "--", "-mac", "mac-", "Mac", "mac_mini", "mac.mini", "mac mini", "ぽち", "mac-\n",
+	}
+	for _, id := range ids {
+		cfg := &Config{Version: Version, ID: id, Sync: Sync{Interval: DefaultSyncInterval}, GitHub: GitHub{AppID: 1}}
+		got := cfg.Validate() == nil
+		if want := machineID.MatchString(id); got != want {
+			t.Errorf("id %q: 設定の検査 = %v, マシン ID の規則 = %v", id, got, want)
+		}
 	}
 }
 

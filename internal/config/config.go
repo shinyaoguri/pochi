@@ -1,7 +1,7 @@
 // Package config は、設定リポジトリ (docs/design/config-repo.md) の pochi.yaml を読み、検証する。
 //
 // スキーマを変えるときは config-repo.md の表と、templates/config/ の雛形を一緒に直す。
-// YAML は標準ライブラリだけで、必要な部分集合を自前で読む (docs/decisions/0015)。
+// YAML は標準ライブラリだけで、必要な部分集合を自前で読む (docs/decisions/0019)。
 package config
 
 import (
@@ -35,7 +35,7 @@ const (
 	// MaxRunnerCount は 1 つの項目の count に書ける上限。
 	MaxRunnerCount = 32
 
-	// MaxIDLength はマシン ID の長さの上限。ランナー名と GitHub App の名前 (34 文字まで) に入れるので短く保つ。
+	// MaxIDLength はマシン ID の長さの上限。ランナー名 (<id>-<連番>) に使うので短く保つ。値は pochi が決めたもの。
 	MaxIDLength = 24
 
 	maxDisplayNameLength = 64
@@ -49,7 +49,7 @@ const (
 type Config struct {
 	// Version はスキーマの版。
 	Version int
-	// ID はマシン ID。ランナー名 (<id>-<連番>) と GitHub App の名前に使う。
+	// ID はマシン ID。ランナー名 (<id>-<連番>) と、GitHub App の名前の既定に使う。
 	ID string
 	// DisplayName は人が読む名前。省略すると空 (使う側は ID で代える)。
 	DisplayName string
@@ -158,7 +158,8 @@ func Parse(data []byte) (*Config, Problems) {
 }
 
 var (
-	idPattern    = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+	// idPattern はマシン ID の文字種。`pochi app create` (internal/ghapp) が検査するマシン ID と同じ規則に保つ
+	idPattern    = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 	labelPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 )
 
@@ -175,9 +176,9 @@ func (c *Config) Validate() Problems {
 	case c.ID == "":
 		v.add("id", "マシン ID を書いてください (例: mac-mini-1)")
 	case len(c.ID) > MaxIDLength:
-		v.add("id", "%d 文字以内にしてください (いま %d 文字。ランナー名と GitHub App の名前に使います)", MaxIDLength, len(c.ID))
+		v.add("id", "%d 文字以内にしてください (いま %d 文字)", MaxIDLength, len(c.ID))
 	case !idPattern.MatchString(c.ID):
-		v.add("id", "使えるのは英小文字・数字・ハイフンだけです (ハイフンは先頭・末尾・連続には置けません): %q", c.ID)
+		v.add("id", "使えるのは英小文字・数字・ハイフンだけです (先頭と末尾は英小文字か数字): %q", c.ID)
 	}
 
 	if _, written := c.lines["display_name"]; written || c.DisplayName != "" {
