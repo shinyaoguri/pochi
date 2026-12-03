@@ -30,7 +30,7 @@ go vet ./...
 go build ./...
 go test ./...
 GOOS=linux go vet ./...
-shellcheck scripts/*.sh
+shellcheck scripts/*.sh internal/jobhook/*.sh
 actionlint
 PR_TITLE="feat: 例" ./scripts/check-pr-title.sh
 ```
@@ -49,6 +49,7 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
 - `internal/host/` — CPU・メモリ・熱状態の取得 (darwin だけ cgo) と、定期的に取る sampler
 - `internal/ghauth/` — GitHub App の秘密鍵の保管と、インストールトークンの取得元 (`TokenSource`)。
   GitHub API を呼ぶパッケージは `TokenSource` を受け取る ([0015](docs/decisions/0015-app-key-storage-and-token-source.md))
+- `internal/jobhook/` — job hooks でジョブの開始・終了を受け取る。hook スクリプト (`hook.sh`。バイナリに埋め込む) と、受け口の読み取り ([0018](docs/decisions/0018-job-hook-inbox.md))
 - テストは対象と同じディレクトリの `_test.go`
 - 表示側 (表示アプリの殻・renderer) は M4 でトップレベルの別ディレクトリに入る
 - `docs/design/` — 設計の叩き台
