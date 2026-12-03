@@ -75,6 +75,11 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
 - `runners[].job` の `job`・`url` は API の補完が済むまで `null` のことがある
 - `runners[].job` と `recent[]` の `actor`・`event`・`ref` は、誰が・何をきっかけに・どのブランチで起こしたジョブかを表す ([誰のジョブか](#誰のジョブか))
 - `host.cpu`・`host.mem` は 0〜1、`host.thermal` は macOS の `ProcessInfo.ThermalState` に合わせて `nominal` / `fair` / `serious` / `critical`
+- `host` は値が無いとき `null` になる (キーは省かない)。renderer は `null` を 0 として描かず、負荷の表示を出さない
+  - エージェントの起動直後: CPU の使用率は 2 回の計測の差なので、最初の計測から次の計測 (2 秒後) までは値が無い
+  - 取得に失敗し続けているとき: 失敗した周期は直前の値を保ち、3 回 (6 秒) 続いたら `null` にする。取れるようになったら、起動直後と同じく 2 回目の計測から値が戻る
+  - 負荷の取得に対応していない OS で動かしているとき (開発用。pochi の対象は macOS だけ)
+  - `host` が `null` でなければ、`cpu`・`mem`・`thermal` は 3 つとも入っている
 - `sync.status` は `ok` / `syncing` / `error`
 
 ### 誰のジョブか
