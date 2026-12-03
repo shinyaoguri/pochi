@@ -16,9 +16,12 @@ import (
 	"time"
 
 	"github.com/shinyaoguri/pochi/internal/config"
+	"github.com/shinyaoguri/pochi/internal/ghauth"
 	"github.com/shinyaoguri/pochi/internal/host"
 	"github.com/shinyaoguri/pochi/internal/jobhook"
+	"github.com/shinyaoguri/pochi/internal/machine"
 	"github.com/shinyaoguri/pochi/internal/protocol"
+	"github.com/shinyaoguri/pochi/internal/reconcile"
 	"github.com/shinyaoguri/pochi/internal/server"
 	"github.com/shinyaoguri/pochi/internal/service"
 	"github.com/shinyaoguri/pochi/internal/state"
@@ -45,6 +48,24 @@ type agentDeps struct {
 	pollInterval time.Duration
 	// samplerOptions は負荷の sampler に渡すオプション。
 	samplerOptions []host.Option
+
+	// 以下は、設定の同期・API の補完・リコンサイルの配線 (agent_wiring.go) が使う。
+
+	// layout はマシンに置くものの場所。MachineFile が空なら、マシン側の設定は読まない
+	// (テストが実機の /var/pochi を読まないように、ゼロ値を「無い」にしてある)。
+	layout service.Layout
+	// apiBaseURL は GitHub API のベース URL。空なら GitHub。
+	apiBaseURL string
+	// executable は pochi 自身の場所を返す。sudo 越しに呼ぶコマンドのパスになる。
+	executable func() (string, error)
+	// clock は部品に渡す時計。ゼロ値なら実時間。
+	clock agentClock
+	// stateOptions は状態モデルの既定を差し替える。時計が空なら clock を使う。
+	stateOptions state.Options
+	// runners と services は、リコンサイルがランナーと LaunchDaemon を操作する境界。
+	// nil なら実物 (*runner.Manager と *reconcile.SudoServices)。
+	runners  func(tokens ghauth.TokenSource) reconcile.Runners
+	services reconcile.Services
 }
 
 const agentUsage = `pochi agent — 常駐エージェントを起動する
@@ -58,8 +79,8 @@ SIGINT か SIGTERM で終わる。ふつうは pochi service install agent で L
 フラグ:
   --listen <アドレス>       待ち受けるアドレス (既定 %s)。この Mac の外へ広げると、LAN の誰でも状態を読める
   --hook-inbox <ディレクトリ>  job hook の受け口 (既定 %s)
-  --config-dir <ディレクトリ>  手元の設定リポジトリを読み、マシンの名前と display/ に使う (開発用。
-                           設定リポジトリとの同期をつなぐまでの入口)
+  --config-dir <ディレクトリ>  手元の設定リポジトリを読み、マシンの名前と display/ に使う (開発用)。
+                           渡すと、マシン側の設定があっても GitHub とは同期せず、ランナーの構成にも触れない
   --allow-origin <オリジン>  CORS で読ませるオリジン (繰り返し指定できる。既定は無し)。例: http://localhost:5173
   --allow-host <ホスト>     待ち受けるアドレスのほかに受け付ける Host ヘッダー (繰り返し指定できる)
 `
@@ -78,15 +99,15 @@ func (l *stringList) Set(v string) error {
 func runAgent(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return agentMain(ctx, agentDeps{pollInterval: defaultPollInterval}, args, stdout, stderr)
+	deps := agentDeps{pollInterval: defaultPollInterval, layout: service.DefaultLayout(), executable: os.Executable}
+	return agentMain(ctx, deps, args, stdout, stderr)
 }
 
 // agentMain は、負荷の sampler・job hook の読み取り・状態モデル・HTTP サーバーをつなぎ、ctx が終わるまで動かす。
 //
-// 設定リポジトリとの同期 (internal/configsync) と API による補完 (internal/jobinfo) は、まだつないでいない。
-// どちらも、どの設定リポジトリを見るか・どのトークンを使うかというマシン側の持ち物 (#8) が決まらないと作れないため。
-// つなぐ先は状態モデルの SetSync・SetMachine・SetRunners・ApplyJobInfo・ApplyRunners と、server.Options の DisplayDir
-// (docs/decisions/0023 の「影響」)。
+// マシン側の設定 (pochi init が書く machine.json) があれば、設定リポジトリとの同期・API による補完・リコンサイルもつなぐ
+// (agent_wiring.go。docs/decisions/0026)。無ければ hook と負荷だけを配る (開発と、表示側の作業に使う)。
+// `--config-dir` を渡したときは、マシン側の設定があっても読まず、手元のディレクトリだけを使う。
 func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("pochi agent", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -113,9 +134,18 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 	// LaunchDaemon ではこの出力がそのままログになるので、時刻を付ける
 	logger := log.New(stderr, "pochi agent: ", log.LstdFlags|log.Lmsgprefix)
 
-	model := state.New(state.Options{})
-	displayDir := ""
-	if *configDir != "" {
+	stateOptions := deps.stateOptions
+	if stateOptions.Now == nil {
+		stateOptions.Now = deps.clock.Now
+	}
+	if stateOptions.NewTimer == nil {
+		stateOptions.NewTimer = deps.clock.NewTimer
+	}
+	model := state.New(stateOptions)
+	displayDir := func() string { return "" }
+	var wire *wiring
+	switch {
+	case *configDir != "":
 		cfg, err := config.LoadDir(*configDir)
 		if err != nil {
 			fmt.Fprintf(stderr, "pochi agent: --config-dir の設定を読めません (pochi validate %s で確かめてください): %v\n", *configDir, err)
@@ -124,14 +154,38 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 		model.SetMachine(cfg.ID, cfg.DisplayName)
 		// 手元のディレクトリなので、同期するものは無い。リビジョンも確かめた時刻も無いまま ok にする
 		model.SetSync(protocol.Sync{Status: protocol.SyncOK})
-		displayDir = filepath.Join(*configDir, config.DisplayDir)
+		dir := filepath.Join(*configDir, config.DisplayDir)
+		displayDir = func() string { return dir }
+		logger.Printf("--config-dir の設定を使います。GitHub とは同期せず、ランナーの構成にも触れません")
+	case deps.layout.MachineFile == "":
+		// マシン側の設定の場所が渡されていない (テスト)。hook と負荷だけを配る
+	default:
+		m, err := machine.Load(deps.layout.MachineFile)
+		switch {
+		case errors.Is(err, machine.ErrNotInitialized):
+			logger.Printf("マシン側の設定がありません (pochi init が済んでいません)。job hook と負荷だけを配ります")
+		case err != nil:
+			// 落ちると launchd が起こし直し続けるだけなので、状態に出して hook と負荷を配り続ける
+			logger.Printf("マシン側の設定を読めません。job hook と負荷だけを配ります: %v", err)
+			model.SetSync(protocol.Sync{Status: protocol.SyncError})
+		default:
+			if wire, err = newWiring(deps, m, model, logger); err != nil {
+				logger.Printf("設定の同期を始められません。job hook と負荷だけを配ります: %v", err)
+				model.SetSync(protocol.Sync{Status: protocol.SyncError})
+				wire = nil
+			} else {
+				displayDir = wire.displayDir
+				logger.Printf("マシン %s (organization %s) として、設定リポジトリ %s/%s の %s と同期します",
+					m.ID, m.Org, m.ConfigRepo.Owner, m.ConfigRepo.Name, m.ConfigRepo.Branch)
+			}
+		}
 	}
 
 	srv, err := server.New(server.Options{
 		Source:         model,
 		AllowedOrigins: origins,
 		AllowedHosts:   hosts,
-		DisplayDir:     func() string { return displayDir },
+		DisplayDir:     displayDir,
 		Logf:           logger.Printf,
 	})
 	if err != nil {
@@ -172,6 +226,9 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 		}
 	})
 	run(func() { model.Run(ctx) })
+	if wire != nil {
+		wire.start(ctx, run)
+	}
 
 	// 負荷。対応していない OS では値なしのまま (snapshot の host は null) 動き続ける
 	hostErrors := &repeated{logger: logger, prefix: "負荷を取れません: "}
@@ -192,6 +249,11 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 			events, err := reader.Poll()
 			hookErrors.report(err)
 			model.ApplyHookEvents(events)
+			if wire != nil {
+				wire.observe(events)
+				// 合図は中身が変わったときにしか届かない。時刻だけが進むもの (確かめた時刻) も、ここで写す
+				wire.refresh()
+			}
 			latest := sampler.Latest()
 			if latest != nil {
 				hostErrors.report(nil)

@@ -1,0 +1,1092 @@
+package main
+
+import (
+	"archive/tar"
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/shinyaoguri/pochi/internal/config"
+	"github.com/shinyaoguri/pochi/internal/ghauth"
+	"github.com/shinyaoguri/pochi/internal/host"
+	"github.com/shinyaoguri/pochi/internal/jobhook"
+	"github.com/shinyaoguri/pochi/internal/machine"
+	"github.com/shinyaoguri/pochi/internal/protocol"
+	"github.com/shinyaoguri/pochi/internal/reconcile"
+	"github.com/shinyaoguri/pochi/internal/runner"
+	"github.com/shinyaoguri/pochi/internal/service"
+	"github.com/shinyaoguri/pochi/internal/state"
+)
+
+// wiredToken は fakeAgentGitHub が配るインストールトークン (明らかなダミー)。ログにも snapshot にも出てはいけない。
+const wiredToken = "ghs_dummy_installation_token"
+
+// clockScale は scaledClock が実時間の何倍で進むか。
+const clockScale = 200
+
+// scaledClock は、実時間の clockScale 倍で進む時計。部品の周期 (60 秒ごとの確認など) を、テストでは 1 秒足らずで回す。
+// 部品が 4 つ別々のゴルーチンで待つので、手で進める時計ではなく、全体が同じ速さで早送りされる時計にしてある。
+type scaledClock struct {
+	start, base time.Time
+}
+
+func newScaledClock() *scaledClock {
+	now := time.Now()
+	return &scaledClock{start: now, base: now.Truncate(time.Second)}
+}
+
+func (c *scaledClock) Now() time.Time {
+	return c.base.Add(time.Since(c.start) * clockScale)
+}
+
+func (c *scaledClock) After(d time.Duration) <-chan time.Time {
+	return time.After(d / clockScale)
+}
+
+func (c *scaledClock) NewTimer(at time.Time) (<-chan time.Time, func()) {
+	t := time.NewTimer(at.Sub(c.Now()) / clockScale)
+	return t.C, func() { t.Stop() }
+}
+
+// fakeAgentGitHub は、エージェントが呼ぶ GitHub API の代わり: App のインストールとトークン・設定リポジトリ・
+// ランナーの一覧・workflow jobs。
+type fakeAgentGitHub struct {
+	srv *httptest.Server
+
+	mu sync.Mutex
+	// installed は、App が mylab に入っているか。
+	installed bool
+	// down が true の間は、どのリクエストにも 503 を返す。
+	down bool
+	// head は設定リポジトリの先頭のコミット。空なら、リポジトリが無いもの (404) として返す。
+	head     string
+	tarballs map[string][]byte
+	runners  []map[string]any
+	// jobs は "owner/repo/runID/attempt" → その試行のジョブ。
+	jobs     map[string][]map[string]any
+	requests []string
+}
+
+func newFakeAgentGitHub(t *testing.T) *fakeAgentGitHub {
+	t.Helper()
+	g := &fakeAgentGitHub{installed: true, tarballs: map[string][]byte{}, jobs: map[string][]map[string]any{}}
+	authorized := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Header.Get("Authorization") != "Bearer "+wiredToken {
+			http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
+			return false
+		}
+		return true
+	}
+	list := func(w http.ResponseWriter, field string, items []map[string]any) {
+		if items == nil {
+			items = []map[string]any{}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(items), field: items})
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /orgs/mylab/installation", func(w http.ResponseWriter, r *http.Request) {
+		g.mu.Lock()
+		installed := g.installed
+		g.mu.Unlock()
+		// App の JWT で呼ばれる (インストールトークンではない)
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ey") {
+			http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
+			return
+		}
+		if !installed {
+			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+			return
+		}
+		fmt.Fprint(w, `{"id":777,"app_id":123456,"account":{"login":"mylab"}}`)
+	})
+	mux.HandleFunc("POST /app/installations/777/access_tokens", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		// ghauth は実時間で期限を見る
+		fmt.Fprintf(w, `{"token":%q,"expires_at":%q}`, wiredToken, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+	})
+	mux.HandleFunc("GET /repos/mylab/pochi-config-mac-mini-1/commits/heads/main", func(w http.ResponseWriter, r *http.Request) {
+		if !authorized(w, r) {
+			return
+		}
+		g.mu.Lock()
+		head := g.head
+		g.mu.Unlock()
+		if head == "" {
+			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+			return
+		}
+		etag := `"` + head + `"`
+		w.Header().Set("ETag", etag)
+		if r.Header.Get("If-None-Match") == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		fmt.Fprint(w, head)
+	})
+	mux.HandleFunc("GET /repos/mylab/pochi-config-mac-mini-1/tarball/{sha}", func(w http.ResponseWriter, r *http.Request) {
+		if !authorized(w, r) {
+			return
+		}
+		http.Redirect(w, r, "/dl/"+r.PathValue("sha"), http.StatusFound)
+	})
+	mux.HandleFunc("GET /dl/{sha}", func(w http.ResponseWriter, r *http.Request) {
+		g.mu.Lock()
+		data, ok := g.tarballs[r.PathValue("sha")]
+		g.mu.Unlock()
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(data)
+	})
+	mux.HandleFunc("GET /orgs/mylab/actions/runners", func(w http.ResponseWriter, r *http.Request) {
+		if !authorized(w, r) {
+			return
+		}
+		g.mu.Lock()
+		runners := slices.Clone(g.runners)
+		g.mu.Unlock()
+		list(w, "runners", runners)
+	})
+	mux.HandleFunc("GET /repos/{owner}/{repo}/actions/runs/{run}/attempts/{attempt}/jobs", func(w http.ResponseWriter, r *http.Request) {
+		if !authorized(w, r) {
+			return
+		}
+		key := r.PathValue("owner") + "/" + r.PathValue("repo") + "/" + r.PathValue("run") + "/" + r.PathValue("attempt")
+		g.mu.Lock()
+		jobs, ok := g.jobs[key]
+		g.mu.Unlock()
+		if !ok {
+			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+			return
+		}
+		list(w, "jobs", jobs)
+	})
+
+	g.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		g.mu.Lock()
+		g.requests = append(g.requests, r.Method+" "+r.URL.Path)
+		down := g.down
+		g.mu.Unlock()
+		if down {
+			http.Error(w, `{"message":"Service Unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
+	t.Cleanup(g.srv.Close)
+	return g
+}
+
+func (g *fakeAgentGitHub) set(change func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	change()
+}
+
+func (g *fakeAgentGitHub) requestCount() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.requests)
+}
+
+// push は、files (相対パス → 内容) を中身とするコミット commit を、設定リポジトリの先頭にする。
+func (g *fakeAgentGitHub) push(t *testing.T, commit string, files map[string]string) {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	// GitHub の tarball は、先頭に 1 階層 (owner-repo-sha) を持つ
+	const top = "mylab-pochi-config-mac-mini-1-abc1234/"
+	if err := tw.WriteHeader(&tar.Header{Name: top, Typeflag: tar.TypeDir, Mode: 0o755}); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range files {
+		if err := tw.WriteHeader(&tar.Header{Name: top + name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	g.set(func() {
+		g.tarballs[commit] = buf.Bytes()
+		g.head = commit
+	})
+}
+
+// commitSHA は 1 文字を 40 桁に伸ばした、コミットの SHA の代わり。
+func commitSHA(c string) string { return strings.Repeat(c, 40) }
+
+const wiredDisplayJSON = `{"version":1,"character":"shiba"}` + "\n"
+
+// wiredConfig は、マシン mac-mini-1 の設定リポジトリの中身を返す。runners は pochi.yaml の runners の値 (YAML)。
+// 取りに行く間隔は書ける下限にして、変更を早く拾わせる。
+func wiredConfig(runners string) map[string]string {
+	return wiredConfigEvery("10s", runners)
+}
+
+// wiredConfigEvery は、取りに行く間隔が interval の wiredConfig。
+func wiredConfigEvery(interval, runners string) map[string]string {
+	return map[string]string{
+		"pochi.yaml":           "version: 1\nid: mac-mini-1\ndisplay_name: ぽち 1 号\nsync:\n  interval: " + interval + "\ngithub:\n  app_id: 123456\nrunners:" + runners + "\n",
+		"display/display.json": wiredDisplayJSON,
+	}
+}
+
+// mylabRunners は、mylab に count 個のランナーを置く runners の値。
+func mylabRunners(count int) string {
+	return fmt.Sprintf("\n  - scope: org:mylab\n    count: %d\n    labels: [latex]", count)
+}
+
+// fakeMachineRunners は reconcile.Runners の代わり。メモリの中にランナーを持ち、呼ばれた操作を覚える。
+type fakeMachineRunners struct {
+	layout service.Layout
+
+	mu      sync.Mutex
+	list    []runner.Instance
+	added   []runner.Spec
+	removed []string
+}
+
+func (f *fakeMachineRunners) List() ([]runner.Instance, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.list), nil
+}
+
+func (f *fakeMachineRunners) Add(_ context.Context, spec runner.Spec) (runner.Instance, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.added = append(f.added, spec)
+	// 空いている最小の連番
+	name := ""
+	for i := 1; name == ""; i++ {
+		candidate := fmt.Sprintf("%s-%d", spec.MachineID, i)
+		if !slices.ContainsFunc(f.list, func(inst runner.Instance) bool { return inst.Name == candidate }) {
+			name = candidate
+		}
+	}
+	inst := runner.Instance{
+		Name: name, MachineID: spec.MachineID, Scope: spec.Scope, Group: spec.Group, Labels: spec.Labels,
+		Registered: true, Dir: f.layout.RunnerDir(name),
+	}
+	f.list = append(f.list, inst)
+	slices.SortFunc(f.list, func(a, b runner.Instance) int { return strings.Compare(a.Name, b.Name) })
+	return inst, nil
+}
+
+func (f *fakeMachineRunners) Remove(_ context.Context, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.removed = append(f.removed, name)
+	f.list = slices.DeleteFunc(f.list, func(inst runner.Instance) bool { return inst.Name == name })
+	return nil
+}
+
+func (f *fakeMachineRunners) addedSpecs() []runner.Spec {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.added)
+}
+
+// fakeAgentServices は reconcile.Services の代わり。
+type fakeAgentServices struct {
+	mu        sync.Mutex
+	installed map[string]bool
+	installs  []string
+	// err は、nil でなければ Install と Uninstall が返す。
+	err error
+}
+
+func (f *fakeAgentServices) Installed(_ context.Context, name string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.installed[name], nil
+}
+
+func (f *fakeAgentServices) Install(_ context.Context, name, _ string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	f.installs = append(f.installs, name)
+	f.installed[name] = true
+	return nil
+}
+
+func (f *fakeAgentServices) Uninstall(_ context.Context, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	delete(f.installed, name)
+	return nil
+}
+
+func (f *fakeAgentServices) setErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.err = err
+}
+
+func (f *fakeAgentServices) installedNames() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.installs)
+}
+
+// wiredFixture は、マシン側の設定と秘密鍵がある (pochi init が済んだ) マシンの代わり。
+// 置き場は一時ディレクトリ、GitHub は httptest、ランナーと LaunchDaemon は偽物なので、実機には触れない。
+type wiredFixture struct {
+	t        *testing.T
+	layout   service.Layout
+	machine  machine.Machine
+	gh       *fakeAgentGitHub
+	clock    *scaledClock
+	runners  *fakeMachineRunners
+	services *fakeAgentServices
+	// stateOptions は、start の前に書き換えると状態モデルの既定を差し替える。
+	stateOptions state.Options
+	// pollInterval は、start の前に書き換えると、受け口と負荷を見る間隔を差し替える。
+	pollInterval time.Duration
+}
+
+func newWiredFixture(t *testing.T) *wiredFixture {
+	t.Helper()
+	data := filepath.Join(t.TempDir(), "pochi")
+	layout := service.Layout{
+		User: "_pochi", Group: "_pochi",
+		DataDir:     data,
+		RunnersDir:  filepath.Join(data, "runners"),
+		SecretsDir:  filepath.Join(data, "secrets"),
+		MachineFile: filepath.Join(data, "machine.json"),
+	}
+	if err := os.MkdirAll(data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f := &wiredFixture{
+		t:      t,
+		layout: layout,
+		machine: machine.Machine{
+			ID: "mac-mini-1", Org: "mylab", AppID: testApp.ID, AppSlug: testApp.Slug,
+			ConfigRepo: machine.DefaultConfigRepo("mylab", "mac-mini-1"),
+		},
+		gh:           newFakeAgentGitHub(t),
+		clock:        newScaledClock(),
+		pollInterval: 5 * time.Millisecond,
+		runners:      &fakeMachineRunners{layout: layout},
+		services:     &fakeAgentServices{installed: map[string]bool{}},
+	}
+	if err := machine.Save(layout.MachineFile, f.machine); err != nil {
+		t.Fatal(err)
+	}
+	f.saveKey()
+	return f
+}
+
+func (f *wiredFixture) keyPath() string {
+	return filepath.Join(f.layout.SecretsDir, filepath.Base(ghauth.DefaultPrivateKeyPath))
+}
+
+func (f *wiredFixture) saveKey() {
+	f.t.Helper()
+	if err := ghauth.SavePrivateKey(f.keyPath(), []byte(testPEM())); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *wiredFixture) deps() agentDeps {
+	return agentDeps{
+		pollInterval:   f.pollInterval,
+		samplerOptions: []host.Option{host.WithReader(fakeLoad()), host.WithInterval(5 * time.Millisecond)},
+		layout:         f.layout,
+		apiBaseURL:     f.gh.srv.URL,
+		clock:          agentClock{Now: f.clock.Now, After: f.clock.After, NewTimer: f.clock.NewTimer},
+		stateOptions:   f.stateOptions,
+		runners:        func(ghauth.TokenSource) reconcile.Runners { return f.runners },
+		services:       f.services,
+	}
+}
+
+// start は、この fixture のマシンで `pochi agent` を動かし、待ち受けを始めるまで待つ。テストが終わると止める。
+func (f *wiredFixture) start(extra ...string) *testAgent {
+	f.t.Helper()
+	a := &testAgent{t: f.t, inbox: filepath.Join(f.layout.DataDir, "hooks", "inbox"), stderr: &lockedBuffer{}, code: make(chan int, 1)}
+	args := append([]string{"--listen", "127.0.0.1:0", "--hook-inbox", a.inbox}, extra...)
+	ctx, stop := context.WithCancel(context.Background())
+	a.stop = stop
+	stdoutR, stdoutW := io.Pipe()
+	deps := f.deps()
+	go func() {
+		a.code <- agentMain(ctx, deps, args, stdoutW, a.stderr)
+		stdoutW.Close()
+	}()
+	f.t.Cleanup(func() {
+		stop()
+		_, _ = io.Copy(io.Discard, stdoutR)
+	})
+	line, err := bufio.NewReader(stdoutR).ReadString('\n')
+	if err != nil {
+		f.t.Fatalf("待ち受けを始めなかった: %v (stderr: %s)", err, a.stderr.String())
+	}
+	fields := strings.Fields(line)
+	if len(fields) < 3 || !strings.HasPrefix(fields[2], "http://127.0.0.1:") {
+		f.t.Fatalf("待ち受けの表示を読めない: %q", line)
+	}
+	a.url = fields[2]
+	return a
+}
+
+// getState は GET /v1/state を読む。スキーマに合うことも確かめる。
+func (a *testAgent) getState(s *eventStream) (protocol.Snapshot, string) {
+	a.t.Helper()
+	resp, err := http.Get(a.url + "/v1/state")
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if problems := s.schema.ValidateStrict(body); resp.StatusCode != http.StatusOK || len(problems) > 0 {
+		a.t.Fatalf("GET /v1/state = %d %s: %v", resp.StatusCode, body, problems)
+	}
+	var snap protocol.Snapshot
+	if err := json.Unmarshal(body, &snap); err != nil {
+		a.t.Fatal(err)
+	}
+	return snap, string(body)
+}
+
+// getDisplay は GET /v1/display/display.json の状態と本文を返す。
+func (a *testAgent) getDisplay() (int, string) {
+	a.t.Helper()
+	resp, err := http.Get(a.url + "/v1/display/display.json")
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	return resp.StatusCode, string(body)
+}
+
+// stopped は、エージェントを止めて正常に終わることを確かめる。
+func (a *testAgent) stopped() {
+	a.t.Helper()
+	a.stop()
+	select {
+	case code := <-a.code:
+		if code != exitOK {
+			a.t.Errorf("終了コード = %d (stderr: %s)", code, a.stderr.String())
+		}
+	case <-time.After(10 * time.Second):
+		a.t.Fatalf("止めても戻らない (stderr: %s)", a.stderr.String())
+	}
+}
+
+func synced(revision string, runners int) func(protocol.Snapshot) bool {
+	return func(snap protocol.Snapshot) bool {
+		return snap.Sync.Status == protocol.SyncOK && snap.Sync.Revision != nil && *snap.Sync.Revision == revision && len(snap.Runners) == runners
+	}
+}
+
+// マシン側の設定があると、設定リポジトリを取り込み、マシンの名前・sync・runners が snapshot に載り、
+// 設定どおりにランナーを登録する。count を増やした設定が入ると、足りない分を登録する。
+func TestAgentWiredSyncsConfigAndReconciles(t *testing.T) {
+	f := newWiredFixture(t)
+	f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
+	a := f.start()
+	s := a.events()
+
+	first := s.until("同期して構成が揃う", synced(commitSHA("a"), 1))
+	if first.Machine != (protocol.Machine{ID: "mac-mini-1", DisplayName: "ぽち 1 号"}) {
+		t.Errorf("machine = %+v", first.Machine)
+	}
+	if first.Sync.CheckedAt == nil {
+		t.Error("sync.checkedAt が null")
+	}
+	if r := first.Runners[0]; r.Name != "mac-mini-1-1" || r.Scope != "org:mylab" || r.Status != protocol.RunnerIdle {
+		t.Errorf("runners = %+v", first.Runners)
+	}
+	added := f.runners.addedSpecs()
+	if len(added) != 1 || added[0].MachineID != "mac-mini-1" || added[0].Scope != "org:mylab" || !slices.Equal(added[0].Labels, []string{"latex"}) {
+		t.Errorf("登録したランナー = %+v", added)
+	}
+	if got := f.services.installedNames(); !slices.Equal(got, []string{"mac-mini-1-1"}) {
+		t.Errorf("LaunchDaemon に登録したランナー = %q", got)
+	}
+	// 取り込んだリビジョンの display/ を配る
+	if code, body := a.getDisplay(); code != http.StatusOK || body != wiredDisplayJSON {
+		t.Errorf("GET /v1/display/display.json = %d %q", code, body)
+	}
+
+	// 設定が変わらなくても (304)、確かめた時刻は進む。合図は中身が変わったときにしか届かないので、周期ごとの読み直しが写す
+	s.until("sync.checkedAt が進む", func(snap protocol.Snapshot) bool {
+		return snap.Sync.CheckedAt != nil && snap.Sync.CheckedAt.After(*first.Sync.CheckedAt)
+	})
+
+	// API で見たランナーの状態が載る (hook が無くても offline が分かる)
+	f.gh.set(func() {
+		f.gh.runners = []map[string]any{{"id": 1, "name": "mac-mini-1-1", "os": "macOS", "status": "offline", "busy": false}}
+	})
+	offline := s.until("offline", func(snap protocol.Snapshot) bool {
+		return len(snap.Runners) == 1 && snap.Runners[0].Status == protocol.RunnerOffline
+	})
+	if offline.State != protocol.Offline {
+		t.Errorf("state = %q", offline.State)
+	}
+
+	// count を増やす
+	f.gh.push(t, commitSHA("b"), wiredConfig(mylabRunners(2)))
+	second := s.until("新しい設定で構成が揃う", synced(commitSHA("b"), 2))
+	if second.Runners[1].Name != "mac-mini-1-2" {
+		t.Errorf("runners = %+v", second.Runners)
+	}
+	if got := f.services.installedNames(); !slices.Equal(got, []string{"mac-mini-1-1", "mac-mini-1-2"}) {
+		t.Errorf("LaunchDaemon に登録したランナー = %q", got)
+	}
+	if got := len(f.runners.addedSpecs()); got != 2 {
+		t.Errorf("登録した回数 = %d", got)
+	}
+
+	// 秘密は、ログにも snapshot にも出ない
+	_, body := a.getState(s)
+	for name, text := range map[string]string{"ログ": a.stderr.String(), "snapshot": body} {
+		if strings.Contains(text, wiredToken) || strings.Contains(text, "PRIVATE KEY") {
+			t.Errorf("%s に秘密が出ている: %s", name, text)
+		}
+	}
+	check(t, "stderr", a.stderr.String(), "設定リポジトリ mylab/pochi-config-mac-mini-1 の main と同期します")
+	a.stopped()
+}
+
+// 部品の合図だけで (周期ごとの読み直しが無くても)、設定の変更が snapshot とランナーの構成まで届く。
+func TestAgentWiredFollowsSignals(t *testing.T) {
+	f := newWiredFixture(t)
+	// 受け口を見る周期 (と、そこでの読み直し) は、起動直後の 1 回きりにする
+	f.pollInterval = time.Hour
+	a := f.start()
+	s := a.events()
+	if _, err := s.next(); err != nil {
+		t.Fatal(err)
+	}
+	f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
+	s.until("同期して構成が揃う", synced(commitSHA("a"), 1))
+	f.gh.push(t, commitSHA("b"), wiredConfig(mylabRunners(2)))
+	s.until("新しい設定で構成が揃う", synced(commitSHA("b"), 2))
+	f.gh.set(func() {
+		f.gh.runners = []map[string]any{{"id": 2, "name": "mac-mini-1-2", "os": "macOS", "status": "offline", "busy": false}}
+	})
+	s.until("offline", func(snap protocol.Snapshot) bool {
+		return len(snap.Runners) == 2 && snap.Runners[1].Status == protocol.RunnerOffline
+	})
+	a.stopped()
+}
+
+// 合図が届かなくても (ランナーの一覧の中身も、設定も変わらない間)、API で見たランナーの状態は周期ごとに写し直す。
+// 写し直さないと、状態モデルは古くなった一覧を使わなくなり、offline のランナーが idle に戻ってしまう。
+func TestAgentWiredKeepsRunnerStatusFresh(t *testing.T) {
+	f := newWiredFixture(t)
+	const staleAfter = 3 * time.Minute
+	f.stateOptions = state.Options{RunnerStaleAfter: staleAfter}
+	// 設定の同期は最初の 1 回きりにして、合図が続かないようにする
+	f.gh.push(t, commitSHA("a"), wiredConfigEvery("24h", mylabRunners(1)))
+	f.gh.set(func() {
+		f.gh.runners = []map[string]any{{"id": 1, "name": "mac-mini-1-1", "os": "macOS", "status": "offline", "busy": false}}
+	})
+	a := f.start()
+	s := a.events()
+	isOffline := func(snap protocol.Snapshot) bool {
+		return synced(commitSHA("a"), 1)(snap) && snap.Runners[0].Status == protocol.RunnerOffline
+	}
+	s.until("offline", isOffline)
+
+	// 一覧を使わなくなる長さより長く待つ (早送りの時計で 5 分。実時間では 1.5 秒)
+	time.Sleep((staleAfter + 2*time.Minute) / clockScale)
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		snap, _ := a.getState(s)
+		if isOffline(snap) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("offline のままでない: %+v", snap.Runners)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	a.stopped()
+}
+
+// hook の開始・終了を API で補い、ジョブ名・URL と結果が snapshot に載る。結果が分かると、一瞬の状態が出る。
+func TestAgentWiredCompletesJobsFromAPI(t *testing.T) {
+	f := newWiredFixture(t)
+	// 一瞬の状態を、テストが読むまで出したままにする
+	f.stateOptions = state.Options{ResultFor: 24 * time.Hour, ConclusionWait: 24 * time.Hour}
+	f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
+	a := f.start()
+	s := a.events()
+	s.until("同期して構成が揃う", synced(commitSHA("a"), 1))
+
+	const jobURL = "https://github.example/mylab/paper/actions/runs/1/job/11"
+	started := f.clock.Now()
+	job := map[string]any{
+		"id": 11, "run_id": 1, "name": "latex (a4)", "html_url": jobURL, "status": "in_progress", "conclusion": nil,
+		"started_at": started.UTC().Format(time.RFC3339), "completed_at": nil, "runner_name": "mac-mini-1-1",
+	}
+	f.gh.set(func() { f.gh.jobs["mylab/paper/1/1"] = []map[string]any{job} })
+	a.appendHook("mac-mini-1-1", hookLine("started", "mac-mini-1-1", 1, started))
+
+	running := s.until("ジョブ名が載る", func(snap protocol.Snapshot) bool {
+		return len(snap.Runners) == 1 && snap.Runners[0].Job != nil && snap.Runners[0].Job.Job != nil
+	})
+	r := running.Runners[0]
+	if r.Status != protocol.RunnerBusy || *r.Job.Job != "latex (a4)" || r.Job.URL == nil || *r.Job.URL != jobURL || r.Job.Actor != "alice" {
+		t.Errorf("runners[0] = %+v (job %+v)", r, r.Job)
+	}
+
+	completed := f.clock.Now()
+	done := map[string]any{}
+	for k, v := range job {
+		done[k] = v
+	}
+	done["status"], done["conclusion"], done["completed_at"] = "completed", "success", completed.UTC().Format(time.RFC3339)
+	f.gh.set(func() { f.gh.jobs["mylab/paper/1/1"] = []map[string]any{done} })
+	a.appendHook("mac-mini-1-1", hookLine("completed", "mac-mini-1-1", 1, completed))
+
+	success := s.until("結果が載る", func(snap protocol.Snapshot) bool {
+		return len(snap.Recent) == 1 && snap.Recent[0].Conclusion != nil
+	})
+	if *success.Recent[0].Conclusion != protocol.ConclusionSuccess || success.Recent[0].Actor != "alice" {
+		t.Errorf("recent = %+v", success.Recent)
+	}
+	if success.State != protocol.Success {
+		t.Errorf("結果が分かった直後は success のはず: %q", success.State)
+	}
+	if success.Runners[0].Status != protocol.RunnerIdle {
+		t.Errorf("runners = %+v", success.Runners)
+	}
+	a.stopped()
+}
+
+// 使えない設定では、error を出して動き続ける。直れば ok に戻る。
+func TestAgentWiredReportsUnusableConfig(t *testing.T) {
+	isError := func(snap protocol.Snapshot) bool { return snap.Sync.Status == protocol.SyncError }
+
+	t.Run("設定が壊れている", func(t *testing.T) {
+		f := newWiredFixture(t)
+		f.gh.push(t, commitSHA("a"), map[string]string{"pochi.yaml": "version: 1\nid: mac-mini-1\n"})
+		a := f.start()
+		s := a.events()
+		broken := s.until("error", isError)
+		if broken.State != protocol.Error || broken.Sync.Revision != nil || broken.Machine.ID != "mac-mini-1" {
+			t.Errorf("snapshot = %+v", broken)
+		}
+		// hook の状態は配り続ける
+		a.appendHook("mac-mini-1-1", hookLine("started", "mac-mini-1-1", 1, f.clock.Now()))
+		s.until("busy", func(snap protocol.Snapshot) bool {
+			return len(snap.Runners) == 1 && snap.Runners[0].Status == protocol.RunnerBusy
+		})
+		check(t, "stderr", a.stderr.String(), "設定を同期できません: ")
+		// 直したコミットが入ると復帰する
+		f.gh.push(t, commitSHA("b"), wiredConfig(" []"))
+		s.until("ok", func(snap protocol.Snapshot) bool {
+			return snap.Sync.Status == protocol.SyncOK && snap.Machine.DisplayName == "ぽち 1 号"
+		})
+		a.stopped()
+	})
+
+	t.Run("別のマシンの設定", func(t *testing.T) {
+		f := newWiredFixture(t)
+		other := wiredConfig(mylabRunners(1))
+		other["pochi.yaml"] = strings.Replace(other["pochi.yaml"], "id: mac-mini-1", "id: mac-mini-2", 1)
+		f.gh.push(t, commitSHA("a"), other)
+		a := f.start()
+		s := a.events()
+		// 取得はできている (checkedAt が入る) のに、使わない
+		rejected := s.until("error", func(snap protocol.Snapshot) bool { return isError(snap) && snap.Sync.CheckedAt != nil })
+		if rejected.Sync.Revision != nil {
+			t.Errorf("使っていない設定のリビジョンが載っている: %q", *rejected.Sync.Revision)
+		}
+		if rejected.Machine != (protocol.Machine{ID: "mac-mini-1", DisplayName: "mac-mini-1"}) {
+			t.Errorf("machine = %+v", rejected.Machine)
+		}
+		if code, _ := a.getDisplay(); code != http.StatusNotFound {
+			t.Errorf("別のマシンの display/ を配っている: %d", code)
+		}
+		check(t, "stderr", a.stderr.String(), `取り込んだ設定を使えません: machine: 設定リポジトリの設定がこのマシンのものでない: pochi.yaml の id が "mac-mini-2"`)
+
+		// このマシンの設定に直ると、そこから構成を揃える。それまでは 1 つも登録していない
+		f.gh.push(t, commitSHA("b"), wiredConfig(mylabRunners(1)))
+		s.until("ok", synced(commitSHA("b"), 1))
+		if got := f.runners.addedSpecs(); len(got) != 1 || got[0].MachineID != "mac-mini-1" {
+			t.Errorf("登録したランナー = %+v", got)
+		}
+		a.stopped()
+	})
+
+	t.Run("別の organization を指す項目", func(t *testing.T) {
+		f := newWiredFixture(t)
+		f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)+"\n  - scope: org:elsewhere\n    count: 2"))
+		a := f.start()
+		s := a.events()
+		// mylab の項目だけを反映し、反映できない項目があることを error で知らせる
+		partial := s.until("error で、mylab の分は揃う", func(snap protocol.Snapshot) bool {
+			return isError(snap) && len(snap.Runners) == 1 && len(f.services.installedNames()) == 1
+		})
+		if partial.Sync.Revision == nil || *partial.Sync.Revision != commitSHA("a") || partial.Runners[0].Scope != "org:mylab" {
+			t.Errorf("snapshot = %+v", partial)
+		}
+		check(t, "stderr", a.stderr.String(), "runners[1].scope (org:elsewhere)")
+
+		f.gh.push(t, commitSHA("b"), wiredConfig(mylabRunners(1)))
+		s.until("ok", synced(commitSHA("b"), 1))
+		for _, spec := range f.runners.addedSpecs() {
+			if spec.Scope != "org:mylab" {
+				t.Errorf("別の organization へ登録しようとした: %+v", spec)
+			}
+		}
+		if got := len(f.runners.addedSpecs()); got != 1 {
+			t.Errorf("登録した回数 = %d", got)
+		}
+		a.stopped()
+	})
+
+	t.Run("LaunchDaemon を操作できない", func(t *testing.T) {
+		f := newWiredFixture(t)
+		f.services.setErr(fmt.Errorf("%w: sudoers が無い", reconcile.ErrNeedsAdmin))
+		f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
+		a := f.start()
+		s := a.events()
+		// 設定の同期は済んでいる (リビジョンが載る) が、構成を揃えられないので error
+		stuck := s.until("error", func(snap protocol.Snapshot) bool { return isError(snap) && snap.Sync.Revision != nil })
+		if stuck.State != protocol.Error {
+			t.Errorf("state = %q", stuck.State)
+		}
+		f.services.setErr(nil)
+		s.until("ok", synced(commitSHA("a"), 1))
+		a.stopped()
+	})
+}
+
+// マシン側の設定が無ければ、GitHub へは行かず、hook と負荷だけを配る (従来どおり)。
+func TestAgentWithoutMachineFile(t *testing.T) {
+	f := newWiredFixture(t)
+	if err := os.Remove(f.layout.MachineFile); err != nil {
+		t.Fatal(err)
+	}
+	f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
+	a := f.start()
+	s := a.events()
+	first, err := s.next()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Machine.ID != "" || first.Sync.Status != protocol.SyncSyncing || first.State != protocol.Syncing {
+		t.Errorf("最初の snapshot = %+v", first)
+	}
+	a.appendHook("r1", hookLine("started", "r1", 1, f.clock.Now()))
+	s.until("busy", func(snap protocol.Snapshot) bool {
+		return len(snap.Runners) == 1 && snap.Runners[0].Status == protocol.RunnerBusy
+	})
+	check(t, "stderr", a.stderr.String(), "マシン側の設定がありません (pochi init が済んでいません)。job hook と負荷だけを配ります")
+	a.stopped()
+	if got := f.gh.requestCount(); got != 0 {
+		t.Errorf("GitHub へ %d 回問い合わせた", got)
+	}
+	if got := len(f.runners.addedSpecs()); got != 0 {
+		t.Errorf("ランナーを %d 回登録した", got)
+	}
+}
+
+// マシン側の設定が壊れていても落ちずに、error を出して hook と負荷を配る。
+func TestAgentWithBrokenMachineFile(t *testing.T) {
+	f := newWiredFixture(t)
+	if err := os.WriteFile(f.layout.MachineFile, []byte(`{"version":99}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := f.start()
+	s := a.events()
+	first, err := s.next()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Sync.Status != protocol.SyncError || first.State != protocol.Error {
+		t.Errorf("最初の snapshot = %+v", first)
+	}
+	check(t, "stderr", a.stderr.String(), "マシン側の設定を読めません")
+	a.stopped()
+	if got := f.gh.requestCount(); got != 0 {
+		t.Errorf("GitHub へ %d 回問い合わせた", got)
+	}
+}
+
+// --config-dir を渡すと、マシン側の設定があっても GitHub とは同期しない。
+func TestAgentConfigDirWinsOverMachineFile(t *testing.T) {
+	f := newWiredFixture(t)
+	f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
+	configDir := filepath.Join(t.TempDir(), "config")
+	if err := os.MkdirAll(configDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	local := "version: 1\nid: dev-mac\ngithub:\n  app_id: 1\nrunners: []\n"
+	if err := os.WriteFile(filepath.Join(configDir, config.FileName), []byte(local), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := f.start("--config-dir", configDir)
+	s := a.events()
+	first, err := s.next()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Machine.ID != "dev-mac" || first.Sync.Status != protocol.SyncOK || first.Sync.Revision != nil {
+		t.Errorf("最初の snapshot = %+v", first)
+	}
+	check(t, "stderr", a.stderr.String(), "--config-dir の設定を使います")
+	a.stopped()
+	if got := f.gh.requestCount(); got != 0 {
+		t.Errorf("GitHub へ %d 回問い合わせた", got)
+	}
+}
+
+// 秘密鍵が無くても落ちない。error を出して hook を配り続け、鍵が置かれると同期を始める。
+func TestAgentWiredWithoutKey(t *testing.T) {
+	f := newWiredFixture(t)
+	if err := os.Remove(f.keyPath()); err != nil {
+		t.Fatal(err)
+	}
+	f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
+	a := f.start()
+	s := a.events()
+	blocked := s.until("error", func(snap protocol.Snapshot) bool { return snap.Sync.Status == protocol.SyncError })
+	if blocked.Machine.ID != "mac-mini-1" || blocked.Sync.Revision != nil || blocked.Sync.CheckedAt != nil {
+		t.Errorf("snapshot = %+v", blocked)
+	}
+	// 構成をまだ読めていない間も、hook で見えたランナーは出す
+	a.appendHook("mac-mini-1-1", hookLine("started", "mac-mini-1-1", 1, f.clock.Now()))
+	s.until("busy", func(snap protocol.Snapshot) bool {
+		return len(snap.Runners) == 1 && snap.Runners[0].Status == protocol.RunnerBusy
+	})
+	check(t, "stderr", a.stderr.String(), "GitHub のトークンを取れません: ")
+	if got := f.gh.requestCount(); got != 0 {
+		t.Errorf("鍵が無いのに GitHub へ %d 回問い合わせた", got)
+	}
+
+	f.saveKey()
+	s.until("ok", synced(commitSHA("a"), 1))
+	a.stopped()
+}
+
+// GitHub に届かない間は、error にはせず (待てば直る) 動き続け、届くようになると同期する。
+func TestAgentWiredWhileGitHubIsDown(t *testing.T) {
+	f := newWiredFixture(t)
+	f.gh.set(func() { f.gh.down = true })
+	f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
+	a := f.start()
+	s := a.events()
+	// 何度か失敗するまで待つ
+	for deadline := time.Now().Add(10 * time.Second); f.gh.requestCount() < 3; {
+		if time.Now().After(deadline) {
+			t.Fatalf("GitHub へ問い合わせていない (stderr: %s)", a.stderr.String())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	snap, _ := a.getState(s)
+	if snap.Sync.Status != protocol.SyncSyncing || snap.Sync.CheckedAt != nil || snap.Machine.ID != "mac-mini-1" {
+		t.Errorf("snapshot = %+v", snap)
+	}
+	f.gh.set(func() { f.gh.down = false })
+	s.until("ok", synced(commitSHA("a"), 1))
+	a.stopped()
+}
+
+// App が organization に入っていないのは、待っても直らないので error にする。
+func TestAgentWiredAppNotInstalled(t *testing.T) {
+	f := newWiredFixture(t)
+	f.gh.set(func() { f.gh.installed = false })
+	f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
+	a := f.start()
+	s := a.events()
+	s.until("error", func(snap protocol.Snapshot) bool { return snap.Sync.Status == protocol.SyncError })
+	f.gh.set(func() { f.gh.installed = true })
+	s.until("ok", synced(commitSHA("a"), 1))
+	a.stopped()
+}
+
+func TestMachineAuth(t *testing.T) {
+	now := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	var opens int
+	var openErr, keyErr error
+	var reported []string
+	auth := newMachineAuth(
+		func(context.Context) (ghauth.TokenSource, error) {
+			opens++
+			if openErr != nil {
+				return nil, openErr
+			}
+			return ghauth.StaticToken("dummy"), nil
+		},
+		func() error { return keyErr },
+		func() time.Time { return now },
+		func(err error) {
+			if err == nil {
+				reported = append(reported, "")
+				return
+			}
+			reported = append(reported, err.Error())
+		},
+	)
+	signaled := func() bool {
+		select {
+		case <-auth.changed:
+			return true
+		default:
+			return false
+		}
+	}
+	ctx := context.Background()
+
+	// GitHub に届かない: 誤りは返すが、待てば直るので blocked にはしない
+	openErr = errors.New("connection refused")
+	if _, err := auth.Token(ctx); err == nil || auth.Blocked() || signaled() {
+		t.Fatalf("届かないとき: err = %v, blocked = %v", err, auth.Blocked())
+	}
+	// 間隔を空けるまでは、作り直さずに同じ誤りを返す
+	now = now.Add(authRetryInterval - time.Second)
+	if _, err := auth.Token(ctx); err == nil || opens != 1 {
+		t.Fatalf("間隔の中: err = %v, opens = %d", err, opens)
+	}
+	// 間隔が過ぎたら作り直す。App が入っていないのは、待っても直らない
+	now = now.Add(time.Second)
+	openErr = fmt.Errorf("%w: mylab", ghauth.ErrNotInstalled)
+	if _, err := auth.Token(ctx); !errors.Is(err, ghauth.ErrNotInstalled) || opens != 2 || !auth.Blocked() || !signaled() {
+		t.Fatalf("入っていないとき: err = %v, opens = %d, blocked = %v", err, opens, auth.Blocked())
+	}
+	// 終わる途中で打ち切られた失敗は覚えない (次に呼ばれたら、間隔を待たずに作り直す)
+	now = now.Add(authRetryInterval)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	openErr = context.Canceled
+	if _, err := auth.Token(canceled); err == nil || opens != 3 {
+		t.Fatalf("打ち切り: err = %v, opens = %d", err, opens)
+	}
+	// 鍵を読めないのも、待っても直らない
+	openErr, keyErr = errors.New("ghauth: 秘密鍵を読めない"), errors.New("no such file")
+	if _, err := auth.Token(ctx); err == nil || opens != 4 || !auth.Blocked() || signaled() {
+		t.Fatalf("鍵が無いとき: err = %v, opens = %d, blocked = %v", err, opens, auth.Blocked())
+	}
+	// 作れたら、以後は作り直さない
+	now = now.Add(authRetryInterval)
+	openErr, keyErr = nil, nil
+	for range 2 {
+		if token, err := auth.Token(ctx); err != nil || token != "dummy" {
+			t.Fatalf("Token = %q, %v", token, err)
+		}
+	}
+	if opens != 5 || auth.Blocked() || !signaled() {
+		t.Errorf("作れたあと: opens = %d, blocked = %v", opens, auth.Blocked())
+	}
+	want := []string{"connection refused", "ghauth: App が organization にインストールされていない: mylab", "ghauth: 秘密鍵を読めない", ""}
+	if !slices.Equal(reported, want) {
+		t.Errorf("記録 = %q, want %q", reported, want)
+	}
+}
+
+func TestOwnRunners(t *testing.T) {
+	cfg := &config.Config{ID: "mac-mini-1", Runners: []config.Runner{
+		{Scope: "org:mylab", Count: 1},
+		{Scope: "org:elsewhere", Count: 2},
+		{Scope: "org:MyLab", Count: 3},
+	}}
+	own, foreign := ownRunners(cfg, "mylab")
+	if own == cfg || len(own.Runners) != 2 || own.Runners[0].Count != 1 || own.Runners[1].Count != 3 || own.ID != "mac-mini-1" {
+		t.Errorf("own = %+v", own)
+	}
+	if !slices.Equal(foreign, []string{"runners[1].scope (org:elsewhere)"}) {
+		t.Errorf("foreign = %q", foreign)
+	}
+	if len(cfg.Runners) != 3 {
+		t.Errorf("元の設定を書き換えた: %+v", cfg.Runners)
+	}
+	// 除くものが無ければ、同じポインタを返す (リコンサイルは、設定が替わったことをポインタで見分ける)
+	cfg.Runners = cfg.Runners[:1]
+	if own, foreign := ownRunners(cfg, "MYLAB"); own != cfg || foreign != nil {
+		t.Errorf("own = %p (元は %p), foreign = %q", own, cfg, foreign)
+	}
+}
+
+// ジョブを実行中かどうかは、snapshot で busy なら Busy、API の一覧を確かめられている間だけ Idle、それ以外は Unknown。
+func TestWiringActivity(t *testing.T) {
+	f := newWiredFixture(t)
+	now := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	deps := f.deps()
+	deps.clock = agentClock{Now: clock}
+	model := state.New(state.Options{Now: clock})
+	w, err := newWiring(deps, f.machine, model, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name = "mac-mini-1-1"
+
+	// API の一覧をまだ読めていない: snapshot は idle と出すが、止めてよい根拠にはならない
+	model.ApplyHookEvents([]jobhook.Event{
+		{Kind: jobhook.Started, At: now.Add(-time.Hour), Runner: name, Repo: "mylab/paper", RunID: 1, RunAttempt: 1},
+		{Kind: jobhook.Completed, At: now.Add(-time.Hour + time.Minute), Runner: name, Repo: "mylab/paper", RunID: 1, RunAttempt: 1},
+	})
+	if snap := model.Snapshot(); len(snap.Runners) != 1 || snap.Runners[0].Status != protocol.RunnerIdle {
+		t.Fatalf("runners = %+v", snap.Runners)
+	}
+	if got := w.activity(name); got != reconcile.ActivityUnknown {
+		t.Errorf("一覧を読む前 = %v", got)
+	}
+
+	// 一覧を読めた (このランナーは一覧に無くてもよい。登録されていないランナーは、ジョブを受け取らない)
+	w.tracker.Poll(context.Background())
+	if _, checkedAt := w.tracker.Runners(); checkedAt.IsZero() {
+		t.Fatal("ランナーの一覧を読めていない")
+	}
+	if got := w.activity(name); got != reconcile.ActivityIdle {
+		t.Errorf("一覧を読んだあと = %v", got)
+	}
+
+	// 境界: ちょうど activityFreshFor までは使い、過ぎたら使わない
+	now = now.Add(activityFreshFor)
+	if got := w.activity(name); got != reconcile.ActivityIdle {
+		t.Errorf("ちょうど %v 後 = %v", activityFreshFor, got)
+	}
+	now = now.Add(time.Second)
+	if got := w.activity(name); got != reconcile.ActivityUnknown {
+		t.Errorf("一覧が古くなったあと = %v", got)
+	}
+
+	// hook で開始を受けたランナーは、一覧が古くても Busy
+	model.ApplyHookEvents([]jobhook.Event{{Kind: jobhook.Started, At: now, Runner: name, Repo: "mylab/paper", RunID: 2, RunAttempt: 1}})
+	if got := w.activity(name); got != reconcile.ActivityBusy {
+		t.Errorf("実行中 = %v", got)
+	}
+	if got := w.activity("mac-mini-1-2"); got != reconcile.ActivityUnknown {
+		t.Errorf("ほかのランナー = %v", got)
+	}
+}
