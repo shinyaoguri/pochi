@@ -1,0 +1,81 @@
+// pochi は、macOS で動く GitHub Actions のセルフホストランナーを構築・運用する CLI。
+// 常駐エージェント (`pochi agent`) も同じバイナリに入れる (docs/design/overview.md)。
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+)
+
+// version は pochi の版。リリースのビルドでは -ldflags "-X main.version=..." で上書きする。
+// まだリリースが無いので 0.0.0。リリースの仕組みを入れるときに版の正本を決める。
+var version = "0.0.0"
+
+// 終了コード。2 は使い方の誤り (flag パッケージの慣習に合わせる)。
+const (
+	exitOK    = 0
+	exitError = 1
+	exitUsage = 2
+)
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// run はコマンドラインを解釈して実行し、終了コードを返す。テストから呼べるよう、出力先を引数で受け取る。
+func run(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("pochi", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	showVersion := fs.Bool("version", false, "版を表示して終わる")
+	// 使い方は自分で出し分ける (--help は stdout、誤りは stderr)。flag が勝手に出さないよう空にしておく
+	fs.Usage = func() {}
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			usage(stdout, fs)
+			return exitOK
+		}
+		// flag がエラーの 1 行を stderr に出したあと
+		usage(stderr, fs)
+		return exitUsage
+	}
+	if *showVersion {
+		fmt.Fprintf(stdout, "pochi %s\n", version)
+		return exitOK
+	}
+	if fs.NArg() == 0 {
+		usage(stderr, fs)
+		return exitUsage
+	}
+
+	// サブコマンドは実装するマイルストーンで足す。空の殻を先に並べない
+	switch cmd := fs.Arg(0); cmd {
+	case "agent":
+		fmt.Fprintln(stderr, "pochi agent はまだ実装されていません")
+		return exitError
+	default:
+		fmt.Fprintf(stderr, "pochi: 未知のサブコマンド %q\n", cmd)
+		usage(stderr, fs)
+		return exitUsage
+	}
+}
+
+func usage(w io.Writer, fs *flag.FlagSet) {
+	fmt.Fprint(w, `pochi — macOS で動く GitHub Actions のセルフホストランナーを構築・運用する
+
+使い方:
+  pochi [フラグ] <サブコマンド>
+
+サブコマンド:
+  agent    常駐エージェントを起動する (未実装)
+
+フラグ:
+`)
+	out := fs.Output()
+	fs.SetOutput(w)
+	fs.PrintDefaults()
+	fs.SetOutput(out)
+}
