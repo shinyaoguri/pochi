@@ -58,6 +58,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "agent":
 		fmt.Fprintln(stderr, "pochi agent はまだ実装されていません")
 		return exitError
+	case "service":
+		return runService(fs.Args()[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "pochi: 未知のサブコマンド %q\n", cmd)
 		usage(stderr, fs)
@@ -74,6 +76,7 @@ func usage(w io.Writer, fs *flag.FlagSet) {
 サブコマンド:
   agent    常駐エージェントを起動する (未実装)
   app      このマシン専用の GitHub App を作る (pochi app create)
+  service  ランナーとエージェントを LaunchDaemon として登録・操作する
 
 フラグ:
 `)

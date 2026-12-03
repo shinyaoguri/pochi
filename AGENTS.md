@@ -50,6 +50,7 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
 - `internal/ghauth/` — GitHub App の秘密鍵の保管と、インストールトークンの取得元 (`TokenSource`)。
   GitHub API を呼ぶパッケージは `TokenSource` を受け取る ([0015](docs/decisions/0015-app-key-storage-and-token-source.md))
 - `internal/ghapp/` — GitHub App を manifest フローで作る (`pochi app create`。[0016](docs/decisions/0016-app-manifest-flow.md))。秘密鍵は `KeySaver` に渡すだけで、保管は持たない
+- `internal/service/` — `_pochi` ユーザーと LaunchDaemon ([0017](docs/decisions/0017-launchdaemon-service-layout.md))。操作の組み立てと実行を分け、マシンに触るのは `Commander` の向こうだけ
 - テストは対象と同じディレクトリの `_test.go`
 - 表示側 (表示アプリの殻・renderer) は M4 でトップレベルの別ディレクトリに入る
 - `docs/design/` — 設計の叩き台

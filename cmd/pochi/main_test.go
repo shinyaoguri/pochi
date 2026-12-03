@@ -18,6 +18,7 @@ func TestRun(t *testing.T) {
 		{"ヘルプ", []string{"--help"}, exitOK, "agent", ""},
 		{"引数なしは使い方の誤り", nil, exitUsage, "", "使い方"},
 		{"agent は未実装", []string{"agent"}, exitError, "", "まだ実装されていません"},
+		{"service は操作が要る", []string{"service"}, exitUsage, "", "pochi service install"},
 		{"未知のサブコマンド", []string{"runner"}, exitUsage, "", `未知のサブコマンド "runner"`},
 		{"未知のフラグ", []string{"--nope"}, exitUsage, "", "nope"},
 	}
