@@ -1,0 +1,501 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+// fakeCommander は実行されたコマンドを記録し、マシンには触らない。
+// launchctl print には loaded にあるラベルだけ成功を返し、bootout はそのラベルを loaded から外す。
+type fakeCommander struct {
+	calls  []string
+	loaded map[string]string // ラベル → launchctl print の出力
+	users  string            // dscl . -list /Users UniqueID の出力
+	groups string            // dscl . -list /Groups PrimaryGroupID の出力
+	// fail に一致する (前方一致) コマンドは失敗させる。
+	fail string
+	// stuck なら、bootout しても loaded から外れない。
+	stuck bool
+	// missing なら、コマンドを起動できない (launchctl が無い OS)。
+	missing bool
+}
+
+func (f *fakeCommander) Run(_ context.Context, argv []string) ([]byte, error) {
+	line := Quote(argv)
+	f.calls = append(f.calls, line)
+	if f.missing {
+		return nil, errors.New("exec: no such file or directory")
+	}
+	if f.fail != "" && strings.HasPrefix(line, f.fail) {
+		return []byte("boom"), &ExitError{Argv: argv, Code: 1, Output: "boom"}
+	}
+	switch {
+	case strings.HasPrefix(line, launchctlPath+" print system/"):
+		out, ok := f.loaded[strings.TrimPrefix(argv[2], "system/")]
+		if !ok {
+			return nil, &ExitError{Argv: argv, Code: 113, Output: "Could not find service"}
+		}
+		return []byte(out), nil
+	case strings.HasPrefix(line, launchctlPath+" bootout system/"):
+		if !f.stuck {
+			delete(f.loaded, strings.TrimPrefix(argv[2], "system/"))
+		}
+	case line == dsclPath+" . -list /Users UniqueID":
+		return []byte(f.users), nil
+	case line == dsclPath+" . -list /Groups PrimaryGroupID":
+		return []byte(f.groups), nil
+	}
+	return nil, nil
+}
+
+// mutations は、記録したコマンドのうち読むだけのもの (launchctl print・dscl -list) を除いて返す。
+func (f *fakeCommander) mutations() []string {
+	var out []string
+	for _, call := range f.calls {
+		if strings.HasPrefix(call, launchctlPath+" print ") || strings.Contains(call, " -list ") {
+			continue
+		}
+		out = append(out, call)
+	}
+	return out
+}
+
+func newManager(t *testing.T, cmd *fakeCommander) *Manager {
+	t.Helper()
+	l := DefaultLayout()
+	l.LaunchDaemonsDir = t.TempDir()
+	return &Manager{Layout: l, Cmd: cmd, Sleep: func(time.Duration) {}}
+}
+
+func stepLines(steps []Step) []string {
+	lines := make([]string, len(steps))
+	for i, s := range steps {
+		lines[i] = s.String()
+	}
+	return lines
+}
+
+func testJob(t *testing.T, m *Manager) Job {
+	t.Helper()
+	job, err := m.Layout.RunnerJob("mac-01", m.Layout.RunnerDir("mac-01"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return job
+}
+
+const runnerLabel = "io.github.shinyaoguri.pochi.runner.mac-01"
+
+func TestPlanInstallFresh(t *testing.T) {
+	cmd := &fakeCommander{}
+	m := newManager(t, cmd)
+	job := testJob(t, m)
+	steps, err := m.PlanInstall(context.Background(), job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := m.Layout.PlistPath(runnerLabel)
+	data, _ := job.Plist()
+	want := []string{
+		Step{Kind: StepWriteFile, Path: path, Data: data}.String(),
+		"/bin/launchctl enable system/" + runnerLabel,
+		"/bin/launchctl bootstrap system " + path,
+	}
+	if got := stepLines(steps); !reflect.DeepEqual(got, want) {
+		t.Errorf("操作が違う:\n got %q\nwant %q", got, want)
+	}
+	// 計画を作るだけでは、マシンの状態を変えない
+	if got := cmd.mutations(); len(got) != 0 {
+		t.Errorf("計画の段階で状態を変えるコマンドを実行した: %q", got)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("計画の段階で plist を書いた")
+	}
+
+	var log bytes.Buffer
+	if err := m.Apply(context.Background(), steps, &log); err != nil {
+		t.Fatal(err)
+	}
+	written, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(written, data) {
+		t.Errorf("置かれた plist が違う:\n%s", written)
+	}
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0o644 {
+		t.Errorf("plist の権限 = %o, want 644", info.Mode().Perm())
+	}
+	if got := cmd.mutations(); !reflect.DeepEqual(got, want[1:]) {
+		t.Errorf("実行したコマンドが違う:\n got %q\nwant %q", got, want[1:])
+	}
+	// 実行する内容を、実行の記録として書き出す
+	if !strings.Contains(log.String(), "/bin/launchctl bootstrap system "+path) {
+		t.Errorf("実行した内容が記録に無い:\n%s", log.String())
+	}
+}
+
+func TestPlanInstallUnchangedIsNoop(t *testing.T) {
+	cmd := &fakeCommander{loaded: map[string]string{runnerLabel: ""}}
+	m := newManager(t, cmd)
+	job := testJob(t, m)
+	data, _ := job.Plist()
+	if err := os.WriteFile(m.Layout.PlistPath(runnerLabel), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	steps, err := m.PlanInstall(context.Background(), job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(steps) != 0 {
+		t.Errorf("変わっていないのに操作がある: %q", stepLines(steps))
+	}
+}
+
+func TestPlanInstallChangedReloads(t *testing.T) {
+	cmd := &fakeCommander{loaded: map[string]string{runnerLabel: ""}}
+	m := newManager(t, cmd)
+	job := testJob(t, m)
+	path := m.Layout.PlistPath(runnerLabel)
+	if err := os.WriteFile(path, []byte("古い内容"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	steps, err := m.PlanInstall(context.Background(), job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Apply(context.Background(), steps, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"/bin/launchctl bootout system/" + runnerLabel,
+		"/bin/launchctl enable system/" + runnerLabel,
+		"/bin/launchctl bootstrap system " + path,
+	}
+	if got := cmd.mutations(); !reflect.DeepEqual(got, want) {
+		t.Errorf("実行したコマンドが違う:\n got %q\nwant %q", got, want)
+	}
+	data, _ := job.Plist()
+	if written, _ := os.ReadFile(path); !bytes.Equal(written, data) {
+		t.Errorf("plist が新しい内容になっていない:\n%s", written)
+	}
+	// 既にあったファイルの権限も、launchd が読む形にそろえる
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0o644 {
+		t.Errorf("plist の権限 = %o, want 644", info.Mode().Perm())
+	}
+}
+
+// 同じ plist が置かれているが読み込まれていない (stop した) ときは、書き直さずに登録だけする。
+func TestPlanInstallSameButNotLoaded(t *testing.T) {
+	cmd := &fakeCommander{}
+	m := newManager(t, cmd)
+	job := testJob(t, m)
+	data, _ := job.Plist()
+	path := m.Layout.PlistPath(runnerLabel)
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	steps, err := m.PlanInstall(context.Background(), job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"/bin/launchctl enable system/" + runnerLabel,
+		"/bin/launchctl bootstrap system " + path,
+	}
+	if got := stepLines(steps); !reflect.DeepEqual(got, want) {
+		t.Errorf("操作が違う:\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestPlanInstallRejectsInvalidJob(t *testing.T) {
+	m := newManager(t, &fakeCommander{})
+	job := testJob(t, m)
+	job.UserName = "root"
+	if _, err := m.PlanInstall(context.Background(), job); err == nil {
+		t.Error("root で動かす定義を受け付けた")
+	}
+}
+
+// launchctl を起動できないときは、「読み込まれていない」と取り違えずに誤りを返す。
+func TestPlanFailsWhenLaunchctlMissing(t *testing.T) {
+	m := newManager(t, &fakeCommander{missing: true})
+	if _, err := m.PlanInstall(context.Background(), testJob(t, m)); err == nil {
+		t.Error("launchctl を起動できないのに計画ができた")
+	}
+	if _, err := m.Status(context.Background(), runnerLabel); err == nil {
+		t.Error("launchctl を起動できないのに状態を返した")
+	}
+}
+
+func TestApplyStopsAtFirstFailure(t *testing.T) {
+	cmd := &fakeCommander{fail: "/bin/launchctl enable"}
+	m := newManager(t, cmd)
+	steps, err := m.PlanInstall(context.Background(), testJob(t, m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = m.Apply(context.Background(), steps, &bytes.Buffer{})
+	var exitErr *ExitError
+	if !errors.As(err, &exitErr) || exitErr.Code != 1 {
+		t.Fatalf("err = %v, want 終了コード 1 の ExitError", err)
+	}
+	if !strings.Contains(err.Error(), "boom") {
+		t.Errorf("誤りにコマンドの出力が無い: %v", err)
+	}
+	for _, call := range cmd.mutations() {
+		if strings.Contains(call, "bootstrap") {
+			t.Errorf("失敗のあとも続けて実行した: %q", cmd.mutations())
+		}
+	}
+}
+
+// bootout しても launchd から外れないときは、待ちの上限で諦める (永遠に待たない)。
+func TestApplyWaitGivesUp(t *testing.T) {
+	cmd := &fakeCommander{loaded: map[string]string{runnerLabel: ""}, stuck: true}
+	m := newManager(t, cmd)
+	var slept int
+	m.Sleep = func(time.Duration) { slept++ }
+	steps, err := m.PlanUninstall(context.Background(), runnerLabel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = m.Apply(context.Background(), steps, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "待っても") {
+		t.Fatalf("err = %v, want 待ちの上限の誤り", err)
+	}
+	if slept != waitTries {
+		t.Errorf("待った回数 = %d, want %d", slept, waitTries)
+	}
+}
+
+func TestPlanUninstall(t *testing.T) {
+	cmd := &fakeCommander{loaded: map[string]string{runnerLabel: ""}}
+	m := newManager(t, cmd)
+	path := m.Layout.PlistPath(runnerLabel)
+	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	steps, err := m.PlanUninstall(context.Background(), runnerLabel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Apply(context.Background(), steps, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := cmd.mutations(), []string{"/bin/launchctl bootout system/" + runnerLabel}; !reflect.DeepEqual(got, want) {
+		t.Errorf("実行したコマンドが違う:\n got %q\nwant %q", got, want)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("plist が残っている")
+	}
+
+	// 2 回目は何もしない (冪等)
+	steps, err = m.PlanUninstall(context.Background(), runnerLabel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(steps) != 0 {
+		t.Errorf("登録されていないのに操作がある: %q", stepLines(steps))
+	}
+}
+
+func TestPlanStartAndStop(t *testing.T) {
+	ctx := context.Background()
+	cmd := &fakeCommander{loaded: map[string]string{}}
+	m := newManager(t, cmd)
+	path := m.Layout.PlistPath(runnerLabel)
+
+	// plist が無いサービスは操作できない
+	if _, err := m.PlanStart(ctx, runnerLabel); !errors.Is(err, ErrNotInstalled) {
+		t.Errorf("PlanStart の err = %v, want ErrNotInstalled", err)
+	}
+	if _, err := m.PlanStop(ctx, runnerLabel); !errors.Is(err, ErrNotInstalled) {
+		t.Errorf("PlanStop の err = %v, want ErrNotInstalled", err)
+	}
+
+	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name   string
+		loaded bool
+		plan   func(context.Context, string) ([]Step, error)
+		want   []string
+	}{
+		{"止まっているものを start", false, m.PlanStart, []string{
+			"/bin/launchctl enable system/" + runnerLabel,
+			"/bin/launchctl bootstrap system " + path,
+		}},
+		{"読み込み済みのものを start", true, m.PlanStart, []string{
+			"/bin/launchctl kickstart system/" + runnerLabel,
+		}},
+		{"動いているものを stop", true, m.PlanStop, []string{
+			"/bin/launchctl disable system/" + runnerLabel,
+			"/bin/launchctl bootout system/" + runnerLabel,
+			"/bin/launchctl print system/" + runnerLabel + "  (失敗するまで繰り返す)",
+		}},
+		{"止まっているものを stop", false, m.PlanStop, []string{
+			"/bin/launchctl disable system/" + runnerLabel,
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			delete(cmd.loaded, runnerLabel)
+			if tt.loaded {
+				cmd.loaded[runnerLabel] = ""
+			}
+			steps, err := tt.plan(ctx, runnerLabel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := stepLines(steps); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("操作が違う:\n got %q\nwant %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// 実機の `launchctl print system/<ラベル>` の出力を縮めたもの。
+const printRunning = "system/x = {\n" +
+	"\tactive count = 2\n" +
+	"\tstate = running\n" +
+	"\n" +
+	"\tenvironment = {\n" +
+	"\t\tstate = nested\n" +
+	"\t\tpid = 1\n" +
+	"\t}\n" +
+	"\n" +
+	"\tpid = 366\n" +
+	"\tlast exit code = (never exited)\n" +
+	"}\n"
+
+const printWaiting = "system/x = {\n" +
+	"\tstate = spawn scheduled\n" +
+	"\tlast exit code = 78: EX_CONFIG\n" +
+	"}\n"
+
+func TestStatus(t *testing.T) {
+	tests := []struct {
+		name   string
+		print  string // 空でなければ launchd に読み込まれている
+		plist  bool
+		want   Status
+		loaded bool
+	}{
+		{"動いている", printRunning, true, Status{State: StateRunning, PID: 366, LastExit: "(never exited)"}, true},
+		{"起こし直しを待っている", printWaiting, true, Status{State: StateWaiting, LastExit: "78: EX_CONFIG"}, true},
+		{"出力が読めなくても誤りにしない", "まったく別の形式", true, Status{State: StateWaiting}, true},
+		{"stop した", "", true, Status{State: StateStopped}, false},
+		{"登録されていない", "", false, Status{State: StateNotInstalled}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &fakeCommander{loaded: map[string]string{}}
+			if tt.loaded {
+				cmd.loaded[runnerLabel] = tt.print
+			}
+			m := newManager(t, cmd)
+			if tt.plist {
+				if err := os.WriteFile(m.Layout.PlistPath(runnerLabel), []byte("x"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := m.Status(context.Background(), runnerLabel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tt.want.Label = runnerLabel
+			if got != tt.want {
+				t.Errorf("Status = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestLabels(t *testing.T) {
+	m := newManager(t, &fakeCommander{})
+	for _, name := range []string{
+		"io.github.shinyaoguri.pochi.runner.b.plist",
+		"io.github.shinyaoguri.pochi.agent.plist",
+		"com.example.other.plist",
+		"io.github.shinyaoguri.pochi.agent.plist.bak",
+	} {
+		if err := os.WriteFile(filepath.Join(m.Layout.LaunchDaemonsDir, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := m.Labels()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"io.github.shinyaoguri.pochi.agent", "io.github.shinyaoguri.pochi.runner.b"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Labels = %q, want %q", got, want)
+	}
+
+	// 置き場が無くても誤りにしない
+	m.Layout.LaunchDaemonsDir = filepath.Join(t.TempDir(), "none")
+	if got, err := m.Labels(); err != nil || len(got) != 0 {
+		t.Errorf("Labels = %q, %v, want 空", got, err)
+	}
+}
+
+func TestTargets(t *testing.T) {
+	tests := []struct {
+		target string
+		label  string // 空なら誤り
+	}{
+		{"agent", "io.github.shinyaoguri.pochi.agent"},
+		{"runner/mac-01", "io.github.shinyaoguri.pochi.runner.mac-01"},
+		{"runner/" + strings.Repeat("a", 64), "io.github.shinyaoguri.pochi.runner." + strings.Repeat("a", 64)},
+		{"runner/" + strings.Repeat("a", 65), ""},
+		{"runner/", ""},
+		{"runner/a.b", ""},
+		{"runner/../x", ""},
+		{"runner/-a", ""},
+		{"runner", ""},
+		{"", ""},
+	}
+	for _, tt := range tests {
+		got, err := ParseTarget(tt.target)
+		if tt.label == "" {
+			if err == nil {
+				t.Errorf("ParseTarget(%q) = %q, 誤りになるはず", tt.target, got)
+			}
+			continue
+		}
+		if err != nil || got != tt.label {
+			t.Errorf("ParseTarget(%q) = %q, %v, want %q", tt.target, got, err, tt.label)
+		}
+		if back := Target(got); back != tt.target {
+			t.Errorf("Target(%q) = %q, want %q", got, back, tt.target)
+		}
+	}
+	if got := Target("com.example.other"); got != "com.example.other" {
+		t.Errorf("pochi のラベルでないものはそのまま返す: %q", got)
+	}
+}
+
+func TestQuote(t *testing.T) {
+	tests := []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"/bin/chmod", "-R", "go-rwx", "/var/pochi/runners/a"}, "/bin/chmod -R go-rwx /var/pochi/runners/a"},
+		{[]string{"dscl", ".", "-create", "/Users/_pochi", "Password", "*"}, "dscl . -create /Users/_pochi Password '*'"},
+		{[]string{"x", "pochi runner", "", "it's"}, `x 'pochi runner' '' 'it'\''s'`},
+	}
+	for _, tt := range tests {
+		if got := Quote(tt.argv); got != tt.want {
+			t.Errorf("Quote(%q) = %s, want %s", tt.argv, got, tt.want)
+		}
+	}
+}

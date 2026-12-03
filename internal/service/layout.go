@@ -1,0 +1,190 @@
+// Package service は、ランナーとエージェントを隠しユーザー `_pochi` の LaunchDaemon として動かす
+// (docs/decisions/0005・0015)。
+//
+// このパッケージは「何を実行するか」を Step の列として組み立てる部分と、それを実行する部分 (Manager.Apply) を
+// 分けてある。管理者権限が要る操作を、実行する前にそのまま見せられるようにするため。
+// plist とコマンド列の組み立ては OS に依存しない関数で、マシンに触るのは Commander の向こうだけなので、
+// Linux でもテストできる。
+package service
+
+import (
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// LabelPrefix は pochi が作る LaunchDaemon のラベルの接頭辞。
+// 持っているドメインが無いので、GitHub のアカウントを逆順にした名前を使う。
+const LabelPrefix = "io.github.shinyaoguri.pochi."
+
+// agentName はエージェントのラベルの末尾と、CLI で指す名前。
+const agentName = "agent"
+
+// runnerPrefix はランナーのラベルの、LabelPrefix に続く部分。
+const runnerPrefix = "runner."
+
+// daemonPath は LaunchDaemon に渡す PATH。launchd の既定 (/usr/bin:/bin:/usr/sbin:/sbin) には
+// Homebrew が入らず、ジョブが brew で入れた道具を見つけられないので足す。
+const daemonPath = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+// Layout は pochi がマシンに置くものの場所と、それを持つユーザー。
+// テストでは LaunchDaemonsDir を一時ディレクトリに向ける。
+type Layout struct {
+	// User と Group はランナーとエージェントを動かす隠しユーザーとそのグループ。
+	User, Group string
+	// DataDir は pochi のデータの根。User だけが入れる。
+	DataDir string
+	// HomeDir は User のホーム。ジョブが ~ に書くものを DataDir の直下に散らさないよう分ける。
+	HomeDir string
+	// RunnersDir の下に、ランナー 1 つにつき 1 ディレクトリを置く。
+	RunnersDir string
+	// SecretsDir は秘密鍵・トークンの置き場。
+	SecretsDir string
+	// LogDir は LaunchDaemon の標準出力・標準エラーの出力先。
+	LogDir string
+	// LaunchDaemonsDir は plist の置き場。
+	LaunchDaemonsDir string
+}
+
+// DefaultLayout は実機での配置を返す (docs/decisions/0015)。
+func DefaultLayout() Layout {
+	return Layout{
+		User:             "_pochi",
+		Group:            "_pochi",
+		DataDir:          "/var/pochi",
+		HomeDir:          "/var/pochi/home",
+		RunnersDir:       "/var/pochi/runners",
+		SecretsDir:       "/var/pochi/secrets",
+		LogDir:           "/Library/Logs/pochi",
+		LaunchDaemonsDir: "/Library/LaunchDaemons",
+	}
+}
+
+// RunnerDir は名前から決まる、ランナーの既定のディレクトリ。
+func (l Layout) RunnerDir(name string) string {
+	return filepath.Join(l.RunnersDir, name)
+}
+
+// PlistPath はラベルに対応する plist の場所。launchd の慣習どおり <ラベル>.plist にする。
+func (l Layout) PlistPath(label string) string {
+	return filepath.Join(l.LaunchDaemonsDir, label+".plist")
+}
+
+// LogPath はラベルに対応するログの場所 (agent.log・runner.<名前>.log)。
+func (l Layout) LogPath(label string) string {
+	return filepath.Join(l.LogDir, strings.TrimPrefix(label, LabelPrefix)+".log")
+}
+
+// AgentLabel はエージェントの LaunchDaemon のラベル。
+func AgentLabel() string {
+	return LabelPrefix + agentName
+}
+
+// runnerNameRE はランナー名に使える文字。ラベルと plist のファイル名に入るので、
+// 区切りに使う `.` と `/` を含めない。
+var runnerNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+
+// RunnerLabel はランナーの LaunchDaemon のラベル。名前に使えない文字があれば誤り。
+func RunnerLabel(name string) (string, error) {
+	if !runnerNameRE.MatchString(name) {
+		return "", fmt.Errorf("service: ランナー名 %q は使えない (英数字で始まり、英数字・_・- だけの 64 文字まで)", name)
+	}
+	return LabelPrefix + runnerPrefix + name, nil
+}
+
+// ParseTarget は CLI で指す名前 (`agent`・`runner/<名前>`) をラベルに直す。
+func ParseTarget(target string) (string, error) {
+	if target == agentName {
+		return AgentLabel(), nil
+	}
+	if name, ok := strings.CutPrefix(target, "runner/"); ok {
+		return RunnerLabel(name)
+	}
+	return "", fmt.Errorf("service: 対象 %q が分からない (agent か runner/<名前>)", target)
+}
+
+// Target はラベルを CLI で指す名前に戻す。pochi のラベルでなければそのまま返す。
+func Target(label string) string {
+	rest, ok := strings.CutPrefix(label, LabelPrefix)
+	if !ok {
+		return label
+	}
+	if name, ok := strings.CutPrefix(rest, runnerPrefix); ok {
+		return "runner/" + name
+	}
+	return rest
+}
+
+// AgentJob は `pochi agent` を動かす LaunchDaemon の定義を返す。bin は pochi のバイナリの絶対パス。
+func (l Layout) AgentJob(bin string) Job {
+	label := AgentLabel()
+	return Job{
+		Label:            label,
+		ProgramArguments: []string{bin, agentName},
+		UserName:         l.User,
+		GroupName:        l.Group,
+		WorkingDirectory: l.HomeDir,
+		Environment:      l.environment(nil),
+		LogPath:          l.LogPath(label),
+		Umask:            0o077,
+	}
+}
+
+// RunnerJob は dir にあるランナー 1 インスタンスを動かす LaunchDaemon の定義を返す。
+// dir の中身 (展開と登録) は呼び出す側が用意する。
+func (l Layout) RunnerJob(name, dir string) (Job, error) {
+	label, err := RunnerLabel(name)
+	if err != nil {
+		return Job{}, err
+	}
+	if err := checkTreePath(dir); err != nil {
+		return Job{}, err
+	}
+	return Job{
+		Label: label,
+		// 入口は公式に文書化されている run.sh。svc.sh が使う runsvc.sh は `svc.sh install` が
+		// 複製して初めてできるファイルなので当てにしない
+		ProgramArguments: []string{filepath.Join(dir, "run.sh")},
+		UserName:         l.User,
+		GroupName:        l.Group,
+		WorkingDirectory: dir,
+		// run.sh は RUNNER_MANUALLY_TRAP_SIG があるときだけ SIGTERM を受けてリスナーへ SIGINT を送る。
+		// 無いと、launchd が止めるときに実行中のジョブを畳む間が無い
+		Environment: l.environment(map[string]string{"RUNNER_MANUALLY_TRAP_SIG": "1"}),
+		LogPath:     l.LogPath(label),
+		// run.sh は「再試行しない」終わり方でも 0 を返す。登録が消えたランナーを launchd が
+		// 起こし続けても空回りが軽くて済むよう、間隔を既定の 10 秒より広げる
+		ThrottleInterval: 30,
+		// 公式の plist と同じ。ジョブが launchd の省電力の絞り込みを受けないようにする
+		ProcessType: "Interactive",
+		Umask:       0o077,
+	}, nil
+}
+
+// environment は LaunchDaemon に渡す環境変数。UserName を指定したときに launchd が何を入れるかに
+// 頼らず、ランナーとジョブが当てにする値を明示する。
+func (l Layout) environment(extra map[string]string) map[string]string {
+	env := map[string]string{
+		"HOME":    l.HomeDir,
+		"USER":    l.User,
+		"LOGNAME": l.User,
+		"PATH":    daemonPath,
+	}
+	for k, v := range extra {
+		env[k] = v
+	}
+	return env
+}
+
+// checkTreePath は、再帰的に所有者と権限を変えてよいパスかを確かめる。
+// 絶対パスで、正規化済みで、根から 2 階層以上深いこと (`/` や `/Users` を丸ごと変えないため)。
+func checkTreePath(path string) error {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return fmt.Errorf("service: %q は正規化済みの絶対パスでない", path)
+	}
+	if strings.Count(path, "/") < 2 {
+		return fmt.Errorf("service: %q は浅すぎる (根から 2 階層以上にする)", path)
+	}
+	return nil
+}
