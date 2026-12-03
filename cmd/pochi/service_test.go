@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -56,11 +57,16 @@ func newServiceDeps(t *testing.T, euid int) (serviceDeps, *recordingCommander) {
 	cmd := &recordingCommander{loaded: map[string]string{}}
 	layout := service.DefaultLayout()
 	layout.LaunchDaemonsDir = t.TempDir()
+	layout.SudoersFile = filepath.Join(t.TempDir(), "pochi")
 	return serviceDeps{
 		goos:       "darwin",
 		euid:       euid,
 		executable: func() (string, error) { return "/opt/homebrew/bin/pochi", nil },
-		manager:    &service.Manager{Layout: layout, Cmd: cmd, Sleep: func(time.Duration) {}},
+		manager: &service.Manager{
+			Layout: layout, Cmd: cmd, Sleep: func(time.Duration) {},
+			// 実機の /opt/homebrew/bin は管理者の所有で、本物の検査は通らない。ここでは通るものとして扱う
+			CheckBinary: func(string) error { return nil },
+		},
 	}, cmd
 }
 

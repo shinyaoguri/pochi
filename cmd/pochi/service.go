@@ -18,6 +18,8 @@ import (
 type serviceDeps struct {
 	goos string
 	euid int
+	// sudoUser は、sudo 越しに実行されたときの元のユーザー (SUDO_USER)。sudo が入れる値で、呼んだ側は偽れない。
+	sudoUser string
 	// executable は、エージェントとして登録する pochi 自身の場所を返す。
 	executable func() (string, error)
 	manager    *service.Manager
@@ -28,6 +30,7 @@ func runService(args []string, stdout, stderr io.Writer) int {
 	deps := serviceDeps{
 		goos:       runtime.GOOS,
 		euid:       os.Geteuid(),
+		sudoUser:   os.Getenv("SUDO_USER"),
 		executable: os.Executable,
 		manager:    &service.Manager{Layout: service.DefaultLayout(), Cmd: service.ExecCommander{}},
 	}
@@ -49,6 +52,10 @@ const serviceUsage = `pochi service — ランナーとエージェントを _po
 install・uninstall・start・stop は管理者権限が要る。実行する操作を先に表示するので、
 --dry-run で確かめてから sudo を付けて実行する。stop は再起動しても止まったままにし、start で戻す。
 uninstall は登録を外すだけで、_pochi ユーザーとデータ・ログは残す。
+
+install agent は、エージェント (_pochi) が設定の変更に合わせてランナーの LaunchDaemon を登録・解除できるよう、
+/etc/sudoers.d/pochi も置く。_pochi に許すのは pochi service install|uninstall runner/<マシン ID>-<連番> だけで、
+pochi のバイナリが root の所有で書き換えられない場所にあるときに限る。uninstall agent で消す。
 `
 
 func serviceMain(ctx context.Context, deps serviceDeps, args []string, stdout, stderr io.Writer) int {
@@ -117,10 +124,21 @@ func serviceMain(ctx context.Context, deps serviceDeps, args []string, stdout, s
 		return serviceStatus(ctx, deps, labels, stdout, stderr)
 	}
 
+	// エージェント (隠しユーザー) が sudoers の規則 (service.SudoersContent) で呼んだとき。規則は正規表現で引数を
+	// 縛っているが、それに頼り切らず、ここでも同じ範囲に絞る (docs/decisions/0025)
+	restricted := deps.euid == 0 && deps.sudoUser == deps.manager.Layout.User
+	if restricted {
+		if err := checkRestricted(verb, targets, bin, dir); err != nil {
+			fmt.Fprintf(stderr, "pochi service %s: %s から sudo で実行できるのは `pochi service install|uninstall runner/<マシン ID>-<連番>` だけです: %v\n",
+				verb, deps.sudoUser, err)
+			return exitError
+		}
+	}
+
 	var steps []service.Step
 	var err error
 	if verb == "install" {
-		steps, err = planInstall(ctx, deps, targets[0], *bin, *dir)
+		steps, err = planInstall(ctx, deps, targets[0], *bin, *dir, restricted, stderr)
 		var ue usageErr
 		if errors.As(err, &ue) {
 			return usageError("%v", err)
@@ -137,6 +155,10 @@ func serviceMain(ctx context.Context, deps serviceDeps, args []string, stdout, s
 				break
 			}
 			steps = append(steps, more...)
+			// エージェントを外したら、エージェントのための sudo の許可も要らない
+			if verb == "uninstall" && label == service.AgentLabel() {
+				steps = append(steps, deps.manager.PlanRemoveSudoers()...)
+			}
 		}
 	}
 	if err != nil {
@@ -168,11 +190,43 @@ func serviceMain(ctx context.Context, deps serviceDeps, args []string, stdout, s
 // usageErr は、引数の組み合わせの誤り。終了コードを使い方の誤りにするために区別する。
 type usageErr struct{ error }
 
+// checkRestricted は、隠しユーザーが sudo で呼んだときに受け付ける形かを確かめる:
+// install か uninstall で、対象は pochi が付ける名前のランナー 1 つだけ、置き場を変えるフラグは無し。
+func checkRestricted(verb string, targets []string, bin, dir *string) error {
+	if verb != "install" && verb != "uninstall" {
+		return fmt.Errorf("操作 %q は許していない", verb)
+	}
+	if len(targets) != 1 {
+		return errors.New("対象は 1 つだけ")
+	}
+	name, ok := strings.CutPrefix(targets[0], "runner/")
+	if !ok || !service.ManagedRunnerName(name) {
+		return fmt.Errorf("対象 %q は pochi が付ける名前のランナーでない", targets[0])
+	}
+	if (bin != nil && *bin != "") || (dir != nil && *dir != "") {
+		return errors.New("--bin と --dir は使えない")
+	}
+	return nil
+}
+
 // planInstall は install の操作を組み立てる: 隠しユーザーとディレクトリ → (ランナーなら) 所有者と権限 → LaunchDaemon。
-func planInstall(ctx context.Context, deps serviceDeps, target, bin, dir string) ([]service.Step, error) {
+// エージェントでは、エージェントがランナーの LaunchDaemon を登録・解除するための sudoers も置く。
+//
+// restricted (隠しユーザーが sudo で呼んだ) のときは、LaunchDaemon の登録だけを行う。ランナーのディレクトリは
+// 隠しユーザーが自分で作ったもので、所有者も権限もそろっている。隠しユーザーが中身を自由に置ける木を
+// root が再帰的に chown すると、ハードリンクを通じて木の外のファイルの所有者まで変えられてしまう。
+func planInstall(ctx context.Context, deps serviceDeps, target, bin, dir string, restricted bool, stderr io.Writer) ([]service.Step, error) {
 	m := deps.manager
+	if restricted {
+		name := strings.TrimPrefix(target, "runner/")
+		job, err := m.Layout.RunnerJob(name, m.Layout.RunnerDir(name))
+		if err != nil {
+			return nil, usageErr{err}
+		}
+		return m.PlanInstall(ctx, job)
+	}
 	var job service.Job
-	var secure []service.Step
+	var secure, sudoers []service.Step
 	if name, ok := strings.CutPrefix(target, "runner/"); ok {
 		if bin != "" {
 			return nil, usageErr{errors.New("--bin は agent にだけ使える")}
@@ -202,6 +256,7 @@ func planInstall(ctx context.Context, deps serviceDeps, target, bin, dir string)
 			return nil, usageErr{fmt.Errorf("--bin %q は絶対パスにする", bin)}
 		}
 		job = m.Layout.AgentJob(bin)
+		sudoers = planSudoers(m, bin, stderr)
 	}
 
 	steps, err := m.PlanSetup(ctx)
@@ -215,9 +270,24 @@ func planInstall(ctx context.Context, deps serviceDeps, target, bin, dir string)
 	}
 	if len(install) == 0 {
 		// サービスが入っていて変わりが無ければ、ディレクトリの権限の当て直しだけのために sudo を求めない
-		return nil, nil
+		return sudoers, nil
 	}
-	return append(steps, install...), nil
+	return append(append(steps, sudoers...), install...), nil
+}
+
+// planSudoers は、エージェントのための sudoers を置く操作を返す。bin が書き換えられる場所にあるなど、
+// 置けないときは理由を w に出して、置かずに進む (エージェントは動くが、ランナーの LaunchDaemon を自分では登録できない)。
+func planSudoers(m *service.Manager, bin string, w io.Writer) []service.Step {
+	steps, err := m.PlanSudoers(bin)
+	if err != nil {
+		fmt.Fprintf(w, `警告: %s に sudo の許可 (%s) を置きません: %v
+  エージェントは、設定の変更に合わせてランナーの LaunchDaemon を自分では登録・解除できません
+  (そのたびに sudo pochi service install runner/<名前> を手で実行することになります)。
+  pochi のバイナリを、root の所有で管理者以外が書き換えられない場所 (例: /usr/local/bin/pochi) に置いて実行し直してください。
+`, m.Layout.User, m.Layout.SudoersFile, err)
+		return nil
+	}
+	return steps
 }
 
 // printPlan は実行する操作を、実行する前にそのまま見せる。
@@ -225,7 +295,7 @@ func printPlan(w io.Writer, steps []service.Step) {
 	fmt.Fprintln(w, "次の操作を実行します (管理者権限が要る):")
 	for i, step := range steps {
 		fmt.Fprintf(w, "%3d. %s\n       %s\n", i+1, step.Desc, step)
-		if step.Kind == service.StepWriteFile {
+		if step.Kind == service.StepWriteFile || step.Kind == service.StepInstallSudoers {
 			for _, line := range strings.Split(strings.TrimRight(string(step.Data), "\n"), "\n") {
 				fmt.Fprintf(w, "       | %s\n", line)
 			}

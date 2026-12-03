@@ -54,6 +54,9 @@ type Layout struct {
 	LogDir string
 	// LaunchDaemonsDir は plist の置き場。
 	LaunchDaemonsDir string
+	// SudoersFile は、隠しユーザーに LaunchDaemon の登録と解除だけを許す sudoers の drop-in (docs/decisions/0025)。
+	// sudo は名前に `.` を含むファイルを読まないので、拡張子を付けない。
+	SudoersFile string
 }
 
 // DefaultLayout は実機での配置を返す (docs/decisions/0017)。
@@ -70,6 +73,7 @@ func DefaultLayout() Layout {
 		MachineFile:      "/var/pochi/machine.json",
 		LogDir:           "/Library/Logs/pochi",
 		LaunchDaemonsDir: "/Library/LaunchDaemons",
+		SudoersFile:      "/etc/sudoers.d/pochi",
 	}
 }
 
