@@ -61,7 +61,8 @@ runners:
 
 - 表に無いキーは誤りにする (綴りの間違いを黙って無視しない)
 - `scope` は `org:<org>` だけ。v1 の `pochi validate` はそれ以外を弾く ([ADR-0010](../decisions/0010-org-runners-only-in-v1.md))
-- `id` はマシン ID で、ランナー名 (`<id>-<連番>`) と GitHub App の名前の既定に使う。文字種の規則は `pochi app create` が検査するマシン ID と同じ。
+- `id` はマシン ID で、ランナー名 (`<id>-<連番>`) と GitHub App の名前に使う。App の名前は `pochi-<org>-<id>` を既定にする
+  ([ADR-0016](../decisions/0016-app-manifest-flow.md))。文字種の規則は `pochi app create` が検査するマシン ID と同じ。
   24 文字という上限は、名前を短く保つために pochi が決めた値 (GitHub の制約から導いたものではない)
 - ランナー名は `<id>-<連番>` を既定にする (例: `mac-mini-1-1`)
 - 書かれていないランナーは、pochi が作ったものに限って削除する (手で登録したランナーには触れない)。

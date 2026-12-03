@@ -56,6 +56,8 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
   ([config-repo.md](docs/design/config-repo.md))。スキーマを変えるときは表と雛形を一緒に直す
 - `templates/config/` — 設定リポジトリの雛形 (template リポジトリ `pochi-config-template` の中身の正本)。
   中のワークフローはこのリポジトリの CI としては動かない。`go test` が、雛形が `pochi validate` を通ることを確かめる
+- `internal/ghapp/` — GitHub App を manifest フローで作る (`pochi app create`。[0016](docs/decisions/0016-app-manifest-flow.md))。秘密鍵は `KeySaver` に渡すだけで、保管は持たない
+- `internal/service/` — `_pochi` ユーザーと LaunchDaemon ([0017](docs/decisions/0017-launchdaemon-service-layout.md))。操作の組み立てと実行を分け、マシンに触るのは `Commander` の向こうだけ
 - テストは対象と同じディレクトリの `_test.go`
 - 表示側 (表示アプリの殻・renderer) は M4 でトップレベルの別ディレクトリに入る
 - `docs/design/` — 設計の叩き台
