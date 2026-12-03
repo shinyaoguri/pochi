@@ -185,7 +185,7 @@ func (m *Manager) install(ctx context.Context, archive string, inst Instance, to
 	if err := extract(archive, inst.Dir); err != nil {
 		return err
 	}
-	if err := provision(inst); err != nil {
+	if err := m.provision(inst); err != nil {
 		return err
 	}
 	cmd, err := m.RegisterCommand(inst, token)
@@ -322,6 +322,11 @@ func (m *Manager) Remove(ctx context.Context, name string) error {
 	}
 	if err := os.RemoveAll(inst.Dir); err != nil {
 		return fmt.Errorf("runner: %s を消せない: %w", inst.Dir, err)
+	}
+	// 受け口に残ったイベントを片付ける。消さないと、もういないランナーのファイルが残り続け、
+	// エージェントが起動のたびに読み直す (docs/decisions/0018)。ランナーは止まっているので、書き足す hook はいない
+	if err := m.removeInbox(name); err != nil {
+		return fmt.Errorf("runner: %s は消したが、job hook の受け口のファイルを消せない (手で消す): %w", name, err)
 	}
 	return nil
 }

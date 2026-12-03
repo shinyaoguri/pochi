@@ -71,4 +71,5 @@ type TokenSource interface {
   (エージェントに任せるか、`sudo -u _pochi` で動かす)。これで困る場面が出たら、この ADR を改める
 - 既定の場所のディレクトリを誰の所有にするか、ランナーのディレクトリとどう並べるかは #7 で決める。変えるときは既定の場所の定数を直す
 - インストール ID をどこに持つかは決めていない (`pochi.yaml` にあるのは App ID だけ)。#4 か #8 で決める
+  → 保存しないと決めた。起動のたびに App の JWT で引く ([0025](0025-init-and-machine-settings.md))
 - PAT に対応するとき ([0009](0009-github-app-only-in-v1.md)) は、`TokenSource` の実装を 1 つ足せば済む

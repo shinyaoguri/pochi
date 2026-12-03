@@ -55,6 +55,10 @@ func newRunnerFixture(t *testing.T, user string, euid int) *runnerFixture {
 	layout := service.DefaultLayout()
 	layout.RunnersDir = filepath.Join(root, "runners")
 	layout.SecretsDir = filepath.Join(root, "secrets")
+	layout.HooksDir = filepath.Join(root, "hooks")
+	layout.HookInboxDir = filepath.Join(root, "hooks", "inbox")
+	layout.MachineFile = filepath.Join(root, "machine.json")
+	layout.SudoersFile = filepath.Join(root, "sudoers.d", "pochi")
 	layout.LaunchDaemonsDir = filepath.Join(root, "LaunchDaemons")
 	for _, dir := range []string{layout.RunnersDir, layout.SecretsDir, layout.LaunchDaemonsDir} {
 		if err := os.Mkdir(dir, 0o700); err != nil {

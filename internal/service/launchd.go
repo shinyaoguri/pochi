@@ -22,6 +22,9 @@ type Manager struct {
 	Cmd    Commander
 	// Sleep は待ちに使う。nil なら time.Sleep (テストで待たないために差し替える)。
 	Sleep func(time.Duration)
+	// CheckBinary は、sudoers で許すバイナリを隠しユーザーが書き換えられないことを確かめる。
+	// nil なら CheckSudoersBinary (テストでは、root の所有のバイナリを用意できないので差し替える)。
+	CheckBinary func(bin string) error
 }
 
 // ErrNotInstalled は、plist が置かれていないサービスを操作しようとしたときに返す。

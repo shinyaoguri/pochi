@@ -33,8 +33,9 @@ var (
 	shaRE = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 )
 
-// checkTarget は、見に行くリポジトリとブランチの名前が URL に載せてよい形かを確かめる。
-func checkTarget(owner, repo, branch string) error {
+// CheckTarget は、見に行くリポジトリとブランチの名前が URL に載せてよい形かを確かめる。
+// マシン側の設定 (internal/machine) も、保存する前と読んだあとに同じ規則で確かめる。
+func CheckTarget(owner, repo, branch string) error {
 	if !ownerRE.MatchString(owner) {
 		return fmt.Errorf("configsync: owner %q が正しくない", owner)
 	}

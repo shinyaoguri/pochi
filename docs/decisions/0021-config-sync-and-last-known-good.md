@@ -144,8 +144,10 @@ tar の終わりのあとも gzip の末尾まで読み、検査合計を確か�
 - **どのリポジトリを見るか (owner/repo・ブランチ) をマシン側のどこに持つかは決めていない。** `pochi.yaml` は設定リポジトリの中にあるので
   そこには書けない。`configsync` は引数で受けるだけにし、置き場は `pochi init` (#8) で決める
   (インストール ID の置き場が未定であること — [0015](0015-app-key-storage-and-token-source.md) — と同じ種類の問題)
+  → `/var/pochi/machine.json` に持つ ([0025](0025-init-and-machine-settings.md))
 - 取り込んだ `pochi.yaml` の `id`・`github.app_id` が、このマシンのものと合っているかは確かめていない
   (別のマシンの設定リポジトリを誤って指したときに気付けない)。マシン側の持ち物が決まる #8 で扱う
+  → `machine.Machine.CheckConfig` で確かめる ([0025](0025-init-and-machine-settings.md))。エージェントへの配線は別の PR
 - GitHub App には、設定リポジトリへの `contents: read` が要る (manifest が求める権限に入っている — [0016](0016-app-manifest-flow.md))。
   App を設定リポジトリにインストールし忘れていると 404 になり、`access` として `error` になる
 - 失敗が続いても、確かめる間隔は延ばさない (レート制限のときだけ延ばす)。401・404 が続くと 1 分ごとにレート制限を 1 つ使うが、

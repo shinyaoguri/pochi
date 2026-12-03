@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/shinyaoguri/pochi/internal/config"
+	"github.com/shinyaoguri/pochi/internal/jobhook"
 )
 
 // MarkerName は、pochi が作ったランナーのディレクトリに置く印のファイル名。
@@ -34,11 +35,45 @@ type marker struct {
 // provision は、展開したランナーのディレクトリに pochi が置くものを置く。
 //
 // Add が、展開のあと・config.sh の前に 1 回だけ呼ぶ。ランナーのディレクトリへ pochi が足すものは
-// ここに集める。job hooks のスクリプトと `.env` (internal/jobhook の Install・WriteEnv。#12) も
-// ここで置く。config.sh は既にある `.env` に足りない行を足すだけなので、先に置いてよい。
-func provision(inst Instance) error {
+// ここに集める: 印と、job hooks のスクリプトを指す `.env` の 2 行 (docs/decisions/0018)。
+// config.sh は既にある `.env` に足りない行を足すだけなので、先に置いてよい。
+//
+// hook のスクリプトそのものは、ランナーのディレクトリの外 (Layout.HooksDir) に置く。全ランナーで共有し、
+// 中身は受け口の場所だけで決まるので、何度書いても同じになる (pochi を更新したあとの Add で新しい版に替わる)。
+// 受け口のディレクトリはエージェントが作る。無い間、hook は何も書かずに終わる。
+func (m *Manager) provision(inst Instance) error {
 	// 印を最初に置く。このあとで止まっても、pochi が作ったディレクトリだと分かり、Remove で片付けられる
-	return writeMarker(inst)
+	if err := writeMarker(inst); err != nil {
+		return err
+	}
+	scripts, err := jobhook.Install(m.Layout.HooksDir, m.Layout.HookInboxDir)
+	if err != nil {
+		return fmt.Errorf("runner: job hooks を置けない: %w", err)
+	}
+	if _, err := jobhook.WriteEnv(filepath.Join(inst.Dir, envFileName), scripts); err != nil {
+		return fmt.Errorf("runner: job hooks を置けない: %w", err)
+	}
+	return nil
+}
+
+// envFileName は、actions/runner が起動時に読む環境変数のファイル (ランナーのディレクトリの直下)。
+const envFileName = ".env"
+
+// inboxFiles は、name のランナーの hook が受け口に作るファイル (本体と、退かした 1 世代。docs/decisions/0018)。
+func (m *Manager) inboxFiles(name string) []string {
+	base := filepath.Join(m.Layout.HookInboxDir, name+".jsonl")
+	return []string{base, base + ".1"}
+}
+
+// removeInbox は、消したランナーの受け口のファイルを片付ける。無ければ何もしない。
+func (m *Manager) removeInbox(name string) error {
+	var errs []error
+	for _, path := range m.inboxFiles(name) {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // writeMarker は inst の印を inst.Dir に書く (一時ファイルに書いてから rename する)。

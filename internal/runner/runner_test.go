@@ -460,7 +460,7 @@ func TestRemoveUnregisteredLeftover(t *testing.T) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := provision(Instance{Name: "mac-mini-1-1", MachineID: "mac-mini-1", Scope: "org:mylab", Group: "Default", Dir: dir}); err != nil {
+	if err := m.provision(Instance{Name: "mac-mini-1-1", MachineID: "mac-mini-1", Scope: "org:mylab", Group: "Default", Dir: dir}); err != nil {
 		t.Fatal(err)
 	}
 	list := mustList(t, m)

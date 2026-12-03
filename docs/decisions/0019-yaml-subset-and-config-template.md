@@ -62,6 +62,7 @@ Go の標準ライブラリに YAML は無く、監視側は標準ライブラ�
 - **雛形を template リポジトリにだけ置く**: スキーマの変更と雛形の変更が別のリポジトリに割れ、雛形が壊れても気付けない
 - **雛形をバイナリに埋め込み、`pochi init` が書き出す**: [0011](0011-independent-machines.md) は設定リポジトリを template から作ると決めており、
   GitHub の template リポジトリのほうが `pochi` を入れる前でも中身を見られる。埋め込みが要るかは #8 で決める
+  → 埋め込まない。`pochi init` は `pochi.yaml` 1 枚の雛形を表示する ([0025](0025-init-and-machine-settings.md))
 
 ## 影響
 

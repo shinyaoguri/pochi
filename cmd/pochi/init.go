@@ -1,0 +1,1008 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/signal"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/shinyaoguri/pochi/internal/config"
+	"github.com/shinyaoguri/pochi/internal/configsync"
+	"github.com/shinyaoguri/pochi/internal/ghapp"
+	"github.com/shinyaoguri/pochi/internal/ghauth"
+	"github.com/shinyaoguri/pochi/internal/machine"
+	"github.com/shinyaoguri/pochi/internal/runner"
+	"github.com/shinyaoguri/pochi/internal/service"
+)
+
+// defaultConfigTemplate は、設定リポジトリの template の既定 (中身の正本は templates/config/。docs/decisions/0019)。
+const defaultConfigTemplate = "shinyaoguri/pochi-config-template"
+
+// configPollInterval は、設定リポジトリが用意されるのを待つ間に確かめ直す間隔。
+const configPollInterval = 10 * time.Second
+
+// initGitHub は、`pochi init` の隠しユーザーの段が GitHub とランナーに触るところ。テストで差し替える。
+type initGitHub interface {
+	// InstallationID は、App を organization に入れたときの ID (GitHub に確かめた値)。
+	InstallationID() int64
+	// RunnerNames は、organization に登録されているランナーの名前をすべて返す。
+	RunnerNames(ctx context.Context) ([]string, error)
+	// SyncConfig は、設定リポジトリを 1 回取りに行き、検査を通った設定を返す。
+	// 失敗は *configsync.Failure (読めない・検査を通らない・一時的) で返す。
+	SyncConfig(ctx context.Context) (*config.Config, error)
+	// AddRunner はランナーを 1 インスタンス導入して登録する。
+	AddRunner(ctx context.Context, spec runner.Spec) (runner.Instance, error)
+	// Close は、使った一時的なものを片付ける。
+	Close()
+}
+
+// initDeps は `pochi init` がマシンと GitHub に触るところ。テストで差し替える。
+type initDeps struct {
+	goos       string
+	euid       int
+	username   func() (string, error)
+	hostname   func() (string, error)
+	executable func() (string, error)
+	service    *service.Manager
+	// local はランナーの置き場を読むだけに使う。
+	local *runner.Manager
+	// createApp は manifest フローで App を作る (ブラウザを使う)。
+	createApp   func(ctx context.Context, opts ghapp.Options) (ghapp.Result, error)
+	openBrowser func(url string) error
+	// runAs は、argv を user として実行し、出力をそのまま流す。root から隠しユーザーの段を起こすのに使う。
+	runAs func(ctx context.Context, user string, argv []string, stdout, stderr io.Writer) error
+	// github は、マシン側の設定と秘密鍵から、GitHub に触る口を開く (隠しユーザーとして呼ぶ)。
+	github func(ctx context.Context, m machine.Machine) (initGitHub, error)
+	// rootOwned は、path が root の所有で、ほかに名前 (ハードリンク) を持たない通常のファイルかを返す。
+	rootOwned func(path string) bool
+	// after は d だけ待つためのチャネルを返す。
+	after func(d time.Duration) <-chan time.Time
+}
+
+// runInit は `pochi init` の入口。
+func runInit(args []string, stdout, stderr io.Writer) int {
+	layout := service.DefaultLayout()
+	deps := initDeps{
+		goos: runtime.GOOS,
+		euid: os.Geteuid(),
+		username: func() (string, error) {
+			u, err := user.Current()
+			if err != nil {
+				return "", err
+			}
+			return u.Username, nil
+		},
+		hostname:    os.Hostname,
+		executable:  os.Executable,
+		service:     &service.Manager{Layout: layout, Cmd: service.ExecCommander{}},
+		local:       &runner.Manager{Layout: layout},
+		createApp:   appCreate,
+		openBrowser: appOpenBrowser,
+		runAs:       execAs(layout),
+		rootOwned:   rootOwnedFile,
+		github:      openInitGitHub(layout, ""),
+		after:       time.After,
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return initMain(ctx, deps, args, stdout, stderr)
+}
+
+const initUsage = `pochi init — この Mac を organization のセルフホストランナーにする (最初の 1 回の設定)
+
+使い方:
+  sudo pochi init --org <org> [--id <マシン ID>] [フラグ]
+
+この Mac 専用の GitHub App と設定リポジトリを用意し、_pochi ユーザー・ランナー・LaunchDaemon までを続けて設定する。
+どの段も「済んでいるか」を確かめてから進むので、途中で止まっても同じコマンドをやり直せば続きから進む。
+sudo を付けずに実行するか --dry-run を付けると、行う操作を表示するだけで何も変えない。
+
+GitHub App の作成とインストールは、この Mac のブラウザで行う (GitHub の画面を 2 回進める)。
+設定リポジトリは pochi からは作れないので、作り方を表示して、用意されるのを待つ。
+管理者権限の要らない段 (GitHub への問い合わせ・ランナーの導入と登録) は、_pochi に切り替えて行う。
+
+フラグ:
+  --org <org>             ランナーを登録する organization (必須)
+  --id <マシン ID>         このマシンの ID (既定はホスト名から作る)。英小文字・数字・ハイフンで 24 文字まで。
+                          organization の中で重ならないようにする (ランナー名 <ID>-<連番> と App の名前に使う)
+  --app-name <名前>        GitHub App の名前 (既定は pochi-<org>-<マシン ID>。34 文字まで。マシン ID を含めること)
+  --config-repo <名前>     設定リポジトリの名前 (既定は pochi-config-<マシン ID>。organization の下に置く)
+  --config-branch <名前>   設定リポジトリの見るブランチ (既定は main)
+  --template <owner/repo>  設定リポジトリの template (既定は ` + defaultConfigTemplate + `)。空にすると template を案内しない
+  --app-id <App ID>       既にある App を使う (pochi app create で作った・秘密鍵を発行し直した、など)。ブラウザでの作成を飛ばす
+  --key <秘密鍵>           --app-id の App の秘密鍵 (PEM)。_pochi だけが読める置き場へ写す。置き場に既にあれば要らない
+  --allow-existing-runners
+                          organization に <マシン ID>-<連番> のランナーが登録済みでも進む
+                          (このマシンの以前の登録の残りだと分かっているときだけ。同じ名前の登録は置き換わる)
+  --timeout <時間>         ブラウザでの操作と、設定リポジトリが用意されるのを待つ時間 (既定は 15m)
+  --dry-run               行う操作を表示するだけで、何も変えない
+`
+
+type initOptions struct {
+	org, id, appName     string
+	configRepo, branch   string
+	template             string
+	appID                int64
+	key                  string
+	allowExistingRunners bool
+	timeout              time.Duration
+	dryRun               bool
+}
+
+// initCmd は `pochi init` 1 回分の実行。
+type initCmd struct {
+	deps           initDeps
+	o              initOptions
+	args           []string
+	stdout, stderr io.Writer
+	layout         service.Layout
+
+	// want は、フラグから決まるマシン側の設定 (App の ID と slug はまだ入っていない)。
+	want    machine.Machine
+	appName string
+	// saved は、マシンに保存済みの設定。found が false なら、まだ無いか、読む権限が無い (unreadable)。
+	saved             machine.Machine
+	found, unreadable bool
+}
+
+var templateRE = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100})$`)
+
+func initMain(ctx context.Context, deps initDeps, args []string, stdout, stderr io.Writer) int {
+	var o initOptions
+	flags := flag.NewFlagSet("pochi init", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() {}
+	flags.StringVar(&o.org, "org", "", "")
+	flags.StringVar(&o.id, "id", "", "")
+	flags.StringVar(&o.appName, "app-name", "", "")
+	flags.StringVar(&o.configRepo, "config-repo", "", "")
+	flags.StringVar(&o.branch, "config-branch", "", "")
+	flags.StringVar(&o.template, "template", defaultConfigTemplate, "")
+	flags.Int64Var(&o.appID, "app-id", 0, "")
+	flags.StringVar(&o.key, "key", "", "")
+	flags.BoolVar(&o.allowExistingRunners, "allow-existing-runners", false, "")
+	flags.DurationVar(&o.timeout, "timeout", 15*time.Minute, "")
+	flags.BoolVar(&o.dryRun, "dry-run", false, "")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprint(stdout, initUsage)
+			return exitOK
+		}
+		fmt.Fprint(stderr, "\n"+initUsage)
+		return exitUsage
+	}
+	c := &initCmd{deps: deps, o: o, args: args, stdout: stdout, stderr: stderr, layout: deps.service.Layout}
+	switch {
+	case flags.NArg() > 0:
+		return c.usageError("余分な引数 %q", flags.Args())
+	case o.org == "":
+		return c.usageError("--org は必須です")
+	case o.timeout <= 0:
+		return c.usageError("--timeout は正の時間にしてください")
+	case o.appID < 0:
+		return c.usageError("--app-id は正の整数にしてください")
+	}
+	if o.template != "" && !templateRE.MatchString(o.template) {
+		return c.usageError("--template %q は <owner>/<repo> の形にしてください", o.template)
+	}
+	// 使い方の誤りは OS を問わず先に返す。そのあとで、macOS でなければ何もせずに断る
+	if deps.goos != "darwin" {
+		// マシン ID の既定はホスト名から作るので、OS を問わず確かめられるものだけ先に見る
+		if o.id != "" {
+			if err := machine.CheckID(o.id); err != nil {
+				return c.usageError("--id: %v", err)
+			}
+		}
+		fmt.Fprintln(stderr, "pochi init: macOS でだけ使えます")
+		return exitError
+	}
+
+	if code, ok := c.resolve(); !ok {
+		return code
+	}
+	who, err := deps.username()
+	if err != nil {
+		return c.fail(err)
+	}
+	// root が隠しユーザーとして起こした段 (か、sudo -u _pochi で直接呼ばれたとき)。計画は親が見せてある
+	if who == c.layout.User && !o.dryRun {
+		return c.runnerUserStage(ctx)
+	}
+
+	if err := c.printPlan(ctx); err != nil {
+		return c.fail(err)
+	}
+	if o.dryRun {
+		return exitOK
+	}
+	if deps.euid != 0 {
+		fmt.Fprintln(stderr, "\npochi init: 管理者権限が要るので何も実行していません。上の内容でよければ sudo を付けて実行し直してください")
+		return exitError
+	}
+	return c.rootStages(ctx)
+}
+
+func (c *initCmd) usageError(format string, a ...any) int {
+	fmt.Fprintf(c.stderr, "pochi init: %s\n\n%s", fmt.Sprintf(format, a...), initUsage)
+	return exitUsage
+}
+
+func (c *initCmd) fail(err error) int {
+	fmt.Fprintf(c.stderr, "pochi init: %v\n", err)
+	return exitError
+}
+
+// keyPath は、秘密鍵の置き場 (隠しユーザーだけが読める)。
+func (c *initCmd) keyPath() string {
+	return filepath.Join(c.layout.SecretsDir, filepath.Base(ghauth.DefaultPrivateKeyPath))
+}
+
+// resolve は、フラグと保存済みのマシン側の設定から、このマシンの ID・organization・設定リポジトリを決める。
+// 保存済みの設定があれば、それが正本で、フラグが食い違えば止まる (別のマシン ID で黙って作り直さない)。
+func (c *initCmd) resolve() (code int, ok bool) {
+	saved, err := machine.Load(c.layout.MachineFile)
+	switch {
+	case err == nil:
+		c.saved, c.found = saved, true
+	case errors.Is(err, machine.ErrNotInitialized):
+	case errors.Is(err, fs.ErrPermission):
+		// 置き場は隠しユーザーしか入れない。管理者権限が無いと、済んでいるかどうかを確かめられない
+		c.unreadable = true
+	default:
+		return c.fail(fmt.Errorf("%w\n直せないときは、%s を消してから --app-id <App ID> を付けてやり直してください", err, c.layout.MachineFile)), false
+	}
+
+	id := c.o.id
+	if id == "" && c.found {
+		id = c.saved.ID
+	}
+	if id == "" {
+		host, err := c.deps.hostname()
+		if err != nil {
+			return c.usageError("ホスト名を取れません (--id でマシン ID を指定してください): %v", err), false
+		}
+		var made bool
+		if id, made = machine.IDFromHostname(host); !made {
+			return c.usageError("ホスト名 %q からマシン ID を作れません。--id で指定してください", host), false
+		}
+	}
+	if err := machine.CheckID(id); err != nil {
+		return c.usageError("--id: %v", err), false
+	}
+	c.want = machine.Machine{ID: id, Org: c.o.org, AppID: c.o.appID, ConfigRepo: machine.DefaultConfigRepo(c.o.org, id)}
+	if c.found {
+		// フラグを省いたら、保存済みの値を使う
+		c.want.ConfigRepo = c.saved.ConfigRepo
+	}
+	if c.o.configRepo != "" {
+		c.want.ConfigRepo.Name = c.o.configRepo
+	}
+	if c.o.branch != "" {
+		c.want.ConfigRepo.Branch = c.o.branch
+	}
+	if err := configsync.CheckTarget(c.want.ConfigRepo.Owner, c.want.ConfigRepo.Name, c.want.ConfigRepo.Branch); err != nil {
+		return c.usageError("%v", err), false
+	}
+	// organization の名前と、App の名前 (34 文字まで) を、GitHub へ行く前に確かめる
+	if c.appName, err = ghapp.AppName(c.o.org, id, c.o.appName); err != nil {
+		return c.usageError("%v", err), false
+	}
+
+	if c.found {
+		var diffs []string
+		if !strings.EqualFold(c.saved.Org, c.want.Org) {
+			diffs = append(diffs, fmt.Sprintf("organization が %s (指定は %s)", c.saved.Org, c.want.Org))
+		}
+		if c.saved.ID != c.want.ID {
+			diffs = append(diffs, fmt.Sprintf("マシン ID が %s (指定は %s)", c.saved.ID, c.want.ID))
+		}
+		if c.o.appID > 0 && c.saved.AppID != c.o.appID {
+			diffs = append(diffs, fmt.Sprintf("App ID が %d (指定は %d)", c.saved.AppID, c.o.appID))
+		}
+		if c.saved.ConfigRepo != c.want.ConfigRepo {
+			diffs = append(diffs, fmt.Sprintf("設定リポジトリが %s (指定は %s)", repoString(c.saved.ConfigRepo), repoString(c.want.ConfigRepo)))
+		}
+		if len(diffs) > 0 {
+			fmt.Fprintf(c.stderr, `pochi init: このマシンは、すでに別の内容で初期設定されています (%s):
+  %s
+続きから進めるなら、保存済みの内容に合わせて実行し直してください (--id などを省けば、保存済みの値を使います)。
+作り直すなら、先に GitHub App を削除し、%s と %s を消してください。
+`, c.layout.MachineFile, strings.Join(diffs, "\n  "), c.layout.MachineFile, c.keyPath())
+			return exitError, false
+		}
+		c.want = c.saved
+	}
+	return exitOK, true
+}
+
+func repoString(r machine.Repo) string {
+	return fmt.Sprintf("%s/%s (%s)", r.Owner, r.Name, r.Branch)
+}
+
+// printPlan は、行う段を実行の前に見せる。マシンの状態は読むだけで、変えない。
+func (c *initCmd) printPlan(ctx context.Context) error {
+	l, m := c.layout, c.want
+	app := fmt.Sprintf("GitHub App %q をこの Mac のブラウザで作り、%s にインストールする", c.appName, m.Org)
+	switch {
+	case c.found:
+		app = fmt.Sprintf("GitHub App (App ID %d) は作成済み", c.saved.AppID)
+	case c.o.appID > 0:
+		app = fmt.Sprintf("既にある GitHub App (App ID %d) を使う", c.o.appID)
+	}
+	note := ""
+	if c.unreadable {
+		note = fmt.Sprintf("\n(%s は %s だけが読めるので、どこまで済んでいるかは sudo を付けないと分かりません)\n", l.DataDir, l.User)
+	}
+	fmt.Fprintf(c.stdout, `この Mac を %s のセルフホストランナーにします (マシン ID: %s)。
+%s
+次の段を順に行います。済んでいる段は飛ばします:
+  1. [root]    %s ユーザーと置き場 (%s) を用意する
+  2. [root]    %s
+               秘密鍵は %s、マシン側の設定は %s に置く
+  3. [%s]  マシン ID が、%s に登録済みのランナー名 (%s-<連番>) と重ならないことを確かめる
+  4. [%s]  設定リポジトリ %s の pochi.yaml を確かめる。無ければ作り方を表示して待つ
+  5. [%s]  pochi.yaml の runners どおりに、足りないランナーを導入して登録する
+  6. [root]    エージェントとランナーを LaunchDaemon として登録し、%s を置く
+
+`, m.Org, m.ID, note, l.User, l.DataDir, app, c.keyPath(), l.MachineFile,
+		l.User, m.Org, m.ID, l.User, repoString(m.ConfigRepo), l.User, l.SudoersFile)
+
+	steps, err := c.deps.service.PlanSetup(ctx)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(c.stdout, "1 の段:")
+	printPlan(c.stdout, steps)
+	services, err := c.planServices(ctx, c.stderr)
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		// ランナーの置き場を読めない。登録するものは、実行の段で表示する
+	case err != nil:
+		return err
+	case len(services) > 0:
+		fmt.Fprintln(c.stdout, "\n6 の段 (いま分かっている分。ランナーは 5 の段のあとで決まる):")
+		printPlan(c.stdout, services)
+	}
+	return nil
+}
+
+// rootStages は、root として行う段を進め、途中で隠しユーザーの段を起こす。
+func (c *initCmd) rootStages(ctx context.Context) int {
+	m := c.deps.service
+	apply := func(title string, steps []service.Step) error {
+		if len(steps) == 0 {
+			return nil
+		}
+		fmt.Fprintf(c.stdout, "\n== %s\n", title)
+		return m.Apply(ctx, steps, c.stdout)
+	}
+
+	// 1. 隠しユーザーと置き場。install -d は既にあるディレクトリにも所有者と権限を当て直すので、毎回行う
+	steps, err := m.PlanSetup(ctx)
+	if err != nil {
+		return c.fail(err)
+	}
+	if err := apply("1. "+c.layout.User+" ユーザーと置き場を用意する", steps); err != nil {
+		return c.fail(err)
+	}
+
+	// 2. GitHub App と、マシン側の設定
+	fmt.Fprintf(c.stdout, "\n== 2. GitHub App とマシン側の設定\n")
+	if code, ok := c.ensureApp(ctx); !ok {
+		return code
+	}
+	// root が保存した鍵を、隠しユーザーの所有にする (鍵は所有者しか読めない。docs/decisions/0015)。
+	// 鍵の置き場は隠しユーザーが書けるので、root の所有の、ほかに名前 (ハードリンク) を持たない通常のファイルで
+	// あるときだけ行う。隠しユーザーが置いたものの所有者を、root として変えることはしない
+	if c.deps.rootOwned(c.keyPath()) {
+		secure, err := service.SecureSteps(c.layout, c.keyPath())
+		if err != nil {
+			return c.fail(err)
+		}
+		if err := m.Apply(ctx, secure, c.stdout); err != nil {
+			return c.fail(err)
+		}
+	}
+
+	// 3〜5. 隠しユーザーとして、同じコマンドを起こす (pochi は sudo を呼ばず、root から直接ユーザーを切り替える)
+	bin, err := c.deps.executable()
+	if err != nil {
+		return c.fail(fmt.Errorf("pochi 自身の場所が分からない: %w", err))
+	}
+	fmt.Fprintf(c.stdout, "\n== 3〜5. %s として、GitHub への問い合わせとランナーの導入を行う\n", c.layout.User)
+	if err := c.deps.runAs(ctx, c.layout.User, append([]string{bin, "init"}, c.args...), c.stdout, c.stderr); err != nil {
+		fmt.Fprintf(c.stderr, `
+pochi init: %s として行う段が終わりませんでした (%v)。
+上の表示に従って直してから、同じコマンドをやり直してください (済んだ段は飛ばします)。
+%s を実行できないと表示されたときは、pochi のバイナリ (%s) を %s が実行できる場所 (例: /usr/local/bin) に置いてください。
+`, c.layout.User, err, bin, bin, c.layout.User)
+		return exitError
+	}
+
+	// 6. LaunchDaemon と sudoers
+	services, err := c.planServices(ctx, c.stderr)
+	if err != nil {
+		return c.fail(err)
+	}
+	if err := apply("6. エージェントとランナーを LaunchDaemon として登録する", services); err != nil {
+		return c.fail(err)
+	}
+
+	fmt.Fprintf(c.stdout, `
+初期設定が終わりました。
+  状態の確認:        pochi service status
+  ランナーの一覧:    https://github.com/organizations/%s/settings/actions/runners
+  これからの変更:    設定リポジトリ %s の pochi.yaml を PR で直す
+`, c.want.Org, repoString(c.want.ConfigRepo))
+	return exitOK
+}
+
+// ensureApp は、GitHub App・秘密鍵・マシン側の設定がそろった状態にする。そろっていれば何もしない。
+func (c *initCmd) ensureApp(ctx context.Context) (code int, ok bool) {
+	keyPath := c.keyPath()
+	haveKey := false
+	if info, err := os.Lstat(keyPath); err == nil {
+		if !info.Mode().IsRegular() {
+			return c.fail(fmt.Errorf("秘密鍵 %s が通常のファイルでない", keyPath)), false
+		}
+		haveKey = true
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return c.fail(err), false
+	}
+	// installKey は --key の鍵を置き場へ写す (所有者と権限は、このあとの段がそろえる)
+	installKey := func() error {
+		step, err := keyInstallStep(c.layout, c.o.key)
+		if err != nil {
+			return err
+		}
+		if err := c.deps.service.Apply(ctx, []service.Step{step}, c.stdout); err != nil {
+			return err
+		}
+		fmt.Fprintf(c.stdout, "写したあとの元の秘密鍵 (%s) は消してください。秘密鍵を置くのは %s の置き場だけにします\n", c.o.key, c.layout.User)
+		return nil
+	}
+
+	switch {
+	case c.found && haveKey:
+		fmt.Fprintf(c.stdout, "済み (App ID %d)\n", c.saved.AppID)
+		if c.o.key != "" {
+			fmt.Fprintf(c.stdout, "秘密鍵は %s に既にあるので、--key の鍵は写しません\n", keyPath)
+		}
+		return exitOK, true
+
+	case c.found:
+		// 設定はあるのに鍵が無い (鍵を保存できなかった・消した)
+		if c.o.key == "" {
+			fmt.Fprintf(c.stderr, `pochi init: GitHub App (App ID %d) の秘密鍵が %s にありません。
+App の設定画面で秘密鍵を発行し直し ("Generate a private key")、--key <取得した PEM> を付けてやり直してください。
+設定画面: %s
+`, c.saved.AppID, keyPath, appSettingsURL(c.saved))
+			return exitError, false
+		}
+		if err := installKey(); err != nil {
+			return c.fail(err), false
+		}
+		return exitOK, true
+
+	case c.o.appID > 0:
+		// 既にある App を引き継ぐ
+		if !haveKey {
+			if c.o.key == "" {
+				return c.usageError("--app-id の App の秘密鍵が %s にありません。--key で指定してください", keyPath), false
+			}
+			if err := installKey(); err != nil {
+				return c.fail(err), false
+			}
+		}
+		if err := machine.Save(c.layout.MachineFile, c.want); err != nil {
+			return c.fail(err), false
+		}
+		c.saved, c.found = c.want, true
+		fmt.Fprintf(c.stdout, "マシン側の設定を %s に書きました (App ID %d)\n", c.layout.MachineFile, c.want.AppID)
+		return exitOK, true
+
+	case haveKey:
+		fmt.Fprintf(c.stderr, `pochi init: 秘密鍵 %s はあるのに、マシン側の設定 %s がありません (どの App の鍵かが分かりません)。
+その鍵の App の ID が分かるなら --app-id <App ID> を付けてやり直してください (ID は App の設定画面にあります)。
+分からなければ、App と鍵を消してからやり直してください。
+`, keyPath, c.layout.MachineFile)
+		return exitError, false
+	}
+	return c.createApp(ctx)
+}
+
+// createApp は、ブラウザの manifest フローで App を作る。秘密鍵とマシン側の設定は、App ができた直後に保存する
+// (App ID はこのときにしか分からない。保存の前に止まると、鍵がどの App のものかを失う)。
+func (c *initCmd) createApp(ctx context.Context) (code int, ok bool) {
+	keyPath := c.keyPath()
+	ctx, cancel := context.WithTimeout(ctx, c.o.timeout)
+	defer cancel()
+	res, err := c.deps.createApp(ctx, ghapp.Options{
+		Org:       c.want.Org,
+		MachineID: c.want.ID,
+		Name:      c.o.appName,
+		SaveKey: func(ctx context.Context, app ghapp.App, pem []byte) error {
+			// 二度と取れない鍵を先に置く。そのあとで、App ID をマシン側の設定に残す
+			if err := keySaver(keyPath)(ctx, app, pem); err != nil {
+				return err
+			}
+			c.want.AppID, c.want.AppSlug = app.ID, app.Slug
+			return machine.Save(c.layout.MachineFile, c.want)
+		},
+		OpenBrowser: c.deps.openBrowser,
+		Out:         c.stdout,
+		UserAgent:   "pochi/" + version,
+	})
+	app := res.App
+	switch {
+	case err == nil:
+		c.saved, c.found = c.want, true
+		fmt.Fprintf(c.stdout, "GitHub App %q (App ID %d) を作成し、%s にインストールしました\n", app.Name, app.ID, c.want.Org)
+		return exitOK, true
+
+	case errors.Is(err, ghapp.ErrInvalidInput):
+		return c.usageError("%v", err), false
+
+	case errors.Is(err, ghapp.ErrKeyNotSaved):
+		if _, serr := os.Lstat(keyPath); serr == nil {
+			// 鍵は置けたが、マシン側の設定を書けなかった
+			fmt.Fprintf(c.stderr, `pochi init: %v
+
+GitHub App %q (App ID: %d) は作成済みで、秘密鍵も %s に保存しましたが、マシン側の設定を書けませんでした。
+原因を直してから、--app-id %d を付けてやり直してください (ブラウザでの作成は飛ばします)。
+App のインストールがまだなら、先に次の URL から %s にインストールしてください:
+  %s
+`, err, app.Name, app.ID, keyPath, app.ID, c.want.Org, app.InstallURL)
+			return exitError, false
+		}
+		fmt.Fprintf(c.stderr, `pochi init: %v
+
+GitHub App %q (App ID: %d) は作成済みですが、秘密鍵を保存できませんでした。次のどちらかを行ってください:
+  - App の設定画面で秘密鍵を発行し直し ("Generate a private key")、--app-id %d --key <取得した PEM> を付けてやり直す
+  - App を削除して、同じコマンドをやり直す
+設定画面: %s
+`, err, app.Name, app.ID, app.ID, app.SettingsURL)
+		return exitError, false
+
+	case errors.Is(err, ghapp.ErrNotInstalled):
+		// App と鍵とマシン側の設定は保存済み。インストールが済めば、やり直しで続きから進む
+		fmt.Fprintf(c.stderr, `pochi init: %v
+
+GitHub App %q (App ID: %d) は作成済みですが、インストールを確認できませんでした。
+次の URL から %s にインストールしてから (owner の承認待ちなら、承認されてから)、同じコマンドをやり直してください:
+  %s
+`, err, app.Name, app.ID, c.want.Org, app.InstallURL)
+		return exitError, false
+	}
+	return c.fail(err), false
+}
+
+// appSettingsURL は App の設定画面 (秘密鍵の再発行・削除) の URL。slug が分からなければ、organization の App の一覧。
+func appSettingsURL(m machine.Machine) string {
+	base := "https://github.com/organizations/" + m.Org + "/settings/apps"
+	if m.AppSlug == "" {
+		return base
+	}
+	return base + "/" + m.AppSlug
+}
+
+// appInstallURL は App を organization に入れる画面の URL。
+func appInstallURL(m machine.Machine) string {
+	if m.AppSlug == "" {
+		return appSettingsURL(m) + " (App を選び、Install App から)"
+	}
+	return "https://github.com/apps/" + m.AppSlug + "/installations/new"
+}
+
+// planServices は、エージェントと、登録の済んだ pochi のランナーを LaunchDaemon にする操作と、
+// エージェントのための sudoers を置く操作を返す。変わりが無ければ何も返さない。警告は warn へ出す。
+func (c *initCmd) planServices(ctx context.Context, warn io.Writer) ([]service.Step, error) {
+	m := c.deps.service
+	bin, err := c.deps.executable()
+	if err != nil {
+		return nil, fmt.Errorf("pochi 自身の場所が分からない: %w", err)
+	}
+	if !filepath.IsAbs(bin) {
+		return nil, fmt.Errorf("pochi 自身の場所 %q が絶対パスでない", bin)
+	}
+	steps := planSudoers(ctx, m, bin, warn)
+	// エージェントを先に起こす (job hook の受け口を作るのはエージェント)
+	agent, err := m.PlanInstall(ctx, m.Layout.AgentJob(bin))
+	if err != nil {
+		return nil, err
+	}
+	steps = append(steps, agent...)
+
+	list, err := c.deps.local.List()
+	if err != nil {
+		return nil, err
+	}
+	for _, inst := range list {
+		if !inst.Registered {
+			fmt.Fprintf(warn, "警告: %s は登録の途中で止まった作りかけなので、起動しません (sudo -u %s pochi runner remove で片付ける)\n", inst.Name, m.Layout.User)
+			continue
+		}
+		job, err := m.Layout.RunnerJob(inst.Name, inst.Dir)
+		if err != nil {
+			return nil, err
+		}
+		// ランナーのディレクトリは隠しユーザーが自分で作ったもので、所有者も権限もそろっている。
+		// 隠しユーザーが中身を置ける木を、root として再帰的に chown しない (docs/decisions/0025)
+		install, err := m.PlanInstall(ctx, job)
+		if err != nil {
+			return nil, err
+		}
+		steps = append(steps, install...)
+	}
+	return steps, nil
+}
+
+// runnerUserStage は、隠しユーザーとして行う段 (3〜5)。GitHub App の秘密鍵は隠しユーザーしか読めず、
+// ランナーの導入と登録も隠しユーザーとして行う (docs/decisions/0020)。
+func (c *initCmd) runnerUserStage(ctx context.Context) int {
+	if !c.found {
+		fmt.Fprintf(c.stderr, "pochi init: マシン側の設定 %s がまだありません。先に sudo pochi init --org %s を実行してください\n",
+			c.layout.MachineFile, c.o.org)
+		return exitError
+	}
+	m := c.saved
+	gh, err := c.deps.github(ctx, m)
+	if errors.Is(err, ghauth.ErrNotInstalled) {
+		fmt.Fprintf(c.stderr, `pochi init: %v
+次の URL から GitHub App を %s にインストールしてから、同じコマンドをやり直してください:
+  %s
+`, err, m.Org, appInstallURL(m))
+		return exitError
+	}
+	if err != nil {
+		return c.fail(err)
+	}
+	defer gh.Close()
+
+	local, err := c.deps.local.List()
+	if err != nil {
+		return c.fail(err)
+	}
+	if code, ok := c.checkRunnerNames(ctx, gh, m, local); !ok {
+		return code
+	}
+	cfg, err := c.waitConfig(ctx, gh, m)
+	if err != nil {
+		return c.fail(err)
+	}
+	if err := c.addRunners(ctx, gh, m, cfg, local); err != nil {
+		return c.fail(err)
+	}
+	return exitOK
+}
+
+// checkRunnerNames は、organization に、このマシンのものでない `<マシン ID>-<連番>` のランナーが無いことを確かめる。
+// ランナーの登録は同じ名前を置き換える (--replace) ので、重なったまま進めると、ほかのマシンの登録を奪う。
+func (c *initCmd) checkRunnerNames(ctx context.Context, gh initGitHub, m machine.Machine, local []runner.Instance) (code int, ok bool) {
+	names, err := gh.RunnerNames(ctx)
+	if err != nil {
+		return c.fail(err), false
+	}
+	mine := map[string]bool{}
+	for _, inst := range local {
+		mine[inst.Name] = true
+	}
+	pattern := regexp.MustCompile(`^` + regexp.QuoteMeta(m.ID) + `-[0-9]+$`)
+	var foreign []string
+	for _, name := range names {
+		// GitHub はランナー名の大文字と小文字を区別しない
+		if lower := strings.ToLower(name); pattern.MatchString(lower) && !mine[lower] && !mine[name] {
+			foreign = append(foreign, name)
+		}
+	}
+	sort.Strings(foreign)
+	if len(foreign) == 0 {
+		fmt.Fprintf(c.stdout, "3. マシン ID %s は、%s のランナー名と重なっていません\n", m.ID, m.Org)
+		return exitOK, true
+	}
+	if c.o.allowExistingRunners {
+		fmt.Fprintf(c.stdout, "3. %s に登録済みの %s は、このマシンの以前の登録として扱います (--allow-existing-runners)\n",
+			m.Org, strings.Join(foreign, "・"))
+		return exitOK, true
+	}
+	fmt.Fprintf(c.stderr, `pochi init: %s に、このマシンには無いランナー %s が登録されています。
+マシン ID %s を、ほかのマシンが使っているかもしれません。このまま進めると、その登録を置き換えてしまいます。
+
+  - ほかのマシンのものなら: このマシンの ID を変える。作った GitHub App を削除し (%s)、
+    %s と %s を消してから、--id <別の ID> でやり直す
+  - このマシンの以前の登録の残りなら: GitHub の画面で消すか (https://github.com/organizations/%s/settings/actions/runners)、
+    --allow-existing-runners を付けてやり直す (同じ名前の登録は置き換わる)
+`, m.Org, strings.Join(foreign, "・"), m.ID, appSettingsURL(m), c.layout.MachineFile, c.keyPath(), m.Org)
+	return exitError, false
+}
+
+// waitConfig は、設定リポジトリからこのマシンの設定が取れるまで待つ。取れない間は、何をすればよいかを表示する。
+// 設定リポジトリを作るのは人 (App には organization にリポジトリを作る権限を持たせない。docs/decisions/0025)。
+func (c *initCmd) waitConfig(ctx context.Context, gh initGitHub, m machine.Machine) (*config.Config, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.o.timeout)
+	defer cancel()
+	shown := ""
+	for {
+		cfg, err := gh.SyncConfig(ctx)
+		if err == nil {
+			err = m.CheckConfig(cfg)
+		}
+		if err == nil {
+			fmt.Fprintf(c.stdout, "4. 設定リポジトリ %s の pochi.yaml を確かめました\n", repoString(m.ConfigRepo))
+			return cfg, nil
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		// 同じ内容を繰り返し表示しない
+		if msg := c.configHelp(m, gh.InstallationID(), err); msg != shown {
+			fmt.Fprint(c.stdout, msg)
+			shown = msg
+		}
+		select {
+		case <-ctx.Done():
+		case <-c.deps.after(configPollInterval):
+			continue
+		}
+		break
+	}
+	return nil, fmt.Errorf("設定リポジトリ %s が用意されるのを待つのをやめました (%w)。用意してから、同じコマンドをやり直してください",
+		repoString(m.ConfigRepo), context.Cause(ctx))
+}
+
+// initialConfig は、このマシンの pochi.yaml の雛形を返す (organization にランナーを 1 つ置く)。
+func initialConfig(m machine.Machine) ([]byte, error) {
+	cfg := config.Config{
+		Version: config.Version,
+		ID:      m.ID,
+		Sync:    config.Sync{Interval: config.DefaultSyncInterval},
+		GitHub:  config.GitHub{AppID: m.AppID},
+		Runners: []config.Runner{{
+			Scope: config.Scope("org:" + m.Org),
+			Group: config.DefaultRunnerGroup,
+			Count: config.DefaultRunnerCount,
+		}},
+	}
+	body, err := cfg.Marshal()
+	if err != nil {
+		return nil, err
+	}
+	header := "# pochi の設定 (この Mac 1 台分)。pochi init が作った雛形。書式は次の文書を参照:\n" +
+		"# https://github.com/shinyaoguri/pochi/blob/main/docs/design/config-repo.md\n" +
+		"# トークンや秘密鍵はここに書かない (pochi validate が弾く)。\n"
+	return append([]byte(header), body...), nil
+}
+
+// configHelp は、設定リポジトリからこのマシンの設定が取れない理由 cause に合わせて、次に何をすればよいかを返す。
+func (c *initCmd) configHelp(m machine.Machine, installationID int64, cause error) string {
+	repo := m.ConfigRepo
+	var b strings.Builder
+	var failure *configsync.Failure
+	if errors.As(cause, &failure) && failure.Kind == configsync.FailureTemporary {
+		fmt.Fprintf(&b, "\n4. 設定リポジトリを確かめられませんでした (一時的な失敗。%s ごとにやり直します): %s\n", configPollInterval, failure.Message)
+		return b.String()
+	}
+	yaml, err := initialConfig(m)
+	if err != nil {
+		// マシン側の設定は検査済みなので、起きない
+		yaml = []byte("(雛形を作れません: " + err.Error() + ")\n")
+	}
+	repoURL := fmt.Sprintf("https://github.com/%s/%s", repo.Owner, repo.Name)
+	printYAML := func() {
+		fmt.Fprintf(&b, "\n--- %s (%s ブランチの直下に置く) ---\n%s--- ここまで ---\n", config.FileName, repo.Branch, yaml)
+	}
+
+	switch {
+	case errors.Is(cause, machine.ErrOtherMachine):
+		fmt.Fprintf(&b, `
+4. 設定リポジトリ %s の pochi.yaml が、このマシンのものになっていません:
+     %v
+   %s の pochi.yaml を、次の内容に書き換えてください (template から作った直後は、id と github.app_id が仮の値です)。
+`, repoString(repo), cause, repoURL)
+		printYAML()
+
+	case failure != nil && failure.Kind == configsync.FailureInvalid:
+		fmt.Fprintf(&b, `
+4. 設定リポジトリ %s の設定が検査を通りません:
+%s
+   %s で直してください。このマシンの pochi.yaml の雛形は次のとおりです。
+`, repoString(repo), indent(failure.Message, "     "), repoURL)
+		printYAML()
+
+	default:
+		fmt.Fprintf(&b, `
+4. 設定リポジトリ %s を読めません:
+     %v
+   pochi は organization にリポジトリを作りません (GitHub App に、その権限を持たせていません)。
+   ブラウザで、次のどちらかの方法で private なリポジトリを作ってください。
+`, repoString(repo), cause)
+		newURL := fmt.Sprintf("https://github.com/new?owner=%s&name=%s&visibility=private", repo.Owner, repo.Name)
+		if owner, name, ok := strings.Cut(c.o.template, "/"); ok {
+			fmt.Fprintf(&b, `
+   A. template から作る (README と、pochi validate を回す CI が付く):
+        %s&template_owner=%s&template_name=%s
+      作ったら、pochi.yaml を下の内容に書き換える
+   B. 空のリポジトリを作り、下の pochi.yaml を置く (template がまだ無い・使えないとき):
+        %s
+      README と CI の雛形は https://github.com/shinyaoguri/pochi/tree/main/templates/config にある
+`, newURL, owner, name, newURL)
+		} else {
+			fmt.Fprintf(&b, `
+   空のリポジトリを作り、下の pochi.yaml を置く:
+        %s
+      README と CI の雛形は https://github.com/shinyaoguri/pochi/tree/main/templates/config にある
+`, newURL)
+		}
+		fmt.Fprintf(&b, `
+   既にあるのに読めないときは、次を確かめてください:
+     - GitHub App のインストール先に、このリポジトリが入っている ("Only select repositories" にしたときは追加する):
+         https://github.com/organizations/%s/settings/installations/%d
+     - ブランチ %s がある (空のリポジトリには、まだブランチが無い)
+`, m.Org, installationID, repo.Branch)
+		printYAML()
+	}
+	fmt.Fprintf(&b, "\n用意できるまで待ちます (%s ごとに確かめます。Ctrl-C で止めても、やり直せば続きから進みます)\n", configPollInterval)
+	return b.String()
+}
+
+func indent(s, prefix string) string {
+	return prefix + strings.ReplaceAll(strings.TrimRight(s, "\n"), "\n", "\n"+prefix)
+}
+
+// addRunners は、cfg の runners どおりになるよう、足りないランナーを導入して登録する。
+// 足すだけで、消すことと作り直すことはしない (それはエージェントのリコンサイルが行う)。
+func (c *initCmd) addRunners(ctx context.Context, gh initGitHub, m machine.Machine, cfg *config.Config, local []runner.Instance) error {
+	// 既にあるランナーを、同じ指定の項目に 1 つずつ割り当てる
+	free := make([]runner.Instance, 0, len(local))
+	for _, inst := range local {
+		if inst.Registered {
+			free = append(free, inst)
+		}
+	}
+	added := 0
+	for i, r := range cfg.Runners {
+		if org, _ := r.Scope.Org(); !strings.EqualFold(org, m.Org) {
+			fmt.Fprintf(c.stdout, "5. runners[%d] (%s) は %s 以外への登録なので、ここでは行いません\n", i, r.Scope, m.Org)
+			continue
+		}
+		need := r.Count
+		for j := 0; j < len(free) && need > 0; {
+			if sameRunner(free[j], m.ID, r) {
+				free = slices.Delete(free, j, j+1)
+				need--
+				continue
+			}
+			j++
+		}
+		for ; need > 0; need-- {
+			fmt.Fprintf(c.stdout, "5. ランナーを導入して登録します (%s・group %s)。配布物の取得に時間がかかることがあります\n", r.Scope, r.Group)
+			inst, err := gh.AddRunner(ctx, runner.Spec{MachineID: m.ID, Scope: r.Scope, Group: r.Group, Labels: r.Labels})
+			if err != nil {
+				return err
+			}
+			added++
+			fmt.Fprintf(c.stdout, "   %s を登録しました (actions/runner %s)\n", inst.Name, inst.RunnerVersion)
+		}
+	}
+	switch {
+	case len(cfg.Runners) == 0:
+		fmt.Fprintln(c.stdout, "5. pochi.yaml の runners が空なので、ランナーは置きません")
+	case added == 0:
+		fmt.Fprintln(c.stdout, "5. ランナーは pochi.yaml の数だけそろっています")
+	}
+	return nil
+}
+
+// sameRunner は、inst が設定の項目 r のとおりに登録されたランナーかを返す。
+func sameRunner(inst runner.Instance, machineID string, r config.Runner) bool {
+	if inst.MachineID != machineID || inst.Scope != r.Scope || inst.Group != r.Group {
+		return false
+	}
+	// GitHub はラベルの大文字と小文字を区別しない。並び順も問わない
+	norm := func(labels []string) []string {
+		out := make([]string, len(labels))
+		for i, label := range labels {
+			out[i] = strings.ToLower(label)
+		}
+		sort.Strings(out)
+		return out
+	}
+	return slices.Equal(norm(inst.Labels), norm(r.Labels))
+}
+
+// machineTokens は、マシン側の設定 m と秘密鍵 keyPath から、GitHub API に渡すトークンの取得元を作る。
+// インストール ID は保存していないので、App の JWT で引く (docs/decisions/0020)。秘密鍵は所有者しか読めないので、
+// 隠しユーザーとして呼ぶ。apiBaseURL は空なら GitHub (テストで差し替える)。
+//
+// `pochi agent` も起動時にこれを呼び、返ったトークンの取得元を configsync と jobinfo へ渡す。
+func machineTokens(ctx context.Context, m machine.Machine, keyPath, apiBaseURL string) (tokens ghauth.TokenSource, installationID int64, err error) {
+	key, err := ghauth.LoadPrivateKey(keyPath)
+	if err != nil {
+		return nil, 0, err
+	}
+	cfg := ghauth.AppConfig{AppID: m.AppID, Key: key, BaseURL: apiBaseURL}
+	if cfg.InstallationID, err = ghauth.OrgInstallationID(ctx, cfg, m.Org); err != nil {
+		return nil, 0, err
+	}
+	src, err := ghauth.NewAppTokenSource(cfg)
+	if err != nil {
+		return nil, 0, err
+	}
+	return src, cfg.InstallationID, nil
+}
+
+// liveGitHub は initGitHub の実機での実装。
+type liveGitHub struct {
+	m              machine.Machine
+	installationID int64
+	runners        *runner.Manager
+	syncer         *configsync.Syncer
+	tmp            string
+}
+
+// openInitGitHub は、実機で GitHub に触る口を開く関数を返す。apiBaseURL は空なら GitHub。
+func openInitGitHub(layout service.Layout, apiBaseURL string) func(context.Context, machine.Machine) (initGitHub, error) {
+	return func(ctx context.Context, m machine.Machine) (initGitHub, error) {
+		keyPath := filepath.Join(layout.SecretsDir, filepath.Base(ghauth.DefaultPrivateKeyPath))
+		tokens, installationID, err := machineTokens(ctx, m, keyPath, apiBaseURL)
+		if err != nil {
+			return nil, err
+		}
+		// 設定の確認には、エージェントの置き場 (last-known-good) を使わない。動いているエージェントと取り合わないよう、
+		// 使い捨てのディレクトリへ取る
+		tmp, err := os.MkdirTemp("", "pochi-init-")
+		if err != nil {
+			return nil, err
+		}
+		syncer, err := configsync.New(configsync.Options{
+			Owner: m.ConfigRepo.Owner, Repo: m.ConfigRepo.Name, Branch: m.ConfigRepo.Branch,
+			Tokens: tokens, Dir: tmp, BaseURL: apiBaseURL,
+		})
+		if err != nil {
+			os.RemoveAll(tmp)
+			return nil, err
+		}
+		return &liveGitHub{
+			m:              m,
+			installationID: installationID,
+			runners:        &runner.Manager{Layout: layout, Tokens: tokens, Cmd: runner.ExecCommander{}, APIBaseURL: apiBaseURL},
+			syncer:         syncer,
+			tmp:            tmp,
+		}, nil
+	}
+}
+
+func (g *liveGitHub) InstallationID() int64 { return g.installationID }
+
+func (g *liveGitHub) RunnerNames(ctx context.Context) ([]string, error) {
+	return g.runners.RegisteredNames(ctx, g.m.Org)
+}
+
+func (g *liveGitHub) SyncConfig(ctx context.Context) (*config.Config, error) {
+	if err := g.syncer.Sync(ctx); err != nil {
+		return nil, err
+	}
+	rev, ok := g.syncer.Current()
+	if !ok {
+		return nil, errors.New("設定を取得できていない")
+	}
+	return rev.Config, nil
+}
+
+func (g *liveGitHub) AddRunner(ctx context.Context, spec runner.Spec) (runner.Instance, error) {
+	return g.runners.Add(ctx, spec)
+}
+
+func (g *liveGitHub) Close() { os.RemoveAll(g.tmp) }

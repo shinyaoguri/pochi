@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -17,11 +18,16 @@ import (
 type recordingCommander struct {
 	calls  []string
 	loaded map[string]string
+	// failOn が空でなければ、それを含むコマンドを失敗させる。
+	failOn string
 }
 
 func (c *recordingCommander) Run(_ context.Context, argv []string) ([]byte, error) {
 	line := service.Quote(argv)
 	c.calls = append(c.calls, line)
+	if c.failOn != "" && strings.Contains(line, c.failOn) {
+		return []byte("boom"), &service.ExitError{Argv: argv, Code: 1, Output: "boom"}
+	}
 	switch {
 	case strings.Contains(line, "launchctl print system/"):
 		out, ok := c.loaded[strings.TrimPrefix(argv[2], "system/")]
@@ -31,6 +37,8 @@ func (c *recordingCommander) Run(_ context.Context, argv []string) ([]byte, erro
 		return []byte(out), nil
 	case strings.Contains(line, "launchctl bootout system/"):
 		delete(c.loaded, strings.TrimPrefix(argv[2], "system/"))
+	case line == "/usr/bin/sudo -V":
+		return []byte("Sudo version 1.9.17p2\nSudoers policy plugin version 1.9.17p2\n"), nil
 	case strings.Contains(line, "-list /Users"):
 		return []byte("root 0\n"), nil
 	case strings.Contains(line, "-list /Groups"):
@@ -43,7 +51,7 @@ func (c *recordingCommander) Run(_ context.Context, argv []string) ([]byte, erro
 func (c *recordingCommander) mutations() []string {
 	var out []string
 	for _, call := range c.calls {
-		if strings.Contains(call, "launchctl print ") || strings.Contains(call, " -list ") {
+		if strings.Contains(call, "launchctl print ") || strings.Contains(call, " -list ") || strings.HasSuffix(call, "sudo -V") {
 			continue
 		}
 		out = append(out, call)
@@ -56,11 +64,16 @@ func newServiceDeps(t *testing.T, euid int) (serviceDeps, *recordingCommander) {
 	cmd := &recordingCommander{loaded: map[string]string{}}
 	layout := service.DefaultLayout()
 	layout.LaunchDaemonsDir = t.TempDir()
+	layout.SudoersFile = filepath.Join(t.TempDir(), "pochi")
 	return serviceDeps{
 		goos:       "darwin",
 		euid:       euid,
 		executable: func() (string, error) { return "/opt/homebrew/bin/pochi", nil },
-		manager:    &service.Manager{Layout: layout, Cmd: cmd, Sleep: func(time.Duration) {}},
+		manager: &service.Manager{
+			Layout: layout, Cmd: cmd, Sleep: func(time.Duration) {},
+			// 実機の /opt/homebrew/bin は管理者の所有で、本物の検査は通らない。ここでは通るものとして扱う
+			CheckBinary: func(string) error { return nil },
+		},
 	}, cmd
 }
 
