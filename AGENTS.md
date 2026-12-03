@@ -13,7 +13,9 @@ pochi で作業する AI エージェント (Claude Code・Codex など) に共�
 - 監視側の骨格 (M0') が入っている。中身は状態プロトコルの語彙と `host` の型 (`internal/protocol`) と、
   負荷を cgo で取って 2 秒ごとに最新の値を保つ sampler (`internal/host`。`pochi agent` への組み込みと
   snapshot 全体の型は #15) だけ。各マイルストーンの範囲は overview.md の表を参照
-- 監視側は標準ライブラリで書き、依存を足すときは理由を PR に書く (YAML は #9 で決める)。
+- 設定の読み込みと検証 (`internal/config`・`pochi validate`) が入っている。スキーマは [config-repo.md](docs/design/config-repo.md)
+- 監視側は標準ライブラリで書き、依存を足すときは理由を PR に書く。
+  `pochi.yaml` も YAML ライブラリを使わず、必要な部分集合だけを `internal/config` で読む ([0019](docs/decisions/0019-yaml-subset-and-config-template.md))。
   macOS の API を呼ぶ部分は `_darwin.go` (cgo) に閉じ込め、darwin 以外ではスタブを返すようにして Linux でもビルド・テストできる形を保つ
 - [0001](docs/decisions/0001-record-decisions-and-defer-stack.md) が「CLAUDE.md の検証コマンド」と書く箇所は、
   いまはこのファイルの「検証コマンド」節を指す
@@ -32,6 +34,7 @@ go test ./...
 GOOS=linux go vet ./...
 shellcheck scripts/*.sh
 actionlint
+actionlint templates/config/.github/workflows/*.yml
 PR_TITLE="feat: 例" ./scripts/check-pr-title.sh
 ```
 
@@ -49,6 +52,10 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
 - `internal/host/` — CPU・メモリ・熱状態の取得 (darwin だけ cgo) と、定期的に取る sampler
 - `internal/ghauth/` — GitHub App の秘密鍵の保管と、インストールトークンの取得元 (`TokenSource`)。
   GitHub API を呼ぶパッケージは `TokenSource` を受け取る ([0015](docs/decisions/0015-app-key-storage-and-token-source.md))
+- `internal/config/` — `pochi.yaml` のパーサー (YAML の部分集合)・スキーマの検証・秘密情報の検査
+  ([config-repo.md](docs/design/config-repo.md))。スキーマを変えるときは表と雛形を一緒に直す
+- `templates/config/` — 設定リポジトリの雛形 (template リポジトリ `pochi-config-template` の中身の正本)。
+  中のワークフローはこのリポジトリの CI としては動かない。`go test` が、雛形が `pochi validate` を通ることを確かめる
 - テストは対象と同じディレクトリの `_test.go`
 - 表示側 (表示アプリの殻・renderer) は M4 でトップレベルの別ディレクトリに入る
 - `docs/design/` — 設計の叩き台

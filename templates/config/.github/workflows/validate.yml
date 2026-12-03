@@ -1,0 +1,30 @@
+# 設定の検査。壊れた設定や、うっかり貼り付けた秘密情報をマージ前に止める。
+# ruleset で main を守るときは、このジョブ (validate) を必須のチェックに登録する。
+name: validate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          # このリポジトリに go.sum は無いので、依存のキャッシュは使わない
+          cache: false
+      - name: pochi を入れる
+        run: go install github.com/shinyaoguri/pochi/cmd/pochi@latest
+      - name: 設定を検査する (pochi validate)
+        run: pochi validate

@@ -20,6 +20,7 @@ go build ./...
 go test ./...
 shellcheck scripts/*.sh
 actionlint
+actionlint templates/config/.github/workflows/*.yml
 PR_TITLE="feat: 例" ./scripts/check-pr-title.sh
 ```
 
