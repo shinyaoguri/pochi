@@ -1,0 +1,548 @@
+package reconcile
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shinyaoguri/pochi/internal/runner"
+)
+
+func wantCalls(t *testing.T, got []string, want ...string) {
+	t.Helper()
+	if want == nil {
+		want = []string{}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("呼び出し:\n got  %q\n want %q", got, want)
+	}
+}
+
+func wantState(t *testing.T, f *fixture, want State) Status {
+	t.Helper()
+	st := f.r.Status()
+	if st.State != want {
+		t.Fatalf("State = %q, want %q (pending %q, failures %+v)", st.State, want, describeAll(st.Pending), st.Failures)
+	}
+	if st.Applying {
+		t.Fatal("周期が終わったのに Applying のまま")
+	}
+	return st
+}
+
+func wantNames(t *testing.T, f *fixture, want ...string) {
+	t.Helper()
+	if want == nil {
+		want = []string{}
+	}
+	if got := f.m.names(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("ランナー = %q, want %q", got, want)
+	}
+}
+
+func TestNewRequiresBoundaries(t *testing.T) {
+	f := newFixture(t, cfgOf())
+	full := f.r.opts
+	for name, strip := range map[string]func(*Options){
+		"Config":   func(o *Options) { o.Config = nil },
+		"Runners":  func(o *Options) { o.Runners = nil },
+		"Services": func(o *Options) { o.Services = nil },
+	} {
+		opts := full
+		strip(&opts)
+		if _, err := New(opts); err == nil {
+			t.Errorf("%s が無いのに New が通った", name)
+		}
+	}
+}
+
+// 登録は「ランナー登録 → LaunchDaemon 登録」の順で、1 つずつ終わらせる。
+func TestAddRegistersThenInstalls(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(2, "gpu")))
+	wantCalls(t, f.pass(),
+		"register mac-1 org:lab/Default[gpu]", "install mac-1",
+		"register mac-2 org:lab/Default[gpu]", "install mac-2")
+	st := wantState(t, f, StateOK)
+	if len(st.Pending) != 0 || len(st.Failures) != 0 {
+		t.Errorf("揃ったのに残りがある: %+v", st)
+	}
+	if len(st.Runners) != 2 || st.Runners[0].Name != "mac-1" || !st.Runners[1].ServiceInstalled {
+		t.Errorf("Runners = %+v", st.Runners)
+	}
+	if !st.ObservedAt.Equal(t0) {
+		t.Errorf("ObservedAt = %v, want %v", st.ObservedAt, t0)
+	}
+	// 揃ったあとの周期は、何も変えない
+	wantCalls(t, f.pass())
+	wantState(t, f, StateOK)
+}
+
+// 削除は「LaunchDaemon 解除 → ランナー削除」の順。
+func TestRemoveUninstallsThenUnregisters(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(1)), rn("mac-1"), rn("mac-2"), rn("mac-3", noService))
+	// LaunchDaemon の無い mac-3 は、解除を呼ばずに消す
+	wantCalls(t, f.pass(), "uninstall mac-2", "unregister mac-2", "unregister mac-3")
+	wantNames(t, f, "mac-1")
+	wantState(t, f, StateOK)
+}
+
+// 作り直しは、消してから同じ枠に登録する。
+func TestReplace(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(1, "gpu")), rn("mac-1"))
+	wantCalls(t, f.pass(),
+		"uninstall mac-1", "unregister mac-1", "register mac-1 org:lab/Default[gpu]", "install mac-1")
+	wantState(t, f, StateOK)
+}
+
+// 設定が無い間は、マシンを読みもしない。
+func TestNoConfigTouchesNothing(t *testing.T) {
+	f := newFixture(t, nil, rn("mac-1"))
+	wantCalls(t, f.pass())
+	if n := f.m.listCount(); n != 0 {
+		t.Errorf("設定が無いのに List を %d 回呼んだ", n)
+	}
+	st := wantState(t, f, StateOK)
+	if !st.ObservedAt.IsZero() || st.Runners != nil {
+		t.Errorf("読んでいないのに Runners がある: %+v", st)
+	}
+	wantNames(t, f, "mac-1")
+}
+
+// ジョブを実行中のランナーは止めず、終わってから反映する。
+func TestBusyRunnerWaits(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(1, "gpu")), rn("mac-1", busy))
+	wantCalls(t, f.pass())
+	st := wantState(t, f, StateSyncing)
+	if got := describeAll(st.Pending); !reflect.DeepEqual(got, []string{"wait mac-1 unlisted busy -> org:lab/Default[gpu]"}) {
+		t.Errorf("Pending = %q", got)
+	}
+	wantCalls(t, f.pass())
+	wantState(t, f, StateSyncing)
+
+	f.m.set(func() { f.m.activity["mac-1"] = ActivityIdle })
+	wantCalls(t, f.pass(),
+		"uninstall mac-1", "unregister mac-1", "register mac-1 org:lab/Default[gpu]", "install mac-1")
+	wantState(t, f, StateOK)
+}
+
+// Activity を渡さなければ、LaunchDaemon が登録されたランナーを 1 つも消さない。
+func TestNilActivityRemovesNothingRunning(t *testing.T) {
+	f := newFixture(t, cfgOf(), rn("mac-1"), rn("mac-2", noService))
+	opts := f.r.opts
+	opts.Activity = nil
+	r, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	wantCalls(t, f.m.took(), "unregister mac-2")
+	if st := r.Status(); st.State != StateSyncing || describe(st.Pending[0]) != "wait mac-1 unlisted unknown" {
+		t.Errorf("Status = %+v", st)
+	}
+}
+
+// 操作を決めてから消すまでの間にジョブを受け取っていたら、消さない。作り直しの登録もしない。
+func TestRemoveRechecksActivity(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(1, "gpu")), rn("mac-1"))
+	f.m.onActivity = func(name string, nth int) (Activity, bool) {
+		// 1 回目は周期の頭の読み取り。2 回目が、消す直前の読み直し
+		return ActivityBusy, nth >= 2
+	}
+	wantCalls(t, f.pass())
+	wantNames(t, f, "mac-1")
+	st := wantState(t, f, StateSyncing)
+	if len(st.Failures) != 0 {
+		t.Errorf("待っただけなのに失敗になっている: %+v", st.Failures)
+	}
+	if got := describeAll(st.Pending); len(got) != 1 || !strings.HasPrefix(got[0], "wait mac-1") {
+		t.Errorf("Pending = %q", got)
+	}
+}
+
+// Uninstall が成功を返しても、LaunchDaemon が残っていればランナーを消さない。
+func TestRemoveRefusesWhileServiceRemains(t *testing.T) {
+	f := newFixture(t, cfgOf(), rn("mac-1"))
+	f.m.stuck["mac-1"] = true
+	wantCalls(t, f.pass(), "uninstall mac-1") // fakeRunners.Remove は、登録が残ったまま呼ばれると panic する
+	wantNames(t, f, "mac-1")
+	st := wantState(t, f, StateSyncing)
+	if len(st.Failures) != 1 || st.Failures[0].Step != StepServiceUninstall || st.Failures[0].Name != "mac-1" {
+		t.Errorf("Failures = %+v", st.Failures)
+	}
+}
+
+// 1 つの失敗で、ほかのランナーの操作は止めない。
+func TestFailureDoesNotStopOtherRunners(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(1, "gpu")), rn("mac-1"), rn("mac-2"), rn("mac-3"))
+	f.m.uninstallErr["mac-2"] = errBoom
+	f.m.removeErr["mac-3"] = errBoom
+	err := f.r.Reconcile(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "mac-2") || !strings.Contains(err.Error(), "mac-3") {
+		t.Errorf("Reconcile の error に失敗が載っていない: %v", err)
+	}
+	// mac-2・mac-3 は消せなかったが、mac-1 の作り直しは最後まで進む
+	wantCalls(t, f.m.took(),
+		"uninstall-failed mac-2",
+		"uninstall mac-3", "unregister-failed mac-3",
+		"uninstall mac-1", "unregister mac-1", "register mac-1 org:lab/Default[gpu]", "install mac-1")
+	st := wantState(t, f, StateSyncing)
+	want := []Failure{
+		{Step: StepServiceUninstall, Name: "mac-2", Message: "boom"},
+		{Step: StepUnregister, Name: "mac-3", Message: "boom"},
+	}
+	if !reflect.DeepEqual(st.Failures, want) {
+		t.Errorf("Failures = %+v, want %+v", st.Failures, want)
+	}
+
+	// 原因が直れば、次の周期が続きから収束させる (mac-3 の LaunchDaemon はもう無いので、解除は呼ばない)
+	f.m.set(func() { clear(f.m.uninstallErr); clear(f.m.removeErr) })
+	wantCalls(t, f.pass(), "uninstall mac-2", "unregister mac-2", "unregister mac-3")
+	wantNames(t, f, "mac-1")
+	wantState(t, f, StateOK)
+}
+
+// 作り直しで消せなかったら、代わりを作らない (数を増やさない)。
+func TestReplaceDoesNotAddWhenRemoveFails(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(1, "gpu")), rn("mac-1"))
+	f.m.removeErr["mac-1"] = errBoom
+	wantCalls(t, f.pass(), "uninstall mac-1", "unregister-failed mac-1")
+	wantNames(t, f, "mac-1")
+	wantState(t, f, StateSyncing)
+}
+
+// 登録に失敗した organization には、その周期ではもう登録しない。ほかの organization は試す。
+func TestRegistrationFailureSkipsSameScope(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(3), entry("org:other", "Default", 1)), rn("mac-9", labels("old")))
+	f.m.addErr = func(spec runner.Spec) error {
+		if spec.Scope == "org:lab" {
+			return errBoom
+		}
+		return nil
+	}
+	// org:lab への最初の登録が失敗するので、残りの登録は試さず、mac-9 の作り直しも消す前に飛ばす
+	wantCalls(t, f.pass(),
+		"register-failed org:lab", "register mac-1 org:other/Default[]", "install mac-1")
+	wantNames(t, f, "mac-1", "mac-9")
+	st := wantState(t, f, StateSyncing)
+	if len(st.Failures) != 1 || st.Failures[0].Step != StepRegister {
+		t.Errorf("Failures = %+v", st.Failures)
+	}
+	if got := describeAll(st.Pending); len(got) != 3 {
+		t.Errorf("Pending = %q, want 登録 3 つ", got)
+	}
+}
+
+// 登録に失敗した organization への作り直しは、消す前に飛ばす (動いているランナーを減らさない)。
+func TestRegistrationFailureSkipsReplaceBeforeRemoving(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(2, "gpu")), rn("mac-1"), rn("mac-2"))
+	f.m.addErr = func(runner.Spec) error { return errBoom }
+	wantCalls(t, f.pass(), "uninstall mac-1", "unregister mac-1", "register-failed org:lab")
+	wantNames(t, f, "mac-2")
+	// 次の周期は、空いた枠への登録を先に試して失敗するので、mac-2 までは消さない (周期のたびに 1 つずつ減らない)
+	wantCalls(t, f.pass(), "register-failed org:lab")
+	wantNames(t, f, "mac-2")
+}
+
+// LaunchDaemon を登録できない (管理者権限が要る) とき: ランナーの登録は済ませて残し、error にして、人の操作を待つ。
+func TestInstallNeedsAdmin(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(1)))
+	f.m.installErr["*"] = needsAdmin("install")
+
+	err := f.r.Reconcile(context.Background())
+	if !errors.Is(err, ErrNeedsAdmin) {
+		t.Errorf("Reconcile の error から ErrNeedsAdmin を見分けられない: %v", err)
+	}
+	wantCalls(t, f.m.took(), "register mac-1 org:lab/Default[]", "install-failed mac-1")
+	wantNames(t, f, "mac-1")
+	st := wantState(t, f, StateError) // 1 回目から error (待っても直らない)
+	want := []Failure{{Step: StepServiceInstall, Name: "mac-1", Message: "install: " + ErrNeedsAdmin.Error(), NeedsAdmin: true}}
+	if !reflect.DeepEqual(st.Failures, want) {
+		t.Errorf("Failures = %+v, want %+v", st.Failures, want)
+	}
+	if got := describeAll(st.Pending); !reflect.DeepEqual(got, []string{"start mac-1"}) {
+		t.Errorf("Pending = %q", got)
+	}
+
+	// 次の周期は登録をやり直さず、LaunchDaemon の登録だけをもう一度試す。間隔は延ばさない
+	wantCalls(t, f.pass(), "install-failed mac-1")
+	wantState(t, f, StateError)
+	if d := f.r.delay(); d != DefaultInterval {
+		t.Errorf("delay = %v, want %v (人の操作にすぐ気付けるよう、延ばさない)", d, DefaultInterval)
+	}
+
+	// 人が `sudo pochi service install runner/mac-1` を実行したあとの周期で ok に戻る
+	f.m.set(func() { f.m.installed["mac-1"] = true })
+	wantCalls(t, f.pass())
+	wantState(t, f, StateOK)
+}
+
+// LaunchDaemon を外せないとき: ランナーには触れず、error にして待つ。人が外したら、続きを進める。
+func TestUninstallNeedsAdmin(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(1, "gpu")), rn("mac-1"))
+	f.m.uninstallErr["*"] = needsAdmin("uninstall")
+	f.m.installErr["*"] = needsAdmin("install")
+
+	wantCalls(t, f.pass(), "uninstall-failed mac-1")
+	wantNames(t, f, "mac-1")
+	st := wantState(t, f, StateError)
+	if len(st.Failures) != 1 || st.Failures[0].Step != StepServiceUninstall || !st.Failures[0].NeedsAdmin {
+		t.Errorf("Failures = %+v", st.Failures)
+	}
+
+	// 人が `sudo pochi service uninstall runner/mac-1` を実行した
+	f.m.set(func() { f.m.installed["mac-1"] = false })
+	wantCalls(t, f.pass(), "unregister mac-1", "register mac-1 org:lab/Default[gpu]", "install-failed mac-1")
+	wantState(t, f, StateError)
+
+	// 人が `sudo pochi service install runner/mac-1` を実行した
+	f.m.set(func() { f.m.installed["mac-1"] = true })
+	wantCalls(t, f.pass())
+	wantState(t, f, StateOK)
+}
+
+// 失敗が続いたら error にし、間隔を延ばす。直れば ok に戻り、間隔も戻る。
+func TestRepeatedFailureBecomesErrorAndBacksOff(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(1)))
+	f.m.addErr = func(runner.Spec) error { return errBoom }
+
+	wantDelay := func(want time.Duration) {
+		t.Helper()
+		if got := f.r.delay(); got != want {
+			t.Fatalf("delay = %v, want %v", got, want)
+		}
+	}
+	wantDelay(60 * time.Second)
+	f.pass()
+	wantState(t, f, StateSyncing)
+	wantDelay(2 * time.Minute)
+	f.pass()
+	wantState(t, f, StateSyncing)
+	wantDelay(4 * time.Minute)
+	f.pass()
+	wantState(t, f, StateError) // 3 回目
+	wantDelay(8 * time.Minute)
+	f.pass()
+	wantDelay(15 * time.Minute) // 上限
+	f.pass()
+	wantDelay(15 * time.Minute)
+	if len(f.logs) != 1 {
+		t.Errorf("同じ失敗を %d 回記録した (最初の 1 回だけにする): %q", len(f.logs), f.logs)
+	}
+
+	f.m.set(func() { f.m.addErr = nil })
+	wantCalls(t, f.pass(), "register mac-1 org:lab/Default[]", "install mac-1")
+	wantState(t, f, StateOK)
+	wantDelay(60 * time.Second)
+}
+
+// ランナーの置き場を読めなければ、何も操作しない。
+func TestObserveFailure(t *testing.T) {
+	f := newFixture(t, cfgOf(), rn("mac-1"))
+	f.m.listErr = errBoom
+	wantCalls(t, f.pass())
+	st := wantState(t, f, StateSyncing)
+	if len(st.Failures) != 1 || st.Failures[0].Step != StepObserve || !st.ObservedAt.IsZero() {
+		t.Errorf("Status = %+v", st)
+	}
+
+	// LaunchDaemon の状態を読めないときも同じ
+	f.m.set(func() { f.m.listErr, f.m.installedErr = nil, errBoom })
+	wantCalls(t, f.pass())
+	wantNames(t, f, "mac-1")
+	if st := f.r.Status(); len(st.Failures) != 1 || st.Failures[0].Step != StepObserve {
+		t.Errorf("Failures = %+v", st.Failures)
+	}
+}
+
+// 止められた周期は失敗に数えず、何も操作しない。
+func TestCancelledContext(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(2)))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := f.r.Reconcile(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	wantCalls(t, f.m.took())
+	if st := f.r.Status(); st.Applying || len(st.Failures) != 0 || f.r.delay() != DefaultInterval {
+		t.Errorf("止められた周期が状況に残っている: %+v", st)
+	}
+}
+
+// 周期の途中で止められたら、残りの操作を始めない。
+func TestCancelStopsRemainingActions(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(3)))
+	ctx, cancel := context.WithCancel(context.Background())
+	f.m.addErr = func(runner.Spec) error {
+		cancel() // 1 つ目の登録の最中に止められた
+		return nil
+	}
+	if err := f.r.Reconcile(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	f.m.set(func() {
+		if f.m.adds != 1 {
+			t.Errorf("止められたあとも登録を始めた (Add を %d 回呼んだ)", f.m.adds)
+		}
+	})
+}
+
+// 実行している間は syncing。error だった構成をやり直している間は error のまま。
+func TestStatusWhileApplying(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(1)))
+	var during []Status
+	f.m.addErr = func(runner.Spec) error {
+		during = append(during, f.r.Status())
+		return nil
+	}
+	f.m.installErr["*"] = needsAdmin("install")
+	f.pass()
+	if len(during) != 1 || during[0].State != StateSyncing || !during[0].Applying {
+		t.Fatalf("実行中の Status = %+v", during)
+	}
+	wantState(t, f, StateError)
+
+	// error から、もう 1 つ登録が要る設定に替わる。実行中も error のまま見える
+	f.setConfig(cfgOf(lab(2)))
+	f.pass()
+	if len(during) != 2 || during[1].State != StateError || !during[1].Applying {
+		t.Fatalf("error のあとの実行中の Status = %+v", during[1])
+	}
+}
+
+func TestSubscribe(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(1)))
+	changed, cancel := f.r.Subscribe()
+	notified := func() bool {
+		select {
+		case <-changed:
+			return true
+		default:
+			return false
+		}
+	}
+	if notified() {
+		t.Fatal("何も起きていないのに届いた")
+	}
+	f.pass()
+	if !notified() {
+		t.Fatal("反映したのに届かない")
+	}
+	if notified() {
+		t.Fatal("通知が 1 つにまとまっていない")
+	}
+	// 何も変わらない周期では届かない (確かめた時刻が進むだけ)
+	f.clock.advance(time.Minute)
+	f.pass()
+	if notified() {
+		t.Fatal("何も変わっていないのに届いた")
+	}
+	// 待ちができた
+	f.m.set(func() { f.m.activity["mac-1"] = ActivityBusy })
+	f.setConfig(cfgOf())
+	f.pass()
+	if !notified() {
+		t.Fatal("待ちができたのに届かない")
+	}
+	cancel()
+	f.m.set(func() { f.m.activity["mac-1"] = ActivityIdle })
+	f.pass()
+	if notified() {
+		t.Fatal("cancel したのに届いた")
+	}
+}
+
+// Run は最初の 1 回をすぐに行い、以後は間隔ごとと、意味のあるきっかけで周期を回す。
+func TestRun(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(1)), rn("mac-1", busy))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- f.r.Run(ctx) }()
+
+	passes := func(want int) {
+		t.Helper()
+		if got := f.m.listCount(); got != want {
+			t.Fatalf("周期の数 (List の回数) = %d, want %d", got, want)
+		}
+	}
+
+	// 1 回目はすぐ。次は 60 秒後
+	timer := f.nextTimer()
+	passes(1)
+	if want := t0.Add(DefaultInterval); !timer.at.Equal(want) {
+		t.Fatalf("タイマー = %v, want %v", timer.at, want)
+	}
+
+	// 関係の無い知らせでは回さず、同じ時刻まで待ち直す
+	f.clock.advance(10 * time.Second)
+	f.r.Trigger()
+	again := f.nextTimer()
+	passes(1)
+	if !again.at.Equal(timer.at) {
+		t.Fatalf("待ち直したタイマー = %v, want %v", again.at, timer.at)
+	}
+
+	// 設定が替わったら、間隔を待たずに回す (mac-1 は実行中なので待ちになる)
+	f.setConfig(cfgOf(lab(1, "gpu")))
+	f.r.Trigger()
+	timer = f.nextTimer()
+	passes(2)
+	if want := t0.Add(10*time.Second + DefaultInterval); !timer.at.Equal(want) {
+		t.Fatalf("タイマー = %v, want %v", timer.at, want)
+	}
+	if st := f.r.Status(); st.State != StateSyncing {
+		t.Fatalf("State = %q, want syncing", st.State)
+	}
+	wantCalls(t, f.m.took())
+
+	// 待っていたランナーが空いたら、間隔を待たずに回す。
+	// 作り直しは実行のあとに読み直すので、List は 2 回増える
+	f.m.set(func() { f.m.activity["mac-1"] = ActivityIdle })
+	f.r.Trigger()
+	f.nextTimer()
+	passes(4)
+	wantCalls(t, f.m.took(),
+		"uninstall mac-1", "unregister mac-1", "register mac-1 org:lab/Default[gpu]", "install mac-1")
+
+	// 揃ったあとは、知らせが来ても回さない
+	f.r.Trigger()
+	timer = f.nextTimer()
+	passes(4)
+
+	// 時刻が来たら回す
+	f.clock.advance(DefaultInterval)
+	timer.fire <- f.clock.Now()
+	f.nextTimer()
+	passes(5)
+
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("Run = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run が終わらない")
+	}
+}
+
+// 設定がまだ無いまま始まっても、設定が届いたら間隔を待たずに回す。
+func TestRunStartsWhenConfigArrives(t *testing.T) {
+	f := newFixture(t, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go f.r.Run(ctx)
+
+	f.nextTimer()
+	if n := f.m.listCount(); n != 0 {
+		t.Fatalf("設定が無いのに List を %d 回呼んだ", n)
+	}
+	f.setConfig(cfgOf(lab(1)))
+	f.r.Trigger()
+	f.nextTimer()
+	wantCalls(t, f.m.took(), "register mac-1 org:lab/Default[]", "install mac-1")
+}
