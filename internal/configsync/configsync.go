@@ -174,7 +174,7 @@ func New(opts Options) (*Syncer, error) {
 	if opts.Branch == "" {
 		opts.Branch = DefaultBranch
 	}
-	if err := checkTarget(opts.Owner, opts.Repo, opts.Branch); err != nil {
+	if err := CheckTarget(opts.Owner, opts.Repo, opts.Branch); err != nil {
 		return nil, err
 	}
 	if opts.Dir == "" {
