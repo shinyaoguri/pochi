@@ -53,6 +53,8 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
 - `internal/ghauth/` — GitHub App の秘密鍵の保管と、インストールトークンの取得元 (`TokenSource`)。
   GitHub API を呼ぶパッケージは `TokenSource` を受け取る ([0015](docs/decisions/0015-app-key-storage-and-token-source.md))
 - `internal/jobhook/` — job hooks でジョブの開始・終了を受け取る。hook スクリプト (`hook.sh`。バイナリに埋め込む) と、受け口の読み取り ([0018](docs/decisions/0018-job-hook-inbox.md))
+- `internal/jobinfo/` — hook で拾ったジョブのジョブ名・URL・結果と、ランナーの idle / busy / offline を GitHub API で補う
+  ([0022](docs/decisions/0022-job-info-from-api.md))。間隔・やり直し・負のキャッシュの数字を変えるときは ADR の表と一緒に直す
 - `internal/config/` — `pochi.yaml` のパーサー (YAML の部分集合)・スキーマの検証・秘密情報の検査
   ([config-repo.md](docs/design/config-repo.md))。スキーマを変えるときは表と雛形を一緒に直す
 - `internal/configsync/` — 設定リポジトリの取得 (ETag で確かめ、tarball を展開して検査) と last-known-good の保存

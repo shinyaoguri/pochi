@@ -75,7 +75,7 @@ pochi が作ったランナーを見分ける印は [ADR-0020](../decisions/0020
 
 1. エージェントが設定リポジトリの最新コミットを確かめ、変わっていれば tarball を取得して検証する ([config-repo.md](config-repo.md))
 2. ランナーの実際の構成を設定に揃える (登録・削除。変わったランナーは作り直す)
-3. ランナーの job hooks から、ジョブを受け取った・終わったというイベントと、誰が起こしたジョブかを受け取る。結果や URL は API で補完する ([ADR-0007](../decisions/0007-job-status-from-runner-hooks.md))
+3. ランナーの job hooks から、ジョブを受け取った・終わったというイベントと、誰が起こしたジョブかを受け取る。結果や URL は API で補完する ([ADR-0007](../decisions/0007-job-status-from-runner-hooks.md)・[ADR-0022](../decisions/0022-job-info-from-api.md))
 4. CPU・メモリ・熱状態を定期的に取得する
 5. 1〜4 をまとめた状態を HTTP + SSE で配信する。設定リポジトリの `display/` も、中身を解釈せずにそのまま配る ([state-protocol.md](state-protocol.md))
 6. 表示側の renderer は状態に応じてキャラクターを動かす。標準 renderer は `display/` に置いたキャラクターパックの宣言に従う ([character-pack.md](character-pack.md))
