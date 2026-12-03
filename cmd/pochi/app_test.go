@@ -3,19 +3,31 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/shinyaoguri/pochi/internal/ghapp"
+	"github.com/shinyaoguri/pochi/internal/ghauth"
 )
 
-// テスト用の値。本物の鍵ではない。
-const testPEM = "-----BEGIN RSA PRIVATE KEY-----\nTESTKEY\n-----END RSA PRIVATE KEY-----\n"
+// testPEM はテストのたびに作る RSA の秘密鍵 (PEM)。どの App の鍵でもない。
+var testPEM = sync.OnceValue(func() string {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		panic(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+})
 
 var testApp = ghapp.App{
 	ID:          123456,
@@ -50,7 +62,7 @@ func TestAppCreate(t *testing.T) {
 			t.Error("期限の無い ctx を渡している")
 		}
 		fmt.Fprintln(opts.Out, "(進み具合)")
-		if err := opts.SaveKey(ctx, testApp, []byte(testPEM)); err != nil {
+		if err := opts.SaveKey(ctx, testApp, []byte(testPEM())); err != nil {
 			t.Errorf("SaveKey: %v", err)
 		}
 		return ghapp.Result{App: testApp, InstallationID: 789}, nil
@@ -88,16 +100,20 @@ func TestAppCreate(t *testing.T) {
 		}
 	}
 	// 秘密鍵は表示しない
-	if all := out + stderr.String(); strings.Contains(all, "TESTKEY") || strings.Contains(all, "PRIVATE KEY") {
+	if all := out + stderr.String(); strings.Contains(all, "PRIVATE KEY") {
 		t.Errorf("出力に秘密鍵が出ている:\n%s", all)
 	}
 
+	// 保存した鍵は、エージェントが使う読み方 (ghauth) で読める
+	if _, err := ghauth.LoadPrivateKey(keyPath); err != nil {
+		t.Errorf("保存した鍵を ghauth が読めない: %v", err)
+	}
 	// 秘密鍵は所有者だけが読めるファイルに入る
 	got, err := os.ReadFile(keyPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != testPEM {
+	if string(got) != testPEM() {
 		t.Errorf("秘密鍵のファイル = %q", got)
 	}
 	info, err := os.Stat(keyPath)
@@ -133,7 +149,6 @@ func TestAppCreateUsageErrors(t *testing.T) {
 		{"余分な引数", []string{"app", "create", "--org", "mylab", "--id", "m1", "--key-out", fresh, "extra"}, exitUsage, "", "必須"},
 		{"未知のフラグ", []string{"app", "create", "--nope"}, exitUsage, "", "nope"},
 		{"timeout が 0", []string{"app", "create", "--org", "mylab", "--id", "m1", "--key-out", fresh, "--timeout", "0s"}, exitUsage, "", "timeout"},
-		{"key-out の置き場が無い", []string{"app", "create", "--org", "mylab", "--id", "m1", "--key-out", filepath.Join(fresh, "no-such-dir", "k")}, exitError, "", "ディレクトリがありません"},
 		{"key-out がすでにある", []string{"app", "create", "--org", "mylab", "--id", "m1", "--key-out", existing}, exitError, "", "すでにあります"},
 	}
 	for _, tt := range tests {
@@ -233,13 +248,13 @@ func TestAppCreateTimeout(t *testing.T) {
 	}
 }
 
-func TestFileKeySaver(t *testing.T) {
+func TestKeySaver(t *testing.T) {
 	t.Run("すでにあるファイルには書かない", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "app.pem")
 		if err := os.WriteFile(path, []byte("keep"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		err := fileKeySaver(path)(context.Background(), testApp, []byte(testPEM))
+		err := keySaver(path)(context.Background(), testApp, []byte(testPEM()))
 		if !errors.Is(err, os.ErrExist) {
 			t.Errorf("err = %v, want os.ErrExist", err)
 		}
@@ -247,10 +262,22 @@ func TestFileKeySaver(t *testing.T) {
 			t.Errorf("上書きした: %q", got)
 		}
 	})
-	t.Run("置き場が無ければ失敗する", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "no-such-dir", "app.pem")
-		if err := fileKeySaver(path)(context.Background(), testApp, []byte(testPEM)); err == nil {
+	t.Run("RSA の秘密鍵でなければ保存しない", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "app.pem")
+		if err := keySaver(path)(context.Background(), testApp, []byte("not a key")); err == nil {
 			t.Error("エラーにならない")
+		}
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("鍵でないものを保存した: %v", err)
+		}
+	})
+	t.Run("親ディレクトリが無ければ作る", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "sub", "app.pem")
+		if err := keySaver(path)(context.Background(), testApp, []byte(testPEM())); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ghauth.LoadPrivateKey(path); err != nil {
+			t.Errorf("保存した鍵を ghauth が読めない: %v", err)
 		}
 	})
 }

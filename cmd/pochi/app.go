@@ -8,10 +8,10 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"time"
 
 	"github.com/shinyaoguri/pochi/internal/ghapp"
+	"github.com/shinyaoguri/pochi/internal/ghauth"
 )
 
 // `pochi app` が外 (GitHub・ブラウザ) へ出る箇所。テストで差し替える。
@@ -59,7 +59,7 @@ func appCreateFlags(w io.Writer, o *appCreateOptions) *flag.FlagSet {
 	fs.StringVar(&o.org, "org", "", "App を作る organization (必須)")
 	fs.StringVar(&o.id, "id", "", "このマシンの ID。pochi.yaml の id と同じにする (必須)")
 	fs.StringVar(&o.name, "name", "", "App の名前。マシン ID を含めること (省略時は pochi-<org>-<マシン ID>)")
-	fs.StringVar(&o.keyOut, "key-out", "", "秘密鍵 (PEM) を書き出すパス。すでにあるファイルには書かない (必須)")
+	fs.StringVar(&o.keyOut, "key-out", "", "秘密鍵 (PEM) を保存するパス。すでにあるファイルには書かない。親ディレクトリが無ければ作る (必須)")
 	fs.DurationVar(&o.timeout, "timeout", 15*time.Minute, "ブラウザでの操作を待つ時間")
 	// 使い方は自分で出し分ける (--help は stdout、誤りは stderr)
 	fs.Usage = func() {}
@@ -100,10 +100,6 @@ func runAppCreate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "pochi app create: %v\n", err)
 		return exitError
 	}
-	if info, err := os.Stat(filepath.Dir(o.keyOut)); err != nil || !info.IsDir() {
-		fmt.Fprintf(stderr, "pochi app create: %s を置くディレクトリがありません\n", o.keyOut)
-		return exitError
-	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -114,7 +110,7 @@ func runAppCreate(args []string, stdout, stderr io.Writer) int {
 		Org:         o.org,
 		MachineID:   o.id,
 		Name:        o.name,
-		SaveKey:     fileKeySaver(o.keyOut),
+		SaveKey:     keySaver(o.keyOut),
 		OpenBrowser: appOpenBrowser,
 		Out:         stdout,
 		UserAgent:   "pochi/" + version,
@@ -179,26 +175,16 @@ func printNextSteps(w io.Writer, o appCreateOptions, app ghapp.App) {
 `, o.id, app.ID)
 }
 
-// fileKeySaver は、秘密鍵を path に所有者だけが読める権限で書き出す ghapp.KeySaver を返す。
-// すでにあるファイルには書かない。
-//
-// 秘密鍵の保管 (_pochi ユーザーだけが読める置き場) は #5 が決める。それが入ったら、ここを差し替える。
-func fileKeySaver(path string) ghapp.KeySaver {
-	return func(_ context.Context, _ ghapp.App, pem []byte) (err error) {
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
+// keySaver は、秘密鍵を path に保存する ghapp.KeySaver を返す。PEM の検証と、権限 600 での保存は
+// ghauth.SavePrivateKey が持つ (docs/decisions/0015)。SavePrivateKey は既にあるファイルを置き換えるので、
+// 上書きしないことはここで確かめる (ブラウザで操作している間に置かれたファイルも守る)。
+func keySaver(path string) ghapp.KeySaver {
+	return func(_ context.Context, _ ghapp.App, pem []byte) error {
+		if _, err := os.Lstat(path); err == nil {
+			return fmt.Errorf("%s: %w", path, os.ErrExist)
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		defer func() {
-			if cerr := f.Close(); err == nil {
-				err = cerr
-			}
-			if err != nil {
-				// 書きかけの鍵を残さない
-				os.Remove(path)
-			}
-		}()
-		_, err = f.Write(pem)
-		return err
+		return ghauth.SavePrivateKey(path, pem)
 	}
 }
