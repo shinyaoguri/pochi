@@ -1,0 +1,261 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shinyaoguri/pochi/internal/service"
+)
+
+// recordingCommander は実行されたコマンドを記録し、マシンには触らない。
+// launchctl print は loaded にあるラベルだけ成功させ、bootout でそのラベルを外す。
+type recordingCommander struct {
+	calls  []string
+	loaded map[string]string
+}
+
+func (c *recordingCommander) Run(_ context.Context, argv []string) ([]byte, error) {
+	line := service.Quote(argv)
+	c.calls = append(c.calls, line)
+	switch {
+	case strings.Contains(line, "launchctl print system/"):
+		out, ok := c.loaded[strings.TrimPrefix(argv[2], "system/")]
+		if !ok {
+			return nil, &service.ExitError{Argv: argv, Code: 113}
+		}
+		return []byte(out), nil
+	case strings.Contains(line, "launchctl bootout system/"):
+		delete(c.loaded, strings.TrimPrefix(argv[2], "system/"))
+	case strings.Contains(line, "-list /Users"):
+		return []byte("root 0\n"), nil
+	case strings.Contains(line, "-list /Groups"):
+		return []byte("wheel 0\n"), nil
+	}
+	return nil, nil
+}
+
+// mutations は、読むだけのコマンドを除いた実行の記録。
+func (c *recordingCommander) mutations() []string {
+	var out []string
+	for _, call := range c.calls {
+		if strings.Contains(call, "launchctl print ") || strings.Contains(call, " -list ") {
+			continue
+		}
+		out = append(out, call)
+	}
+	return out
+}
+
+func newServiceDeps(t *testing.T, euid int) (serviceDeps, *recordingCommander) {
+	t.Helper()
+	cmd := &recordingCommander{loaded: map[string]string{}}
+	layout := service.DefaultLayout()
+	layout.LaunchDaemonsDir = t.TempDir()
+	return serviceDeps{
+		goos:       "darwin",
+		euid:       euid,
+		executable: func() (string, error) { return "/opt/homebrew/bin/pochi", nil },
+		manager:    &service.Manager{Layout: layout, Cmd: cmd, Sleep: func(time.Duration) {}},
+	}, cmd
+}
+
+const agentLabel = "io.github.shinyaoguri.pochi.agent"
+
+// 管理者権限が無ければ、実行する操作を見せるだけで何も実行しない。
+func TestServiceInstallWithoutRootOnlyShowsPlan(t *testing.T) {
+	deps, cmd := newServiceDeps(t, 501)
+	var stdout, stderr bytes.Buffer
+	code := serviceMain(context.Background(), deps, []string{"install", "agent"}, &stdout, &stderr)
+	if code != exitError {
+		t.Errorf("終了コード = %d, want %d", code, exitError)
+	}
+	for _, want := range []string{
+		"/usr/bin/dscl . -create /Users/_pochi UniqueID 450",
+		"/usr/bin/install -d -o _pochi -g _pochi -m 700 /var/pochi/secrets",
+		"<string>/opt/homebrew/bin/pochi</string>",
+		"/bin/launchctl bootstrap system " + deps.manager.Layout.PlistPath(agentLabel),
+	} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("表示した操作に %q が無い:\n%s", want, stdout.String())
+		}
+	}
+	check(t, "stderr", stderr.String(), "sudo")
+	if got := cmd.mutations(); len(got) != 0 {
+		t.Errorf("管理者権限が無いのに実行した: %q", got)
+	}
+	if _, err := os.Stat(deps.manager.Layout.PlistPath(agentLabel)); !errors.Is(err, os.ErrNotExist) {
+		t.Error("管理者権限が無いのに plist を書いた")
+	}
+}
+
+// --dry-run は root でも実行しない。
+func TestServiceInstallDryRun(t *testing.T) {
+	deps, cmd := newServiceDeps(t, 0)
+	var stdout, stderr bytes.Buffer
+	code := serviceMain(context.Background(), deps, []string{"install", "--dry-run", "runner/mac-01"}, &stdout, &stderr)
+	if code != exitOK {
+		t.Errorf("終了コード = %d, want %d (stderr: %s)", code, exitOK, stderr.String())
+	}
+	for _, want := range []string{
+		"/usr/sbin/chown -R -h _pochi:_pochi /var/pochi/runners/mac-01",
+		"/bin/chmod -R go-rwx /var/pochi/runners/mac-01",
+		"<string>/var/pochi/runners/mac-01/run.sh</string>",
+	} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("表示した操作に %q が無い:\n%s", want, stdout.String())
+		}
+	}
+	check(t, "stderr", stderr.String(), "")
+	if got := cmd.mutations(); len(got) != 0 {
+		t.Errorf("--dry-run なのに実行した: %q", got)
+	}
+}
+
+func TestServiceInstallAsRoot(t *testing.T) {
+	deps, cmd := newServiceDeps(t, 0)
+	var stdout, stderr bytes.Buffer
+	args := []string{"install", "--dir", "/opt/runners/a", "runner/a"}
+	code := serviceMain(context.Background(), deps, args, &stdout, &stderr)
+	if code != exitOK {
+		t.Fatalf("終了コード = %d, want %d (stderr: %s)", code, exitOK, stderr.String())
+	}
+	label := "io.github.shinyaoguri.pochi.runner.a"
+	got := cmd.mutations()
+	// ユーザー (11) → ディレクトリ (5) → 所有者と権限 (2) → launchctl (2) の順
+	if len(got) != 20 {
+		t.Fatalf("実行したコマンドの数 = %d, want 20: %q", len(got), got)
+	}
+	for i, want := range map[int]string{
+		0:  "/usr/bin/dscl . -create /Groups/_pochi",
+		11: "/usr/bin/install -d -o _pochi -g _pochi -m 700 /var/pochi",
+		16: "/usr/sbin/chown -R -h _pochi:_pochi /opt/runners/a",
+		19: "/bin/launchctl bootstrap system " + deps.manager.Layout.PlistPath(label),
+	} {
+		if got[i] != want {
+			t.Errorf("got[%d] = %q, want %q", i, got[i], want)
+		}
+	}
+	data, err := os.ReadFile(deps.manager.Layout.PlistPath(label))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "<string>/opt/runners/a/run.sh</string>") {
+		t.Errorf("plist が --dir を指していない:\n%s", data)
+	}
+
+	// 入れ終えたあとにもう一度実行しても、何もしない
+	cmd.loaded[label] = ""
+	cmd.calls = nil
+	stdout.Reset()
+	if code := serviceMain(context.Background(), deps, args, &stdout, &stderr); code != exitOK {
+		t.Fatalf("2 回目の終了コード = %d (stderr: %s)", code, stderr.String())
+	}
+	check(t, "stdout", stdout.String(), "変更はありません")
+	if got := cmd.mutations(); len(got) != 0 {
+		t.Errorf("2 回目に実行した: %q", got)
+	}
+}
+
+func TestServiceLifecycle(t *testing.T) {
+	ctx := context.Background()
+	deps, cmd := newServiceDeps(t, 0)
+	path := deps.manager.Layout.PlistPath(agentLabel)
+	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd.loaded[agentLabel] = "\tstate = running\n\tpid = 42\n"
+
+	steps := []struct {
+		args       []string
+		wantCalls  []string
+		wantStdout string
+	}{
+		{[]string{"status"}, nil, "agent\trunning\tpid 42"},
+		{[]string{"stop", "agent"}, []string{
+			"/bin/launchctl disable system/" + agentLabel,
+			"/bin/launchctl bootout system/" + agentLabel,
+		}, "完了しました"},
+		{[]string{"status", "agent"}, nil, "agent\tstopped"},
+		{[]string{"start", "agent"}, []string{
+			"/bin/launchctl enable system/" + agentLabel,
+			"/bin/launchctl bootstrap system " + path,
+		}, "完了しました"},
+		{[]string{"uninstall", "agent"}, nil, "完了しました"},
+		{[]string{"status", "agent"}, nil, "agent\tnot-installed"},
+		{[]string{"status"}, nil, "登録されているサービスはありません"},
+		{[]string{"uninstall", "agent"}, nil, "変更はありません"},
+	}
+	for _, step := range steps {
+		cmd.calls = nil
+		var stdout, stderr bytes.Buffer
+		if code := serviceMain(ctx, deps, step.args, &stdout, &stderr); code != exitOK {
+			t.Fatalf("%v: 終了コード = %d (stderr: %s)", step.args, code, stderr.String())
+		}
+		check(t, "stdout", stdout.String(), step.wantStdout)
+		if got := strings.Join(cmd.mutations(), "\n"); got != strings.Join(step.wantCalls, "\n") {
+			t.Errorf("%v: 実行したコマンドが違う:\n got %q\nwant %q", step.args, got, step.wantCalls)
+		}
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Error("uninstall しても plist が残っている")
+	}
+}
+
+func TestServiceErrors(t *testing.T) {
+	tests := []struct {
+		name       string
+		goos       string
+		args       []string
+		wantCode   int
+		wantStderr string
+	}{
+		{"操作なし", "darwin", nil, exitUsage, "使い方"},
+		{"未知の操作", "darwin", []string{"restart", "agent"}, exitUsage, `未知の操作 "restart"`},
+		{"未知のフラグ", "darwin", []string{"stop", "--force", "agent"}, exitUsage, "force"},
+		{"未知の対象", "darwin", []string{"start", "display"}, exitUsage, `対象 "display" が分からない`},
+		{"使えないランナー名", "darwin", []string{"install", "runner/a.b"}, exitUsage, "使えない"},
+		{"install は対象 1 つ", "darwin", []string{"install", "agent", "runner/a"}, exitUsage, "対象を 1 つ指定する"},
+		{"stop は対象が要る", "darwin", []string{"stop"}, exitUsage, "対象を 1 つ以上指定する"},
+		{"--dir は runner だけ", "darwin", []string{"install", "--dir", "/opt/x/y", "agent"}, exitUsage, "--dir は runner"},
+		{"--bin は agent だけ", "darwin", []string{"install", "--bin", "/opt/pochi", "runner/a"}, exitUsage, "--bin は agent"},
+		{"--bin は絶対パス", "darwin", []string{"install", "--bin", "pochi", "agent"}, exitUsage, "絶対パス"},
+		{"--dir が浅すぎる", "darwin", []string{"install", "--dir", "/Users", "runner/a"}, exitUsage, "浅すぎる"},
+		{"登録されていないものは start できない", "darwin", []string{"start", "agent"}, exitError, "インストールされていない: agent"},
+		{"macOS 以外", "linux", []string{"status"}, exitError, "macOS でだけ"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			deps, cmd := newServiceDeps(t, 0)
+			deps.goos = tt.goos
+			var stdout, stderr bytes.Buffer
+			code := serviceMain(context.Background(), deps, tt.args, &stdout, &stderr)
+			if code != tt.wantCode {
+				t.Errorf("終了コード = %d, want %d (stderr: %s)", code, tt.wantCode, stderr.String())
+			}
+			check(t, "stderr", stderr.String(), tt.wantStderr)
+			if len(cmd.calls) != 0 && tt.wantCode == exitUsage {
+				t.Errorf("使い方の誤りなのにコマンドを実行した: %q", cmd.calls)
+			}
+			if tt.goos != "darwin" && len(cmd.calls) != 0 {
+				t.Errorf("macOS 以外でコマンドを実行した: %q", cmd.calls)
+			}
+		})
+	}
+}
+
+func TestServiceHelp(t *testing.T) {
+	deps, _ := newServiceDeps(t, 501)
+	for _, args := range [][]string{{"--help"}, {"install", "--help"}} {
+		var stdout, stderr bytes.Buffer
+		if code := serviceMain(context.Background(), deps, args, &stdout, &stderr); code != exitOK {
+			t.Errorf("%v: 終了コード = %d", args, code)
+		}
+		check(t, "stdout", stdout.String(), "pochi service install")
+		check(t, "stderr", stderr.String(), "")
+	}
+}

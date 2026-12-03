@@ -66,6 +66,9 @@ GitHub
 CLI とエージェントは 1 つのバイナリで、配るもの・版を合わせるものを 1 つに保ちます。
 監視側の言語は [ADR-0013](../decisions/0013-monitor-in-go.md)、表示側の言語は M4 の ADR で決めます。
 
+ランナーとエージェントは `pochi service` で `_pochi` ユーザーの LaunchDaemon として登録します。ユーザーの作り方、データ・秘密情報・ログの置き場、
+管理者権限が要る操作の見せ方は [ADR-0017](../decisions/0017-launchdaemon-service-layout.md) にあります。
+
 ## データの流れ
 
 1. エージェントが設定リポジトリの最新コミットを確かめ、変わっていれば tarball を取得して検証する ([config-repo.md](config-repo.md))

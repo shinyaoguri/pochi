@@ -25,7 +25,8 @@
 
 ### 秘密鍵の保管
 
-- **秘密鍵は PEM のまま、権限 600 のファイルに置く。** 既定の場所は `/Library/Application Support/pochi/app-private-key.pem`。
+- **秘密鍵は PEM のまま、権限 600 のファイルに置く。** 既定の場所は `/var/pochi/secrets/app-private-key.pem`
+  (`_pochi` だけが入れる `/var/pochi/secrets/` の下。置き場の正本は [0017](0017-launchdaemon-service-layout.md))。
   場所は呼ぶ側が引数で渡す (テストは一時ディレクトリを使う)
 - 保存は、同じディレクトリの一時ファイルに書いてから rename する。RSA の秘密鍵として読めない内容は保存しない。
   親ディレクトリが無ければ 700 で作る
@@ -34,7 +35,7 @@
   - 所有者以外に何かの権限がある (600 より緩い)
   - 所有者が、読もうとしているプロセスの実効ユーザーでない
 - 保存したファイルの所有者は、保存したプロセスの実効ユーザーになる。管理者が `pochi app create` (#4) で保存した鍵を
-  `_pochi` の所有に変えるのは、サービス化 (#7) が行う
+  `_pochi` の所有に変えるのは、サービス化 (#7) が行う ([0017](0017-launchdaemon-service-layout.md) の `SecureSteps`)
 
 ### インストールトークン
 
