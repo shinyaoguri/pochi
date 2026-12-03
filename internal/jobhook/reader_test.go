@@ -1,0 +1,408 @@
+package jobhook
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// appendInbox は hook と同じように、受け口の末尾へ書き足す。
+func appendInbox(t *testing.T, path, s string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(s); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// line は repo だけを変えた開始イベントの行 (改行つき) を返す。
+func line(repo string) string {
+	return fmt.Sprintf(`{"v":1,"kind":"started","at":"2026-12-02T12:34:56Z","repo":%q}`+"\n", repo)
+}
+
+// repos は Poll を呼び、返ったイベントの repo を並べて返す。
+func repos(t *testing.T, r *Reader) []string {
+	t.Helper()
+	events, err := r.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{}
+	for _, ev := range events {
+		got = append(got, ev.Repo)
+	}
+	return got
+}
+
+func assertRepos(t *testing.T, r *Reader, want ...string) {
+	t.Helper()
+	got := repos(t, r)
+	if strings.Join(got, ",") != strings.Join(want, ",") || len(got) != len(want) {
+		t.Fatalf("Poll の repo = %q、want %q", got, want)
+	}
+}
+
+func TestParseLine(t *testing.T) {
+	at := time.Date(2026, 12, 2, 12, 34, 56, 0, time.UTC)
+	tests := []struct {
+		name   string
+		line   string
+		want   Event
+		wantOK bool
+	}{
+		{
+			"hook が書く形",
+			`{"v":1,"kind":"completed","at":"2026-12-02T12:34:56Z","runner":"mac-mini-1-1","repo":"mylab/paper","workflow":"build","runId":"1","runAttempt":"3","jobKey":"latex","actor":"alice","event":"push","ref":"main","sha":"abc"}`,
+			Event{Kind: Completed, At: at, Runner: "mac-mini-1-1", Repo: "mylab/paper", Workflow: "build", RunID: 1, RunAttempt: 3, JobKey: "latex", Actor: "alice", EventName: "push", Ref: "main", SHA: "abc"},
+			true,
+		},
+		{"未知のキーは無視する", `{"kind":"started","repo":"a/b","future":{"x":[1,2]},"note":null}`, Event{Kind: Started, Repo: "a/b"}, true},
+		{"版が無ければ 1 として読む", `{"kind":"started"}`, Event{Kind: Started}, true},
+		{"数で書かれた値も読む", `{"v":"1","kind":"started","runId":12345678901234,"runAttempt":2}`, Event{Kind: Started, RunID: 12345678901234, RunAttempt: 2}, true},
+		{"時刻は UTC に直す", `{"kind":"started","at":"2026-12-02T21:34:56+09:00"}`, Event{Kind: Started, At: at}, true},
+		{
+			"型の違う値・読めない値は無かったことにする",
+			`{"kind":"started","at":"きのう","repo":["a"],"workflow":{"n":1},"runId":"abc","runAttempt":-1,"actor":true,"ref":null}`,
+			Event{Kind: Started},
+			true,
+		},
+		{"違う版は読まない", `{"v":2,"kind":"started"}`, Event{}, false},
+		{"種別が無い", `{"repo":"a/b"}`, Event{}, false},
+		{"知らない種別", `{"kind":"paused"}`, Event{}, false},
+		{"種別が文字列でない", `{"kind":1}`, Event{}, false},
+		{"JSON として壊れている", `{"kind":"started","repo":"a/b`, Event{}, false},
+		{"オブジェクトでない", `["started"]`, Event{}, false},
+		{"JSON でない", `started mylab/paper`, Event{}, false},
+		{"空", ``, Event{}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := parseLine([]byte(tt.line))
+			if ok != tt.wantOK || got != tt.want {
+				t.Errorf("parseLine = %+v, %v\nwant %+v, %v", got, ok, tt.want, tt.wantOK)
+			}
+		})
+	}
+}
+
+// 受け口がまだ無い (ディレクトリごと無い) のはエラーではない。
+func TestPollWithoutInbox(t *testing.T) {
+	r := NewReader(filepath.Join(t.TempDir(), "missing"))
+	events, err := r.Poll()
+	if err != nil || len(events) != 0 {
+		t.Errorf("Poll = %v, %v、want 空, nil", events, err)
+	}
+}
+
+// 追記された分だけを、前回の続きから返す。
+func TestPollFollowsAppends(t *testing.T) {
+	dir := t.TempDir()
+	r := NewReader(dir)
+	assertRepos(t, r)
+
+	appendInbox(t, InboxPath(dir), line("a/1")+line("a/2"))
+	assertRepos(t, r, "a/1", "a/2")
+	assertRepos(t, r)
+
+	appendInbox(t, InboxPath(dir), line("a/3"))
+	assertRepos(t, r, "a/3")
+}
+
+// 壊れた行は飛ばして、前後の行は読む。
+func TestPollSkipsBrokenLines(t *testing.T) {
+	dir := t.TempDir()
+	appendInbox(t, InboxPath(dir), strings.Join([]string{
+		line("a/1"),
+		"{\"kind\":\"started\",\"repo\":\"壊れ\n", // 閉じていない
+		"\n", // 空行は数えない
+		"   \r\n",
+		"これは JSON ではない\n",
+		"\x00\xff\xfe\n",
+		`{"kind":"unknown"}` + "\n",
+		strings.TrimSuffix(line("a/2"), "\n") + "\r\n", // CRLF でも読む
+	}, ""))
+
+	r := NewReader(dir)
+	assertRepos(t, r, "a/1", "a/2")
+	if r.Skipped() != 4 {
+		t.Errorf("Skipped = %d、want 4", r.Skipped())
+	}
+}
+
+// 途中まで書かれた行は、改行が来るまで待つ。
+func TestPollWaitsForPartialLine(t *testing.T) {
+	dir := t.TempDir()
+	r := NewReader(dir)
+	full := line("a/2")
+
+	appendInbox(t, InboxPath(dir), line("a/1")+full[:20])
+	assertRepos(t, r, "a/1")
+	assertRepos(t, r) // 何度読んでも、書きかけは出てこない
+
+	appendInbox(t, InboxPath(dir), full[20:])
+	assertRepos(t, r, "a/2")
+	if r.Skipped() != 0 {
+		t.Errorf("Skipped = %d、want 0", r.Skipped())
+	}
+}
+
+// 長すぎる行は、改行を待たずに読み捨てて、次の行から読み直す。
+func TestPollSkipsOversizedLine(t *testing.T) {
+	dir := t.TempDir()
+	r := NewReader(dir)
+	huge := strings.Repeat("x", maxLineSize+1)
+
+	// 改行つきで一度に現れる場合
+	appendInbox(t, InboxPath(dir), line("a/1")+huge+"\n"+line("a/2"))
+	assertRepos(t, r, "a/1", "a/2")
+	if r.Skipped() != 1 {
+		t.Fatalf("Skipped = %d、want 1", r.Skipped())
+	}
+
+	// 改行の無いまま育ち、後から改行が来る場合。読み捨ての途中の断片をイベントにしない
+	appendInbox(t, InboxPath(dir), huge)
+	assertRepos(t, r)
+	appendInbox(t, InboxPath(dir), strings.TrimSuffix(line("a/3"), "\n"))
+	assertRepos(t, r)
+	appendInbox(t, InboxPath(dir), "\n"+line("a/4"))
+	assertRepos(t, r, "a/4")
+	if r.Skipped() != 2 {
+		t.Errorf("Skipped = %d、want 2", r.Skipped())
+	}
+
+	// 1 回で読む上限より長い、改行の無いかたまりがあっても、そこで止まり続けない
+	appendInbox(t, InboxPath(dir), strings.Repeat("x", maxReadSize+1))
+	assertRepos(t, r)
+	appendInbox(t, InboxPath(dir), "\n"+line("a/5"))
+	assertRepos(t, r, "a/5")
+	if r.Skipped() != 3 {
+		t.Errorf("Skipped = %d、want 3", r.Skipped())
+	}
+}
+
+// 1 回で読む上限を超える分は、次の Poll で続きから読む。
+func TestPollReadsLargeBacklogAcrossPolls(t *testing.T) {
+	dir := t.TempDir()
+	one := line("a/1")
+	n := maxReadSize/len(one) + 10
+	appendInbox(t, InboxPath(dir), strings.Repeat(one, n))
+
+	r := NewReader(dir)
+	r.rotateSize = 1 << 40
+	first := len(repos(t, r))
+	if first == 0 || first >= n {
+		t.Fatalf("1 回目は上限まで読むはず: %d / %d", first, n)
+	}
+	if second := len(repos(t, r)); first+second != n {
+		t.Errorf("2 回で %d 件、want %d", first+second, n)
+	}
+	if r.Skipped() != 0 {
+		t.Errorf("Skipped = %d、want 0", r.Skipped())
+	}
+}
+
+// 退かした世代に読み残しがあるうちは、次を退かして上書きしない。
+func TestPollDoesNotRotateOverUnreadBacklog(t *testing.T) {
+	dir := t.TempDir()
+	one := line("old/1")
+	n := maxReadSize/len(one) + 10
+	appendInbox(t, InboxPath(dir)+rotatedSuffix, strings.Repeat(one, n))
+	appendInbox(t, InboxPath(dir), line("new/1"))
+
+	r := NewReader(dir)
+	r.rotateSize = 1
+	total := 0
+	for range 3 {
+		total += len(repos(t, r))
+	}
+	if total != n+1 {
+		t.Errorf("3 回で %d 件、want %d (読み残しを上書きした)", total, n+1)
+	}
+}
+
+// 大きくなった受け口は読み終えたら退かし、1 世代だけ残す。退かしても行を落とさない。
+func TestPollRotates(t *testing.T) {
+	dir := t.TempDir()
+	inbox := InboxPath(dir)
+	rotated := inbox + rotatedSuffix
+	r := NewReader(dir)
+	r.rotateSize = int64(len(line("a/1")) * 2)
+
+	// 境界: しきい値に届かないうちは退かさない
+	appendInbox(t, inbox, line("a/1"))
+	assertRepos(t, r, "a/1")
+	if _, err := os.Stat(rotated); err == nil {
+		t.Fatal("しきい値に届く前に退かした")
+	}
+
+	// hook が退かす前のファイルを開いたまま、退かした後に書くことがある
+	late, err := os.OpenFile(inbox, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer late.Close()
+
+	appendInbox(t, inbox, line("a/2"))
+	assertRepos(t, r, "a/2")
+	if _, err := os.Stat(inbox); err == nil {
+		t.Fatal("しきい値に届いたのに退かしていない")
+	}
+	if _, err := os.Stat(rotated); err != nil {
+		t.Fatalf("退かしたファイルが無い: %v", err)
+	}
+
+	// 退かした後に、古いファイルと新しいファイルの両方へ書かれる。古い方が先に返る
+	if _, err := late.WriteString(line("a/3")); err != nil {
+		t.Fatal(err)
+	}
+	appendInbox(t, inbox, line("a/4"))
+	assertRepos(t, r, "a/3", "a/4")
+	assertRepos(t, r) // 退かしたファイルを読み直して重複させない
+
+	// 次に退かすと、前の世代は消える (育ち続けない)
+	appendInbox(t, inbox, line("a/5"))
+	assertRepos(t, r, "a/5")
+	data, err := os.ReadFile(rotated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := line("a/4") + line("a/5"); string(data) != want {
+		t.Errorf("残った世代 = %q、want %q", data, want)
+	}
+	if _, err := os.Stat(inbox); err == nil {
+		t.Error("退かした後に受け口が残っている")
+	}
+}
+
+// 書きかけの行が末尾に残っていても退かし、続きは退かしたファイルから読む。
+func TestPollRotatesWithPartialLine(t *testing.T) {
+	dir := t.TempDir()
+	inbox := InboxPath(dir)
+	r := NewReader(dir)
+	r.rotateSize = 1
+	full := line("a/2")
+
+	late, err := os.OpenFile(inbox, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer late.Close()
+	if _, err := late.WriteString(line("a/1") + full[:10]); err != nil {
+		t.Fatal(err)
+	}
+	assertRepos(t, r, "a/1")
+	if _, err := late.WriteString(full[10:]); err != nil {
+		t.Fatal(err)
+	}
+	assertRepos(t, r, "a/2")
+}
+
+// 作り直した Reader (エージェントの再起動) は、退かした世代から順に読み直す。
+func TestNewReaderReplays(t *testing.T) {
+	dir := t.TempDir()
+	appendInbox(t, InboxPath(dir)+rotatedSuffix, line("a/1"))
+	appendInbox(t, InboxPath(dir), line("a/2"))
+
+	assertRepos(t, NewReader(dir), "a/1", "a/2")
+	assertRepos(t, NewReader(dir), "a/1", "a/2")
+}
+
+// 受け口が外から切り詰められた・作り直されたときは、先頭から読み直す。
+func TestPollAfterTruncateAndReplace(t *testing.T) {
+	dir := t.TempDir()
+	inbox := InboxPath(dir)
+	r := NewReader(dir)
+
+	appendInbox(t, inbox, line("a/1")+line("a/2"))
+	assertRepos(t, r, "a/1", "a/2")
+
+	if err := os.Truncate(inbox, 0); err != nil {
+		t.Fatal(err)
+	}
+	assertRepos(t, r)
+	appendInbox(t, inbox, line("b/1"))
+	assertRepos(t, r, "b/1")
+
+	// 同じ長さの別のファイルに替わっても、中身を読み直す
+	replacement := filepath.Join(dir, "replacement")
+	appendInbox(t, replacement, line("c/1"))
+	if err := os.Rename(replacement, inbox); err != nil {
+		t.Fatal(err)
+	}
+	assertRepos(t, r, "c/1")
+
+	// 消えた後に作り直されたとき
+	if err := os.Remove(inbox); err != nil {
+		t.Fatal(err)
+	}
+	assertRepos(t, r)
+	appendInbox(t, inbox, line("d/1"))
+	assertRepos(t, r, "d/1")
+}
+
+// 受け口が読めないときはエラーを返すが、落ちない。直れば続きから読める。
+func TestPollReportsUnreadableInbox(t *testing.T) {
+	dir := t.TempDir()
+	inbox := InboxPath(dir)
+	r := NewReader(dir)
+
+	// 通常のファイルでない
+	if err := os.Mkdir(inbox, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if events, err := r.Poll(); err == nil || len(events) != 0 {
+		t.Errorf("Poll = %v, %v、want エラー", events, err)
+	}
+	if err := os.Remove(inbox); err != nil {
+		t.Fatal(err)
+	}
+
+	// 退かした世代が読めなくても、いまの受け口のイベントは返す
+	if err := os.Mkdir(inbox+rotatedSuffix, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	appendInbox(t, inbox, line("a/1"))
+	events, err := r.Poll()
+	if err == nil {
+		t.Error("退かした世代が読めないのにエラーが無い")
+	}
+	if len(events) != 1 || events[0].Repo != "a/1" {
+		t.Errorf("events = %+v、want a/1 の 1 件", events)
+	}
+}
+
+func TestEnsureInbox(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "a", "inbox")
+	// すでにあって権限が緩いときも直す
+	for range 2 {
+		if err := EnsureInbox(dir); err != nil {
+			t.Fatal(err)
+		}
+		st, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Mode().Perm() != 0o700 {
+			t.Errorf("権限 = %o、want 700", st.Mode().Perm())
+		}
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 失敗系: 途中がファイルで作れない
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureInbox(filepath.Join(file, "inbox")); err == nil {
+		t.Error("作れないはずの場所でエラーにならない")
+	}
+}
