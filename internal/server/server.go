@@ -1,0 +1,464 @@
+// Package server は、状態プロトコル v1 (docs/design/state-protocol.md) を HTTP で配る。
+//
+//   - GET /v1/state — 現在の snapshot
+//   - GET /v1/events — Server-Sent Events。接続直後と、変わるたびに snapshot
+//   - GET /v1/display/... — 設定リポジトリの display/ のファイル (中身は解釈しない)
+//
+// 読み取り専用で、操作の入口は無い。誰に読ませるかは次の 3 つで絞る (docs/decisions/0023)。
+//
+//   - 待ち受けるアドレス (呼ぶ側が決める。既定は 127.0.0.1)
+//   - Host ヘッダー: 自分のアドレス宛てのリクエストだけを受ける (DNS rebinding で別の名前から向けさせない)
+//   - Origin ヘッダー: 許可したオリジンにだけ CORS のヘッダーを返し、それ以外のオリジンからのリクエストは断る
+//
+// snapshot をどう組み立てるかは知らない (Source から受け取るだけ)。
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/shinyaoguri/pochi/internal/protocol"
+)
+
+const (
+	statePath     = "/v1/state"
+	eventsPath    = "/v1/events"
+	displayPrefix = "/v1/display/"
+
+	// DefaultKeepAlive は、SSE の接続に何も送らないまま過ぎたらコメント行を送る間隔。
+	// 途中の機器や WKWebView が、黙った接続を切らないようにする。
+	DefaultKeepAlive = 15 * time.Second
+	// DefaultWriteTimeout は、1 回の書き込みを待つ上限。読まないクライアントの接続は、これで切る。
+	DefaultWriteTimeout = 10 * time.Second
+	// DefaultMaxEventClients は、同時に張れる SSE の接続の数。表示アプリは 1 つなので、これを超えるのは異常。
+	DefaultMaxEventClients = 32
+
+	// displayWriteTimeout は display/ のファイル 1 つを送り切るまでの上限 (1 ファイルは 16 MiB まで — docs/decisions/0021)。
+	displayWriteTimeout = 60 * time.Second
+	// shutdownTimeout は、終了のときに処理中のリクエストを待つ上限。
+	shutdownTimeout = 5 * time.Second
+	// maxDisplayPath は display/ の下のパスの長さの上限。
+	maxDisplayPath = 1024
+
+	// keepAliveLine は SSE のコメント行。クライアント (EventSource) は読み捨てる。
+	keepAliveLine = ": keep-alive\n\n"
+)
+
+// Source は配る snapshot の出どころ (internal/state の Model)。
+type Source interface {
+	// Snapshot は現在の snapshot を返す。
+	Snapshot() protocol.Snapshot
+	// Subscribe は、snapshot が変わったかもしれないときに 1 つ値が届くチャネルを返す。
+	// 受け取りが遅れた分の通知は 1 つにまとまり、送る側は待たない。cancel で通知を止める。
+	Subscribe() (changed <-chan struct{}, cancel func())
+}
+
+// Options は Server の設定。
+type Options struct {
+	// Source は snapshot の出どころ。必須。
+	Source Source
+	// AllowedOrigins は CORS で読ませるオリジン (例: "http://localhost:5173"・"pochi://app")。
+	// 空なら、ブラウザのほかのオリジンのページからは読めない (Origin を送らない curl などは読める)。
+	// "*" は書けない。"null" (file:// のページや sandbox の iframe が名乗る) は書けるが、
+	// どのサイトからでも名乗れるので、開発のときだけにする。
+	AllowedOrigins []string
+	// AllowedHosts は、待ち受けるアドレスのほかに受け付ける Host ヘッダー (例: "mac-mini-1.local")。
+	// ポートを省くと、待ち受けるポートを補う。
+	AllowedHosts []string
+	// DisplayDir は、いま配る display/ のディレクトリを返す。配るものが無いときは空文字列。
+	// リクエストのたびに呼ぶので、設定のリビジョンが替われば次のリクエストから新しいほうを配る。nil なら何も配らない。
+	DisplayDir func() string
+
+	// KeepAlive・WriteTimeout・MaxEventClients は、0 以下なら既定値。
+	KeepAlive       time.Duration
+	WriteTimeout    time.Duration
+	MaxEventClients int
+	// NewTicker は keep-alive の周期を刻む時計。既定は time.NewTicker。
+	NewTicker func(time.Duration) (ticks <-chan time.Time, stop func())
+	// Logf は、応答できなかった理由などを記録する。nil なら記録しない。
+	Logf func(format string, args ...any)
+}
+
+// Server は状態プロトコルを配る HTTP サーバー。
+type Server struct {
+	source          Source
+	origins         map[string]bool
+	extraHosts      []string
+	displayDir      func() string
+	keepAlive       time.Duration
+	writeTimeout    time.Duration
+	maxEventClients int64
+	newTicker       func(time.Duration) (<-chan time.Time, func())
+	logf            func(string, ...any)
+
+	eventClients atomic.Int64
+}
+
+// New は Server を作る。許可するオリジンの書き方が誤っていればエラーにする。
+func New(opts Options) (*Server, error) {
+	if opts.Source == nil {
+		return nil, errors.New("server: Source が無い")
+	}
+	s := &Server{
+		source:          opts.Source,
+		origins:         map[string]bool{},
+		extraHosts:      opts.AllowedHosts,
+		displayDir:      opts.DisplayDir,
+		keepAlive:       opts.KeepAlive,
+		writeTimeout:    opts.WriteTimeout,
+		maxEventClients: int64(opts.MaxEventClients),
+		newTicker:       opts.NewTicker,
+		logf:            opts.Logf,
+	}
+	for _, raw := range opts.AllowedOrigins {
+		origin, err := normalizeOrigin(raw)
+		if err != nil {
+			return nil, err
+		}
+		s.origins[origin] = true
+	}
+	for _, host := range opts.AllowedHosts {
+		if host == "" || strings.ContainsAny(host, "/ \t") {
+			return nil, fmt.Errorf("server: 受け付ける Host %q が誤っている (ホスト名か ホスト名:ポート)", host)
+		}
+	}
+	if s.keepAlive <= 0 {
+		s.keepAlive = DefaultKeepAlive
+	}
+	if s.writeTimeout <= 0 {
+		s.writeTimeout = DefaultWriteTimeout
+	}
+	if s.maxEventClients <= 0 {
+		s.maxEventClients = DefaultMaxEventClients
+	}
+	if s.newTicker == nil {
+		s.newTicker = func(d time.Duration) (<-chan time.Time, func()) {
+			t := time.NewTicker(d)
+			return t.C, t.Stop
+		}
+	}
+	if s.logf == nil {
+		s.logf = func(string, ...any) {}
+	}
+	return s, nil
+}
+
+// normalizeOrigin は、許可するオリジンの書き方を確かめ、ブラウザが Origin ヘッダーに載せる形 (小文字) にそろえる。
+func normalizeOrigin(raw string) (string, error) {
+	if raw == "null" {
+		return raw, nil
+	}
+	if raw == "*" {
+		return "", errors.New(`server: 許可するオリジンに "*" は書けない (同じ Mac で開いたほかのサイトから状態を読めてしまう)`)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return "", fmt.Errorf("server: 許可するオリジン %q が誤っている (scheme://host[:port] の形で、末尾の / やパスは付けない)", raw)
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host), nil
+}
+
+// Serve は ln で待ち受け、ctx が終わるまで配り続ける。ctx が終わると、張ったままの SSE の接続も閉じて nil を返す。
+// ln は Serve が閉じる。
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	srv := &http.Server{
+		Handler:           s.Handler(ln.Addr()),
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+		// リクエストの文脈を ctx につなぐ。ctx が終わると、SSE のハンドラーが自分で戻る
+		// (http.Server.Shutdown は、応答の途中の接続が終わるのを待つだけで、切ってはくれない)
+		BaseContext: func(net.Listener) context.Context { return ctx },
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			// 待っても終わらない接続は切る
+			srv.Close()
+		}
+	}()
+	err := srv.Serve(ln)
+	if errors.Is(err, http.ErrServerClosed) {
+		<-done
+		return nil
+	}
+	return fmt.Errorf("server: 待ち受けに失敗した: %w", err)
+}
+
+// Handler は、addr で待ち受けるときのハンドラーを返す。addr は Host ヘッダーの検査に使う。
+func (s *Server) Handler(addr net.Addr) http.Handler {
+	hosts := s.allowedHosts(addr)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 別の名前でこのサーバーへ向けさせる攻撃 (DNS rebinding) を避けるため、自分のアドレス宛てだけを受ける。
+		// 向けさせられたページから見ると同じオリジンなので、Origin の検査では防げない
+		if !hosts[strings.ToLower(r.Host)] {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		// 応答がオリジンごとに変わることを、途中のキャッシュに伝える
+		h.Add("Vary", "Origin")
+		if origin := r.Header.Get("Origin"); origin != "" {
+			if !s.origins[origin] {
+				http.Error(w, "forbidden origin", http.StatusForbidden)
+				return
+			}
+			h.Set("Access-Control-Allow-Origin", origin)
+		}
+		if r.Method == http.MethodOptions {
+			s.servePreflight(w, r)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			h.Set("Allow", "GET, HEAD, OPTIONS")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		switch {
+		case r.URL.Path == statePath:
+			s.serveState(w, r)
+		case r.URL.Path == eventsPath:
+			s.serveEvents(w, r)
+		case strings.HasPrefix(r.URL.Path, displayPrefix):
+			s.serveDisplay(w, r, strings.TrimPrefix(r.URL.Path, displayPrefix))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+}
+
+// allowedHosts は、受け付ける Host ヘッダーの集合を返す。
+// ループバックか、すべてのアドレスで待ち受けるときは、ループバックの名前 (127.0.0.1・localhost・[::1]) を受け付ける。
+func (s *Server) allowedHosts(addr net.Addr) map[string]bool {
+	hosts := map[string]bool{}
+	port := ""
+	if tcp, ok := addr.(*net.TCPAddr); ok {
+		port = strconv.Itoa(tcp.Port)
+		if tcp.IP.IsLoopback() || tcp.IP.IsUnspecified() || tcp.IP == nil {
+			for _, name := range []string{"127.0.0.1", "localhost", "::1"} {
+				hosts[net.JoinHostPort(name, port)] = true
+			}
+		}
+		if tcp.IP != nil && !tcp.IP.IsUnspecified() {
+			hosts[net.JoinHostPort(tcp.IP.String(), port)] = true
+		}
+	} else {
+		hosts[strings.ToLower(addr.String())] = true
+	}
+	for _, host := range s.extraHosts {
+		host = strings.ToLower(host)
+		if _, _, err := net.SplitHostPort(host); err != nil && port != "" {
+			host = net.JoinHostPort(strings.Trim(host, "[]"), port)
+		}
+		hosts[host] = true
+	}
+	return hosts
+}
+
+// servePreflight は CORS の preflight に答える。ここへ来るのは、Origin が無いか、許可したオリジンのリクエストだけ。
+func (s *Server) servePreflight(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Allow", "GET, HEAD, OPTIONS")
+	if r.Header.Get("Origin") != "" {
+		h.Set("Access-Control-Allow-Methods", "GET, HEAD")
+		h.Set("Access-Control-Allow-Headers", "Cache-Control, Last-Event-ID")
+		h.Set("Access-Control-Max-Age", "600")
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// snapshotJSON は現在の snapshot を 1 行の JSON にする。
+func (s *Server) snapshotJSON() ([]byte, error) {
+	data, err := json.Marshal(s.source.Snapshot())
+	if err != nil {
+		return nil, fmt.Errorf("server: snapshot を JSON にできない: %w", err)
+	}
+	return data, nil
+}
+
+func (s *Server) serveState(w http.ResponseWriter, r *http.Request) {
+	data, err := s.snapshotJSON()
+	if err != nil {
+		s.logf("%v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	s.setWriteDeadline(w, s.writeTimeout)
+	h := w.Header()
+	h.Set("Content-Type", "application/json; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Length", strconv.Itoa(len(data)+1))
+	if r.Method == http.MethodHead {
+		return
+	}
+	w.Write(append(data, '\n'))
+}
+
+// serveEvents は snapshot を Server-Sent Events で配る。接続直後に 1 回送り、以降は中身が変わったときだけ送る。
+//
+// 接続ごとに自分の購読と自分のゴルーチンを持つので、読むのが遅いクライアントが止めるのは自分の接続だけ。
+// 通知は 1 つにまとまるので、遅れたクライアントにも溜めずに最新の snapshot を送る。
+func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
+	if s.eventClients.Add(1) > s.maxEventClients {
+		s.eventClients.Add(-1)
+		http.Error(w, "too many event streams", http.StatusServiceUnavailable)
+		return
+	}
+	defer s.eventClients.Add(-1)
+
+	rc := http.NewResponseController(w)
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store")
+	if r.Method == http.MethodHead {
+		return
+	}
+
+	// 先に購読する。最初の snapshot を作ってから購読するまでの間の変化を取りこぼさない
+	changed, cancel := s.source.Subscribe()
+	defer cancel()
+	ticks, stop := s.newTicker(s.keepAlive)
+	defer stop()
+
+	var last []byte
+	write := func(chunks ...[]byte) error {
+		s.setWriteDeadline(w, s.writeTimeout)
+		for _, chunk := range chunks {
+			if _, err := w.Write(chunk); err != nil {
+				return err
+			}
+		}
+		return rc.Flush()
+	}
+	send := func() error {
+		data, err := s.snapshotJSON()
+		if err != nil {
+			s.logf("%v", err)
+			return nil
+		}
+		// 通知は「変わったかもしれない」なので、同じ中身なら送らない
+		if bytes.Equal(data, last) {
+			return nil
+		}
+		last = data
+		return write([]byte("event: "+protocol.EventSnapshot+"\ndata: "), data, []byte("\n\n"))
+	}
+
+	if err := send(); err != nil {
+		return
+	}
+	for {
+		select {
+		case <-r.Context().Done():
+			// クライアントが切ったか、サーバーが終わる
+			return
+		case <-changed:
+			if err := send(); err != nil {
+				return
+			}
+		case <-ticks:
+			if err := write([]byte(keepAliveLine)); err != nil {
+				return
+			}
+		}
+	}
+}
+
+// setWriteDeadline は、これからの書き込みを d で打ち切るようにする。読まないクライアントに接続を握らせ続けない。
+func (s *Server) setWriteDeadline(w http.ResponseWriter, d time.Duration) {
+	// 期限を付けられない ResponseWriter (テスト用の記録器など) では何もしない
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(d))
+}
+
+// serveDisplay は display/ の下のファイル 1 つを、中身を解釈せずに返す。
+//
+// 配るのは通常のファイルだけ。ディレクトリの一覧・シンボリックリンク・ドットで始まる名前は 404 にする。
+// 開くのは os.Root を通すので、名前の検査に漏れがあっても display/ の外は開かれない。
+func (s *Server) serveDisplay(w http.ResponseWriter, r *http.Request, name string) {
+	dir := ""
+	if s.displayDir != nil {
+		dir = s.displayDir()
+	}
+	if dir == "" || !validDisplayPath(name) {
+		http.NotFound(w, r)
+		return
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer root.Close()
+
+	// 途中の要素も含めて、シンボリックリンクをたどらない。設定リポジトリの検査 (pochi validate) が弾くので
+	// ふつうは無いが、手元のディレクトリを配るときにもリンクの先を配らないようにする
+	parts := strings.Split(name, "/")
+	for i := range parts {
+		info, err := root.Lstat(strings.Join(parts[:i+1], "/"))
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		last := i == len(parts)-1
+		if (!last && !info.IsDir()) || (last && !info.Mode().IsRegular()) {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
+
+	s.setWriteDeadline(w, displayWriteTimeout)
+	h := w.Header()
+	// 毎回確かめ直させる (リビジョンが替わったあとに古いファイルを使わせない)。変わっていなければ 304 で済む
+	h.Set("Cache-Control", "no-cache")
+	// 中身は宣言 (JSON と画像) だけのはず (docs/design/character-pack.md)。HTML が置かれていても、
+	// このサーバーのオリジンのページとしてスクリプトを動かさせない
+	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	http.ServeContent(w, r, path.Base(name), info.ModTime(), f)
+}
+
+// validDisplayPath は、display/ の下のパスとして受け付ける形かを返す。
+// 空の要素・`.`・`..`・ドットで始まる名前・バックスラッシュ・制御文字を含むものは受け付けない。
+func validDisplayPath(name string) bool {
+	if name == "" || len(name) > maxDisplayPath {
+		return false
+	}
+	for _, part := range strings.Split(name, "/") {
+		if part == "" || strings.HasPrefix(part, ".") {
+			return false
+		}
+		for _, c := range part {
+			if c == '\\' || c < 0x20 || c == 0x7f {
+				return false
+			}
+		}
+	}
+	return true
+}
