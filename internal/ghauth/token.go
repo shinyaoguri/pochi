@@ -84,6 +84,11 @@ func NewAppTokenSource(cfg AppConfig) (*AppTokenSource, error) {
 	if cfg.Key == nil {
 		return nil, errors.New("ghauth: 秘密鍵が無い")
 	}
+	return &AppTokenSource{cfg: withDefaults(cfg)}, nil
+}
+
+// withDefaults は、省かれた BaseURL・HTTPClient・Now に既定値を入れた cfg を返す。
+func withDefaults(cfg AppConfig) AppConfig {
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = DefaultBaseURL
 	}
@@ -94,7 +99,15 @@ func NewAppTokenSource(cfg AppConfig) (*AppTokenSource, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &AppTokenSource{cfg: cfg}, nil
+	return cfg
+}
+
+// setAppHeaders は、App の JWT で呼ぶリクエストに共通のヘッダーを付ける。
+func setAppHeaders(req *http.Request, jwt string) {
+	req.Header.Set("Authorization", "Bearer "+jwt)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("User-Agent", "pochi")
 }
 
 // Token は有効なインストールトークンを返す。手元のトークンの期限が近ければ取り直す。
@@ -130,10 +143,7 @@ func (s *AppTokenSource) fetch(ctx context.Context, now time.Time) (string, time
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("ghauth: インストールトークンを取得できない: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+jwt)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("User-Agent", "pochi")
+	setAppHeaders(req, jwt)
 
 	resp, err := s.cfg.HTTPClient.Do(req)
 	if err != nil {

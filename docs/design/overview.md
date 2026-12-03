@@ -68,6 +68,8 @@ CLI とエージェントは 1 つのバイナリで、配るもの・版を合�
 
 ランナーとエージェントは `pochi service` で `_pochi` ユーザーの LaunchDaemon として登録します。ユーザーの作り方、データ・秘密情報・ログの置き場、
 管理者権限が要る操作の見せ方は [ADR-0017](../decisions/0017-launchdaemon-service-layout.md) にあります。
+ランナーの取得・登録・削除は `pochi runner` が `_pochi` の権限で行います。配布物の確かめ方、名前の決め方、
+pochi が作ったランナーを見分ける印は [ADR-0020](../decisions/0020-runner-install-and-registration.md) にあります。
 
 ## データの流れ
 

@@ -61,6 +61,7 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
   中のワークフローはこのリポジトリの CI としては動かない。`go test` が、雛形が `pochi validate` を通ることを確かめる
 - `internal/ghapp/` — GitHub App を manifest フローで作る (`pochi app create`。[0016](docs/decisions/0016-app-manifest-flow.md))。秘密鍵は `KeySaver` に渡すだけで、保管は持たない
 - `internal/service/` — `_pochi` ユーザーと LaunchDaemon ([0017](docs/decisions/0017-launchdaemon-service-layout.md))。操作の組み立てと実行を分け、マシンに触るのは `Commander` の向こうだけ
+- `internal/runner/` — actions/runner の取得・検証・展開と、organization への登録・削除 (`pochi runner`。[0020](docs/decisions/0020-runner-install-and-registration.md))。`_pochi` として動かし、pochi が作ったディレクトリには印を置く
 - テストは対象と同じディレクトリの `_test.go`
 - 表示側 (表示アプリの殻・renderer) は M4 でトップレベルの別ディレクトリに入る
 - `docs/design/` — 設計の叩き台
