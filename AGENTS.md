@@ -10,9 +10,11 @@ pochi で作業する AI エージェント (Claude Code・Codex など) に共�
   表示側 (表示アプリと renderer) に分かれ、状態プロトコルと設定リポジトリの `display/` だけでつながる
   ([0012](docs/decisions/0012-split-monitor-and-display.md))。監視側は Go で書く
   ([0013](docs/decisions/0013-monitor-in-go.md))。表示アプリの殻は M4 で決める
-- 監視側の骨格 (M0') が入っている。中身は状態プロトコルの語彙と `host` の型 (`internal/protocol`) と、
-  負荷を cgo で取って 2 秒ごとに最新の値を保つ sampler (`internal/host`。`pochi agent` への組み込みと
-  snapshot 全体の型は #15) だけ。各マイルストーンの範囲は overview.md の表を参照
+- 状態プロトコル v1 が確定している ([state-protocol.md](docs/design/state-protocol.md)・[0023](docs/decisions/0023-state-server.md))。
+  `pochi agent` は、負荷 (`internal/host`) と job hooks (`internal/jobhook`) を状態モデル (`internal/state`) へ入れ、
+  HTTP + SSE で配る (`internal/server`)。設定の同期 (`internal/configsync`) と API による補完 (`internal/jobinfo`) は、まだ `pochi agent` につないでいない
+  (状態モデルの `SetSync`・`SetMachine`・`SetRunners`・`ApplyJobInfo`・`ApplyRunners` と、サーバーの `DisplayDir` が差し込み口)。
+  各マイルストーンの範囲は overview.md の表を参照
 - 設定の読み込みと検証 (`internal/config`・`pochi validate`) が入っている。スキーマは [config-repo.md](docs/design/config-repo.md)
 - 監視側は標準ライブラリで書き、依存を足すときは理由を PR に書く。
   `pochi.yaml` も YAML ライブラリを使わず、必要な部分集合だけを `internal/config` で読む ([0019](docs/decisions/0019-yaml-subset-and-config-template.md))。
@@ -48,7 +50,14 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
 
 - `go.mod` — 監視側の Go モジュール (`github.com/shinyaoguri/pochi`)。依存を足したら `go.sum` もコミットする
 - `cmd/pochi/` — CLI と `pochi agent` (1 つのバイナリ)
-- `internal/protocol/` — 状態プロトコル ([state-protocol.md](docs/design/state-protocol.md)) の語彙と、snapshot に載る型。表と一緒に直す
+- `cmd/pochi/agent.go` — `pochi agent` の配線 (sampler・hook の読み取り・状態モデル・HTTP サーバーをつなぐだけ)
+- `internal/protocol/` — 状態プロトコル ([state-protocol.md](docs/design/state-protocol.md)) の語彙と、`Snapshot` の型。
+  文書・JSON Schema (`schema/v1/`) と一緒に直す。`schematest/` は、JSON がスキーマに合うかを確かめるテスト用の検証器
+  (対応するキーワードを絞ってある。スキーマに語彙を足すときは、ここにも足す)
+- `internal/state/` — 入力 (hook・補完・ランナーの online/busy・負荷・同期) から snapshot を組み立てる状態モデル。
+  マシン全体の `state` の決め方と、時間で決まる部分 (一瞬の状態・結果を待つ長さ) を持つ。HTTP も GitHub も知らない
+- `internal/server/` — `/v1/state`・`/v1/events` (SSE)・`/v1/display/...` の配信。`Host` と `Origin` の検査、`display/` の境界を持つ
+- `schema/v1/` — 状態プロトコルの JSON Schema と、その例 (表示側が fixture に使う)。監視側にも表示側にも属さない契約なので `internal/` の外に置く
 - `internal/host/` — CPU・メモリ・熱状態の取得 (darwin だけ cgo) と、定期的に取る sampler
 - `internal/ghauth/` — GitHub App の秘密鍵の保管と、インストールトークンの取得元 (`TokenSource`)。
   GitHub API を呼ぶパッケージは `TokenSource` を受け取る ([0015](docs/decisions/0015-app-key-storage-and-token-source.md))

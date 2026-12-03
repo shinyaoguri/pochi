@@ -1,11 +1,13 @@
 # 状態プロトコル
 
 監視側 (エージェント) が表示側 (renderer) へ状態を届ける形式です。監視側と表示側の境界で ([ADR-0012](../decisions/0012-split-monitor-and-display.md))、renderer (標準のもの、ユーザーが作り替えたもの、将来の別端末) にとって唯一の入口になるので、バージョンを付けて互換性を保ちます ([ADR-0008](../decisions/0008-replaceable-renderer.md))。
-この文書は叩き台で、M3 の実装で v1 として確定させます。
+
+v1 として確定しています。実装は `internal/protocol` (型)・`internal/state` (状態の組み立て)・`internal/server` (配信) で、決めた根拠は [ADR-0023](../decisions/0023-state-server.md) にあります。
+メッセージの形の正本は JSON Schema ([`schema/v1/snapshot.schema.json`](../../schema/v1/snapshot.schema.json)) で、この文書はその説明です。
 
 ## 接続
 
-すべて普通の HTTP で、既定は `127.0.0.1:<port>` だけで待ち受けます。
+すべて普通の HTTP で、既定は `127.0.0.1:27624` だけで待ち受けます (`pochi agent --listen` で変えられます)。
 
 | パス | 内容 |
 |---|---|
@@ -14,14 +16,53 @@
 | `GET /v1/display/...` | 設定リポジトリの `display/` 配下のファイル (エージェントは中身を解釈せずに配る。書式は [character-pack.md](character-pack.md)) |
 
 renderer は表示側が同梱するので、エージェントは配りません ([ADR-0012](../decisions/0012-split-monitor-and-display.md))。
+読み取り専用で、受け付けるメソッドは `GET`・`HEAD` (と CORS の preflight の `OPTIONS`) だけです。
 
 - 差分は送らない。1 台分なら十分に小さく、取りこぼしても次の `snapshot` で必ず正しい状態に戻る
-- 負荷の値は 2 秒ごとに更新する
+- `snapshot` は中身が変わったときだけ送る。負荷の値は 2 秒ごとに変わるので、何も起きていなくても 2 秒に 1 回ほど届く
 - 一方向の配信なので WebSocket ではなく SSE を使う。ブラウザの `EventSource` が切断時に自動で再接続する
-- renderer は、つながらない間も落ちずに `offline` を描き続ける
-- `GET /v1/display/...` は、いま反映している設定リポジトリのリビジョン (`sync.revision`) のファイルを返す。`display/` の外は配らない (`..` を含むパスは弾く)。renderer は `sync.revision` が変わったら読み直す
-- 表示側は別のオリジンから読むので、CORS のヘッダーを返す。許可するオリジンは既定で表示アプリのものだけにし、`*` にはしない (同じ Mac で開いたほかのサイトから状態を読ませないため)。具体的なオリジンは M4 で表示アプリの殻を決めるときに決める
-- 別端末からの閲覧 (Backlog) では、待ち受けを LAN に広げ、読み取り専用のトークンを必須にする。操作の入口は作らない
+- 何も送らないまま 15 秒が過ぎたら、SSE のコメント行 (`: keep-alive`) を送る。`EventSource` は読み捨てる
+- エージェントが終わるときは、SSE の接続を閉じる。renderer は、つながらない間も落ちずに `offline` を描き続ける
+- 読むのが遅いクライアントは、ほかのクライアントへの配信を止めない。溜まった分は送らず、読めるようになったときの最新の `snapshot` だけを送る。
+  書き込みが 10 秒詰まったままの接続は、エージェントの側から切る。SSE の接続は同時に 32 本まで
+
+### `display/` の配信
+
+`GET /v1/display/<パス>` は、いま反映している設定リポジトリのリビジョン (`sync.revision`) の `display/<パス>` を返します。renderer は `sync.revision` が変わったら読み直します。
+
+- 配るのは `display/` の下の通常のファイルだけ。次のものはどれも 404 にする
+  - `display/` の外 (`..` を含むパス。正規化すれば中に収まるものも受け付けない)
+  - ディレクトリ (一覧は出さない)
+  - シンボリックリンク (リンク先が `display/` の中でも配らない。設定リポジトリの検査が弾くので、ふつうは置かれていない — [config-repo.md](config-repo.md#pochi-validate))
+  - `.` で始まる名前のファイルと、`.` で始まる名前のディレクトリの下
+  - 設定をまだ取れていないとき・そのリビジョンに `display/` が無いとき
+- `Content-Type` は拡張子から決める (`.json` は `application/json`、`.png` は `image/png`)
+- `Cache-Control: no-cache` と `Last-Modified` を返す。毎回確かめ直させ、変わっていなければ 304 で済ませる
+- 中身は宣言 (JSON と画像) だけのはずなので ([character-pack.md](character-pack.md#表現を広げたいとき))、HTML が置かれていてもスクリプトを動かさせない
+  (`Content-Security-Policy: sandbox` と `X-Content-Type-Options: nosniff`)
+
+### 誰が読めるか
+
+状態には「誰が・どのリポジトリで・何を動かしているか」が載るので、同じ Mac で開いたほかのサイトから読ませません。次の 3 つで絞ります。
+
+- **待ち受けるアドレス**: 既定は `127.0.0.1` だけ。この Mac の外からは届かない
+- **`Host` ヘッダー**: 自分のアドレス宛て (`127.0.0.1:<port>`・`localhost:<port>`・`[::1]:<port>`) でないリクエストは 403 にする。
+  別の名前をこのサーバーへ向けさせる攻撃 (DNS rebinding) は、向けさせられたページから見ると同じオリジンになり、CORS では防げないため。
+  ほかの名前で読ませたいときは `pochi agent --allow-host <名前>` で足す
+- **`Origin` ヘッダー (CORS)**: 表示側は別のオリジンから読むので、許可したオリジンにだけ `Access-Control-Allow-Origin: <そのオリジン>` を返す。`*` は返さない。
+  許可していないオリジンを名乗るリクエストは 403 にする
+
+**許可するオリジンは、既定では 1 つもありません。** 表示アプリの殻が決まっていないので (M4)、そのオリジンをまだ決められないためです。
+決まるまでは `pochi agent --allow-origin <オリジン>` で渡します (繰り返し指定できる。例: 開発サーバーの `http://localhost:5173`、カスタムスキームの `pochi://app`)。
+
+- `Origin` を送らないクライアント (`curl`、ブラウザのアドレスバーに直接打ったとき) は、オリジンの許可が無くても読める。
+  この Mac の中のプロセスは、もともと同じ情報をほかの手段でも見られるので、ここでは絞らない
+- `file://` で開いたページは `Origin: null` を名乗る。`--allow-origin null` で許可できるが、`null` はどのサイトの sandbox の iframe からでも名乗れるので、
+  開発のときだけにする
+- renderer が `display/` の画像を Canvas に描いて読み出すなら、`<img crossorigin="anonymous">` で読む (CORS のヘッダーが付く)。
+  `crossorigin` を付けない `<img>` は `Origin` を送らないので、どのページからでも画像を表示はできる (中身は読めない)
+
+別端末からの閲覧 (Backlog・#21) では、待ち受けを LAN に広げ、読み取り専用のトークンを必須にします。いまは `--listen` で広げても認証は無いので、広げると起動時に警告を出します。操作の入口は作りません。
 
 ## メッセージ
 
@@ -70,25 +111,38 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
 }
 ```
 
+どのキーも省きません。値が無いことは `null` で表し、`null` になりうるのは下に「`null`」と書いたものだけです。
+配列 (`runners`・`recent`) は、中身が無いとき空の配列になります。時刻は RFC 3339 (UTC) です。
+
+- `machine.id`・`machine.displayName` は `pochi.yaml` の `id`・`display_name` (`display_name` を省いた設定では `id` と同じ)。
+  設定をまだ取れていない間は、どちらも空文字列
 - `state` はマシン全体の状態で、[状態の語彙](#状態の語彙)のいずれか。ランナーが複数あるときの決め方は[マシン全体の state の決め方](#マシン全体の-state-の決め方)
-- `runners[].status` はランナー 1 つずつの状態で、`idle` / `busy` / `offline`
-- `runners[].status` の `offline` は、organization のランナーの一覧 (60 秒ごと) から分かるので、切れてから映るまでに最長 1 分ほど遅れる
-- `runners[].job` の `job`・`url` と `recent[]` の `conclusion` は、API の補完で埋まる ([ADR-0022](../decisions/0022-job-info-from-api.md))。
-  値が無い間は `null` になる (キーは省かない)。renderer は `null` でも、ほかの項目 (リポジトリ・ワークフロー・誰のジョブか) で描き続ける
+- `runners[]` は、設定に書かれたランナーを設定の順に並べたもの。設定が分かるまでは、job hooks と API で見えたランナーを名前の順に並べる
+  - `runners[].scope` は登録先 (`org:<org>`)。設定に無いランナーでは空文字列
+  - `runners[].status` はランナー 1 つずつの状態で、`idle` / `busy` / `offline` ([ランナーの status の決め方](#ランナーの-status-の決め方))
+  - `runners[].job` は実行中のジョブ。`busy` でないとき `null`。`busy` でも、job hooks が届かず API で busy と分かっただけのときは `null`
+- `recent[]` は最近終わったジョブで、新しい順に 10 件まで
+- `runners[].job` の `job` (ジョブ名)・`url` と `recent[]` の `conclusion` は、API の補完で埋まる ([ADR-0022](../decisions/0022-job-info-from-api.md))。
+  値が無い間は `null` になる。renderer は `null` でも、ほかの項目 (リポジトリ・ワークフロー・誰のジョブか) で描き続ける
   - `job`・`url`: ジョブを受け取ってから数秒は `null`。補完できないジョブでは、最後まで `null` のまま
-  - `conclusion`: 補完できないジョブと、終わってから 5 分待っても結果が出なかったジョブでは `null`
+  - `conclusion`: job hooks からは結果が分からないので、終わってから数秒は `null`。補完できないジョブと、
+    終わってから 5 分待っても結果が出なかったジョブでは、`null` のまま残る ([結果が分かるまで](#結果が分かるまで))
   - 補完できないのは、GitHub App をインストールしていないリポジトリのジョブ ([ADR-0010](../decisions/0010-org-runners-only-in-v1.md))。
     App をあとから入れても、最長 1 時間は `null` のまま
   - `job` は API のジョブ名で、matrix のジョブでは `test (macos, 1.27)` のように組み合わせを含む
-  - `conclusion` は API の値のまま (`success`・`failure`・`cancelled`・`skipped`・`timed_out` など)
-- `runners[].job` と `recent[]` の `actor`・`event`・`ref` は、誰が・何をきっかけに・どのブランチで起こしたジョブかを表す ([誰のジョブか](#誰のジョブか))
+  - `conclusion` は API の値のまま (`success`・`failure`・`cancelled`・`skipped`・`timed_out`・`neutral`・`action_required`)。
+    GitHub が値を足すことがあるので、renderer は知らない値を結果不明 (`null`) と同じに描く
+- `runners[].job` と `recent[]` の `actor`・`event`・`ref` は、誰が・何をきっかけに・どのブランチで起こしたジョブかを表す ([誰のジョブか](#誰のジョブか))。
+  hook が値を取れなかったときは空文字列
 - `host.cpu`・`host.mem` は 0〜1、`host.thermal` は macOS の `ProcessInfo.ThermalState` に合わせて `nominal` / `fair` / `serious` / `critical`
-- `host` は値が無いとき `null` になる (キーは省かない)。renderer は `null` を 0 として描かず、負荷の表示を出さない
+- `host` は値が無いとき `null` になる。renderer は `null` を 0 として描かず、負荷の表示を出さない
   - エージェントの起動直後: CPU の使用率は 2 回の計測の差なので、最初の計測から次の計測 (2 秒後) までは値が無い
   - 取得に失敗し続けているとき: 失敗した周期は直前の値を保ち、3 回 (6 秒) 続いたら `null` にする。取れるようになったら、起動直後と同じく 2 回目の計測から値が戻る
   - 負荷の取得に対応していない OS で動かしているとき (開発用。pochi の対象は macOS だけ)
   - `host` が `null` でなければ、`cpu`・`mem`・`thermal` は 3 つとも入っている
-- `sync.status` は `ok` / `syncing` / `error`
+- `sync.status` は `ok` / `syncing` / `error` ([config-repo.md](config-repo.md#取得と反映))。設定を 1 度も取れていない間は `syncing`
+- `sync.revision` は、いま有効な設定のコミット。renderer は中身を解釈せず、変わったことだけを見る (`display/` を読み直すきっかけ)。有効な設定がまだ無ければ `null`
+- `sync.checkedAt` は、設定リポジトリの先頭を最後に確かめられた時刻。まだ確かめられていなければ `null`
 
 ### 誰のジョブか
 
@@ -108,6 +162,26 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
 - アバター画像: renderer が GitHub から画像を読むことになり、[ADR-0008](../decisions/0008-replaceable-renderer.md) の「renderer が使ってよいのは状態プロトコルと `display/` のファイルだけ」という契約を広げる必要がある。まず名前だけで始める
 - ログイン名から表示名への読み替え: 欲しくなったら設定リポジトリに足す
 - ステップ単位の進捗: [ADR-0007](../decisions/0007-job-status-from-runner-hooks.md) のとおり出さない
+
+### ランナーの status の決め方
+
+ランナー 1 つの `status` は、job hooks と、GitHub API で見たランナーの online / busy から決めます。上から順に、最初に当てはまるものです。
+
+1. job hooks で開始を受け取り、終了をまだ受け取っていない → `busy` (`job` が入る)
+2. API が busy と言っている → `busy` (`job` は `null`)。ただし、そのランナーの最後の hook から 60 秒が過ぎるまでは、API の busy を使わない
+3. API が未接続と言っている → `offline`
+4. それ以外 (API でまだ見ていないランナーも含む) → `idle`
+
+API の状態は、organization のランナーの一覧を 60 秒ごとに読んだもの ([ADR-0022](../decisions/0022-job-info-from-api.md))。
+`offline` は、切れてから映るまでに最長 1 分ほど遅れる。一覧を読めないまま 10 分が過ぎたら、古い状態は使わず「まだ見ていない」に戻す。
+
+hook はジョブの前後にその場で走るので、API より早く正確です。API の busy は遅れて変わる (終わった直後はまだ busy、受け取った直後はまだ idle) ので、
+hook が届いた直後は hook だけを信じます。60 秒が過ぎても食い違っていれば、hook を取りこぼしたとみなして API に合わせます。
+
+- 接続していて busy でないのに、実行中のジョブを覚えている → 終了の hook を取りこぼした。ジョブを片付けて `recent` へ移す (`conclusion` は補完されるまで `null`)
+- 未接続と言われても、実行中のジョブは片付けない (接続が切れただけで、手元では走り続けていることがある)。`status` は `busy` のまま
+
+同じランナーで、終了を受け取らないまま次の開始を受け取ったときは、前のジョブをその時刻に終わったものとして `recent` へ移します (ランナーは 1 度に 1 つのジョブしか動かさない)。
 
 ## 状態の語彙
 
@@ -129,17 +203,69 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
 
 ### マシン全体の state の決め方
 
-1 台にランナーが複数あっても、キャラクターは 1 体なので、`state` は次の規則で 1 つに決めます (叩き台で、M3 の実装で確定させます)。
+1 台にランナーが複数あっても、キャラクターは 1 体なので、`state` は次の規則で 1 つに決めます。
 
-- **続く状態**は、次の順で最初に当てはまるものにする:
-  `working` (busy のランナーが 1 つ以上) → `error` → `syncing` → `offline` (すべてのランナーが未接続) → `idle`
-- **一瞬の状態** (`picking_up`・`success`・`failure`・`cancelled`) は、起きてから数秒だけ、続く状態より優先して出す。重なったら新しい方を出す
-  - 例: 2 つ走っていて 1 つが成功した → 数秒 `success` を出してから `working` に戻る
+**続く状態**は、次の順で最初に当てはまるものにします。
+
+1. `working` — `status` が `busy` のランナーが 1 つ以上ある
+2. `error` — `sync.status` が `error`
+3. `syncing` — `sync.status` が `syncing`
+4. `offline` — ランナーが 1 つ以上あり、すべての `status` が `offline`
+5. `idle` — それ以外 (ランナーが 1 つも無いときも含む)
 
 一部のランナーだけが未接続のときは `state` を `offline` にせず、そのランナーの `runners[].status` が `offline` になるだけです。
 
+**一瞬の状態**は、起きてから数秒だけ、続く状態より優先して出します。重なったら、あとから始まったほうを出します (それが先に終わり、前のものがまだ続いていれば、前のものへ戻ります)。
+
+| 状態 | いつから | いつまで |
+|---|---|---|
+| `picking_up` | 開始の hook が走った時刻 | 5 秒後。そのジョブが先に終われば、そこまで |
+| `success`・`failure`・`cancelled` | 結果が分かった時刻 (API の補完が届いたとき) | 5 秒後 |
+
+結果 (`recent[].conclusion`) と一瞬の状態の対応は次のとおりです。
+
+| `conclusion` | 一瞬の状態 |
+|---|---|
+| `success` | `success` |
+| `failure`・`timed_out` | `failure` |
+| `cancelled` | `cancelled` |
+| `skipped`・`neutral`・`action_required`・知らない値 | 出さない (成功でも失敗でもない) |
+
+- 例: 2 つ走っていて 1 つが成功した → 結果が分かってから 5 秒 `success` を出し、`working` に戻る
+- 時間で終わる変化も、`snapshot` として配る (renderer が自分で秒数を数える必要は無い)
+- エージェントが hook を読むのは 1 秒ごとで、hook の時刻は秒単位なので、`picking_up` が見えている長さは 3〜5 秒になる
+
+### 結果が分かるまで
+
+job hooks は「ジョブのステップがすべて終わった」ことは教えてくれますが、成功か失敗かは教えてくれません ([ADR-0007](../decisions/0007-job-status-from-runner-hooks.md))。
+結果は API で補うので、終了から結果までに間が空きます (補完が最初に問い合わせるのは、終了の hook の 2 秒後 — [ADR-0022](../decisions/0022-job-info-from-api.md))。
+その間と、補えなかったときの見せ方は次のとおりです。
+
+- 終了の hook を受け取ったら、すぐにランナーを `idle` にし、ジョブを `recent` へ移す。`conclusion` は `null`
+- 結果を待っている間、`state` は続く状態のまま (ほかのジョブが走っていれば `working`、無ければ `idle`)。分からない結果を先取りして `success` を出すことはしない
+- 終了から **30 秒以内**に結果が分かったら、`recent[].conclusion` を埋め、一瞬の状態を 5 秒出す
+- 30 秒を過ぎてから分かった結果は、`recent[].conclusion` には載せるが、一瞬の状態としては出さない (もう「直後」ではないため)。
+  補完は 5 分まで結果を待つので、遅れて `recent` だけが埋まることがある。
+  エージェントを起こし直して古いイベントを読み直したときも、同じ理由で出ない
+- 最後まで分からなければ、`conclusion` は `null` のまま残る。renderer は `null` を成功とも失敗とも描かない
+
 ## 互換性
 
-- フィールドの追加は同じバージョンのまま行う。renderer は知らないフィールドを無視する
+- フィールドの追加は同じバージョンのまま行う。renderer は知らないフィールドを無視する (JSON Schema も、知らないキーを誤りにしない)
+- 語彙 (`state`・`status`・`thermal`) に値を足すのも同じバージョンのまま行う (`conclusion` は GitHub の値のままなので、もともと閉じていない)。renderer は知らない値で落ちないようにする (知らない `state` は `idle` として描くことを推奨)
 - フィールドの削除・意味の変更をするときは、パスを `/v2/` に上げ、しばらく `/v1/` も配信し続ける
-- `snapshot` の JSON Schema をリポジトリに置き、監視側の出力のテストと renderer のテストの両方で使う。監視側と表示側は言語が違うので、契約のずれをこれで防ぐ。v1 を確定させるとき (#15) に置く。表示側の作業を先に始めるときは、その時点で先に置く
+
+### JSON Schema と例
+
+監視側と表示側は言語が違うので、契約のずれを JSON Schema で防ぎます。どちらの側のものでもないので、リポジトリの直下に置きます ([ADR-0014](../decisions/0014-repository-layout.md))。
+
+| 場所 | 中身 |
+|---|---|
+| [`schema/v1/snapshot.schema.json`](../../schema/v1/snapshot.schema.json) | `snapshot` の JSON Schema (draft 2020-12) |
+| [`schema/v1/examples/`](../../schema/v1/examples/) | スキーマに合う `snapshot` の例。表示側のテストの fixture に使う |
+
+- 監視側は、送るメッセージがスキーマに合うこと・例を Go の型で読み書きしても変わらないことを `go test` で確かめる
+- 監視側は依存を持たないので、検証にはテスト用の小さな検証器 (`internal/protocol/schematest`) を使う。対応するキーワードは
+  `type`・`const`・`enum`・`required`・`properties`・`items`・`anyOf`・`$ref` (文書内の `#/$defs/<名前>`)・`minimum`・`maximum`・`format: date-time` だけで、
+  **スキーマにそれ以外のキーワードを書くとテストが落ちる**。語彙を足すときは、検証器にも足す
+- 表示側は、好きな検証器でスキーマを使ってよい (上の部分集合は、どの検証器でも同じ意味になる)
