@@ -18,7 +18,7 @@ const (
 
 // 隠しユーザーの UID・GID を探す範囲。500 未満はログイン画面に出ない。
 // Apple の予約 (200 番台から 300 番台の前半へ伸びている) と、Nix のビルドユーザー (351〜) から離す
-// (docs/decisions/0015)。
+// (docs/decisions/0017)。
 const (
 	MinID = 450
 	MaxID = 499

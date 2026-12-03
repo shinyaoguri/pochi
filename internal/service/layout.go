@@ -1,5 +1,5 @@
 // Package service は、ランナーとエージェントを隠しユーザー `_pochi` の LaunchDaemon として動かす
-// (docs/decisions/0005・0015)。
+// (docs/decisions/0005・0017)。
 //
 // このパッケージは「何を実行するか」を Step の列として組み立てる部分と、それを実行する部分 (Manager.Apply) を
 // 分けてある。管理者権限が要る操作を、実行する前にそのまま見せられるようにするため。
@@ -39,7 +39,8 @@ type Layout struct {
 	HomeDir string
 	// RunnersDir の下に、ランナー 1 つにつき 1 ディレクトリを置く。
 	RunnersDir string
-	// SecretsDir は秘密鍵・トークンの置き場。
+	// SecretsDir は秘密鍵・トークンの置き場。この値が正本で、ghauth.DefaultPrivateKeyPath はこの下を指す
+	// (import ではつながず、値をそろえる。docs/decisions/0015・0017)。
 	SecretsDir string
 	// LogDir は LaunchDaemon の標準出力・標準エラーの出力先。
 	LogDir string
@@ -47,7 +48,7 @@ type Layout struct {
 	LaunchDaemonsDir string
 }
 
-// DefaultLayout は実機での配置を返す (docs/decisions/0015)。
+// DefaultLayout は実機での配置を返す (docs/decisions/0017)。
 func DefaultLayout() Layout {
 	return Layout{
 		User:             "_pochi",
