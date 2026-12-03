@@ -187,6 +187,7 @@ sudoers が通したあとも、root として動く `pochi service` が自分�
   配布のしかたを決めるときに、この前提を満たす置き方にする
 - `pochi agent` は、起動時に `machine.Load` でマシン側の設定を読み、`machineTokens` でトークンの取得元を作って、
   設定の同期 (`configsync`) と API の補完 (`jobinfo`) へ渡す。配線は別の PR
+  → [0026](0026-agent-wiring.md)。トークンの取得元は起動時ではなく、最初に要るときに作る (鍵が無くても起動する)
 - `/var/pochi/hooks` に hook スクリプト、各ランナーの `.env` に job hooks の指定が入る ([0018](0018-job-hook-inbox.md))。
   受け口は `/var/pochi/hooks/inbox` で、ランナーを消すと、そのランナーの受け口のファイルも消す
 - マシン ID を変えるには、App・`machine.json`・鍵を消して `pochi init` からやり直す。ID だけを書き換える道は用意しない

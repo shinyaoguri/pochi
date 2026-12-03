@@ -35,7 +35,7 @@ renderer は表示側が同梱するので、エージェントは配りませ�
   - ディレクトリ (一覧は出さない)
   - シンボリックリンク (リンク先が `display/` の中でも配らない。設定リポジトリの検査が弾くので、ふつうは置かれていない — [config-repo.md](config-repo.md#pochi-validate))
   - `.` で始まる名前のファイルと、`.` で始まる名前のディレクトリの下
-  - 設定をまだ取れていないとき・そのリビジョンに `display/` が無いとき
+  - 設定をまだ取れていないとき・取り込んだ設定が別のマシンのものだったとき・そのリビジョンに `display/` が無いとき
 - `Content-Type` は拡張子から決める (`.json` は `application/json`、`.png` は `image/png`)
 - `Cache-Control: no-cache` と `Last-Modified` を返す。毎回確かめ直させ、変わっていなければ 304 で済ませる
 - 中身は宣言 (JSON と画像) だけのはずなので ([character-pack.md](character-pack.md#表現を広げたいとき))、HTML が置かれていてもスクリプトを動かさせない
@@ -115,9 +115,10 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
 配列 (`runners`・`recent`) は、中身が無いとき空の配列になります。時刻は RFC 3339 (UTC) です。
 
 - `machine.id`・`machine.displayName` は `pochi.yaml` の `id`・`display_name` (`display_name` を省いた設定では `id` と同じ)。
-  設定をまだ取れていない間は、どちらも空文字列
+  設定をまだ取れていない間は、どちらもマシン側の設定 (`pochi init` が書く) のマシン ID。それも無ければ、どちらも空文字列 ([ADR-0026](../decisions/0026-agent-wiring.md))
 - `state` はマシン全体の状態で、[状態の語彙](#状態の語彙)のいずれか。ランナーが複数あるときの決め方は[マシン全体の state の決め方](#マシン全体の-state-の決め方)
-- `runners[]` は、設定に書かれたランナーを設定の順に並べたもの。設定が分かるまでは、job hooks と API で見えたランナーを名前の順に並べる
+- `runners[]` は、設定に従ってこのマシンに置かれたランナーを、設定の項目の順 (その中は連番の順) に並べたもの。これから消すランナーは最後に並ぶ。
+  ランナーの置き場をまだ読めていない間 (設定を取れていない間も) は、job hooks と API で見えたランナーを名前の順に並べる
   - `runners[].scope` は登録先 (`org:<org>`)。設定に無いランナーでは空文字列
   - `runners[].status` はランナー 1 つずつの状態で、`idle` / `busy` / `offline` ([ランナーの status の決め方](#ランナーの-status-の決め方))
   - `runners[].job` は実行中のジョブ。`busy` でないとき `null`。`busy` でも、job hooks が届かず API で busy と分かっただけのときは `null`
@@ -141,8 +142,12 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
   - 負荷の取得に対応していない OS で動かしているとき (開発用。pochi の対象は macOS だけ)
   - `host` が `null` でなければ、`cpu`・`mem`・`thermal` は 3 つとも入っている
 - `sync.status` は `ok` / `syncing` / `error` ([config-repo.md](config-repo.md#取得と反映))。設定を 1 度も取れていない間は `syncing`。
-  設定の取得だけでなく、ランナーの構成を揃えている途中 (`syncing`)・揃えられずにいる (`error`) ことも映す ([ADR-0024](../decisions/0024-reconcile.md))
+  設定の取得だけでなく、ランナーの構成を揃えている途中 (`syncing`)・揃えられずにいる (`error`) ことも映す ([ADR-0024](../decisions/0024-reconcile.md))。
+  `error` になるのは、設定が検査を通らない・設定リポジトリを読めない・設定が別のマシンのもの・別の organization を指す項目がある・
+  秘密鍵を読めない・App が organization に入っていない・構成を揃えられない、のどれか。GitHub に届かないだけでは `error` にせず、`checkedAt` が進まなくなる
+  ([ADR-0026](../decisions/0026-agent-wiring.md))
 - `sync.revision` は、いま有効な設定のコミット。renderer は中身を解釈せず、変わったことだけを見る (`display/` を読み直すきっかけ)。有効な設定がまだ無ければ `null`
+  (取り込んだ設定が別のマシンのもので、使っていないときも)
 - `sync.checkedAt` は、設定リポジトリの先頭を最後に確かめられた時刻。まだ確かめられていなければ `null`
 
 ### 誰のジョブか

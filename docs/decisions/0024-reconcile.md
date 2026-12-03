@@ -25,7 +25,8 @@ pochi が作ったランナーは印 (`.pochi-runner.json`) で見分けられ�
 
 ## 決定
 
-実装は `internal/reconcile`。標準ライブラリだけで書く。`pochi agent` へのつなぎ込みは、この ADR の時点では入っていない (下の「つなぎ方」)。
+実装は `internal/reconcile`。標準ライブラリだけで書く。`pochi agent` へのつなぎ込みは、この ADR の時点では入っていなかった (下の「つなぎ方」)。
+→ つないだ ([0026](0026-agent-wiring.md))。
 
 ### 操作を決める部分・実行する部分・回す部分に分け、周期のたびに読み直す
 
@@ -224,12 +225,12 @@ sudo の文言を読まずに見分けるため。`-n` なので、パスワー�
 
 ### つなぎ方
 
-`pochi agent` へのつなぎ込みは別に行う。要るのは次の対応。
+`pochi agent` へのつなぎ込みは別に行う ([0026](0026-agent-wiring.md) で行った)。要るのは次の対応。
 
 | `reconcile.Options` | 渡すもの |
 |---|---|
 | `Config` | `configsync.Syncer.Current()` の `Config` (ポインタが変わったことで、設定が替わったと見分ける) |
-| `Runners` | `*runner.Manager`。`Tokens` は organization ごとなので、scope に複数の organization があるときは、scope で振り分ける包みを挟む |
+| `Runners` | `*runner.Manager`。`Tokens` は organization ごとなので、scope に複数の organization があるときは、scope で振り分ける包みを挟む (v1 は挟まず、マシン側の organization を指す項目だけを `Config` で渡す — [0026](0026-agent-wiring.md)) |
 | `Services` | `&reconcile.SudoServices{Manager: …, Pochi: <sudoers に書いたパス>}` |
 | `Activity` | 上の「ジョブを実行中かどうか」の規則 |
 
@@ -262,6 +263,7 @@ sudo の文言を読まずに見分けるため。`-n` なので、パスワー�
 ## 影響
 
 - `pochi agent` につなぐまで、リコンサイルは動かない。つなぐには、どの設定リポジトリを見るか・トークンの取得元というマシン側の持ち物 (#8) が要る
+  → つないだ ([0026](0026-agent-wiring.md))。マシン側の設定 (`machine.json`) があるマシンで動く
 - **sudoers の規則が置かれるまで、設定の変更でランナーの数や形が変わるたびに `sync.status` が `error` になり、人が `sudo pochi service …` を打つまで進まない。**
   規則を置く (#8) 前に、上の「規則を置く側に求めること」を満たす必要がある
 - ジョブを実行中のランナーは、終わるまで古い構成のまま残る。長いジョブ (最長 5 日) が走っていると、その枠の反映もそれだけ遅れ、その間 `sync.status` は `syncing` のままになる
