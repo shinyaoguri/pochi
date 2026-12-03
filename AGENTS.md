@@ -6,14 +6,17 @@ pochi で作業する AI エージェント (Claude Code・Codex など) に共�
 
 ## 現状
 
-- 目的と全体設計は [docs/design/overview.md](docs/design/overview.md)、技術スタックは
-  [docs/decisions/0002](docs/decisions/0002-swift-and-web-rendering.md) (Swift + Web 描画) で確定済み
-- M0 の骨格 (Swift Package・CI の `swift` ジョブ・テスト・dependabot) まで入っている。実行ファイルはまだ殻で、
-  中身があるのは `PochiKit` の状態の語彙だけ。各マイルストーンの範囲は overview.md の表を参照
+- 目的と全体設計は [docs/design/overview.md](docs/design/overview.md)。pochi は監視側 (CLI とエージェント) と
+  表示側 (表示アプリと renderer) に分かれ、状態プロトコルと設定リポジトリの `display/` だけでつながる
+  ([0012](docs/decisions/0012-split-monitor-and-display.md))。監視側は Go で書く
+  ([0013](docs/decisions/0013-monitor-in-go.md))。表示アプリの殻は M4 で決める
+- M0 の骨格 (Swift Package・CI の `swift` ジョブ・テスト・dependabot) が入っているが、これは 0013 より前のもので、
+  M0' で Go の骨格に置き換えるまでの暫定。中身があるのは `PochiKit` の状態の語彙だけ。
+  **M0' が済むまで M1 以降の実装 (#4〜) には着手しない**。各マイルストーンの範囲は overview.md の表を参照
 - [0001](docs/decisions/0001-record-decisions-and-defer-stack.md) が「CLAUDE.md の検証コマンド」と書く箇所は、
   いまはこのファイルの「検証コマンド」節を指す
 - 描画 (renderer) はビルド不要の素の JS で、npm の依存は持たない
-  ([0008](docs/decisions/0008-replaceable-renderer.md))。ツールチェーンは Swift の 1 系統だけに保つ
+  ([0008](docs/decisions/0008-replaceable-renderer.md))
 
 ## 検証コマンド
 

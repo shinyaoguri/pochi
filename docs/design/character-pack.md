@@ -1,11 +1,26 @@
 # キャラクターパック
 
 キャラクターの見た目と動きは、ユーザーが自由に差し替えられる「キャラクターパック」で定義します。
-パックは設定リポジトリの `characters/<name>/` に置き、エージェントがそのマシンへ配ります ([config-repo.md](config-repo.md))。
+パックは設定リポジトリの `display/characters/<name>/` に置き、監視側 (エージェント) がそのマシンの表示側へ配ります ([config-repo.md](config-repo.md))。
 
-この書式は**標準 renderer の書式**です ([ADR-0008](../decisions/0008-replaceable-renderer.md))。エージェントはパックの中身を解釈せず、ファイルとして配るだけです。
+この書式は**標準 renderer の書式**です ([ADR-0008](../decisions/0008-replaceable-renderer.md))。監視側はパックの中身を解釈せず、`display/` のファイルとして配るだけです ([ADR-0012](../decisions/0012-split-monitor-and-display.md))。
 別の renderer を作るときは、この書式に従っても、独自の書式を使ってもかまいません。
 この文書の仕様は叩き台で、M5 の実装で v1 として確定させます。
+
+## どのキャラクターを使うか
+
+そのマシンでどのキャラクターを使うかは、設定リポジトリの `display/display.json` で決めます。
+
+```json
+{
+  "version": 1,
+  "character": "shiba"
+}
+```
+
+- `character` は `display/characters/` 配下のパックの名前
+- 標準 renderer は `GET /v1/display/display.json` を読み、snapshot の `sync.revision` が変わったら読み直す ([状態プロトコルの接続](state-protocol.md#接続))
+- `display/` が無い・読めない・指すパックが無いときは、表示側に同梱した標準キャラクターで描く
 
 ## 表現を広げたいとき
 

@@ -1,6 +1,6 @@
 # 状態プロトコル
 
-エージェントが描画側 (renderer) へ状態を届ける形式です。renderer (標準のもの、ユーザーが作り替えたもの、将来の別端末) にとって唯一の入口になるので、バージョンを付けて互換性を保ちます ([ADR-0008](../decisions/0008-replaceable-renderer.md))。
+監視側 (エージェント) が表示側 (renderer) へ状態を届ける形式です。監視側と表示側の境界で ([ADR-0012](../decisions/0012-split-monitor-and-display.md))、renderer (標準のもの、ユーザーが作り替えたもの、将来の別端末) にとって唯一の入口になるので、バージョンを付けて互換性を保ちます ([ADR-0008](../decisions/0008-replaceable-renderer.md))。
 この文書は叩き台で、M3 の実装で v1 として確定させます。
 
 ## 接続
@@ -11,13 +11,16 @@
 |---|---|
 | `GET /v1/state` | 現在の `snapshot` を 1 回返す (JSON) |
 | `GET /v1/events` | Server-Sent Events。接続直後に `snapshot` を 1 回送り、以降は変化があるたびに `snapshot` を送る |
-| `GET /v1/characters/<name>/...` | キャラクターパックの素材 (エージェントは中身を解釈せずに配る) |
-| `GET /renderer/` | 標準 renderer のバンドル |
+| `GET /v1/display/...` | 設定リポジトリの `display/` 配下のファイル (エージェントは中身を解釈せずに配る。書式は [character-pack.md](character-pack.md)) |
+
+renderer は表示側が同梱するので、エージェントは配りません ([ADR-0012](../decisions/0012-split-monitor-and-display.md))。
 
 - 差分は送らない。1 台分なら十分に小さく、取りこぼしても次の `snapshot` で必ず正しい状態に戻る
 - 負荷の値は 2 秒ごとに更新する
 - 一方向の配信なので WebSocket ではなく SSE を使う。ブラウザの `EventSource` が切断時に自動で再接続する
 - renderer は、つながらない間も落ちずに `offline` を描き続ける
+- `GET /v1/display/...` は、いま反映している設定リポジトリのリビジョン (`sync.revision`) のファイルを返す。`display/` の外は配らない (`..` を含むパスは弾く)。renderer は `sync.revision` が変わったら読み直す
+- 表示側は別のオリジンから読むので、CORS のヘッダーを返す。許可するオリジンは既定で表示アプリのものだけにし、`*` にはしない (同じ Mac で開いたほかのサイトから状態を読ませないため)。具体的なオリジンは M4 で表示アプリの殻を決めるときに決める
 - 別端末からの閲覧 (Backlog) では、待ち受けを LAN に広げ、読み取り専用のトークンを必須にする。操作の入口は作らない
 
 ## メッセージ
@@ -30,9 +33,7 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
   "v": 1,
   "machine": {
     "id": "mac-mini-1",
-    "displayName": "ぽち 1 号",
-    "character": "shiba",
-    "characterRevision": "3f2a1c0"
+    "displayName": "ぽち 1 号"
   },
   "state": "working",
   "runners": [
@@ -91,7 +92,7 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
 
 次のものは入れません。
 
-- アバター画像: renderer が GitHub から画像を読むことになり、[ADR-0008](../decisions/0008-replaceable-renderer.md) の「renderer が使ってよいのは状態プロトコルとキャラクターパックの素材だけ」という契約を広げる必要がある。まず名前だけで始める
+- アバター画像: renderer が GitHub から画像を読むことになり、[ADR-0008](../decisions/0008-replaceable-renderer.md) の「renderer が使ってよいのは状態プロトコルと `display/` のファイルだけ」という契約を広げる必要がある。まず名前だけで始める
 - ログイン名から表示名への読み替え: 欲しくなったら設定リポジトリに足す
 - ステップ単位の進捗: [ADR-0007](../decisions/0007-job-status-from-runner-hooks.md) のとおり出さない
 
@@ -128,3 +129,4 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
 
 - フィールドの追加は同じバージョンのまま行う。renderer は知らないフィールドを無視する
 - フィールドの削除・意味の変更をするときは、パスを `/v2/` に上げ、しばらく `/v1/` も配信し続ける
+- `snapshot` の JSON Schema をリポジトリに置き、監視側の出力のテストと renderer のテストの両方で使う。監視側と表示側は言語が違うので、契約のずれをこれで防ぐ。v1 を確定させるとき (#15) に置く。表示側の作業を先に始めるときは、その時点で先に置く
