@@ -27,6 +27,8 @@ jobs:
         run: |
           bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
           ./actionlint -color
+          # 設定リポジトリの雛形のワークフロー (.github/workflows の外なので、パスを指定する)
+          ./actionlint -color templates/config/.github/workflows/*.yml
       - name: シェルスクリプトの静的検査 (shellcheck)
         run: shellcheck scripts/*.sh
 
