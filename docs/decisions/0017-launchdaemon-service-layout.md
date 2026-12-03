@@ -108,6 +108,6 @@ LaunchDaemon として動かす」の、具体的な作り方を決める。経�
 - `pochi service` は macOS でだけ動く。plist とコマンド列の組み立ては OS に依存しないので、Linux の CI でもテストできる
 - ランナーを作る側 (#6) は、ディレクトリを用意してから「所有者と権限 → LaunchDaemon の登録」の順で `internal/service` を使う
 - エージェント (`_pochi`) は LaunchDaemon を操作できない。設定の変更でランナーを作り直す仕組み (M2) は、
-  root が要る操作をどう扱うかを別に決める必要がある
+  root が要る操作をどう扱うかを別に決める必要がある → [0024](0024-reconcile.md) で、sudoers が許した 2 つのコマンドを `sudo -n` で呼ぶことにした
 - ログは回していない (伸び続ける)。`newsyslog` の設定を置くかは別に決める
 - `_pochi` とデータを消す操作は用意していない。uninstall は登録を外すだけ

@@ -158,7 +158,7 @@ pochi が作ったランナーのディレクトリには、印のファイル�
 - `sudo -u _pochi` で実行するので、`pochi` のバイナリは `_pochi` から読めて実行できる場所に置く (`/opt/homebrew/bin`・`/usr/local/bin` など。
   管理者のホームの下に置くと、ホームの権限によっては実行できない)
 - エージェントは `_pochi` なので、ランナーの導入・登録・削除は自分でできる。できないのは LaunchDaemon の登録と解除で、
-  この部分をリコンサイルでどう扱うかは [0017](0017-launchdaemon-service-layout.md) の「影響」のとおり未決 (#11)
+  この部分は、sudoers が許した `pochi service install|uninstall runner/<名前>` を `sudo -n` で呼ぶことにした ([0024](0024-reconcile.md))
 - `Remove` は、動いているランナーを止めない。呼ぶ側 (CLI・リコンサイル) が、LaunchDaemon を外してから呼ぶ
 - GitHub の側に登録があるのにディレクトリが無いランナー (ディレクトリを手で消した跡) は、pochi からは見えない。
   同じ名前を次に使うときに `--replace` で置き換わるが、使わなければ offline の登録として残る。API での掃除は入れていない
