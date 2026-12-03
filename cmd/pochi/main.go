@@ -56,6 +56,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "agent":
 		fmt.Fprintln(stderr, "pochi agent はまだ実装されていません")
 		return exitError
+	case "validate":
+		return runValidate(fs.Args()[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "pochi: 未知のサブコマンド %q\n", cmd)
 		usage(stderr, fs)
@@ -71,6 +73,7 @@ func usage(w io.Writer, fs *flag.FlagSet) {
 
 サブコマンド:
   agent    常駐エージェントを起動する (未実装)
+  validate 設定リポジトリを検査する (pochi validate --help)
 
 フラグ:
 `)
