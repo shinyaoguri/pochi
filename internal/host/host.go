@@ -2,12 +2,14 @@
 //
 // OS の API を呼ぶのは darwin 専用のファイル (cgo) だけにし、生値を 0〜1 や熱状態の語彙に直す計算は
 // OS に依存しない関数にして Linux でもテストする (docs/decisions/0013)。
-// 定期的な取得と snapshot の host への載せ込みは #14 で行う。
+// 定期的な取得は Sampler が行い、最新の値を snapshot の host に載せる形 (protocol.Host) で返す。
 package host
 
 import (
 	"errors"
 	"fmt"
+
+	"github.com/shinyaoguri/pochi/internal/protocol"
 )
 
 // ErrUnsupported は負荷の取得に対応していない OS で Read が返す。
@@ -64,14 +66,14 @@ func MemoryUsage(m MemoryCounts) float64 {
 	return clamp01(float64(used) / float64(m.TotalBytes))
 }
 
-// Thermal は熱状態。値は状態プロトコルの host.thermal に載る文字列 (docs/design/state-protocol.md)。
-type Thermal string
+// Thermal は熱状態。語彙の正本は状態プロトコル (protocol.Thermal) で、ここはその別名。
+type Thermal = protocol.Thermal
 
 const (
-	ThermalNominal  Thermal = "nominal"
-	ThermalFair     Thermal = "fair"
-	ThermalSerious  Thermal = "serious"
-	ThermalCritical Thermal = "critical"
+	ThermalNominal  = protocol.ThermalNominal
+	ThermalFair     = protocol.ThermalFair
+	ThermalSerious  = protocol.ThermalSerious
+	ThermalCritical = protocol.ThermalCritical
 )
 
 // ThermalFromLevel は ProcessInfo.ThermalState の生値を熱状態に直す。範囲外の値はエラーにする。
