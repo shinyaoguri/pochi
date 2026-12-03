@@ -64,5 +64,5 @@ runners:
 
 ## 秘密情報の扱い
 
-- トークンや秘密鍵は設定リポジトリに**書かない**。マシン側の `_pochi` ユーザーだけが読める場所に置く ([ADR-0004](../decisions/0004-github-app-authentication.md))
+- トークンや秘密鍵は設定リポジトリに**書かない**。マシン側の `_pochi` ユーザーだけが読める場所に置く ([ADR-0004](../decisions/0004-github-app-authentication.md)・[ADR-0015](../decisions/0015-app-key-storage-and-token-source.md))
 - `pochi validate` は、秘密情報らしき文字列 (トークンの接頭辞や PEM ブロック) を見つけたら失敗にする

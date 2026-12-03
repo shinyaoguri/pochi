@@ -46,6 +46,8 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
 - `cmd/pochi/` — CLI と `pochi agent` (1 つのバイナリ)
 - `internal/protocol/` — 状態プロトコル ([state-protocol.md](docs/design/state-protocol.md)) の語彙。表と一緒に直す
 - `internal/host/` — CPU・メモリ・熱状態の取得 (darwin だけ cgo)
+- `internal/ghauth/` — GitHub App の秘密鍵の保管と、インストールトークンの取得元 (`TokenSource`)。
+  GitHub API を呼ぶパッケージは `TokenSource` を受け取る ([0015](docs/decisions/0015-app-key-storage-and-token-source.md))
 - テストは対象と同じディレクトリの `_test.go`
 - 表示側 (表示アプリの殻・renderer) は M4 でトップレベルの別ディレクトリに入る
 - `docs/design/` — 設計の叩き台
