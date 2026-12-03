@@ -10,8 +10,9 @@ pochi で作業する AI エージェント (Claude Code・Codex など) に共�
   表示側 (表示アプリと renderer) に分かれ、状態プロトコルと設定リポジトリの `display/` だけでつながる
   ([0012](docs/decisions/0012-split-monitor-and-display.md))。監視側は Go で書く
   ([0013](docs/decisions/0013-monitor-in-go.md))。表示アプリの殻は M4 で決める
-- 監視側の骨格 (M0') が入っている。中身は状態の語彙 (`internal/protocol`) と、cgo で負荷を取る試し (`internal/host`。
-  定期的な取得と snapshot への載せ込みは #14) だけ。各マイルストーンの範囲は overview.md の表を参照
+- 監視側の骨格 (M0') が入っている。中身は状態プロトコルの語彙と `host` の型 (`internal/protocol`) と、
+  負荷を cgo で取って 2 秒ごとに最新の値を保つ sampler (`internal/host`。`pochi agent` への組み込みと
+  snapshot 全体の型は #15) だけ。各マイルストーンの範囲は overview.md の表を参照
 - 監視側は標準ライブラリで書き、依存を足すときは理由を PR に書く (YAML は #9 で決める)。
   macOS の API を呼ぶ部分は `_darwin.go` (cgo) に閉じ込め、darwin 以外ではスタブを返すようにして Linux でもビルド・テストできる形を保つ
 - [0001](docs/decisions/0001-record-decisions-and-defer-stack.md) が「CLAUDE.md の検証コマンド」と書く箇所は、
@@ -44,8 +45,8 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
 
 - `go.mod` — 監視側の Go モジュール (`github.com/shinyaoguri/pochi`)。依存を足したら `go.sum` もコミットする
 - `cmd/pochi/` — CLI と `pochi agent` (1 つのバイナリ)
-- `internal/protocol/` — 状態プロトコル ([state-protocol.md](docs/design/state-protocol.md)) の語彙。表と一緒に直す
-- `internal/host/` — CPU・メモリ・熱状態の取得 (darwin だけ cgo)
+- `internal/protocol/` — 状態プロトコル ([state-protocol.md](docs/design/state-protocol.md)) の語彙と、snapshot に載る型。表と一緒に直す
+- `internal/host/` — CPU・メモリ・熱状態の取得 (darwin だけ cgo) と、定期的に取る sampler
 - `internal/ghauth/` — GitHub App の秘密鍵の保管と、インストールトークンの取得元 (`TokenSource`)。
   GitHub API を呼ぶパッケージは `TokenSource` を受け取る ([0015](docs/decisions/0015-app-key-storage-and-token-source.md))
 - テストは対象と同じディレクトリの `_test.go`
