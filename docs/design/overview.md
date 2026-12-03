@@ -5,6 +5,11 @@ pochi は、macOS で動く GitHub Actions のセルフホストランナーを�
 
 想定する利用者は、自分と研究室です。OSS として公開して開発します。
 
+pochi は次の 2 つに分かれます ([ADR-0012](../decisions/0012-split-monitor-and-display.md))。
+
+- **監視側** (`pochi` の CLI とエージェント): ランナーの導入・登録・リコンサイルと、ジョブ状態・負荷の収集。結果を[状態プロトコル](state-protocol.md)で配る。GUI は持たない
+- **表示側** (表示アプリと renderer): 状態プロトコルを読み、キャラクターを描くクライアントの 1 つ
+
 ## 想定する使い方
 
 - 研究室に 1 台以上の Mac を分散して置き、それぞれにディスプレイをつなぐ
@@ -23,41 +28,43 @@ pochi は、macOS で動く GitHub Actions のセルフホストランナーを�
 
 **軽量・単純・堅牢**を優先します。迷ったら次に従います。
 
-- 部品と依存を増やさない。標準の仕組み (launchd・HTTP・macOS の API) で足りるなら外部ライブラリを入れない
+- 部品と依存を増やさない。標準の仕組み (launchd・HTTP・macOS の API・言語の標準ライブラリ) で足りるなら外部ライブラリを入れない
 - 公式に文書化されたものだけに依存する (例: ランナーのログではなく job hooks — [ADR-0007](../decisions/0007-job-status-from-runner-hooks.md))
 - どこかが落ちても、ほかは動き続ける。ランナーはエージェントが止まってもジョブを続け、表示アプリはエージェントにつながらなくても `offline` を描き続ける
 - 操作は冪等にする。設定の反映は「1 リビジョン丸ごとを検証してから差し替える」「変わったランナーは作り直す」で、どの状態からでも同じ手順で収束させる
+- 監視側は表示の語彙を持たない。表示側とは状態プロトコルと設定リポジトリの `display/` のファイルだけでつなぐ ([ADR-0012](../decisions/0012-split-monitor-and-display.md))
 - 描画は差し替えられる部品として切り離す ([ADR-0008](../decisions/0008-replaceable-renderer.md))
 
 ## 構成要素
 
 ```
 GitHub
-├── 設定リポジトリ (Mac ごとに 1 つ)  … pochi.yaml・characters/*
+├── 設定リポジトリ (Mac ごとに 1 つ)  … pochi.yaml・display/*
 ├── GitHub App (Mac ごとに 1 つ)       … 秘密鍵はその Mac にだけ置く
 └── Actions API / ランナーサービス
         ▲  1 分ごとに pull・API の補完
         │
 各 Mac
-├── pochi (1 つのバイナリ)
+├── pochi (1 つのバイナリ)        … 監視側
 │   ├── CLI のサブコマンド   … 初期設定 (init / app create / runner add など)
 │   └── pochi agent         … LaunchDaemon (_pochi ユーザー)
 │       ├── 設定の取得と、ランナー構成の反映 (リコンサイル)
 │       ├── ジョブ状態の収集 (job hooks + API)
 │       ├── ホストの負荷の収集
-│       └── 状態・renderer・キャラクターパックの配信 (HTTP + SSE・localhost)
+│       └── 状態と display/ の配信 (HTTP + SSE・localhost)
 ├── actions/runner × N       … LaunchDaemon (_pochi ユーザー)。job hooks でエージェントへ通知
-└── pochi 表示アプリ          … メニューバー常駐 + 全画面の WKWebView (renderer を読み込むだけの殻)
+└── pochi 表示アプリ          … 表示側。メニューバー常駐 + 全画面表示 (同梱の renderer を読み込むだけの殻)
 ```
 
 | 要素 | 実装 | 役割 |
 |---|---|---|
-| CLI | Swift (`pochi` のサブコマンド) | GitHub App の作成、ランナーの導入・登録・削除、サービス化、`init`・`validate`・`doctor` |
-| エージェント | Swift (`pochi agent`) | 設定リポジトリとの同期、ランナー構成の反映、状態の収集と配信 |
-| 表示アプリ | Swift (AppKit) + WKWebView | 全画面表示、スリープ抑止、メニューバーからの操作。描画は renderer に任せる |
-| renderer | 静的 Web バンドル (標準はビルド不要の JS + Canvas 2D) | 状態プロトコルを読み、キャラクターを動かす。差し替え可能 |
+| CLI | Go (`pochi` のサブコマンド) | GitHub App の作成、ランナーの導入・登録・削除、サービス化、`init`・`validate`・`doctor` |
+| エージェント | Go (`pochi agent`) | 設定リポジトリとの同期、ランナー構成の反映、状態の収集と配信、`display/` をそのまま配る |
+| 表示アプリ | M4 で決める (第一候補は Swift (AppKit) + WKWebView) | 全画面表示、スリープ抑止、メニューバーからの操作。renderer を同梱し、描画は renderer に任せる |
+| renderer | 静的 Web バンドル (標準はビルド不要の JS + Canvas 2D) | 状態プロトコルと `display/` を読み、キャラクターを動かす。差し替え可能 |
 
 CLI とエージェントは 1 つのバイナリで、配るもの・版を合わせるものを 1 つに保ちます。
+監視側の言語は [ADR-0013](../decisions/0013-monitor-in-go.md)、表示側の言語は M4 の ADR で決めます。
 
 ## データの流れ
 
@@ -65,19 +72,22 @@ CLI とエージェントは 1 つのバイナリで、配るもの・版を合�
 2. ランナーの実際の構成を設定に揃える (登録・削除。変わったランナーは作り直す)
 3. ランナーの job hooks から、ジョブを受け取った・終わったというイベントと、誰が起こしたジョブかを受け取る。結果や URL は API で補完する ([ADR-0007](../decisions/0007-job-status-from-runner-hooks.md))
 4. CPU・メモリ・熱状態を定期的に取得する
-5. 1〜4 をまとめた状態を HTTP + SSE で配信する ([state-protocol.md](state-protocol.md))
-6. renderer は状態に応じてキャラクターを動かす。標準 renderer はキャラクターパックの宣言に従う ([character-pack.md](character-pack.md))
+5. 1〜4 をまとめた状態を HTTP + SSE で配信する。設定リポジトリの `display/` も、中身を解釈せずにそのまま配る ([state-protocol.md](state-protocol.md))
+6. 表示側の renderer は状態に応じてキャラクターを動かす。標準 renderer は `display/` に置いたキャラクターパックの宣言に従う ([character-pack.md](character-pack.md))
 
-状態の配信と描画を分けてあるので、描画を作り替えても本体は変わらず、将来は同じ画面を別の端末からも見られます。
+1〜5 が監視側、6 が表示側です。状態の配信と描画を分けてあるので、描画を作り替えても監視側は変わらず、将来は同じ画面を別の端末からも見られます。
 
 ## マイルストーン
 
+M1〜M3 は監視側、M4・M5 は表示側の作業です。表示側は状態プロトコルの JSON Schema に沿った fixture を相手にすれば、M3 を待たずに進められます。
+
 | MS | 内容 |
 |---|---|
-| M0 基盤 | Swift Package の骨格、CI |
+| M0 基盤 | Swift Package の骨格、CI (完了。M0' で作り直す) |
+| M0' 監視側の骨格 | Go の骨格・CI・dependabot、CPU・熱状態の取得を試す ([ADR-0013](../decisions/0013-monitor-in-go.md)) |
 | M1 セットアップ CLI | GitHub App、ランナーの登録・削除、サービス化、`pochi init` |
 | M2 設定リポと GitOps | 設定のスキーマと検証、pull と反映 |
 | M3 収集と配信 | job hooks・API・負荷の収集、状態プロトコル v1 の配信 |
-| M4 全画面表示 | 表示アプリ (殻)、標準 renderer、標準キャラクター |
-| M5 キャラクターパック | パックの読み込み・ホットリロード・配布 |
+| M4 全画面表示 | 表示アプリの殻の選定と実装、標準 renderer、標準キャラクター |
+| M5 キャラクターパック | パックの読み込み・ホットリロード、`display/` からの読み込み |
 | Backlog | `pochi doctor`、別端末からの閲覧、JIT ランナー、renderer の設定リポジトリ経由の配布、PAT 対応、repo 単位のランナー、キャラクター同士の連携 |

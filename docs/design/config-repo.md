@@ -8,13 +8,17 @@ Mac 1 台につき 1 つの GitHub リポジトリ (private を想定) を、そ
 
 ```
 pochi-config/
-├── pochi.yaml              # このマシンの設定
-└── characters/
-    ├── shiba/              # キャラクターパック (character-pack.md)
-    │   ├── character.json
-    │   └── *.png
-    └── neko/
+├── pochi.yaml              # このマシンの設定 (監視側が読む)
+└── display/                # 表示側のファイル (監視側は解釈せずに配る)
+    ├── display.json        # どのキャラクターを使うか (character-pack.md)
+    └── characters/
+        ├── shiba/          # キャラクターパック (character-pack.md)
+        │   ├── character.json
+        │   └── *.png
+        └── neko/
 ```
+
+`pochi.yaml` は監視側の設定、`display/` は表示側のファイルです。監視側は `display/` の中身を解釈しません ([ADR-0012](../decisions/0012-split-monitor-and-display.md))。
 
 設定リポジトリは template リポジトリ (`pochi-config-template`) から作れるようにします。
 `pochi validate` をその CI で動かし、壊れた設定をマージ前に止めます。
@@ -27,7 +31,6 @@ pochi-config/
 version: 1
 id: mac-mini-1                 # マシン ID (organization の中で重ならないようにする)
 display_name: ぽち 1 号
-character: shiba               # このマシンのキャラクター (characters/ 配下の名前)
 sync:
   interval: 60s                # 設定を取りに行く間隔
 github:
@@ -56,7 +59,8 @@ runners:
 
 どの手順も、途中で失敗しても次の周期で同じ手順をやり直せば収束するようにします。
 
-`characters/` 配下はエージェントが解釈せずにそのまま配ります ([character-pack.md](character-pack.md))。
+`display/` 配下は、検証で秘密情報の検査だけをかけ、エージェントが解釈せずにそのまま配ります (`GET /v1/display/...` — [state-protocol.md](state-protocol.md#接続))。
+書式は表示側が定めます ([character-pack.md](character-pack.md))。
 
 ## 秘密情報の扱い
 

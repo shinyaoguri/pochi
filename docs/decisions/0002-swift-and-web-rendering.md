@@ -2,7 +2,7 @@
 
 ## 状態
 
-採用 (2026-12-02)。描画の部分 (TypeScript + PixiJS) は [0008](0008-replaceable-renderer.md) で置き換え
+採用 (2026-12-02)。描画の部分 (TypeScript + PixiJS) は [0008](0008-replaceable-renderer.md)、CLI とエージェントを Swift で書く部分は [0012](0012-split-monitor-and-display.md)・[0013](0013-monitor-in-go.md) で置き換え
 
 ## 文脈
 
