@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 )
 
 // visudoPath は sudoers の文面を検査するコマンド。
@@ -91,11 +92,54 @@ func checkTrustedPath(bin, top string, wantUID int) error {
 	}
 }
 
+// sudoPath は、版を確かめる sudo。
+const sudoPath = "/usr/bin/sudo"
+
+// 引数の正規表現 (`^…$`) に対応する最初の sudo の版。
+const minSudoMajor, minSudoMinor, minSudoPatch = 1, 9, 10
+
+var sudoVersionRE = regexp.MustCompile(`(?m)^Sudo version ([0-9]+)\.([0-9]+)\.([0-9]+)`)
+
+// CheckSudoVersion は、`sudo -V` の出力 out が、引数の正規表現に対応する版 (1.9.10 以降) かを確かめる。
+// 古い sudo では規則がどの引数にも合わず、置いても役に立たないので、置かない。
+func CheckSudoVersion(out []byte) error {
+	match := sudoVersionRE.FindSubmatch(out)
+	if match == nil {
+		return errors.New("service: sudo の版が分からない (sudo -V の出力を読めない)")
+	}
+	var v [3]int
+	for i := range v {
+		n, err := strconv.Atoi(string(match[i+1]))
+		if err != nil {
+			return errors.New("service: sudo の版が分からない (sudo -V の出力を読めない)")
+		}
+		v[i] = n
+	}
+	want := [3]int{minSudoMajor, minSudoMinor, minSudoPatch}
+	for i := range v {
+		if v[i] != want[i] {
+			if v[i] > want[i] {
+				return nil
+			}
+			return fmt.Errorf("service: sudo %d.%d.%d は sudoers の引数の正規表現に対応していない (%d.%d.%d 以降が要る)",
+				v[0], v[1], v[2], want[0], want[1], want[2])
+		}
+	}
+	return nil
+}
+
 // PlanSudoers は、sudoers の drop-in を置く操作を返す。同じ内容が置かれていれば何も返さない。
-// bin が CheckSudoersBinary を通らないときは、置かずに誤りを返す。
-func (m *Manager) PlanSudoers(bin string) ([]Step, error) {
+// sudo が古い・bin が CheckSudoersBinary を通らないときは、置かずに誤りを返す。読むだけで、マシンの状態は変えない。
+func (m *Manager) PlanSudoers(ctx context.Context, bin string) ([]Step, error) {
 	data, err := SudoersContent(m.Layout, bin)
 	if err != nil {
+		return nil, err
+	}
+	out, err := m.Cmd.Run(ctx, []string{sudoPath, "-V"})
+	if err != nil {
+		return nil, fmt.Errorf("service: sudo の版を確かめられない: %w", err)
+	}
+	if err := CheckSudoVersion(out); err != nil {
 		return nil, err
 	}
 	check := m.CheckBinary

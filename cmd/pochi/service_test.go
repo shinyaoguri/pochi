@@ -32,6 +32,8 @@ func (c *recordingCommander) Run(_ context.Context, argv []string) ([]byte, erro
 		return []byte(out), nil
 	case strings.Contains(line, "launchctl bootout system/"):
 		delete(c.loaded, strings.TrimPrefix(argv[2], "system/"))
+	case line == "/usr/bin/sudo -V":
+		return []byte("Sudo version 1.9.17p2\nSudoers policy plugin version 1.9.17p2\n"), nil
 	case strings.Contains(line, "-list /Users"):
 		return []byte("root 0\n"), nil
 	case strings.Contains(line, "-list /Groups"):
@@ -44,7 +46,7 @@ func (c *recordingCommander) Run(_ context.Context, argv []string) ([]byte, erro
 func (c *recordingCommander) mutations() []string {
 	var out []string
 	for _, call := range c.calls {
-		if strings.Contains(call, "launchctl print ") || strings.Contains(call, " -list ") {
+		if strings.Contains(call, "launchctl print ") || strings.Contains(call, " -list ") || strings.HasSuffix(call, "sudo -V") {
 			continue
 		}
 		out = append(out, call)

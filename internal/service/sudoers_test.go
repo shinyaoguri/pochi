@@ -217,14 +217,22 @@ func chmod(t *testing.T, path string, mode os.FileMode) {
 
 // visudoCommander は visudo の呼び出しを記録し、fail があればそれを返す。検査の時点のファイルの中身も覚える。
 type visudoCommander struct {
-	calls [][]string
-	seen  []byte
-	mode  os.FileMode
-	fail  error
+	// sudoVersion は `sudo -V` の出力。空なら対応している版を返す。
+	sudoVersion string
+	calls       [][]string
+	seen        []byte
+	mode        os.FileMode
+	fail        error
 }
 
 func (c *visudoCommander) Run(_ context.Context, argv []string) ([]byte, error) {
 	c.calls = append(c.calls, argv)
+	if len(argv) == 2 && argv[0] == sudoPath {
+		if c.sudoVersion == "" {
+			return []byte("Sudo version 1.9.17p2\n"), nil
+		}
+		return []byte(c.sudoVersion), nil
+	}
 	if len(argv) == 3 && argv[0] == visudoPath {
 		c.seen, _ = os.ReadFile(argv[2])
 		if info, err := os.Stat(argv[2]); err == nil {
@@ -348,8 +356,8 @@ func TestPlanSudoersRefusesUntrustedBinary(t *testing.T) {
 	}
 	m, _ := sudoersManager(t)
 	_, bin := trustedTree(t)
-	steps, err := m.PlanSudoers(bin)
-	if err == nil || len(steps) != 0 {
+	steps, err := m.PlanSudoers(context.Background(), bin)
+	if err == nil || len(steps) != 0 || !strings.Contains(err.Error(), "所有者") {
 		t.Errorf("root の所有でないバイナリを許した: %+v, %v", steps, err)
 	}
 }

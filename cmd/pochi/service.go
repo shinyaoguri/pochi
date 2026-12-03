@@ -256,7 +256,7 @@ func planInstall(ctx context.Context, deps serviceDeps, target, bin, dir string,
 			return nil, usageErr{fmt.Errorf("--bin %q は絶対パスにする", bin)}
 		}
 		job = m.Layout.AgentJob(bin)
-		sudoers = planSudoers(m, bin, stderr)
+		sudoers = planSudoers(ctx, m, bin, stderr)
 	}
 
 	steps, err := m.PlanSetup(ctx)
@@ -277,13 +277,13 @@ func planInstall(ctx context.Context, deps serviceDeps, target, bin, dir string,
 
 // planSudoers は、エージェントのための sudoers を置く操作を返す。bin が書き換えられる場所にあるなど、
 // 置けないときは理由を w に出して、置かずに進む (エージェントは動くが、ランナーの LaunchDaemon を自分では登録できない)。
-func planSudoers(m *service.Manager, bin string, w io.Writer) []service.Step {
-	steps, err := m.PlanSudoers(bin)
+func planSudoers(ctx context.Context, m *service.Manager, bin string, w io.Writer) []service.Step {
+	steps, err := m.PlanSudoers(ctx, bin)
 	if err != nil {
 		fmt.Fprintf(w, `警告: %s に sudo の許可 (%s) を置きません: %v
   エージェントは、設定の変更に合わせてランナーの LaunchDaemon を自分では登録・解除できません
   (そのたびに sudo pochi service install runner/<名前> を手で実行することになります)。
-  pochi のバイナリを、root の所有で管理者以外が書き換えられない場所 (例: /usr/local/bin/pochi) に置いて実行し直してください。
+  sudo が 1.9.10 以降で、pochi のバイナリが root の所有で管理者以外が書き換えられない場所 (例: /usr/local/bin/pochi) にあることが要ります。
 `, m.Layout.User, m.Layout.SudoersFile, err)
 		return nil
 	}
