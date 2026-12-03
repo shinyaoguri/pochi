@@ -154,6 +154,7 @@ pochi が作ったランナーのディレクトリには、印のファイル�
 
 - 手での手順は 4 つのコマンドになる: `sudo pochi runner setup --key …` → `sudo -u _pochi pochi runner add …` → `sudo pochi service install runner/<名前>`、
   外すときは `sudo pochi service uninstall runner/<名前>` → `sudo -u _pochi pochi runner remove …`。1 つにまとめるのは `pochi init` (#8) の仕事
+  → 入れる側は `sudo pochi init` にまとめた ([0025](0025-init-and-machine-settings.md))
 - `sudo -u _pochi` で実行するので、`pochi` のバイナリは `_pochi` から読めて実行できる場所に置く (`/opt/homebrew/bin`・`/usr/local/bin` など。
   管理者のホームの下に置くと、ホームの権限によっては実行できない)
 - エージェントは `_pochi` なので、ランナーの導入・登録・削除は自分でできる。できないのは LaunchDaemon の登録と解除で、
