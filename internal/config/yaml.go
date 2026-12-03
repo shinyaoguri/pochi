@@ -8,7 +8,7 @@ import (
 	"unicode/utf8"
 )
 
-// このファイルは、pochi.yaml に要る YAML の部分集合だけを読むパーサー (docs/decisions/0015)。
+// このファイルは、pochi.yaml に要る YAML の部分集合だけを読むパーサー (docs/decisions/0019)。
 //
 // 方針は「受理した文書は、本物の YAML パーサーで読んでも同じ値になる。それ以外はエラーにする」。
 // 対応する構文は docs/design/config-repo.md の「対応する YAML の範囲」に書いてあり、変えるときは一緒に直す。
