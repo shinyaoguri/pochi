@@ -10,7 +10,7 @@ import (
 func TestInstall(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "new", "hooks")
-	inbox := InboxPath(filepath.Join(root, "inbox"))
+	inbox := filepath.Join(root, "inbox")
 
 	scripts, err := Install(dir, inbox)
 	if err != nil {
@@ -96,7 +96,7 @@ func TestInstallQuotesInboxPath(t *testing.T) {
 	if err := EnsureInbox(inboxDir); err != nil {
 		t.Fatal(err)
 	}
-	scripts, err := Install(filepath.Join(root, "hooks dir"), InboxPath(inboxDir))
+	scripts, err := Install(filepath.Join(root, "hooks dir"), inboxDir)
 	if err != nil {
 		t.Fatal(err)
 	}

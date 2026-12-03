@@ -1,6 +1,6 @@
 // Package jobhook は、actions/runner の job hooks でジョブの開始・終了を受け取る (docs/decisions/0007・0018)。
 //
-// 流れは一方向で、hook スクリプト (hook.sh) がランナーから呼ばれて受け口のファイルに 1 行の JSON を追記し、
+// 流れは一方向で、hook スクリプト (hook.sh) がランナーから呼ばれて、受け口のディレクトリにあるそのランナーのファイルへ 1 行の JSON を追記し、
 // エージェントが Reader でそれを読んで Event にする。
 //
 //   - ランナーを登録する側 (#6) は Install でスクリプトを置き、WriteEnv でランナーの .env に設定する

@@ -4,7 +4,7 @@
 #
 # このファイルは本体だけで、pochi (internal/jobhook の Install) が先頭に次の 2 つの代入を足して配置する。
 #   POCHI_JOBHOOK_KIND   started か completed
-#   POCHI_JOBHOOK_INBOX  受け口のファイルの絶対パス
+#   POCHI_JOBHOOK_INBOX  受け口のディレクトリの絶対パス
 #
 # 守ること:
 #   - 必ず exit 0 で終える。hook の失敗はジョブの失敗になる。受け口に書けないときは黙って諦める
@@ -47,9 +47,17 @@ json_string() {
 }
 
 main() {
-  inbox=${POCHI_JOBHOOK_INBOX:-}
-  [ -n "$inbox" ] || return 0
+  [ -n "${POCHI_JOBHOOK_INBOX:-}" ] || return 0
+
+  # 書き先はランナーのインスタンスごとに分ける。1 つのランナーは hook を 1 つずつ順に走らせるので、
+  # 1 つのファイルへ同時に書く hook は無く、行が混ざることも失われることもない (docs/decisions/0018)。
+  # ファイル名に使えない名前 (ランナー名に許されない文字・空) のときだけ、共用の名前に落とす
+  runner=${RUNNER_NAME:-}
+  case $runner in
+    "" | *[!A-Za-z0-9._-]*) runner=_ ;;
+  esac
   # 受け口のディレクトリはエージェントが作る。無ければ下の追記が失敗するだけで、ここでは作らない
+  inbox=$POCHI_JOBHOOK_INBOX/$runner.jsonl
   [ -z "$(find "$inbox" -prune -size +"$max_blocks" 2>/dev/null)" ] || return 0
 
   at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -75,9 +83,7 @@ main() {
     printf '}'
   )
 
-  # 1 行を 1 回の write で追記する。複数のランナーが同時に書いても行が混ざらない。
-  # シェルの printf は長い行を何回かの write に分けることがあるので、dd に 1 ブロックへまとめさせる
-  { printf '%s\n' "$line" | dd obs=65536 2>/dev/null >>"$inbox"; } 2>/dev/null
+  { printf '%s\n' "$line" >>"$inbox"; } 2>/dev/null
   return 0
 }
 

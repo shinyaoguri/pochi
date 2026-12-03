@@ -40,10 +40,11 @@ func (s Scripts) Env() []string {
 }
 
 // Install は dir に hook スクリプト (開始用と終了用) を書き出し、そのパスを返す。
-// スクリプトは inbox (InboxPath が返すパス) へ追記する。同じ引数で何度呼んでも同じ結果になる。
+// スクリプトは受け口のディレクトリ inbox (EnsureInbox・NewReader に渡すのと同じもの) の中の、
+// ランナーのインスタンスごとのファイルへ追記する。同じ引数で何度呼んでも同じ結果になる。
 //
 // dir は無ければ作る。ランナーのディレクトリの中には置かない (actions/runner の文書が避けるよう求めている)。
-// 複数のランナーインスタンスで同じスクリプトを共有してよい (どのインスタンスかは RUNNER_NAME で行に載る)。
+// 複数のランナーインスタンスで同じスクリプトを共有してよい (書き先は RUNNER_NAME で分かれる)。
 func Install(dir, inbox string) (Scripts, error) {
 	if err := checkPath(dir); err != nil {
 		return Scripts{}, fmt.Errorf("jobhook: スクリプトの置き場: %w", err)

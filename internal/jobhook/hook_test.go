@@ -3,6 +3,7 @@ package jobhook
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,7 +56,7 @@ func setup(t *testing.T) (inboxDir string, scripts Scripts) {
 	if err := EnsureInbox(inboxDir); err != nil {
 		t.Fatal(err)
 	}
-	scripts, err := Install(filepath.Join(root, "hooks"), InboxPath(inboxDir))
+	scripts, err := Install(filepath.Join(root, "hooks"), inboxDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +114,7 @@ func TestHookToReader(t *testing.T) {
 			}
 
 			// 受け口のファイルは、持ち主だけが読み書きできる
-			st, err := os.Stat(InboxPath(inboxDir))
+			st, err := os.Stat(inboxPath(inboxDir, "mac-mini-1-1"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -179,7 +180,7 @@ func TestHookEscapesValues(t *testing.T) {
 					"GITHUB_REPOSITORY": "mylab/paper",
 				})
 
-				data, err := os.ReadFile(InboxPath(inboxDir))
+				data, err := os.ReadFile(inboxPath(inboxDir, "_"))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -220,7 +221,7 @@ func TestHookExitsZeroWhenInboxUnwritable(t *testing.T) {
 		t.Fatal(err)
 	}
 	isDir := filepath.Join(root, "isdir")
-	if err := os.MkdirAll(filepath.Join(isDir, inboxFile), 0o700); err != nil {
+	if err := os.MkdirAll(inboxPath(isDir, "_"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
@@ -235,7 +236,7 @@ func TestHookExitsZeroWhenInboxUnwritable(t *testing.T) {
 	for _, shell := range shells(t) {
 		for i, tt := range tests {
 			t.Run(shell[0]+"/"+tt.name, func(t *testing.T) {
-				scripts, err := Install(filepath.Join(hooks, shell[0], strings.Repeat("x", i+1)), InboxPath(tt.inboxDir))
+				scripts, err := Install(filepath.Join(hooks, shell[0], strings.Repeat("x", i+1)), tt.inboxDir)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -248,7 +249,7 @@ func TestHookExitsZeroWhenInboxUnwritable(t *testing.T) {
 						t.Error("hook が受け口のディレクトリを作った")
 					}
 				}
-				if st, err := os.Stat(InboxPath(tt.inboxDir)); err == nil && st.Mode().IsRegular() {
+				if st, err := os.Stat(inboxPath(tt.inboxDir, "_")); err == nil && st.Mode().IsRegular() {
 					// root で回すと読み取り専用のディレクトリにも書けてしまう
 					if os.Geteuid() != 0 {
 						t.Error("書けないはずの受け口に書けた")
@@ -259,47 +260,131 @@ func TestHookExitsZeroWhenInboxUnwritable(t *testing.T) {
 	}
 }
 
-// 複数のランナーが同時に hook を走らせても、行が混ざらない。
-func TestHookConcurrentAppends(t *testing.T) {
+// 複数のランナーが同時に hook を走らせても、1 行も失わず、混ざらない。
+// 実際と同じく、1 つのランナーは hook を 1 つずつ順に走らせ、ランナー同士は同時に走る。
+func TestHookConcurrentRunners(t *testing.T) {
 	for _, shell := range shells(t) {
-		t.Run(shell[0], func(t *testing.T) { testConcurrentAppends(t, shell) })
+		t.Run(shell[0], func(t *testing.T) { testConcurrentRunners(t, shell) })
 	}
 }
 
-func testConcurrentAppends(t *testing.T, shell []string) {
+func testConcurrentRunners(t *testing.T, shell []string) {
 	inboxDir, scripts := setup(t)
-	// 1 行が 1 KiB を超える長さにする (シェルの printf が write を分け始める大きさ)
-	const n = 24
-	errs := make(chan error, n)
-	for i := range n {
+	const runners, jobs = 12, 3
+	errs := make(chan error, runners)
+	for i := range runners {
 		go func() {
-			cmd := exec.Command(shell[0], append(shell[1:], scripts.Started)...)
-			cmd.Env = []string{
+			env := []string{
 				"PATH=" + os.Getenv("PATH"),
-				"RUNNER_NAME=runner-" + strings.Repeat("x", i),
-				"GITHUB_WORKFLOW=" + strings.Repeat(`"長い 名前\`, 50),
+				fmt.Sprintf("RUNNER_NAME=mac-mini-1-%d", i),
+				// 1 行が数 KiB になる長さ。シェルの printf が複数の write に分ける大きさ
+				"GITHUB_WORKFLOW=" + strings.Repeat(`"長い 名前\`, 300),
 			}
-			errs <- cmd.Run()
+			for range jobs {
+				for _, script := range []string{scripts.Started, scripts.Completed} {
+					cmd := exec.Command(shell[0], append(shell[1:], script)...)
+					cmd.Env = env
+					if err := cmd.Run(); err != nil {
+						errs <- err
+						return
+					}
+				}
+			}
+			errs <- nil
 		}()
 	}
-	for range n {
+	for range runners {
 		if err := <-errs; err != nil {
 			t.Fatal(err)
 		}
 	}
+
+	// ランナーごとに別のファイルへ書かれている
+	entries, err := os.ReadDir(inboxDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != runners {
+		t.Errorf("受け口のファイルが %d 個、want %d (ランナーごとに 1 つ)", len(entries), runners)
+	}
+
 	r := NewReader(inboxDir)
 	events, err := r.Poll()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != n || r.Skipped() != 0 {
-		data, _ := os.ReadFile(InboxPath(inboxDir))
-		for _, l := range bytes.Split(bytes.TrimSpace(data), []byte("\n")) {
-			if !json.Valid(l) {
-				t.Logf("壊れた行 (%d バイト): %q", len(l), l)
+	if len(events) != runners*jobs*2 || r.Skipped() != 0 {
+		t.Fatalf("イベントが %d 件 (飛ばした行 %d)、want %d 件", len(events), r.Skipped(), runners*jobs*2)
+	}
+	// どのランナーのぶんも、開始・終了が書いた順に揃っている
+	perRunner := map[string][]Kind{}
+	for _, ev := range events {
+		perRunner[ev.Runner] = append(perRunner[ev.Runner], ev.Kind)
+	}
+	for i := range runners {
+		name := fmt.Sprintf("mac-mini-1-%d", i)
+		got := perRunner[name]
+		if len(got) != jobs*2 {
+			t.Errorf("%s のイベントが %d 件、want %d", name, len(got), jobs*2)
+			continue
+		}
+		for j, kind := range got {
+			if want := []Kind{Started, Completed}[j%2]; kind != want {
+				t.Errorf("%s の %d 件目 = %s、want %s", name, j, kind, want)
 			}
 		}
-		t.Errorf("イベントが %d 件 (飛ばした行 %d)、want %d 件", len(events), r.Skipped(), n)
+	}
+}
+
+// ファイル名に使えないランナー名でも、受け口のディレクトリの外へは書かず、共用のファイルに書く。
+func TestHookOddRunnerNames(t *testing.T) {
+	names := []string{"", "a/b", "../escape", "has space", "ぽち", "x;y", "-n", ".hidden", "ok_name.1"}
+	for _, shell := range shells(t) {
+		t.Run(shell[0], func(t *testing.T) {
+			root := t.TempDir()
+			inboxDir := filepath.Join(root, "sub", "inbox")
+			if err := EnsureInbox(inboxDir); err != nil {
+				t.Fatal(err)
+			}
+			scripts, err := Install(filepath.Join(root, "hooks"), inboxDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range names {
+				runHook(t, shell, scripts.Started, map[string]string{"RUNNER_NAME": name})
+			}
+
+			// 使える名前 (-n・.hidden・ok_name.1) はそのまま、ほかは _ にまとまる
+			entries, err := os.ReadDir(inboxDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var files []string
+			for _, entry := range entries {
+				files = append(files, entry.Name())
+			}
+			if got, want := strings.Join(files, " "), "-n.jsonl .hidden.jsonl _.jsonl ok_name.1.jsonl"; got != want {
+				t.Errorf("受け口のファイル = %q、want %q", got, want)
+			}
+			for _, dir := range []string{root, filepath.Join(root, "sub")} {
+				if entries, _ := os.ReadDir(dir); len(entries) > 2 {
+					t.Errorf("受け口の外 (%s) にファイルができた: %v", dir, entries)
+				}
+			}
+
+			// 行に載るランナー名は元のまま
+			events, err := NewReader(inboxDir).Poll()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[string]bool{}
+			for _, ev := range events {
+				got[ev.Runner] = true
+			}
+			if len(events) != len(names) || len(got) != len(names) {
+				t.Errorf("イベントが %d 件 (ランナー名 %d 通り)、want %d", len(events), len(got), len(names))
+			}
+		})
 	}
 }
 
@@ -319,7 +404,7 @@ func TestHookStopsAtSizeLimit(t *testing.T) {
 	for _, shell := range shells(t) {
 		t.Run(shell[0], func(t *testing.T) {
 			inboxDir, scripts := setup(t)
-			inbox := InboxPath(inboxDir)
+			inbox := inboxPath(inboxDir, "_")
 
 			// 上限 (8 MiB) ちょうどまでは書く
 			const limit = 8 << 20

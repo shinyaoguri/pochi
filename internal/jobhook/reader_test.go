@@ -22,6 +22,11 @@ func appendInbox(t *testing.T, path, s string) {
 	}
 }
 
+// inboxPath は、ランナー runner の hook が追記するファイルのパスを返す。
+func inboxPath(dir, runner string) string {
+	return filepath.Join(dir, runner+inboxSuffix)
+}
+
 // line は repo だけを変えた開始イベントの行 (改行つき) を返す。
 func line(repo string) string {
 	return fmt.Sprintf(`{"v":1,"kind":"started","at":"2026-12-02T12:34:56Z","repo":%q}`+"\n", repo)
@@ -107,18 +112,79 @@ func TestPollFollowsAppends(t *testing.T) {
 	r := NewReader(dir)
 	assertRepos(t, r)
 
-	appendInbox(t, InboxPath(dir), line("a/1")+line("a/2"))
+	appendInbox(t, inboxPath(dir, "r1"), line("a/1")+line("a/2"))
 	assertRepos(t, r, "a/1", "a/2")
 	assertRepos(t, r)
 
-	appendInbox(t, InboxPath(dir), line("a/3"))
+	appendInbox(t, inboxPath(dir, "r1"), line("a/3"))
 	assertRepos(t, r, "a/3")
+}
+
+// lineAt は時刻 (その日の時:分:秒) と repo を変えた開始イベントの行を返す。
+func lineAt(clock, repo string) string {
+	return fmt.Sprintf(`{"kind":"started","at":"2026-12-02T%sZ","repo":%q}`+"\n", clock, repo)
+}
+
+// ランナーごとのファイルを 1 本にまとめる。ランナーをまたぐ順序は時刻、同じ時刻ならファイル名の順。
+func TestPollMergesRunners(t *testing.T) {
+	dir := t.TempDir()
+	appendInbox(t, inboxPath(dir, "r2"), lineAt("10:00:00", "r2/1")+lineAt("10:00:05", "r2/2"))
+	appendInbox(t, inboxPath(dir, "r1"), lineAt("10:00:03", "r1/1")+lineAt("10:00:05", "r1/2")+lineAt("10:00:09", "r1/3"))
+	// 退かした世代しか残っていないランナーも読む
+	appendInbox(t, inboxPath(dir, "r3")+rotatedSuffix, lineAt("10:00:01", "r3/1"))
+	// 受け口のファイルでないものは読まない
+	appendInbox(t, filepath.Join(dir, "notes.txt"), lineAt("10:00:00", "x/1"))
+	appendInbox(t, filepath.Join(dir, "r4.jsonl.2"), lineAt("10:00:00", "x/2"))
+	appendInbox(t, filepath.Join(dir, "jsonl"), lineAt("10:00:00", "x/3"))
+
+	r := NewReader(dir)
+	assertRepos(t, r, "r2/1", "r3/1", "r1/1", "r1/2", "r2/2", "r1/3")
+	assertRepos(t, r)
+
+	// 後から現れたランナーも拾う
+	appendInbox(t, inboxPath(dir, "r0"), lineAt("11:00:00", "r0/1"))
+	appendInbox(t, inboxPath(dir, "r2"), lineAt("10:59:00", "r2/3"))
+	assertRepos(t, r, "r2/3", "r0/1")
+}
+
+// 1 つのランナーの中では、時刻が前後していても (時計が戻った・時刻が読めない) 書かれた順を保つ。
+func TestPollKeepsOrderWithinRunner(t *testing.T) {
+	dir := t.TempDir()
+	appendInbox(t, inboxPath(dir, "r1"),
+		lineAt("10:00:10", "r1/1")+lineAt("10:00:02", "r1/2")+`{"kind":"completed","repo":"r1/3"}`+"\n"+lineAt("10:00:20", "r1/4"))
+	appendInbox(t, inboxPath(dir, "r2"), lineAt("10:00:05", "r2/1"))
+
+	assertRepos(t, NewReader(dir), "r2/1", "r1/1", "r1/2", "r1/3", "r1/4")
+}
+
+// ファイルが消えたランナーの読んだ位置は忘れる (ランナーを作り直すたびに溜まらない)。
+func TestPollForgetsVanishedRunners(t *testing.T) {
+	dir := t.TempDir()
+	r := NewReader(dir)
+	appendInbox(t, inboxPath(dir, "r1"), line("a/1"))
+	appendInbox(t, inboxPath(dir, "r2"), line("a/2"))
+	assertRepos(t, r, "a/1", "a/2")
+	if len(r.streams) != 2 {
+		t.Fatalf("streams = %d、want 2", len(r.streams))
+	}
+
+	if err := os.Remove(inboxPath(dir, "r1")); err != nil {
+		t.Fatal(err)
+	}
+	assertRepos(t, r)
+	if _, ok := r.streams["r1.jsonl"]; ok || len(r.streams) != 1 {
+		t.Errorf("消えたランナーを覚えたまま: %d 件", len(r.streams))
+	}
+
+	// 同じ名前で作り直されたら、先頭から読む
+	appendInbox(t, inboxPath(dir, "r1"), line("b/1"))
+	assertRepos(t, r, "b/1")
 }
 
 // 壊れた行は飛ばして、前後の行は読む。
 func TestPollSkipsBrokenLines(t *testing.T) {
 	dir := t.TempDir()
-	appendInbox(t, InboxPath(dir), strings.Join([]string{
+	appendInbox(t, inboxPath(dir, "r1"), strings.Join([]string{
 		line("a/1"),
 		"{\"kind\":\"started\",\"repo\":\"壊れ\n", // 閉じていない
 		"\n", // 空行は数えない
@@ -142,11 +208,11 @@ func TestPollWaitsForPartialLine(t *testing.T) {
 	r := NewReader(dir)
 	full := line("a/2")
 
-	appendInbox(t, InboxPath(dir), line("a/1")+full[:20])
+	appendInbox(t, inboxPath(dir, "r1"), line("a/1")+full[:20])
 	assertRepos(t, r, "a/1")
 	assertRepos(t, r) // 何度読んでも、書きかけは出てこない
 
-	appendInbox(t, InboxPath(dir), full[20:])
+	appendInbox(t, inboxPath(dir, "r1"), full[20:])
 	assertRepos(t, r, "a/2")
 	if r.Skipped() != 0 {
 		t.Errorf("Skipped = %d、want 0", r.Skipped())
@@ -160,27 +226,27 @@ func TestPollSkipsOversizedLine(t *testing.T) {
 	huge := strings.Repeat("x", maxLineSize+1)
 
 	// 改行つきで一度に現れる場合
-	appendInbox(t, InboxPath(dir), line("a/1")+huge+"\n"+line("a/2"))
+	appendInbox(t, inboxPath(dir, "r1"), line("a/1")+huge+"\n"+line("a/2"))
 	assertRepos(t, r, "a/1", "a/2")
 	if r.Skipped() != 1 {
 		t.Fatalf("Skipped = %d、want 1", r.Skipped())
 	}
 
 	// 改行の無いまま育ち、後から改行が来る場合。読み捨ての途中の断片をイベントにしない
-	appendInbox(t, InboxPath(dir), huge)
+	appendInbox(t, inboxPath(dir, "r1"), huge)
 	assertRepos(t, r)
-	appendInbox(t, InboxPath(dir), strings.TrimSuffix(line("a/3"), "\n"))
+	appendInbox(t, inboxPath(dir, "r1"), strings.TrimSuffix(line("a/3"), "\n"))
 	assertRepos(t, r)
-	appendInbox(t, InboxPath(dir), "\n"+line("a/4"))
+	appendInbox(t, inboxPath(dir, "r1"), "\n"+line("a/4"))
 	assertRepos(t, r, "a/4")
 	if r.Skipped() != 2 {
 		t.Errorf("Skipped = %d、want 2", r.Skipped())
 	}
 
 	// 1 回で読む上限より長い、改行の無いかたまりがあっても、そこで止まり続けない
-	appendInbox(t, InboxPath(dir), strings.Repeat("x", maxReadSize+1))
+	appendInbox(t, inboxPath(dir, "r1"), strings.Repeat("x", maxReadSize+1))
 	assertRepos(t, r)
-	appendInbox(t, InboxPath(dir), "\n"+line("a/5"))
+	appendInbox(t, inboxPath(dir, "r1"), "\n"+line("a/5"))
 	assertRepos(t, r, "a/5")
 	if r.Skipped() != 3 {
 		t.Errorf("Skipped = %d、want 3", r.Skipped())
@@ -192,7 +258,7 @@ func TestPollReadsLargeBacklogAcrossPolls(t *testing.T) {
 	dir := t.TempDir()
 	one := line("a/1")
 	n := maxReadSize/len(one) + 10
-	appendInbox(t, InboxPath(dir), strings.Repeat(one, n))
+	appendInbox(t, inboxPath(dir, "r1"), strings.Repeat(one, n))
 
 	r := NewReader(dir)
 	r.rotateSize = 1 << 40
@@ -213,8 +279,8 @@ func TestPollDoesNotRotateOverUnreadBacklog(t *testing.T) {
 	dir := t.TempDir()
 	one := line("old/1")
 	n := maxReadSize/len(one) + 10
-	appendInbox(t, InboxPath(dir)+rotatedSuffix, strings.Repeat(one, n))
-	appendInbox(t, InboxPath(dir), line("new/1"))
+	appendInbox(t, inboxPath(dir, "r1")+rotatedSuffix, strings.Repeat(one, n))
+	appendInbox(t, inboxPath(dir, "r1"), line("new/1"))
 
 	r := NewReader(dir)
 	r.rotateSize = 1
@@ -230,7 +296,7 @@ func TestPollDoesNotRotateOverUnreadBacklog(t *testing.T) {
 // 大きくなった受け口は読み終えたら退かし、1 世代だけ残す。退かしても行を落とさない。
 func TestPollRotates(t *testing.T) {
 	dir := t.TempDir()
-	inbox := InboxPath(dir)
+	inbox := inboxPath(dir, "r1")
 	rotated := inbox + rotatedSuffix
 	r := NewReader(dir)
 	r.rotateSize = int64(len(line("a/1")) * 2)
@@ -284,7 +350,7 @@ func TestPollRotates(t *testing.T) {
 // 書きかけの行が末尾に残っていても退かし、続きは退かしたファイルから読む。
 func TestPollRotatesWithPartialLine(t *testing.T) {
 	dir := t.TempDir()
-	inbox := InboxPath(dir)
+	inbox := inboxPath(dir, "r1")
 	r := NewReader(dir)
 	r.rotateSize = 1
 	full := line("a/2")
@@ -307,8 +373,8 @@ func TestPollRotatesWithPartialLine(t *testing.T) {
 // 作り直した Reader (エージェントの再起動) は、退かした世代から順に読み直す。
 func TestNewReaderReplays(t *testing.T) {
 	dir := t.TempDir()
-	appendInbox(t, InboxPath(dir)+rotatedSuffix, line("a/1"))
-	appendInbox(t, InboxPath(dir), line("a/2"))
+	appendInbox(t, inboxPath(dir, "r1")+rotatedSuffix, line("a/1"))
+	appendInbox(t, inboxPath(dir, "r1"), line("a/2"))
 
 	assertRepos(t, NewReader(dir), "a/1", "a/2")
 	assertRepos(t, NewReader(dir), "a/1", "a/2")
@@ -317,7 +383,7 @@ func TestNewReaderReplays(t *testing.T) {
 // 受け口が外から切り詰められた・作り直されたときは、先頭から読み直す。
 func TestPollAfterTruncateAndReplace(t *testing.T) {
 	dir := t.TempDir()
-	inbox := InboxPath(dir)
+	inbox := inboxPath(dir, "r1")
 	r := NewReader(dir)
 
 	appendInbox(t, inbox, line("a/1")+line("a/2"))
@@ -350,7 +416,7 @@ func TestPollAfterTruncateAndReplace(t *testing.T) {
 // 受け口が読めないときはエラーを返すが、落ちない。直れば続きから読める。
 func TestPollReportsUnreadableInbox(t *testing.T) {
 	dir := t.TempDir()
-	inbox := InboxPath(dir)
+	inbox := inboxPath(dir, "r1")
 	r := NewReader(dir)
 
 	// 通常のファイルでない

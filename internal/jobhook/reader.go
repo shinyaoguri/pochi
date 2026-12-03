@@ -8,11 +8,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 )
 
 const (
-	// inboxFile は受け口のファイル名。hook はここへ追記する。
-	inboxFile = "events.jsonl"
+	// inboxSuffix は受け口のファイルの接尾辞。hook はランナーのインスタンスごとに <ランナー名>.jsonl へ追記する。
+	inboxSuffix = ".jsonl"
 	// rotatedSuffix は読み終えて退かしたファイルに付ける接尾辞。1 世代だけ残す。
 	rotatedSuffix = ".1"
 
@@ -23,11 +25,6 @@ const (
 	// maxReadSize は 1 回の Poll で 1 つのファイルから読む上限。残りは次の Poll で読む。
 	maxReadSize = 4 << 20
 )
-
-// InboxPath は受け口のディレクトリ dir の中の、hook が追記するファイルのパスを返す。Install に渡す。
-func InboxPath(dir string) string {
-	return filepath.Join(dir, inboxFile)
-}
 
 // EnsureInbox は受け口のディレクトリを、持ち主だけが読み書きできる形 (0700) で用意する。
 // すでにあるときも権限を 0700 に直す。エージェントが起動時に呼ぶ。
@@ -43,64 +40,151 @@ func EnsureInbox(dir string) error {
 
 // Reader は受け口に追記された行を、前回の続きから読む。
 //
+// 受け口はディレクトリで、hook はランナーのインスタンスごとに別のファイル (<ランナー名>.jsonl) へ追記する。
+// 1 つのランナーは hook を 1 つずつ順に走らせるので、1 つのファイルへ同時に書く hook は無い (docs/decisions/0018)。
+//
 // 読んだ位置はメモリにだけ持つ。作り直した Reader は残っている行を先頭から読み直すので、
 // エージェントが再起動しても、実行中のジョブの開始を取り戻せる (古いイベントかどうかは Event.At で見分ける)。
 //
-// 受け口が育ち続けないよう、大きくなったファイルは読み終えたときに events.jsonl.1 へ退かす (1 世代だけ残る)。
+// 受け口が育ち続けないよう、大きくなったファイルは読み終えたときに <ランナー名>.jsonl.1 へ退かす (1 世代だけ残る)。
 // 退かした直後に hook が古いファイルへ書き足した行も、次の Poll で拾う。
 //
 // 複数の goroutine から同時に呼ばない。1 つの受け口を読む Reader は 1 つにする。
 type Reader struct {
-	cur, prev  tail
+	dir string
+	// streams はファイルごとの読んだ位置。キーは受け口のファイル名 (<ランナー名>.jsonl)。
+	streams    map[string]*stream
 	rotateSize int64
 	skipped    int
 }
 
-// NewReader は受け口のディレクトリ dir を読む Reader を返す。ディレクトリやファイルがまだ無くてもよい。
-func NewReader(dir string) *Reader {
-	path := InboxPath(dir)
-	return &Reader{
-		cur:        tail{path: path},
-		prev:       tail{path: path + rotatedSuffix},
-		rotateSize: defaultRotateSize,
-	}
+// stream は 1 つのランナーのぶんの受け口。cur が hook の書き先、prev が退かした 1 世代。
+type stream struct {
+	cur, prev tail
 }
 
-// Poll は前回の Poll より後に書かれたイベントを、書かれた順に返す。新しい行が無ければ空を返す。
+// NewReader は受け口のディレクトリ dir を読む Reader を返す。ディレクトリやファイルがまだ無くてもよい。
+func NewReader(dir string) *Reader {
+	return &Reader{dir: dir, streams: map[string]*stream{}, rotateSize: defaultRotateSize}
+}
+
+// Poll は前回の Poll より後に書かれたイベントを返す。新しい行が無ければ空を返す。
+//
+// 1 つのランナーのイベントは書かれた順に並ぶ。ランナーをまたぐ順序は Event.At (秒単位) で決め、
+// 同じ時刻ならファイル名の順にする。
 //
 // 壊れた行・種別の分からない行・長すぎる行は飛ばし (Skipped に数える)、書きかけの行 (改行がまだ無い) は
-// 次の Poll まで待つ。受け口のファイルが無いのはエラーではない。
+// 次の Poll まで待つ。受け口のディレクトリやファイルが無いのはエラーではない。
 // エラーを返すときも、それまでに読めたイベントは返す。
 func (r *Reader) Poll() ([]Event, error) {
-	var events []Event
 	var errs []error
-
-	// 退かしたファイルが先 (古い)。前回の起動で退かしたものも、ここで読む
-	prevDone, err := r.readTail(&r.prev, &events)
-	if err != nil {
-		errs = append(errs, err)
-	}
-	curDone, err := r.readTail(&r.cur, &events)
+	names, err := r.inboxFiles()
 	if err != nil {
 		errs = append(errs, err)
 	}
 
-	// どちらも末尾まで読み終えたときだけ退かす。読み残しのある世代を上書きしない
-	if prevDone && curDone && r.cur.info != nil && r.cur.info.Size() >= r.rotateSize {
-		if err := os.Rename(r.cur.path, r.prev.path); err != nil {
-			errs = append(errs, fmt.Errorf("jobhook: 受け口を退かせない: %w", err))
-		} else {
-			// 読んだ位置ごと引き継ぐ。hook が開いたままのファイルへ書き足した行は、次の Poll で prev として拾う
-			r.prev = tail{path: r.prev.path, info: r.cur.info, offset: r.cur.offset, skipping: r.cur.skipping}
-			r.cur = tail{path: r.cur.path}
+	var batches [][]Event
+	for _, name := range names {
+		s := r.streams[name]
+		if s == nil {
+			path := filepath.Join(r.dir, name)
+			s = &stream{cur: tail{path: path}, prev: tail{path: path + rotatedSuffix}}
+			r.streams[name] = s
+		}
+		events, err := r.pollStream(s)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if len(events) > 0 {
+			batches = append(batches, events)
+		}
+		// ファイルがどちらも消えたら、読んだ位置も忘れる
+		if err == nil && s.cur.info == nil && s.prev.info == nil {
+			delete(r.streams, name)
 		}
 	}
-	return events, errors.Join(errs...)
+	return mergeByTime(batches), errors.Join(errs...)
 }
 
 // Skipped は、これまでに飛ばした行の数を返す (壊れた行・種別の分からない行・長すぎる行)。診断用。
 func (r *Reader) Skipped() int {
 	return r.skipped
+}
+
+// inboxFiles は、読む対象の受け口のファイル名 (<ランナー名>.jsonl) を名前の順に返す。
+// いまディレクトリにあるものと、前回まで読んでいたもの (消えたことに気付くため) を合わせる。
+func (r *Reader) inboxFiles() ([]string, error) {
+	seen := map[string]bool{}
+	for name := range r.streams {
+		seen[name] = true
+	}
+	entries, err := os.ReadDir(r.dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	if err != nil {
+		err = fmt.Errorf("jobhook: 受け口を一覧できない: %w", err)
+	}
+	for _, entry := range entries {
+		// 退かした世代しか残っていないランナーも読む
+		name := strings.TrimSuffix(entry.Name(), rotatedSuffix)
+		if strings.HasSuffix(name, inboxSuffix) {
+			seen[name] = true
+		}
+	}
+	names := make([]string, 0, len(seen))
+	for name := range seen {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names, err
+}
+
+// pollStream は 1 つのランナーのぶんを読み、大きくなっていれば退かす。
+func (r *Reader) pollStream(s *stream) ([]Event, error) {
+	var events []Event
+	var errs []error
+
+	// 退かしたファイルが先 (古い)。前回の起動で退かしたものも、ここで読む
+	prevDone, err := r.readTail(&s.prev, &events)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	curDone, err := r.readTail(&s.cur, &events)
+	if err != nil {
+		errs = append(errs, err)
+	}
+
+	// どちらも末尾まで読み終えたときだけ退かす。読み残しのある世代を上書きしない
+	if prevDone && curDone && s.cur.info != nil && s.cur.info.Size() >= r.rotateSize {
+		if err := os.Rename(s.cur.path, s.prev.path); err != nil {
+			errs = append(errs, fmt.Errorf("jobhook: 受け口を退かせない: %w", err))
+		} else {
+			// 読んだ位置ごと引き継ぐ。hook が開いたままのファイルへ書き足した行は、次の Poll で prev として拾う
+			s.prev = tail{path: s.prev.path, info: s.cur.info, offset: s.cur.offset, skipping: s.cur.skipping}
+			s.cur = tail{path: s.cur.path}
+		}
+	}
+	return events, errors.Join(errs...)
+}
+
+// mergeByTime は、それぞれ書かれた順に並んだ batches を、At の古い順に 1 本へまとめる。
+// batch の中の順序は崩さない (時計が戻っても、開始と終了が入れ替わらない)。同じ時刻なら先の batch を先にする。
+func mergeByTime(batches [][]Event) []Event {
+	var merged []Event
+	for {
+		pick := -1
+		for i, b := range batches {
+			if len(b) > 0 && (pick < 0 || b[0].At.Before(batches[pick][0].At)) {
+				pick = i
+			}
+		}
+		if pick < 0 {
+			return merged
+		}
+		merged = append(merged, batches[pick][0])
+		batches[pick] = batches[pick][1:]
+	}
 }
 
 // readTail は t の新しい行を events に足す。done は、ファイルの末尾まで読み終えたか (無いファイルも読み終えた扱い)。
@@ -183,13 +267,12 @@ func (t *tail) read() (lines [][]byte, skipped int, done bool, err error) {
 		line := buf[:i]
 		buf = buf[i+1:]
 		t.offset += int64(i) + 1
-		switch {
-		case t.skipping:
+		if t.skipping {
 			// 長すぎる行の残り。飛ばした数には、読み捨てを始めたときに数えてある
 			t.skipping = false
-		default:
-			lines = append(lines, line)
+			continue
 		}
+		lines = append(lines, line)
 	}
 	// 残りは改行の無い書きかけ。長すぎるなら待たずに読み捨て、次の改行から読み直す
 	if len(buf) > 0 && (t.skipping || len(buf) > maxLineSize) {
