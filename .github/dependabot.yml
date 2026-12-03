@@ -1,4 +1,4 @@
-# GitHub Actions と Swift Package の依存を週次で監視する。
+# GitHub Actions と Go モジュールの依存を週次で監視する。
 # 標準 renderer は npm の依存を持たないので、エコシステムはこの 2 つだけ (docs/decisions/0008)。
 version: 2
 updates:
@@ -13,7 +13,8 @@ updates:
     # PR タイトルは scripts/check-pr-title.sh (Conventional Commits) を通す必要があるので prefix を固定する
     commit-message:
       prefix: build
-  - package-ecosystem: swift
+  # 監視側 (docs/decisions/0013)。いまは依存を持たないが、足したときに追随できるよう先に置く
+  - package-ecosystem: gomod
     directory: "/"
     schedule:
       interval: weekly

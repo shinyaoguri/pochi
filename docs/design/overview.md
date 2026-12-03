@@ -83,8 +83,8 @@ M1〜M3 は監視側、M4・M5 は表示側の作業です。表示側は状態�
 
 | MS | 内容 |
 |---|---|
-| M0 基盤 | Swift Package の骨格、CI (完了。M0' で作り直す) |
-| M0' 監視側の骨格 | Go の骨格・CI・dependabot、CPU・熱状態の取得を試す ([ADR-0013](../decisions/0013-monitor-in-go.md)) |
+| M0 基盤 | Swift Package の骨格、CI (完了。M0' で置き換えた) |
+| M0' 監視側の骨格 | Go の骨格・CI・dependabot、CPU・熱状態の取得を試す ([ADR-0013](../decisions/0013-monitor-in-go.md)・[ADR-0014](../decisions/0014-repository-layout.md)。完了) |
 | M1 セットアップ CLI | GitHub App、ランナーの登録・削除、サービス化、`pochi init` |
 | M2 設定リポと GitOps | 設定のスキーマと検証、pull と反映 |
 | M3 収集と配信 | job hooks・API・負荷の収集、状態プロトコル v1 の配信 |

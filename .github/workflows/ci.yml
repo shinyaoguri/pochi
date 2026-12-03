@@ -1,4 +1,4 @@
-# PR CI。スタックに依存しない検査 (lint・pr-policy) と、Swift Package のビルド・テスト (swift) を回す。
+# PR CI。スタックに依存しない検査 (lint・pr-policy) と、監視側 (Go) のビルド・テスト (go-linux・go-macos) を回す。
 # ジョブ名は ruleset の required_status_checks に登録する名前なので、変えるときは ruleset も直す
 # (docs/decisions/0001 参照)。
 name: CI
@@ -40,15 +40,43 @@ jobs:
       - name: PR タイトルの Conventional Commits lint
         run: ./scripts/check-pr-title.sh
 
-  swift:
-    # macOS のイメージは版を固定する (macos-latest は移行期に Xcode ごと入れ替わる)。
-    # Package.swift の swift-tools-version は、このイメージの既定の Xcode に入っている Swift で通る版にする
+  go-linux:
+    # OS に依存しない部分はここで検査する。darwin 専用のファイル (cgo) はビルドされず、
+    # internal/host はスタブ (ErrUnsupported) でテストされる (docs/decisions/0013)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: 整形の差分が無いこと (gofmt)
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "gofmt が必要なファイル:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: 静的検査 (go vet)
+        run: go vet ./...
+      - name: ビルド
+        run: go build ./...
+      - name: テスト
+        run: go test ./...
+
+  go-macos:
+    # darwin 専用の部分 (cgo で macOS の API を呼ぶ) を実機の macOS でビルド・テストする。
+    # macOS のイメージは版を固定する (macos-latest は移行期に Xcode ごと入れ替わる)
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
-      - name: Swift の版を表示
-        run: swift --version
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: 静的検査 (go vet)
+        run: go vet ./...
       - name: ビルド
-        run: swift build
+        run: go build ./...
       - name: テスト
-        run: swift test
+        # -v: internal/host のテストが実機で取れた値をログに出す
+        run: go test -v ./...

@@ -10,12 +10,8 @@ Thumbs.db
 .idea/
 .vscode/
 
-# Swift Package Manager の生成物 (Package.resolved は実行ファイルを配るのでコミットする)
-.build/
-.swiftpm/
-*.xcodeproj/
-xcuserdata/
-DerivedData/
+# Go のビルド生成物 (`go build ./cmd/pochi` がルートに置くバイナリ)
+/pochi
 
 # Claude Code のローカル設定と worktree
 .claude/settings.local.json
