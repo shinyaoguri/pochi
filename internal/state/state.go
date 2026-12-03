@@ -1,0 +1,753 @@
+// Package state は、集めた入力からマシン 1 台ぶんの snapshot (internal/protocol) を組み立てる。
+//
+// 入力は 6 つで、どれも Model のメソッドとして受ける。届く順序に頼らず、同じ入力がもう一度来ても結果が変わらないようにしてある。
+//
+//   - ApplyHookEvents — job hooks のイベント (internal/jobhook)。ジョブの開始・終了と「誰のジョブか」
+//   - ApplyJobInfo — API で補った結果 (conclusion)・ジョブ名・URL (internal/jobinfo)
+//   - ApplyRunners — API で見たランナーの idle / busy / offline (internal/jobinfo)。hook が届かないときの最低限の状態
+//   - SetHost — マシンの負荷 (internal/host)
+//   - SetSync・SetMachine・SetRunners — 設定リポジトリから決まるもの (internal/configsync・#11)
+//
+// マシン全体の state の決め方と、時間で決まる部分 (一瞬の状態を何秒出すか・結果を何秒待つか) の根拠は
+// docs/design/state-protocol.md と docs/decisions/0023。時計は Options で差し替えられる。
+//
+// このパッケージは HTTP も、設定の同期も、GitHub API も知らない (internal/configsync・internal/jobinfo を import しない)。
+// それぞれの値を上のメソッドへ写すのは、つなぐ側 (pochi agent) の役目。
+package state
+
+import (
+	"context"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/shinyaoguri/pochi/internal/jobhook"
+	"github.com/shinyaoguri/pochi/internal/protocol"
+)
+
+const (
+	// DefaultPickupFor は、ジョブを受け取ってから picking_up を出す長さ (hook が走った時刻から数える)。
+	DefaultPickupFor = 5 * time.Second
+	// DefaultResultFor は、結果が分かってから success / failure / cancelled を出す長さ (分かった時刻から数える)。
+	DefaultResultFor = 5 * time.Second
+	// DefaultConclusionWait は、ジョブが終わってから結果 (conclusion) を待つ長さ。
+	// これより遅れて届いた結果は recent には載せるが、一瞬の状態としては出さない (終わった「直後」ではないため)。
+	DefaultConclusionWait = 30 * time.Second
+	// DefaultHookGrace は、hook のイベントを API で見た busy より優先する長さ。
+	// API の busy は hook より遅れて変わるので、最後の hook からこの時間が過ぎるまでは API の busy を使わない。
+	DefaultHookGrace = 60 * time.Second
+	// DefaultRunnerStaleAfter は、API で見たランナーの状態を使い続ける長さ。これより古くなったら「見ていない」扱いに戻す。
+	// ランナーの一覧は 60 秒ごと、読めない間は 5 分ごとに確かめ直される (docs/decisions/0022) ので、その 2 回ぶん。
+	DefaultRunnerStaleAfter = 10 * time.Minute
+	// DefaultRecentLimit は recent に残すジョブの数。
+	DefaultRecentLimit = 10
+
+	// maxRunners は、設定に無いランナーを覚えておく数の上限。
+	// ジョブは受け口に好きなランナー名のイベントを書ける (docs/decisions/0018) ので、育ち続けないようにする。
+	maxRunners = 256
+)
+
+// Options は Model の既定を差し替える。ゼロ値の項目は既定値になる。
+type Options struct {
+	// Now は現在時刻を返す。既定は time.Now。
+	Now func() time.Time
+	// NewTimer は Run が使うタイマーを作る。時刻 at になったら値が届くチャネルと、止める関数を返す。
+	// 既定は time.NewTimer (Now を差し替えるときは、こちらも同じ時計に合わせて差し替える)。
+	NewTimer func(at time.Time) (fired <-chan time.Time, stop func())
+
+	PickupFor        time.Duration
+	ResultFor        time.Duration
+	ConclusionWait   time.Duration
+	HookGrace        time.Duration
+	RunnerStaleAfter time.Duration
+	RecentLimit      int
+}
+
+// RunnerConfig は、このマシンに置くと決まっているランナー 1 つ。
+type RunnerConfig struct {
+	// Name はランナーのインスタンス名。
+	Name string
+	// Scope は登録先 (org:<org>)。
+	Scope string
+}
+
+// RunnerStatus は、GitHub API で見たランナー 1 つの状態。
+type RunnerStatus struct {
+	// Name はランナーのインスタンス名。
+	Name string
+	// Status は idle (接続していてジョブ待ち)・busy (接続していて実行中)・offline (接続していない)。
+	// それ以外の値のランナーは、見えなかったものとして扱う。
+	Status protocol.RunnerStatus
+}
+
+// JobID はジョブ 1 つを指す。hook のイベントから JobIDOf で作る。
+type JobID struct {
+	// Runner はランナーのインスタンス名。
+	Runner string
+	// RunID と RunAttempt はワークフローの実行。
+	RunID      int64
+	RunAttempt int
+	// JobKey はワークフローの YAML でのジョブのキー。空なら比べない。
+	JobKey string
+	// StartedAt は started の hook が走った時刻。ゼロ値なら比べず、ほかが合うもののうち新しいものを指す。
+	// 同じランナーが 1 つの実行の中で同じキーのジョブ (matrix) を続けて受けたときに、これで見分ける。
+	StartedAt time.Time
+}
+
+// JobIDOf は started のイベントから、そのジョブを指す JobID を作る。
+// completed のイベントに使うときは、返った値の StartedAt をゼロ値にする (終了の時刻が入ってしまうため)。
+func JobIDOf(ev jobhook.Event) JobID {
+	return JobID{Runner: ev.Runner, RunID: ev.RunID, RunAttempt: ev.RunAttempt, JobKey: ev.JobKey, StartedAt: ev.At}
+}
+
+// JobInfo は、API で補ったジョブの情報。分からない項目はゼロ値のままにする (前に届いた値を消さない)。
+type JobInfo struct {
+	ID JobID
+	// Name はジョブ名 (matrix の組み合わせを含む、GitHub の画面に出る名前)。
+	Name string
+	// URL はジョブのページ。
+	URL string
+	// Conclusion は結果 (GitHub API の値のまま)。まだ終わっていない・分からないときは空。
+	Conclusion protocol.Conclusion
+}
+
+// Model は入力を受けて snapshot を組み立てる。どのメソッドも、どのゴルーチンから呼んでもよい。
+type Model struct {
+	now      func() time.Time
+	newTimer func(time.Time) (<-chan time.Time, func())
+
+	pickupFor        time.Duration
+	resultFor        time.Duration
+	conclusionWait   time.Duration
+	hookGrace        time.Duration
+	runnerStaleAfter time.Duration
+	recentLimit      int
+
+	mu      sync.Mutex
+	machine protocol.Machine
+	// configured は設定で決まっているランナー。known が false の間は、hook と API で見えたランナーを出す。
+	configured []RunnerConfig
+	known      bool
+	runners    map[string]*runner
+	// finished は終わったジョブ (新しい順、recentLimit まで)。
+	finished []*job
+	// flashes は結果が分かった直後の一瞬の状態。期限が過ぎたものは次の更新で捨てる。
+	flashes  []flash
+	host     *protocol.Host
+	syncInfo protocol.Sync
+	subs     map[chan struct{}]struct{}
+	// wake は Run に「次に時間で変わる時刻が変わったかもしれない」と知らせる。
+	wake chan struct{}
+}
+
+// runner はランナー 1 つについて覚えていること。
+type runner struct {
+	// job は hook で知った実行中のジョブ。
+	job *job
+	// lastAt は最後に反映した hook のイベントの時刻。これより古いイベントは読み直しとみなして捨てる。
+	lastAt time.Time
+	// seen は lastAt と同じ秒のイベントのうち、反映済みのもの。
+	seen map[eventKey]bool
+	// api は API で見た状態。apiAt はそれを見た時刻。見ていなければ api は nil。
+	api   *RunnerStatus
+	apiAt time.Time
+}
+
+// eventKey は同じ秒の中でイベントを見分ける。
+type eventKey struct {
+	kind       jobhook.Kind
+	runID      int64
+	runAttempt int
+	jobKey     string
+}
+
+// job は実行中か、終わったジョブ。
+type job struct {
+	id                             JobID
+	repo, workflow, actor, ev, ref string
+	startedAt                      time.Time
+	name, url                      string
+	conclusion                     protocol.Conclusion
+	finishedAt                     time.Time
+}
+
+// flash は、from から until まで続く状態より優先して出す一瞬の状態。
+type flash struct {
+	state       protocol.MachineState
+	from, until time.Time
+}
+
+// New は Model を作る。入力が何も無い間の snapshot は、ランナーなし・host は null・sync は syncing。
+func New(opts Options) *Model {
+	m := &Model{
+		now:              opts.Now,
+		newTimer:         opts.NewTimer,
+		pickupFor:        opts.PickupFor,
+		resultFor:        opts.ResultFor,
+		conclusionWait:   opts.ConclusionWait,
+		hookGrace:        opts.HookGrace,
+		runnerStaleAfter: opts.RunnerStaleAfter,
+		recentLimit:      opts.RecentLimit,
+		runners:          map[string]*runner{},
+		syncInfo:         protocol.Sync{Status: protocol.SyncSyncing},
+		subs:             map[chan struct{}]struct{}{},
+		wake:             make(chan struct{}, 1),
+	}
+	if m.now == nil {
+		m.now = time.Now
+	}
+	if m.newTimer == nil {
+		m.newTimer = func(at time.Time) (<-chan time.Time, func()) {
+			t := time.NewTimer(time.Until(at))
+			return t.C, func() { t.Stop() }
+		}
+	}
+	if m.pickupFor <= 0 {
+		m.pickupFor = DefaultPickupFor
+	}
+	if m.resultFor <= 0 {
+		m.resultFor = DefaultResultFor
+	}
+	if m.conclusionWait <= 0 {
+		m.conclusionWait = DefaultConclusionWait
+	}
+	if m.hookGrace <= 0 {
+		m.hookGrace = DefaultHookGrace
+	}
+	if m.runnerStaleAfter <= 0 {
+		m.runnerStaleAfter = DefaultRunnerStaleAfter
+	}
+	if m.recentLimit <= 0 {
+		m.recentLimit = DefaultRecentLimit
+	}
+	return m
+}
+
+// Subscribe は、snapshot が変わったかもしれないときに 1 つ値が届くチャネルを返す。
+// 何が変わったかは載せないので、受けた側は Snapshot を読み直す。受け取りが遅れた分の通知は 1 つにまとまり、
+// 読み手が遅くても Model の側は待たない。cancel を呼ぶと通知を止める (チャネルは閉じない)。
+//
+// 時間だけで変わる分 (一瞬の状態が終わる) は、Run が動いている間だけ通知される。
+func (m *Model) Subscribe() (changed <-chan struct{}, cancel func()) {
+	ch := make(chan struct{}, 1)
+	m.mu.Lock()
+	m.subs[ch] = struct{}{}
+	m.mu.Unlock()
+	return ch, func() {
+		m.mu.Lock()
+		delete(m.subs, ch)
+		m.mu.Unlock()
+	}
+}
+
+// notify は購読している側と Run に知らせる。mu を持って呼ぶ。
+func (m *Model) notify() {
+	m.notifySubscribers()
+	select {
+	case m.wake <- struct{}{}:
+	default:
+	}
+}
+
+// notifySubscribers は購読している側にだけ知らせる。mu を持って呼ぶ。
+func (m *Model) notifySubscribers() {
+	for ch := range m.subs {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// Run は、時間だけで snapshot が変わる時刻 (一瞬の状態の終わり) に購読している側へ知らせ続ける。
+// ctx が終わったら ctx.Err() を返す。1 つの Model につき 1 回だけ呼ぶ。
+func (m *Model) Run(ctx context.Context) error {
+	// armed は、タイマーを掛けてある時刻。入力が重なってタイマーを掛け直している間にその時刻を過ぎても、
+	// 知らせ損ねないよう、周回の頭で過ぎたかを確かめる
+	var armed time.Time
+	for {
+		m.mu.Lock()
+		now := m.now()
+		if !armed.IsZero() && !now.Before(armed) {
+			m.notifySubscribers()
+		}
+		next, ok := m.nextChange(now)
+		m.mu.Unlock()
+
+		var fired <-chan time.Time
+		stop := func() {}
+		armed = time.Time{}
+		if ok {
+			armed = next
+			fired, stop = m.newTimer(next)
+		}
+		select {
+		case <-ctx.Done():
+			stop()
+			return ctx.Err()
+		case <-m.wake:
+			// 入力が変わった。次の時刻を計算し直す
+			stop()
+		case <-fired:
+		}
+	}
+}
+
+// nextChange は、now より後で、入力が無くても snapshot が変わる最も早い時刻を返す。mu を持って呼ぶ。
+func (m *Model) nextChange(now time.Time) (next time.Time, ok bool) {
+	consider := func(t time.Time) {
+		if t.After(now) && (!ok || t.Before(next)) {
+			next, ok = t, true
+		}
+	}
+	for _, r := range m.runners {
+		if r.job != nil {
+			consider(r.job.startedAt.Add(m.pickupFor))
+		}
+		if r.api != nil {
+			// ちょうどその時刻までは使うので、変わるのはその直後
+			consider(r.apiAt.Add(m.runnerStaleAfter + time.Nanosecond))
+		}
+	}
+	for _, f := range m.flashes {
+		consider(f.until)
+	}
+	return next, ok
+}
+
+// SetMachine はマシンの名前を入れる。displayName が空なら id で代える。
+func (m *Model) SetMachine(id, displayName string) {
+	if displayName == "" {
+		displayName = id
+	}
+	machine := protocol.Machine{ID: id, DisplayName: displayName}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.machine == machine {
+		return
+	}
+	m.machine = machine
+	m.notify()
+}
+
+// SetRunners は、このマシンに置くと決まっているランナーを入れる。snapshot の runners はこの順に並び、
+// ここに無いランナーのイベントは出さない。呼ぶまでは、hook と API で見えたランナーを名前の順に出す。
+func (m *Model) SetRunners(runners []RunnerConfig) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.configured = append([]RunnerConfig(nil), runners...)
+	m.known = true
+	keep := map[string]bool{}
+	for _, rc := range runners {
+		keep[rc.Name] = true
+	}
+	for name := range m.runners {
+		if !keep[name] {
+			delete(m.runners, name)
+		}
+	}
+	m.notify()
+}
+
+// SetHost はマシンの負荷を入れる。値が無いときは nil (snapshot の host が null になる)。
+func (m *Model) SetHost(h *protocol.Host) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if (h == nil) == (m.host == nil) && (h == nil || *h == *m.host) {
+		return
+	}
+	if h != nil {
+		v := *h
+		h = &v
+	}
+	m.host = h
+	m.notify()
+}
+
+// SetSync は設定リポジトリとの同期の状態を入れる。
+func (m *Model) SetSync(s protocol.Sync) {
+	// 呼んだ側があとで書き換えても影響しないよう、ポインタの先を写す
+	if s.Revision != nil {
+		v := *s.Revision
+		s.Revision = &v
+	}
+	if s.CheckedAt != nil {
+		v := s.CheckedAt.UTC().Truncate(time.Second)
+		s.CheckedAt = &v
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.syncInfo = s
+	m.notify()
+}
+
+// ApplyHookEvents は job hooks のイベントを、渡された順に反映する。
+//
+// エージェントを起こし直すと受け口が先頭から読み直され、同じイベントがもう一度届く (docs/decisions/0018)。
+// 作り直した Model は同じ順に反映して同じ状態に着き、動いている Model は、ランナーごとに
+// 「最後に反映したイベントより古いもの・同じもの」を捨てるので、何度届いても結果は変わらない。
+// 古いイベントで一瞬の状態が出直すこともない (どれも時刻で決まる)。
+func (m *Model) ApplyHookEvents(events []jobhook.Event) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.now()
+	changed := false
+	for _, ev := range events {
+		if m.applyHookEvent(ev, now) {
+			changed = true
+		}
+	}
+	if changed {
+		m.prune(now)
+		m.notify()
+	}
+}
+
+func (m *Model) applyHookEvent(ev jobhook.Event, now time.Time) bool {
+	if ev.Runner == "" || (ev.Kind != jobhook.Started && ev.Kind != jobhook.Completed) {
+		return false
+	}
+	r := m.runner(ev.Runner)
+	if r == nil {
+		return false
+	}
+	at := ev.At.UTC().Truncate(time.Second)
+	// 時刻が無い・先の時刻のイベントは、いま起きたものとして扱う (先の時刻を覚えると、それより前のイベントを捨て続けてしまう)
+	if ev.At.IsZero() || at.After(now) {
+		at = now.UTC().Truncate(time.Second)
+	}
+	key := eventKey{kind: ev.Kind, runID: ev.RunID, runAttempt: ev.RunAttempt, jobKey: ev.JobKey}
+	switch {
+	case at.Before(r.lastAt):
+		return false
+	case at.Equal(r.lastAt):
+		if r.seen[key] {
+			return false
+		}
+	default:
+		r.lastAt = at
+		r.seen = map[eventKey]bool{}
+	}
+	r.seen[key] = true
+
+	id := JobIDOf(ev)
+	id.StartedAt = at
+	switch ev.Kind {
+	case jobhook.Started:
+		// 前のジョブの終了を取りこぼしていた。ランナーは 1 度に 1 つしか動かさないので、前のジョブは終わっている
+		if r.job != nil {
+			m.finish(r, at, now)
+		}
+		r.job = &job{
+			id: id, repo: ev.Repo, workflow: ev.Workflow, actor: ev.Actor, ev: ev.EventName, ref: ev.Ref,
+			startedAt: at,
+		}
+	case jobhook.Completed:
+		id.StartedAt = time.Time{}
+		if r.job != nil && !matches(r.job.id, id) {
+			// 別のジョブの終了。開始を取りこぼしていたので、覚えていたジョブは片付ける
+			m.finish(r, at, now)
+		}
+		if r.job == nil {
+			// 開始を知らないジョブ。終了のイベントに載っている分だけで recent に載せる
+			r.job = &job{id: id, repo: ev.Repo, workflow: ev.Workflow, actor: ev.Actor, ev: ev.EventName, ref: ev.Ref}
+		}
+		m.finish(r, at, now)
+	}
+	return true
+}
+
+// runner は名前に対応する runner を返す。出さないと決まっているランナーと、覚える上限を超えた分は nil。mu を持って呼ぶ。
+func (m *Model) runner(name string) *runner {
+	if r := m.runners[name]; r != nil {
+		return r
+	}
+	if m.known {
+		found := false
+		for _, rc := range m.configured {
+			if rc.Name == name {
+				found = true
+			}
+		}
+		if !found {
+			return nil
+		}
+	} else if len(m.runners) >= maxRunners {
+		return nil
+	}
+	r := &runner{seen: map[eventKey]bool{}}
+	m.runners[name] = r
+	return r
+}
+
+// finish は r の実行中のジョブを、at に終わったものとして recent へ移す。mu を持って呼ぶ。
+func (m *Model) finish(r *runner, at, now time.Time) {
+	j := r.job
+	r.job = nil
+	j.finishedAt = at
+	// 新しい順を保って差し込む (ランナーをまたいだ読み直しでは、古い終了があとから届く)
+	i := sort.Search(len(m.finished), func(i int) bool { return !m.finished[i].finishedAt.After(at) })
+	m.finished = append(m.finished, nil)
+	copy(m.finished[i+1:], m.finished[i:])
+	m.finished[i] = j
+	if len(m.finished) > m.recentLimit {
+		m.finished = m.finished[:m.recentLimit]
+	}
+	// 終了より先に結果が届いていた
+	if j.conclusion != "" {
+		m.flash(j, now)
+	}
+}
+
+// flash は、結果が分かったジョブの一瞬の状態を出し始める。成功でも失敗でもない結果 (skipped など) と、
+// 終わってから時間が経ちすぎた結果では出さない。mu を持って呼ぶ。
+func (m *Model) flash(j *job, now time.Time) {
+	state, ok := j.conclusion.State()
+	if !ok || now.Sub(j.finishedAt) > m.conclusionWait {
+		return
+	}
+	m.flashes = append(m.flashes, flash{state: state, from: now, until: now.Add(m.resultFor)})
+}
+
+// prune は期限の過ぎた一瞬の状態を捨てる。mu を持って呼ぶ。
+func (m *Model) prune(now time.Time) {
+	kept := m.flashes[:0]
+	for _, f := range m.flashes {
+		if f.until.After(now) {
+			kept = append(kept, f)
+		}
+	}
+	m.flashes = kept
+}
+
+// matches は、job の id が want の指すジョブかを返す。want の JobKey と StartedAt は、ゼロ値なら比べない。
+func matches(id, want JobID) bool {
+	if id.Runner != want.Runner || id.RunID != want.RunID || id.RunAttempt != want.RunAttempt {
+		return false
+	}
+	if want.JobKey != "" && id.JobKey != want.JobKey {
+		return false
+	}
+	if !want.StartedAt.IsZero() && !id.StartedAt.Equal(want.StartedAt.UTC().Truncate(time.Second)) {
+		return false
+	}
+	return true
+}
+
+// ApplyJobInfo は、API で補ったジョブの情報を反映する。指すジョブを覚えていなければ何もしない。
+//
+// 結果 (Conclusion) が分かると recent に載り、ジョブが終わってから ConclusionWait 以内なら、
+// 一瞬の状態 (success / failure / cancelled。protocol.Conclusion.State の対応) を ResultFor のあいだ出す。
+// 同じ情報がもう一度来ても出し直さない。
+// ジョブの終了 (hook) より先に結果が届いたときは覚えておき、終了が届いたときに出す。
+func (m *Model) ApplyJobInfo(info JobInfo) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.now()
+	j, running := m.find(info.ID)
+	if j == nil {
+		return
+	}
+	changed := false
+	if info.Name != "" && j.name != info.Name {
+		j.name, changed = info.Name, true
+	}
+	if info.URL != "" && j.url != info.URL {
+		j.url, changed = info.URL, true
+	}
+	if info.Conclusion != "" && j.conclusion != info.Conclusion {
+		first := j.conclusion == ""
+		j.conclusion, changed = info.Conclusion, true
+		// 結果の訂正 (2 度目) では出し直さない
+		if first && !running {
+			m.flash(j, now)
+		}
+	}
+	if changed {
+		m.prune(now)
+		m.notify()
+	}
+}
+
+// find は id の指すジョブを、実行中のもの・終わったもの (新しい順) の順に探す。mu を持って呼ぶ。
+func (m *Model) find(id JobID) (j *job, running bool) {
+	if r := m.runners[id.Runner]; r != nil && r.job != nil && matches(r.job.id, id) {
+		return r.job, true
+	}
+	for _, j := range m.finished {
+		if matches(j.id, id) {
+			return j, false
+		}
+	}
+	return nil, false
+}
+
+// ApplyRunners は、API で見たランナーの状態を丸ごと入れ替える。at は見た時刻 (最後に確かめられた時刻)。
+// statuses に無いランナーは「見えなかった」扱いになり、hook で分かる範囲 (idle / busy) だけを出す。
+// 見た時刻から RunnerStaleAfter が過ぎた状態も、同じく使わない。同じ内容を何度渡してもよい。
+//
+// hook のほうが早く正確なので、ランナーの最後の hook から HookGrace が過ぎるまでは API の busy を使わない。
+// 過ぎてからは API を信じる: 接続していて busy でないのにジョブを覚えていれば (終了の hook を取りこぼした) 片付け、
+// busy なのにジョブを知らなければ (開始の hook を取りこぼした) job が null の busy として出す。
+func (m *Model) ApplyRunners(at time.Time, statuses []RunnerStatus) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.now()
+	if at.IsZero() || at.After(now) {
+		at = now
+	}
+	at = at.UTC()
+	for _, r := range m.runners {
+		r.api = nil
+	}
+	for _, st := range statuses {
+		switch st.Status {
+		case protocol.RunnerIdle, protocol.RunnerBusy, protocol.RunnerOffline:
+		default:
+			continue
+		}
+		r := m.runner(st.Name)
+		if r == nil {
+			continue
+		}
+		st := st
+		r.api, r.apiAt = &st, at
+		// 接続が切れているだけのランナーは、手元ではまだ走っているかもしれないので片付けない
+		if r.job != nil && st.Status == protocol.RunnerIdle && m.apiWins(r) {
+			m.finish(r, at.Truncate(time.Second), now)
+		}
+	}
+	m.prune(now)
+	m.notify()
+}
+
+// apiWins は、r について API で見た busy を hook より優先してよいかを返す。
+func (m *Model) apiWins(r *runner) bool {
+	return r.api != nil && r.apiAt.After(r.lastAt.Add(m.hookGrace))
+}
+
+// Snapshot は現在の snapshot を返す。返す値は呼んだ側のもので、Model と何も共有しない。
+func (m *Model) Snapshot() protocol.Snapshot {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.now()
+
+	snap := protocol.NewSnapshot()
+	snap.Machine = m.machine
+	snap.Sync = m.syncInfo
+	if m.syncInfo.Revision != nil {
+		v := *m.syncInfo.Revision
+		snap.Sync.Revision = &v
+	}
+	if m.syncInfo.CheckedAt != nil {
+		v := *m.syncInfo.CheckedAt
+		snap.Sync.CheckedAt = &v
+	}
+	if m.host != nil {
+		v := *m.host
+		snap.Host = &v
+	}
+
+	// 一瞬の状態。重なったら新しい方
+	var transient protocol.MachineState
+	var transientFrom time.Time
+	offer := func(state protocol.MachineState, from, until time.Time) {
+		if from.After(now) || !until.After(now) {
+			return
+		}
+		if transient == "" || !from.Before(transientFrom) {
+			transient, transientFrom = state, from
+		}
+	}
+
+	busy, offline := 0, 0
+	for _, rc := range m.shown() {
+		out := protocol.Runner{Name: rc.Name, Scope: rc.Scope, Status: protocol.RunnerIdle}
+		r := m.runners[rc.Name]
+		// 古くなった API の状態は使わない
+		fresh := r != nil && r.api != nil && now.Sub(r.apiAt) <= m.runnerStaleAfter
+		switch {
+		case r == nil:
+		case r.job != nil:
+			out.Status = protocol.RunnerBusy
+			out.Job = jobOf(r.job)
+			offer(protocol.PickingUp, r.job.startedAt, r.job.startedAt.Add(m.pickupFor))
+		case fresh && r.api.Status == protocol.RunnerBusy && m.apiWins(r):
+			out.Status = protocol.RunnerBusy
+		case fresh && r.api.Status == protocol.RunnerOffline:
+			out.Status = protocol.RunnerOffline
+		}
+		switch out.Status {
+		case protocol.RunnerBusy:
+			busy++
+		case protocol.RunnerOffline:
+			offline++
+		}
+		snap.Runners = append(snap.Runners, out)
+	}
+	for _, f := range m.flashes {
+		offer(f.state, f.from, f.until)
+	}
+	for _, j := range m.finished {
+		snap.Recent = append(snap.Recent, recentOf(j))
+	}
+
+	// 続く状態。上から順に、最初に当てはまるもの
+	switch {
+	case busy > 0:
+		snap.State = protocol.Working
+	case m.syncInfo.Status == protocol.SyncError:
+		snap.State = protocol.Error
+	case m.syncInfo.Status == protocol.SyncSyncing:
+		snap.State = protocol.Syncing
+	case len(snap.Runners) > 0 && offline == len(snap.Runners):
+		snap.State = protocol.Offline
+	default:
+		snap.State = protocol.Idle
+	}
+	if transient != "" {
+		snap.State = transient
+	}
+	return snap
+}
+
+// shown は snapshot に出すランナーを、出す順に返す。mu を持って呼ぶ。
+func (m *Model) shown() []RunnerConfig {
+	if m.known {
+		return m.configured
+	}
+	out := make([]RunnerConfig, 0, len(m.runners))
+	for name := range m.runners {
+		out = append(out, RunnerConfig{Name: name})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func jobOf(j *job) *protocol.Job {
+	out := &protocol.Job{
+		Repo: j.repo, Workflow: j.workflow, Actor: j.actor, Event: j.ev, Ref: j.ref,
+		StartedAt: j.startedAt,
+	}
+	if j.name != "" {
+		name := j.name
+		out.Job = &name
+	}
+	if j.url != "" {
+		url := j.url
+		out.URL = &url
+	}
+	return out
+}
+
+func recentOf(j *job) protocol.RecentJob {
+	out := protocol.RecentJob{
+		Repo: j.repo, Workflow: j.workflow, Actor: j.actor, Event: j.ev, Ref: j.ref,
+		FinishedAt: j.finishedAt,
+	}
+	if j.conclusion != "" {
+		c := j.conclusion
+		out.Conclusion = &c
+	}
+	return out
+}
