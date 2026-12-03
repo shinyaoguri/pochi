@@ -43,6 +43,7 @@ LaunchDaemon として動かす」の、具体的な作り方を決める。経�
 | `/var/pochi/home/` | `_pochi`・700 | `_pochi` のホーム。ジョブが `~` に書くものを根に散らさない |
 | `/var/pochi/runners/<名前>/` | `_pochi`・本人だけ (`chown -R` と `chmod -R go-rwx`) | ランナー 1 インスタンス。中身は #6 |
 | `/var/pochi/secrets/` | `_pochi`・700 | 秘密鍵・トークン ([0004](0004-github-app-authentication.md))。中のファイルも本人だけにする。GitHub App の秘密鍵は `app-private-key.pem` ([0015](0015-app-key-storage-and-token-source.md)) |
+| `/var/pochi/config/` | `_pochi`・700 (エージェントが作る) | 設定リポジトリの last-known-good ([0021](0021-config-sync-and-last-known-good.md)) |
 | `/Library/Logs/pochi/<agent\|runner.名前>.log` | ディレクトリは `_pochi`・755 | 標準出力と標準エラー (同じファイル) |
 | `/Library/LaunchDaemons/<ラベル>.plist` | root・644 | LaunchDaemon の定義 |
 
