@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -80,7 +81,12 @@ func TestSudoersContent(t *testing.T) {
 }
 
 // 生成した文面を、この環境の visudo で検査する (読むだけ。visudo が無い環境では飛ばす)。
+// sudoers を置くのは macOS だけなので、macOS でだけ確かめる。Linux の配布物の sudo には、引数の正規表現に
+// 対応しない組み方のものがあり (CI の Ubuntu がそうだった)、文面が正しくても検査を通らない。
 func TestSudoersContentPassesVisudo(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("sudoers を置くのは macOS だけ")
+	}
 	if _, err := os.Stat(visudoPath); err != nil {
 		t.Skip("visudo が無い")
 	}
