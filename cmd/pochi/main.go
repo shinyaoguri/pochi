@@ -53,6 +53,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	// サブコマンドは実装するマイルストーンで足す。空の殻を先に並べない
 	switch cmd := fs.Arg(0); cmd {
+	case "app":
+		return runApp(fs.Args()[1:], stdout, stderr)
 	case "agent":
 		fmt.Fprintln(stderr, "pochi agent はまだ実装されていません")
 		return exitError
@@ -71,6 +73,7 @@ func usage(w io.Writer, fs *flag.FlagSet) {
 
 サブコマンド:
   agent    常駐エージェントを起動する (未実装)
+  app      このマシン専用の GitHub App を作る (pochi app create)
 
 フラグ:
 `)
