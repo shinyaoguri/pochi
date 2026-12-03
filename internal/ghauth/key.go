@@ -17,8 +17,10 @@ import (
 	"path/filepath"
 )
 
-// DefaultPrivateKeyPath は秘密鍵の既定の置き場。ディレクトリを `_pochi` の所有にするのはサービス化 (#7) の仕事。
-const DefaultPrivateKeyPath = "/Library/Application Support/pochi/app-private-key.pem"
+// DefaultPrivateKeyPath は秘密鍵の既定の置き場。ディレクトリの正本は internal/service の Layout.SecretsDir
+// (`/var/pochi/secrets`。`_pochi` の所有で 700。docs/decisions/0017) で、ここはその下のファイル名を足しただけ。
+// import ではつながないので、置き場を変えるときは両方を直す。
+const DefaultPrivateKeyPath = "/var/pochi/secrets/app-private-key.pem"
 
 // ErrInsecureKeyFile は、秘密鍵ファイルの種類・権限・所有者が想定と違うときに LoadPrivateKey が返す。
 var ErrInsecureKeyFile = errors.New("ghauth: 秘密鍵ファイルの権限が想定と違う")
