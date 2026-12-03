@@ -62,6 +62,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runValidate(fs.Args()[1:], stdout, stderr)
 	case "service":
 		return runService(fs.Args()[1:], stdout, stderr)
+	case "runner":
+		return runRunner(fs.Args()[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "pochi: 未知のサブコマンド %q\n", cmd)
 		usage(stderr, fs)
@@ -80,6 +82,7 @@ func usage(w io.Writer, fs *flag.FlagSet) {
   validate 設定リポジトリを検査する (pochi validate --help)
   app      このマシン専用の GitHub App を作る (pochi app create)
   service  ランナーとエージェントを LaunchDaemon として登録・操作する
+  runner   公式のランナーを導入し、organization に登録・削除する (pochi runner --help)
 
 フラグ:
 `)
