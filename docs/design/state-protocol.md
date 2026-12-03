@@ -140,7 +140,8 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
   - 取得に失敗し続けているとき: 失敗した周期は直前の値を保ち、3 回 (6 秒) 続いたら `null` にする。取れるようになったら、起動直後と同じく 2 回目の計測から値が戻る
   - 負荷の取得に対応していない OS で動かしているとき (開発用。pochi の対象は macOS だけ)
   - `host` が `null` でなければ、`cpu`・`mem`・`thermal` は 3 つとも入っている
-- `sync.status` は `ok` / `syncing` / `error` ([config-repo.md](config-repo.md#取得と反映))。設定を 1 度も取れていない間は `syncing`
+- `sync.status` は `ok` / `syncing` / `error` ([config-repo.md](config-repo.md#取得と反映))。設定を 1 度も取れていない間は `syncing`。
+  設定の取得だけでなく、ランナーの構成を揃えている途中 (`syncing`)・揃えられずにいる (`error`) ことも映す ([ADR-0024](../decisions/0024-reconcile.md))
 - `sync.revision` は、いま有効な設定のコミット。renderer は中身を解釈せず、変わったことだけを見る (`display/` を読み直すきっかけ)。有効な設定がまだ無ければ `null`
 - `sync.checkedAt` は、設定リポジトリの先頭を最後に確かめられた時刻。まだ確かめられていなければ `null`
 
