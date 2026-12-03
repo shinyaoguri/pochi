@@ -1,6 +1,6 @@
 // Package ghapp は、そのマシン専用の GitHub App を manifest フローで作る (`pochi app create`)。
 //
-// 流れは docs/decisions/0015 を参照。ローカルに一時的な HTTP サーバーを立て、manifest を GitHub へ POST する
+// 流れは docs/decisions/0016 を参照。ローカルに一時的な HTTP サーバーを立て、manifest を GitHub へ POST する
 // フォームをブラウザで開かせ、戻ってきた code を App の情報と交換する。続けてインストール画面へ送り、
 // setup URL に戻ってきたインストール ID を受け取る。
 //
@@ -85,7 +85,7 @@ var (
 var ErrInvalidInput = errors.New("ghapp: 入力が正しくない")
 
 // AppName は App の名前を決める。name が空なら `pochi-<org>-<マシン ID>` にする。
-// App の名前は GitHub 全体で重なれないので、organization の名前も入れる (docs/decisions/0015)。
+// App の名前は GitHub 全体で重なれないので、organization の名前も入れる (docs/decisions/0016)。
 func AppName(org, machineID, name string) (string, error) {
 	if !orgPattern.MatchString(org) {
 		return "", fmt.Errorf("%w: organization 名 %q", ErrInvalidInput, org)

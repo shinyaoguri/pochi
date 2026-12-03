@@ -1,4 +1,4 @@
-# 0015. GitHub App はブラウザの manifest フローだけで作り、管理者のトークンを使わない
+# 0016. GitHub App はブラウザの manifest フローだけで作り、管理者のトークンを使わない
 
 ## 状態
 
@@ -43,7 +43,8 @@ App の作成とインストールの承認は、管理者がブラウザで Git
   権限はテスト (`internal/ghapp` の `TestManifestPermissions`) で固定する
 - **秘密鍵は `ghapp.KeySaver` (関数値) に 1 度だけ渡す。** `internal/ghapp` は保管の実装を持たず、表示もしない。
   交換の応答に含まれる client secret と webhook secret は使わないので、読み取らない。
-  保管の置き場は #5 で決める。それまで CLI は `--key-out` で指定したパスへ、所有者だけが読める権限で書き出す
+  CLI は `--key-out` で指定したパスへ `ghauth.SavePrivateKey` で保存する (検証と権限は [0015](0015-app-key-storage-and-token-source.md))。
+  既にあるファイルは上書きしない。既定の置き場を使うかどうかは、サービス化 (#7) と合わせて決める
 - 途中で失敗しても App が GitHub に残る場合 (秘密鍵を保存できなかった・インストールを見届けられなかった) は、App の情報と後始末の手順を表示して終わる。
   自動では削除しない (削除には管理者のトークンか App の JWT が要る)
 

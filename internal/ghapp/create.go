@@ -48,7 +48,7 @@ type Result struct {
 	// App は作成した App。作成まで進んでいなければゼロ値 (ID が 0)。
 	App App
 	// InstallationID はインストール ID。インストールを見届けていなければ 0。
-	// setup URL のクエリから受け取っただけの値で、GitHub に確かめてはいない (docs/decisions/0015)。
+	// setup URL のクエリから受け取っただけの値で、GitHub に確かめてはいない (docs/decisions/0016)。
 	// 使う側は App の JWT で確かめる。
 	InstallationID int64
 }
