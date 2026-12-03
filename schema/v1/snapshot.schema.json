@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/shinyaoguri/pochi/schema/v1/snapshot.schema.json",
+  "title": "pochi 状態プロトコル v1 の snapshot",
+  "description": "GET /v1/state の本文と、GET /v1/events の event: snapshot の data に載る JSON。説明は docs/design/state-protocol.md。フィールドの追加は同じ版のまま行うので、知らないキーは無視する。",
+  "type": "object",
+  "required": ["type", "v", "machine", "state", "runners", "recent", "host", "sync"],
+  "properties": {
+    "type": { "const": "snapshot" },
+    "v": { "const": 1 },
+    "machine": {
+      "type": "object",
+      "required": ["id", "displayName"],
+      "properties": {
+        "id": { "type": "string", "description": "マシン ID。設定をまだ取れていない間は空文字列" },
+        "displayName": { "type": "string", "description": "人が読む名前。設定をまだ取れていない間は空文字列" }
+      }
+    },
+    "state": {
+      "description": "マシン全体の状態",
+      "enum": ["idle", "picking_up", "working", "success", "failure", "cancelled", "offline", "syncing", "error"]
+    },
+    "runners": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/runner" }
+    },
+    "recent": {
+      "description": "最近終わったジョブ (新しい順)",
+      "type": "array",
+      "items": { "$ref": "#/$defs/recentJob" }
+    },
+    "host": {
+      "description": "マシンの負荷。値が無いときは null",
+      "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/host" }]
+    },
+    "sync": {
+      "type": "object",
+      "required": ["status", "revision", "checkedAt"],
+      "properties": {
+        "status": { "enum": ["ok", "syncing", "error"] },
+        "revision": { "type": ["string", "null"], "description": "いま有効な設定のリビジョン。まだ無ければ null" },
+        "checkedAt": { "type": ["string", "null"], "format": "date-time" }
+      }
+    }
+  },
+  "$defs": {
+    "runner": {
+      "type": "object",
+      "required": ["name", "scope", "status", "job"],
+      "properties": {
+        "name": { "type": "string" },
+        "scope": { "type": "string", "description": "登録先 (org:<org>)。分からないときは空文字列" },
+        "status": { "enum": ["idle", "busy", "offline"] },
+        "job": {
+          "description": "実行中のジョブ。busy でも中身が分からないときは null",
+          "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/job" }]
+        }
+      }
+    },
+    "job": {
+      "type": "object",
+      "required": ["repo", "workflow", "job", "actor", "event", "ref", "startedAt", "url"],
+      "properties": {
+        "repo": { "type": "string" },
+        "workflow": { "type": "string" },
+        "job": { "type": ["string", "null"], "description": "ジョブ名。API の補完が済むまで null" },
+        "actor": { "type": "string" },
+        "event": { "type": "string" },
+        "ref": { "type": "string" },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "url": { "type": ["string", "null"], "description": "ジョブのページ。API の補完が済むまで null" }
+      }
+    },
+    "recentJob": {
+      "type": "object",
+      "required": ["repo", "workflow", "actor", "event", "ref", "conclusion", "finishedAt"],
+      "properties": {
+        "repo": { "type": "string" },
+        "workflow": { "type": "string" },
+        "actor": { "type": "string" },
+        "event": { "type": "string" },
+        "ref": { "type": "string" },
+        "conclusion": {
+          "description": "結果。GitHub API のジョブの conclusion のまま (success・failure・cancelled・skipped・timed_out・neutral・action_required)。GitHub が値を足すことがあるので enum にしない。API の補完が済むまで (補完できなければずっと) null",
+          "type": ["string", "null"]
+        },
+        "finishedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "host": {
+      "type": "object",
+      "required": ["cpu", "mem", "thermal"],
+      "properties": {
+        "cpu": { "type": "number", "minimum": 0, "maximum": 1 },
+        "mem": { "type": "number", "minimum": 0, "maximum": 1 },
+        "thermal": { "enum": ["nominal", "fair", "serious", "critical"] }
+      }
+    }
+  }
+}

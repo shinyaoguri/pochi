@@ -1,0 +1,40 @@
+{
+  "type": "snapshot",
+  "v": 1,
+  "machine": {
+    "id": "mac-mini-1",
+    "displayName": "ぽち 1 号"
+  },
+  "state": "working",
+  "runners": [
+    {
+      "name": "mac-mini-1-1",
+      "scope": "org:mylab",
+      "status": "busy",
+      "job": {
+        "repo": "mylab/paper",
+        "workflow": "build",
+        "job": "latex",
+        "actor": "alice",
+        "event": "pull_request",
+        "ref": "feat/login",
+        "startedAt": "2026-12-02T12:34:56Z",
+        "url": "https://github.com/mylab/paper/actions/runs/1/job/2"
+      }
+    },
+    { "name": "mac-mini-1-2", "scope": "org:mylab", "status": "idle", "job": null }
+  ],
+  "recent": [
+    {
+      "repo": "mylab/paper",
+      "workflow": "build",
+      "actor": "dependabot[bot]",
+      "event": "push",
+      "ref": "main",
+      "conclusion": "success",
+      "finishedAt": "2026-12-02T12:30:00Z"
+    }
+  ],
+  "host": { "cpu": 0.82, "mem": 0.61, "thermal": "nominal" },
+  "sync": { "status": "ok", "revision": "9b8e7d6", "checkedAt": "2026-12-02T12:35:00Z" }
+}

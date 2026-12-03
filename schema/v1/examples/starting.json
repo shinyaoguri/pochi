@@ -1,0 +1,10 @@
+{
+  "type": "snapshot",
+  "v": 1,
+  "machine": { "id": "", "displayName": "" },
+  "state": "syncing",
+  "runners": [],
+  "recent": [],
+  "host": null,
+  "sync": { "status": "syncing", "revision": null, "checkedAt": null }
+}
