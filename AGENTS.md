@@ -10,9 +10,10 @@ pochi で作業する AI エージェント (Claude Code・Codex など) に共�
   表示側 (表示アプリと renderer) に分かれ、状態プロトコルと設定リポジトリの `display/` だけでつながる
   ([0012](docs/decisions/0012-split-monitor-and-display.md))。監視側は Go で書く
   ([0013](docs/decisions/0013-monitor-in-go.md))。表示アプリの殻は M4 で決める
-- M0 の骨格 (Swift Package・CI の `swift` ジョブ・テスト・dependabot) が入っているが、これは 0013 より前のもので、
-  M0' で Go の骨格に置き換えるまでの暫定。中身があるのは `PochiKit` の状態の語彙だけ。
-  **M0' が済むまで M1 以降の実装 (#4〜) には着手しない**。各マイルストーンの範囲は overview.md の表を参照
+- 監視側の骨格 (M0') が入っている。中身は状態の語彙 (`internal/protocol`) と、cgo で負荷を取る試し (`internal/host`。
+  定期的な取得と snapshot への載せ込みは #14) だけ。各マイルストーンの範囲は overview.md の表を参照
+- 監視側は標準ライブラリで書き、依存を足すときは理由を PR に書く (YAML は #9 で決める)。
+  macOS の API を呼ぶ部分は `_darwin.go` (cgo) に閉じ込め、darwin 以外ではスタブを返すようにして Linux でもビルド・テストできる形を保つ
 - [0001](docs/decisions/0001-record-decisions-and-defer-stack.md) が「CLAUDE.md の検証コマンド」と書く箇所は、
   いまはこのファイルの「検証コマンド」節を指す
 - 描画 (renderer) はビルド不要の素の JS で、npm の依存は持たない
@@ -20,26 +21,33 @@ pochi で作業する AI エージェント (Claude Code・Codex など) に共�
 
 ## 検証コマンド
 
-CI の `swift` / `lint` / `pr-policy` ジョブと同じ:
+CI の `go-linux` / `go-macos` / `lint` / `pr-policy` ジョブと同じ:
 
 ```bash
-swift build
-swift test
+gofmt -l .
+go vet ./...
+go build ./...
+go test ./...
+GOOS=linux go vet ./...
 shellcheck scripts/*.sh
 actionlint
 PR_TITLE="feat: 例" ./scripts/check-pr-title.sh
 ```
 
-`Package.swift` の `swift-tools-version` は、ci.yml の `swift` ジョブの `runs-on` に入っている Xcode で通る版に
-合わせてある。上げるときはイメージ側の Swift の版を先に確かめる。
+`gofmt -l .` は何も出なければよい。`GOOS=linux go vet ./...` は、darwin 専用のファイルを外しても
+ビルドが通ること (CI の `go-linux` ジョブ) を手元で確かめる。
+Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で、CI はその minor の最新パッチを使う。
 
 ## 構成
 
-- `Package.swift` — Swift Package の定義。依存を足したら `Package.resolved` もコミットする
-- `Sources/pochi/` — CLI と `pochi agent` (1 つの実行ファイル)
-- `Sources/PochiKit/` — CLI・エージェント・表示アプリが共有するライブラリ
-- `Sources/PochiDisplay/` — 表示アプリ (殻。実装は M4)
-- `Tests/` — Swift Testing によるテスト (`<ターゲット名>Tests/`)
+置き方の根拠は [0014](docs/decisions/0014-repository-layout.md)。
+
+- `go.mod` — 監視側の Go モジュール (`github.com/shinyaoguri/pochi`)。依存を足したら `go.sum` もコミットする
+- `cmd/pochi/` — CLI と `pochi agent` (1 つのバイナリ)
+- `internal/protocol/` — 状態プロトコル ([state-protocol.md](docs/design/state-protocol.md)) の語彙。表と一緒に直す
+- `internal/host/` — CPU・メモリ・熱状態の取得 (darwin だけ cgo)
+- テストは対象と同じディレクトリの `_test.go`
+- 表示側 (表示アプリの殻・renderer) は M4 でトップレベルの別ディレクトリに入る
 - `docs/design/` — 設計の叩き台
 - `docs/decisions/` — ADR (状態 / 文脈 / 決定 / 影響)。設計判断はここへ残す
 - `scripts/` — CI とローカルで共用する検査スクリプト

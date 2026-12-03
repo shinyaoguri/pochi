@@ -11,11 +11,13 @@
 
 ## 検証コマンド
 
-本体は Swift Package (docs/decisions/0002)。CI は次の検査を回している:
+監視側は Go (docs/decisions/0013)。CI は次の検査を回している (`gofmt -l .` は何も出なければよい):
 
 ```bash
-swift build
-swift test
+gofmt -l .
+go vet ./...
+go build ./...
+go test ./...
 shellcheck scripts/*.sh
 actionlint
 PR_TITLE="feat: 例" ./scripts/check-pr-title.sh
