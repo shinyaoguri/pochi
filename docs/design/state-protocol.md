@@ -72,7 +72,15 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
 
 - `state` はマシン全体の状態で、[状態の語彙](#状態の語彙)のいずれか。ランナーが複数あるときの決め方は[マシン全体の state の決め方](#マシン全体の-state-の決め方)
 - `runners[].status` はランナー 1 つずつの状態で、`idle` / `busy` / `offline`
-- `runners[].job` の `job`・`url` は API の補完が済むまで `null` のことがある
+- `runners[].status` の `offline` は、organization のランナーの一覧 (60 秒ごと) から分かるので、切れてから映るまでに最長 1 分ほど遅れる
+- `runners[].job` の `job`・`url` と `recent[]` の `conclusion` は、API の補完で埋まる ([ADR-0022](../decisions/0022-job-info-from-api.md))。
+  値が無い間は `null` になる (キーは省かない)。renderer は `null` でも、ほかの項目 (リポジトリ・ワークフロー・誰のジョブか) で描き続ける
+  - `job`・`url`: ジョブを受け取ってから数秒は `null`。補完できないジョブでは、最後まで `null` のまま
+  - `conclusion`: 補完できないジョブと、終わってから 5 分待っても結果が出なかったジョブでは `null`
+  - 補完できないのは、GitHub App をインストールしていないリポジトリのジョブ ([ADR-0010](../decisions/0010-org-runners-only-in-v1.md))。
+    App をあとから入れても、最長 1 時間は `null` のまま
+  - `job` は API のジョブ名で、matrix のジョブでは `test (macos, 1.27)` のように組み合わせを含む
+  - `conclusion` は API の値のまま (`success`・`failure`・`cancelled`・`skipped`・`timed_out` など)
 - `runners[].job` と `recent[]` の `actor`・`event`・`ref` は、誰が・何をきっかけに・どのブランチで起こしたジョブかを表す ([誰のジョブか](#誰のジョブか))
 - `host.cpu`・`host.mem` は 0〜1、`host.thermal` は macOS の `ProcessInfo.ThermalState` に合わせて `nominal` / `fair` / `serious` / `critical`
 - `host` は値が無いとき `null` になる (キーは省かない)。renderer は `null` を 0 として描かず、負荷の表示を出さない
