@@ -30,7 +30,7 @@ jobs:
           # 設定リポジトリの雛形のワークフロー (.github/workflows の外なので、パスを指定する)
           ./actionlint -color templates/config/.github/workflows/*.yml
       - name: シェルスクリプトの静的検査 (shellcheck)
-        run: shellcheck scripts/*.sh
+        run: shellcheck scripts/*.sh internal/jobhook/*.sh
 
   pr-policy:
     if: github.event_name == 'pull_request'

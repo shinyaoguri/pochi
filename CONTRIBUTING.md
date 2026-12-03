@@ -18,11 +18,14 @@ gofmt -l .
 go vet ./...
 go build ./...
 go test ./...
-shellcheck scripts/*.sh
+GOOS=linux go vet ./...
+shellcheck scripts/*.sh internal/jobhook/*.sh
 actionlint
 actionlint templates/config/.github/workflows/*.yml
 PR_TITLE="feat: 例" ./scripts/check-pr-title.sh
 ```
+
+`GOOS=linux go vet ./...` は、darwin 専用のファイルを外してもビルドが通ること (CI の `go-linux` ジョブ) を手元で確かめる。
 
 ## PR の出し方
 
