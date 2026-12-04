@@ -12,10 +12,11 @@ pochi で作業する AI エージェント (Claude Code・Codex など) に共�
   ([0013](docs/decisions/0013-monitor-in-go.md))。表示アプリの殻は M4 で決める
 - 状態プロトコル v1 が確定している ([state-protocol.md](docs/design/state-protocol.md)・[0023](docs/decisions/0023-state-server.md))。
   `pochi agent` は、負荷 (`internal/host`) と job hooks (`internal/jobhook`) を状態モデル (`internal/state`) へ入れ、
-  HTTP + SSE で配る (`internal/server`)。設定の同期 (`internal/configsync`) と API による補完 (`internal/jobinfo`) は、まだ `pochi agent` につないでいない
-  (状態モデルの `SetSync`・`SetMachine`・`SetRunners`・`ApplyJobInfo`・`ApplyRunners` と、サーバーの `DisplayDir` が差し込み口)。
-  各マイルストーンの範囲は overview.md の表を参照
-- 初期設定は `sudo pochi init --org <org>` ([0025](docs/decisions/0025-init-and-machine-settings.md))。マシン側の設定 (`internal/machine`) を `pochi agent` が読む配線は、まだ入っていない
+  HTTP + SSE で配る (`internal/server`)。マシン側の設定 (`internal/machine`) があれば、設定の同期 (`internal/configsync`)・
+  API による補完 (`internal/jobinfo`)・リコンサイル (`internal/reconcile`) もつなぐ ([0026](docs/decisions/0026-agent-wiring.md)。
+  配線は `cmd/pochi/agent_wiring.go`。部品同士は import でつながず、値を写すのは配線の役目)。無ければ hook と負荷だけを配る。
+  実機 (実際の organization・sudoers) での確認は残っている。各マイルストーンの範囲は overview.md の表を参照
+- 初期設定は `sudo pochi init --org <org>` ([0025](docs/decisions/0025-init-and-machine-settings.md))。`pochi agent` は起動時にマシン側の設定を読む
 - 設定の読み込みと検証 (`internal/config`・`pochi validate`) が入っている。スキーマは [config-repo.md](docs/design/config-repo.md)
 - 監視側は標準ライブラリで書き、依存を足すときは理由を PR に書く。
   `pochi.yaml` も YAML ライブラリを使わず、必要な部分集合だけを `internal/config` で読む ([0019](docs/decisions/0019-yaml-subset-and-config-template.md))。
@@ -51,7 +52,9 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
 
 - `go.mod` — 監視側の Go モジュール (`github.com/shinyaoguri/pochi`)。依存を足したら `go.sum` もコミットする
 - `cmd/pochi/` — CLI と `pochi agent` (1 つのバイナリ)
-- `cmd/pochi/agent.go` — `pochi agent` の配線 (sampler・hook の読み取り・状態モデル・HTTP サーバーをつなぐだけ)
+- `cmd/pochi/agent.go` — `pochi agent` の入口 (sampler・hook の読み取り・状態モデル・HTTP サーバーをつなぐ)
+- `cmd/pochi/agent_wiring.go`・`agent_auth.go` — 設定の同期・API の補完・リコンサイルを状態モデルへつなぐ配線と、
+  最初に要るときまで作らないトークンの取得元 ([0026](docs/decisions/0026-agent-wiring.md))。外部 (置き場・GitHub・時計・ランナーと LaunchDaemon の境界) は `agentDeps` で差し替える
 - `cmd/pochi/init.go` — `pochi init` ([0025](docs/decisions/0025-init-and-machine-settings.md))。root で通して動かし、`_pochi` の段は同じコマンドを起こし直す。
   段を足すときは「済んでいるかを先に確かめる」形を保つ。`machineTokens` は、エージェントがマシン側の設定からトークンの取得元を作るのにも使う
 - `internal/protocol/` — 状態プロトコル ([state-protocol.md](docs/design/state-protocol.md)) の語彙と、`Snapshot` の型。
@@ -73,7 +76,7 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
   ([0021](docs/decisions/0021-config-sync-and-last-known-good.md))。有効な設定・同期の状態・切り替えの通知を後続へ見せる
 - `internal/reconcile/` — ランナーの構成を設定 (`runners[]`) どおりに揃える: 操作を決める `Plan` (純粋な関数)・境界の向こうで実行する部分・
   周期ときっかけで回す `Reconciler`・LaunchDaemon を sudoers が許したコマンドで操作する `SudoServices` ([0024](docs/decisions/0024-reconcile.md))。
-  `pochi agent` にはまだつないでいない。`RunnerNamePattern` を変えるときは、ADR の sudoers の規則と一緒に直す
+  `RunnerNamePattern` を変えるときは、ADR の sudoers の規則と一緒に直す
 - `templates/config/` — 設定リポジトリの雛形 (template リポジトリ `pochi-config-template` の中身の正本)。
   中のワークフローはこのリポジトリの CI としては動かない。`go test` が、雛形が `pochi validate` を通ることを確かめる
 - `internal/ghapp/` — GitHub App を manifest フローで作る (`pochi app create`。[0016](docs/decisions/0016-app-manifest-flow.md))。秘密鍵は `KeySaver` に渡すだけで、保管は持たない

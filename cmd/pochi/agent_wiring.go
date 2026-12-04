@@ -1,0 +1,437 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/shinyaoguri/pochi/internal/config"
+	"github.com/shinyaoguri/pochi/internal/configsync"
+	"github.com/shinyaoguri/pochi/internal/ghauth"
+	"github.com/shinyaoguri/pochi/internal/jobhook"
+	"github.com/shinyaoguri/pochi/internal/jobinfo"
+	"github.com/shinyaoguri/pochi/internal/machine"
+	"github.com/shinyaoguri/pochi/internal/protocol"
+	"github.com/shinyaoguri/pochi/internal/reconcile"
+	"github.com/shinyaoguri/pochi/internal/runner"
+	"github.com/shinyaoguri/pochi/internal/service"
+	"github.com/shinyaoguri/pochi/internal/state"
+)
+
+// configDirName は、last-known-good の置き場 (configsync.DefaultDir) の、データの根からの名前。
+const configDirName = "config"
+
+// activityFreshFor は、API で見たランナーの一覧を「ジョブを実行していない」根拠に使ってよい長さ。
+// 一覧は 60 秒ごとに確かめ直される (docs/decisions/0022) ので、その 2 回ぶん。これより古ければ、様子は分からないものとする
+// (状態モデルが表示に使う 10 分より短い。こちらはランナーを止める根拠なので、厳しくする)。
+const activityFreshFor = 2 * time.Minute
+
+// agentClock は、配線する部品に渡す時計。ゼロ値の項目は、それぞれの部品の既定 (実時間) になる。
+// テストで実時間を待たないために差し替える。
+type agentClock struct {
+	Now      func() time.Time
+	After    func(d time.Duration) <-chan time.Time
+	NewTimer func(at time.Time) (fired <-chan time.Time, stop func())
+}
+
+func (c agentClock) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
+}
+
+// wiring は、設定の同期 (configsync)・API の補完 (jobinfo)・リコンサイル (reconcile) を、状態モデルへつなぐ
+// (docs/decisions/0026)。
+//
+// 部品はどれも「変わったかもしれない」という 1 種類の合図しか出さないので、合図を受けたら refresh が全部を読み直して写す。
+// 何が変わったかを合図から読み取らないので、合図がまとまっても、順序が入れ替わっても、写した結果は同じになる。
+type wiring struct {
+	machine machine.Machine
+	model   *state.Model
+	clock   agentClock
+	logger  *log.Logger
+
+	auth    *machineAuth
+	syncer  *configsync.Syncer
+	tracker *jobinfo.Tracker
+	rec     *reconcile.Reconciler
+
+	// 合図。Run を始める前に購読しておく (始めてから購読するまでの間の合図を取りこぼさない)
+	syncChanged, jobsChanged, recChanged, modelChanged <-chan struct{}
+	cancels                                            []func()
+
+	syncProblems   *repeated
+	configProblems *repeated
+
+	// mu は下を守り、refresh を直列にする (読んでから写すまでの間に、別の refresh が新しい値を写して、古い値で上書きされないように)
+	mu          sync.Mutex
+	sync        *protocol.Sync
+	runners     []state.RunnerConfig
+	runnersSet  bool
+	jobs        map[state.JobID]state.JobInfo
+	apiRunners  []jobinfo.Runner
+	apiRunnerAt time.Time
+
+	// adoptMu は adopted だけを守る。リコンサイルとサーバーからも読まれるので mu とは分け、持ったまま呼ぶのは
+	// configsync の Current だけにする (mu → adoptMu の順でしか取らない)
+	adoptMu sync.Mutex
+	adopted adoptedConfig
+}
+
+// adoptedConfig は、設定の同期が取り込んだ 1 つのリビジョンを、このマシンで使えるかどうか確かめた結果。
+type adoptedConfig struct {
+	// source は確かめた元の設定。同じリビジョンを確かめ直さないための目印 (リビジョンが替わるとポインタが変わる)。
+	source *config.Config
+	// cfg は、リコンサイルと表示に使う設定。このマシンのものでなければ nil。
+	// 別の organization を指す runners[] の項目は除いてある。リコンサイルは設定が替わったことをポインタで見分けるので、
+	// リビジョンにつき 1 度だけ作る。
+	cfg *config.Config
+	// sha と dir は、cfg のリビジョンと、展開済みのディレクトリ。
+	sha, dir string
+	// problem は、設定をそのままは使えない理由。nil でなければ sync.status を error にする。
+	problem error
+}
+
+// newWiring は部品を作ってつなぐ。GitHub にもマシンにも、まだ触れない (触れるのは start から)。
+func newWiring(deps agentDeps, m machine.Machine, model *state.Model, logger *log.Logger) (*wiring, error) {
+	layout := deps.layout
+	w := &wiring{
+		machine:        m,
+		model:          model,
+		clock:          deps.clock,
+		logger:         logger,
+		syncProblems:   &repeated{logger: logger, prefix: "設定を同期できません: "},
+		configProblems: &repeated{logger: logger, prefix: "取り込んだ設定を使えません: "},
+		jobs:           map[state.JobID]state.JobInfo{},
+	}
+
+	keyPath := filepath.Join(layout.SecretsDir, filepath.Base(ghauth.DefaultPrivateKeyPath))
+	authProblems := &repeated{logger: logger, prefix: "GitHub のトークンを取れません: "}
+	w.auth = newMachineAuth(
+		func(ctx context.Context) (ghauth.TokenSource, error) {
+			tokens, _, err := machineTokens(ctx, m, keyPath, deps.apiBaseURL)
+			return tokens, err
+		},
+		func() error {
+			_, err := ghauth.LoadPrivateKey(keyPath)
+			return err
+		},
+		w.clock.now, authProblems.report,
+	)
+
+	var err error
+	w.syncer, err = configsync.New(configsync.Options{
+		Owner: m.ConfigRepo.Owner, Repo: m.ConfigRepo.Name, Branch: m.ConfigRepo.Branch,
+		Tokens: w.auth, Dir: filepath.Join(layout.DataDir, configDirName), BaseURL: deps.apiBaseURL,
+		Now: deps.clock.Now, After: deps.clock.After,
+	})
+	if err != nil {
+		return nil, err
+	}
+	w.tracker, err = jobinfo.New(jobinfo.Options{
+		Org: m.Org, MachineID: m.ID, Tokens: w.auth, BaseURL: deps.apiBaseURL,
+		Now: deps.clock.Now, After: deps.clock.After,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	var runners reconcile.Runners
+	if deps.runners != nil {
+		runners = deps.runners(w.auth)
+	} else {
+		runners = &runner.Manager{Layout: layout, Tokens: w.auth, Cmd: runner.ExecCommander{}, APIBaseURL: deps.apiBaseURL}
+	}
+	services := deps.services
+	if services == nil {
+		// sudoers の規則に書いたパス (pochi init・pochi service install agent が os.Executable で決めたもの) と、同じ決め方にする
+		executable := deps.executable
+		if executable == nil {
+			executable = os.Executable
+		}
+		bin, err := executable()
+		if err != nil {
+			// パスが空のままだと SudoServices が操作を断り、リコンサイルの失敗として状態に出る
+			logger.Printf("自分の場所が分からないので、LaunchDaemon を操作できません: %v", err)
+		}
+		services = &reconcile.SudoServices{
+			Manager: &service.Manager{Layout: layout, Cmd: service.ExecCommander{}},
+			Pochi:   bin,
+		}
+	}
+	w.rec, err = reconcile.New(reconcile.Options{
+		Config:   w.reconcileConfig,
+		Runners:  runners,
+		Services: services,
+		Activity: w.activity,
+		Now:      deps.clock.Now,
+		NewTimer: deps.clock.NewTimer,
+		Logf:     logger.Printf,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	subscribe := func(sub func() (<-chan struct{}, func())) <-chan struct{} {
+		ch, cancel := sub()
+		w.cancels = append(w.cancels, cancel)
+		return ch
+	}
+	w.syncChanged = subscribe(w.syncer.Subscribe)
+	w.jobsChanged = subscribe(w.tracker.Subscribe)
+	w.recChanged = subscribe(w.rec.Subscribe)
+	w.modelChanged = subscribe(model.Subscribe)
+
+	// 保存済みの last-known-good があれば、GitHub に届く前からそれを配る
+	w.refresh()
+	return w, nil
+}
+
+// start は、部品の定期実行と、合図を受けて写すゴルーチンを run で起こす。どれも ctx が終わると戻る。
+func (w *wiring) start(ctx context.Context, run func(func())) {
+	run(func() { _ = w.syncer.Run(ctx) })
+	run(func() { _ = w.tracker.Run(ctx) })
+	run(func() { _ = w.rec.Run(ctx) })
+	run(func() {
+		defer func() {
+			for _, cancel := range w.cancels {
+				cancel()
+			}
+		}()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-w.syncChanged:
+				w.refresh()
+				w.rec.Trigger()
+			case <-w.jobsChanged:
+				w.refresh()
+				w.rec.Trigger()
+			case <-w.recChanged:
+				w.refresh()
+			case <-w.auth.changed:
+				w.refresh()
+			case <-w.modelChanged:
+				// 状態モデルからは写すものが無い。待っていたランナーが空いたかもしれないことだけを伝える
+				w.rec.Trigger()
+			}
+		}
+	})
+}
+
+// observe は hook のイベントを API の補完へ渡す。状態モデルへ反映したあとで呼ぶ
+// (補完の結果は、状態モデルが覚えているジョブにだけ付けられる)。
+func (w *wiring) observe(events []jobhook.Event) {
+	if len(events) > 0 {
+		w.tracker.Observe(events...)
+	}
+}
+
+// displayDir は、いま配る display/ のディレクトリを返す。使える設定が無ければ空。
+func (w *wiring) displayDir() string {
+	a := w.adopt()
+	if a.cfg == nil {
+		return ""
+	}
+	return filepath.Join(a.dir, config.DisplayDir)
+}
+
+// reconcileConfig は reconcile.Options.Config に渡す。使える設定が無い間は ok が false で、リコンサイルは何もしない。
+func (w *wiring) reconcileConfig() (*config.Config, bool) {
+	a := w.adopt()
+	return a.cfg, a.cfg != nil
+}
+
+// activity は reconcile.Options.Activity に渡す (docs/decisions/0024 の「ジョブを実行中かどうか」)。
+//
+// snapshot で busy なら Busy。そうでなければ、API の一覧を確かめられている間だけ Idle、確かめられていなければ Unknown。
+// snapshot の idle をそのまま渡さないのは、状態モデルが「API でまだ見ていないランナー」も idle と出すため
+// (表示にはそれでよいが、実行中のジョブを止めてよい根拠にはならない)。
+func (w *wiring) activity(name string) reconcile.Activity {
+	for _, r := range w.model.Snapshot().Runners {
+		if r.Name == name && r.Status == protocol.RunnerBusy {
+			return reconcile.ActivityBusy
+		}
+	}
+	_, checkedAt := w.tracker.Runners()
+	if checkedAt.IsZero() || w.clock.now().Sub(checkedAt) > activityFreshFor {
+		return reconcile.ActivityUnknown
+	}
+	return reconcile.ActivityIdle
+}
+
+// adopt は、設定の同期がいま有効にしているリビジョンを、このマシンで使えるか確かめて返す。
+// 同じリビジョンは 1 度しか確かめない。
+func (w *wiring) adopt() adoptedConfig {
+	w.adoptMu.Lock()
+	defer w.adoptMu.Unlock()
+	rev, ok := w.syncer.Current()
+	if !ok {
+		w.adopted = adoptedConfig{}
+		return w.adopted
+	}
+	if w.adopted.source == rev.Config {
+		return w.adopted
+	}
+	a := adoptedConfig{source: rev.Config}
+	if err := w.machine.CheckConfig(rev.Config); err != nil {
+		// 別のマシンの設定。構成にも、名前にも、display/ にも使わない
+		a.problem = err
+	} else {
+		a.cfg, a.sha, a.dir = rev.Config, rev.SHA, rev.Dir
+		if own, foreign := ownRunners(rev.Config, w.machine.Org); len(foreign) > 0 {
+			a.cfg = own
+			a.problem = fmt.Errorf("%s の %s が organization %s を指していない (このマシンが登録できるのは %s だけ。その項目は反映しない)",
+				config.FileName, strings.Join(foreign, "・"), w.machine.Org, w.machine.Org)
+		}
+	}
+	w.adopted = a
+	return a
+}
+
+// ownRunners は、cfg の runners[] から、organization org を指す項目だけを残した設定を返す。
+// foreign には、除いた項目 (runners[1].scope のような項目のパス) が入る。除くものが無ければ cfg をそのまま返す。
+//
+// ランナーの登録に使うトークンは organization 1 つ分 (machine.json の org) なので、ほかの organization へは登録できない
+// (docs/decisions/0026)。GitHub は organization の名前の大文字と小文字を区別しない。
+func ownRunners(cfg *config.Config, org string) (own *config.Config, foreign []string) {
+	var keep []config.Runner
+	for i, r := range cfg.Runners {
+		if got, ok := r.Scope.Org(); ok && strings.EqualFold(got, org) {
+			keep = append(keep, r)
+			continue
+		}
+		foreign = append(foreign, fmt.Sprintf("runners[%d].scope (%s)", i, r.Scope))
+	}
+	if len(foreign) == 0 {
+		return cfg, nil
+	}
+	c := *cfg
+	c.Runners = keep
+	return &c, foreign
+}
+
+// refresh は、部品のいまの値を読み直して状態モデルへ写す。合図を受けたときと、周期ごとに呼ぶ。
+// 前に写した値と同じものは写さない (状態モデルに、変わっていないのに合図を出させない)。
+func (w *wiring) refresh() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.refreshSync()
+	w.refreshRunners()
+	w.refreshJobs()
+}
+
+// refreshSync は、マシンの名前と sync を写す。mu を持って呼ぶ。
+func (w *wiring) refreshSync() {
+	st := w.syncer.Status()
+	a := w.adopt()
+	w.configProblems.report(a.problem)
+	switch {
+	case st.Failure != nil:
+		w.syncProblems.report(st.Failure)
+	case st.Temporary != nil:
+		w.syncProblems.report(st.Temporary)
+	default:
+		w.syncProblems.report(nil)
+	}
+
+	if a.cfg != nil {
+		w.model.SetMachine(a.cfg.ID, a.cfg.DisplayName)
+	} else {
+		// 設定をまだ使えない間も、マシン ID はマシン側の設定から分かる
+		w.model.SetMachine(w.machine.ID, "")
+	}
+
+	// sync.status の決め方 (docs/decisions/0026): 人が直すまで進まないものを先に見て、どれでもなければリコンサイルの状況
+	next := protocol.Sync{Status: protocol.SyncStatus(w.rec.Status().State)}
+	switch {
+	case w.auth.Blocked(), st.State == configsync.StateError, a.problem != nil:
+		next.Status = protocol.SyncError
+	case st.State == configsync.StateSyncing:
+		next.Status = protocol.SyncSyncing
+	}
+	if a.cfg != nil {
+		next.Revision = &a.sha
+	}
+	if !st.CheckedAt.IsZero() {
+		at := st.CheckedAt.UTC().Truncate(time.Second)
+		next.CheckedAt = &at
+	}
+	if w.sync != nil && sameSync(*w.sync, next) {
+		return
+	}
+	w.sync = &next
+	w.model.SetSync(next)
+}
+
+func sameSync(a, b protocol.Sync) bool {
+	if a.Status != b.Status || (a.Revision == nil) != (b.Revision == nil) || (a.CheckedAt == nil) != (b.CheckedAt == nil) {
+		return false
+	}
+	if a.Revision != nil && *a.Revision != *b.Revision {
+		return false
+	}
+	return a.CheckedAt == nil || a.CheckedAt.Equal(*b.CheckedAt)
+}
+
+// refreshRunners は、リコンサイルが読んだ実際のランナーを、snapshot に並べるランナーとして写す。mu を持って呼ぶ。
+func (w *wiring) refreshRunners() {
+	st := w.rec.Status()
+	if st.ObservedAt.IsZero() {
+		// まだ 1 度も読めていない。空の一覧を写すと、hook で見えているランナーまで消してしまう
+		return
+	}
+	runners := make([]state.RunnerConfig, 0, len(st.Runners))
+	for _, r := range st.Runners {
+		runners = append(runners, state.RunnerConfig{Name: r.Name, Scope: string(r.Scope)})
+	}
+	if w.runnersSet && slices.Equal(runners, w.runners) {
+		return
+	}
+	w.runners, w.runnersSet = runners, true
+	w.model.SetRunners(runners)
+}
+
+// refreshJobs は、API で補ったジョブの情報と、API で見たランナーの状態を写す。mu を持って呼ぶ。
+func (w *wiring) refreshJobs() {
+	jobs := w.tracker.Jobs()
+	applied := make(map[state.JobID]state.JobInfo, len(jobs))
+	for _, j := range jobs {
+		if j.HookStartedAt.IsZero() || (j.Name == "" && j.URL == "" && j.Conclusion == "") {
+			// 開始を見ていないジョブは状態モデルも覚えていない。何も分かっていないジョブには写すものが無い
+			continue
+		}
+		info := state.JobInfo{
+			ID:         state.JobID{Runner: j.Runner, RunID: j.RunID, RunAttempt: j.RunAttempt, StartedAt: j.HookStartedAt},
+			Name:       j.Name,
+			URL:        j.URL,
+			Conclusion: protocol.Conclusion(j.Conclusion),
+		}
+		applied[info.ID] = info
+		if w.jobs[info.ID] != info {
+			w.model.ApplyJobInfo(info)
+		}
+	}
+	// 補完の側が忘れたジョブは、こちらでも忘れる
+	w.jobs = applied
+
+	// 一覧の中身が同じでも、確かめた時刻が進んだら写し直す (状態モデルは、古くなった一覧を使わなくなるため)
+	runners, checkedAt := w.tracker.Runners()
+	if checkedAt.IsZero() || (checkedAt.Equal(w.apiRunnerAt) && slices.Equal(runners, w.apiRunners)) {
+		return
+	}
+	w.apiRunners, w.apiRunnerAt = runners, checkedAt
+	statuses := make([]state.RunnerStatus, 0, len(runners))
+	for _, r := range runners {
+		statuses = append(statuses, state.RunnerStatus{Name: r.Name, Status: protocol.RunnerStatus(r.State)})
+	}
+	w.model.ApplyRunners(checkedAt, statuses)
+}

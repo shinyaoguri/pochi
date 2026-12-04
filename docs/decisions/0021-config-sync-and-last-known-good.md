@@ -147,7 +147,8 @@ tar の終わりのあとも gzip の末尾まで読み、検査合計を確か�
   → `/var/pochi/machine.json` に持つ ([0025](0025-init-and-machine-settings.md))
 - 取り込んだ `pochi.yaml` の `id`・`github.app_id` が、このマシンのものと合っているかは確かめていない
   (別のマシンの設定リポジトリを誤って指したときに気付けない)。マシン側の持ち物が決まる #8 で扱う
-  → `machine.Machine.CheckConfig` で確かめる ([0025](0025-init-and-machine-settings.md))。エージェントへの配線は別の PR
+  → `machine.Machine.CheckConfig` で確かめる ([0025](0025-init-and-machine-settings.md))。エージェントは、合わない設定を使わず `error` にする
+  ([0026](0026-agent-wiring.md)。last-known-good へは戻らない)
 - GitHub App には、設定リポジトリへの `contents: read` が要る (manifest が求める権限に入っている — [0016](0016-app-manifest-flow.md))。
   App を設定リポジトリにインストールし忘れていると 404 になり、`access` として `error` になる
 - 失敗が続いても、確かめる間隔は延ばさない (レート制限のときだけ延ばす)。401・404 が続くと 1 分ごとにレート制限を 1 つ使うが、

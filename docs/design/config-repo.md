@@ -2,7 +2,7 @@
 
 Mac 1 台につき 1 つの GitHub リポジトリ (private を想定) を、そのマシンの設定の正本にします。ほかの Mac とは共有しません。
 方針は [ADR-0003](../decisions/0003-gitops-config-repository.md) と [ADR-0011](../decisions/0011-independent-machines.md) を参照してください。
-`pochi.yaml` のスキーマは v1 として確定しています (実装は `internal/config`)。取得と反映の節のうち、取得から差し替えまで (1〜3) は `internal/configsync` ([ADR-0021](../decisions/0021-config-sync-and-last-known-good.md))、ランナーの構成を揃える部分 (4) は `internal/reconcile` ([ADR-0024](../decisions/0024-reconcile.md)) が実装しています。4 は `pochi agent` へのつなぎ込みと、実機での確認がまだです。
+`pochi.yaml` のスキーマは v1 として確定しています (実装は `internal/config`)。取得と反映の節のうち、取得から差し替えまで (1〜3) は `internal/configsync` ([ADR-0021](../decisions/0021-config-sync-and-last-known-good.md))、ランナーの構成を揃える部分 (4) は `internal/reconcile` ([ADR-0024](../decisions/0024-reconcile.md)) が実装しています。どちらも `pochi agent` につないであります ([ADR-0026](../decisions/0026-agent-wiring.md))。4 は実機での確認がまだです。
 
 ## 構成
 
