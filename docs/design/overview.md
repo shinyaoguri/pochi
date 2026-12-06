@@ -33,7 +33,7 @@ pochi は次の 2 つに分かれます ([ADR-0012](../decisions/0012-split-moni
 - どこかが落ちても、ほかは動き続ける。ランナーはエージェントが止まってもジョブを続け、表示アプリはエージェントにつながらなくても `offline` を描き続ける
 - 操作は冪等にする。設定の反映は「1 リビジョン丸ごとを検証してから差し替える」「変わったランナーは作り直す」で、どの状態からでも同じ手順で収束させる
 - 監視側は表示の語彙を持たない。表示側とは状態プロトコルと設定リポジトリの `display/` のファイルだけでつなぐ ([ADR-0012](../decisions/0012-split-monitor-and-display.md))
-- 描画は差し替えられる部品として切り離す ([ADR-0008](../decisions/0008-replaceable-renderer.md))
+- 描画は差し替えられる部品として切り離す ([ADR-0008](../decisions/0008-replaceable-renderer.md))。標準 renderer の中でも、描画はレイヤーごとのプラグインに分ける ([ADR-0027](../decisions/0027-renderer-host-and-layer-plugins.md))
 
 ## 構成要素
 
@@ -61,7 +61,7 @@ GitHub
 | CLI | Go (`pochi` のサブコマンド) | GitHub App の作成、ランナーの導入・登録・削除、サービス化、`init`・`validate`・`doctor` |
 | エージェント | Go (`pochi agent`) | 設定リポジトリとの同期、ランナー構成の反映、状態の収集と配信、`display/` をそのまま配る |
 | 表示アプリ | M4 で決める (第一候補は Swift (AppKit) + WKWebView) | 全画面表示、スリープ抑止、メニューバーからの操作。renderer を同梱し、描画は renderer に任せる |
-| renderer | 静的 Web バンドル (標準はビルド不要の JS + Canvas 2D) | 状態プロトコルと `display/` を読み、キャラクターを動かす。差し替え可能 |
+| renderer | 静的 Web バンドル (標準はビルド不要の JS のホスト + レイヤープラグイン — [renderer.md](renderer.md)) | 状態プロトコルと `display/` を読み、背景・キャラクター・吹き出しを重ねて動かす。プラグインの描画は好きな Web 技術で書け、renderer ごと差し替えもできる |
 
 CLI とエージェントは 1 つのバイナリで、配るもの・版を合わせるものを 1 つに保ちます。
 監視側の言語は [ADR-0013](../decisions/0013-monitor-in-go.md)、表示側の言語は M4 の ADR で決めます。
@@ -78,7 +78,7 @@ pochi が作ったランナーを見分ける印は [ADR-0020](../decisions/0020
 3. ランナーの job hooks から、ジョブを受け取った・終わったというイベントと、誰が起こしたジョブかを受け取る。結果や URL は API で補完する ([ADR-0007](../decisions/0007-job-status-from-runner-hooks.md)・[ADR-0022](../decisions/0022-job-info-from-api.md))
 4. CPU・メモリ・熱状態を定期的に取得する
 5. 1〜4 をまとめた状態を HTTP + SSE で配信する。設定リポジトリの `display/` も、中身を解釈せずにそのまま配る ([state-protocol.md](state-protocol.md))
-6. 表示側の renderer は状態に応じてキャラクターを動かす。標準 renderer は `display/` に置いたキャラクターパックの宣言に従う ([character-pack.md](character-pack.md))
+6. 表示側の renderer は状態に応じてキャラクターを動かす。標準 renderer は `display/` に置いたキャラクターパック・シーンパックの宣言に従う ([character-pack.md](character-pack.md)・[renderer.md](renderer.md))
 
 1〜5 が監視側、6 が表示側です。状態の配信と描画を分けてあるので、描画を作り替えても監視側は変わらず、将来は同じ画面を別の端末からも見られます。
 

@@ -1,0 +1,118 @@
+# 標準 renderer
+
+標準 renderer は、技術に依らない**ホスト**と、描画を持つ**レイヤープラグイン**からなります ([ADR-0027](../decisions/0027-renderer-host-and-layer-plugins.md))。
+ホストは状態プロトコル ([state-protocol.md](state-protocol.md)) と `display/` を読み、描画に使う形 (view model) にしてプラグインへ渡します。
+プラグインは、渡された要素の中で好きな Web 技術を使って描きます。
+
+renderer 全体の契約 (使ってよいのは状態プロトコルと `display/` だけ、ネイティブを呼ぶブリッジは無い) は [ADR-0008](../decisions/0008-replaceable-renderer.md) のままです。
+この文書の仕様は叩き台で、M4・M5 の実装で確定させます。
+
+## 置き場
+
+ビルド不要の静的なファイルで、リポジトリの `renderer/` に置きます ([ADR-0014](../decisions/0014-repository-layout.md))。npm の依存は持ちません。
+
+```
+renderer/
+├── index.html          入口
+├── runtime/            ホスト (依存ゼロ)
+├── plugins/
+│   ├── registry.js     読み込んでよいプラグインの登録表
+│   └── <id>/index.js   プラグイン (ライブラリを使うなら、ここに同梱する)
+├── builtin/            同梱の標準素材 (display/ が無いときに使う)
+│   ├── characters/<name>/
+│   └── scenes/<name>/
+├── dev/scenarios/      モックで流す状態の筋書き
+└── test/               node --test で回すテスト
+```
+
+`index.html` のクエリで入口を選べます。
+
+| クエリ | 意味 |
+|---|---|
+| `?agent=<URL>` | 状態とファイルを読むエージェント。省略すると `http://127.0.0.1:27624` |
+| `?mock=<名前>` | エージェントにつながず、`dev/scenarios/<名前>.json` の筋書きを流す (開発用) |
+
+## ホストがすること
+
+1. 状態を受け取る。`EventSource` で `/v1/events` を読み、つながらない間は `offline` として描かせる
+2. snapshot と現在時刻から view model を作る ([view model](#view-model))。時刻だけで変わる部分 (経過時間・終わったジョブを消す) のため、snapshot が来なくても 1 秒ごとに作り直す
+3. `sync.revision` が変わったら `display/display.json` と、そこから参照されるパックを読み直す。読めない・検査に落ちたときは直前のものを使い続け、
+   1 度も読めていなければ同梱の標準素材を使う
+4. シーンパックの `stage` から、全レイヤーで共通の座標と拡大を決める ([座標と拡大](character-pack.md#座標と拡大))
+5. `display.json` の `layers` の順に、レイヤーを下から重ねる。各レイヤーに専用の `<div>` (画面全体を覆い、重ね順はホストが決める) を作り、プラグインの `mount` を呼ぶ
+6. 毎フレーム (`requestAnimationFrame`) 各レイヤーの `update(view, dt)` を呼ぶ。読み直しで構成が変わったら、レイヤーを `destroy` して組み直す
+
+プラグインが例外を出したら、そのレイヤーだけを止めて ( `destroy` して要素を空にする) 記録し、ほかのレイヤーは描き続けます。
+
+## プラグイン
+
+プラグインは、`default` で次の形のオブジェクトを書き出す ES module です。
+
+```js
+export default {
+  id: "sprite",
+  async mount(el, ctx) {
+    // el: このレイヤーの <div>。中に DOM を作っても、canvas を作って何を使って描いてもよい
+    return {
+      update(view, dt) {},   // 毎フレーム。dt は前回からの秒数
+      resize(width, height) {},
+      destroy() {},          // 作ったものを片付ける (タイマー・イベント・WebGL のコンテキストなど)
+    };
+  },
+};
+```
+
+`ctx` には次が入ります。
+
+| 名前 | 内容 |
+|---|---|
+| `ctx.params` | `display.json` でこのレイヤーの `with` に書いたデータ (JSON)。検査はプラグインが行う |
+| `ctx.scene`・`ctx.character` | このレイヤーが使うシーンパック・キャラクターパック (読み込み済みの JSON と、その中の画像の URL を返す `url(path)`) |
+| `ctx.stage` | 画面の座標 (`width`・`height`) と、実際の画面への拡大 (`scale`・`offsetX`・`offsetY`・`rendering`)。全レイヤーで共通 |
+| `ctx.when(cond, view)` | 共通の表示条件 ([`when`](character-pack.md#表示条件-when)) を判定する |
+| `ctx.pickState(available, view)` | 割り当てのある状態の中から、`view.state` にいちばん近いものを返す (語彙のフォールバックを辿る) |
+| `ctx.log(...)` | 開発用の記録 (どのレイヤーからかが分かる形で出す) |
+
+### プラグインを足す
+
+1. `renderer/plugins/<id>/index.js` を書く。PixiJS・p5.js などを使うなら、そのライブラリの ES module 版を同じディレクトリに置いて import する
+2. `renderer/plugins/registry.js` に id と読み込み先を足す
+3. `display.json` の `layers` に `{ "use": "<id>", "with": { ... } }` を書く
+
+ホストが読み込むのは登録表にある id だけです。`display/` は設定リポジトリに書ける人が渡せるものなので、そこからコードは読み込みません ([ADR-0027](../decisions/0027-renderer-host-and-layer-plugins.md))。
+登録表に無い id のレイヤーは飛ばして描き続けます。
+
+### 標準プラグイン
+
+| id | 描くもの | 技術 |
+|---|---|---|
+| `backdrop` | シーンパックの背景とアイテム ([シーンパック](character-pack.md#シーンパック)) | DOM |
+| `sprite` | キャラクターパックのキャラクター ([キャラクターパック](character-pack.md#キャラクターパック)) | DOM |
+| `particles` | 汗・湯気などの粒 (`with.kind`・`with.when`) | Canvas 2D |
+| `cards` | 吹き出し ([ジョブの見せ方](character-pack.md#ジョブの見せ方)) | DOM (文字列は `textContent` で描く) |
+
+## view model
+
+プラグインが受け取る `view` です。状態プロトコルの snapshot から作り、どのプラグインで描いても同じ規則になるようにします。
+
+```js
+{
+  connected: true,               // エージェントにつながっているか
+  state: "working",              // マシン全体の状態。つながっていなければ "offline"
+  machine: { id: "mac-mini-1", displayName: "ぽち 1 号" } | null,
+  host: { cpu: 0.82, mem: 0.61, thermal: "nominal" } | null,   // null のときは負荷を描かない
+  jobs: 1,                       // 実行中のジョブの数 (ランナーの busy の数)
+  cards: [                       // 吹き出し。最大 3 枚
+    { key: "mac-mini-1-1", phase: "running", repo: "mylab/paper", workflow: "build", job: "latex",
+      actor: "alice", event: "pull_request", ref: "feat/login", elapsed: 42, conclusion: null },
+    { key: "done:mylab/paper:2026-12-02T12:30:00Z", phase: "done", ..., conclusion: "success" }
+  ],
+  more: 0,                       // 3 枚に入りきらなかった件数 (「ほか n 件」)
+  sync: { status: "ok", revision: "9b8e7d6" } | null,
+  now: 1764678896000             // view を作った時刻 (ms)
+}
+```
+
+- `cards` は、実行中のジョブ (`runners[].job`、開始の古い順) のあとに、終わってから 5 秒以内のジョブ (`recent[]`) を並べ、先頭 3 枚を出す。残りは `more` に数える
+- 実行中なのに `job` が `null` のランナー (API で busy と分かっただけ) は、カードにせず `jobs` にだけ数える
+- `conclusion` は状態プロトコルの値のまま。知らない値は `null` にそろえる

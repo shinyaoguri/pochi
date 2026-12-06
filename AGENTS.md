@@ -24,7 +24,9 @@ pochi で作業する AI エージェント (Claude Code・Codex など) に共�
 - [0001](docs/decisions/0001-record-decisions-and-defer-stack.md) が「CLAUDE.md の検証コマンド」と書く箇所は、
   いまはこのファイルの「検証コマンド」節を指す
 - 描画 (renderer) はビルド不要の素の JS で、npm の依存は持たない
-  ([0008](docs/decisions/0008-replaceable-renderer.md))
+  ([0008](docs/decisions/0008-replaceable-renderer.md))。技術に依らないホストと、描画を持つレイヤープラグインに分け、
+  プラグインの中は好きな Web 技術で書いてよい (ライブラリは同梱する)。プラグインのコードは renderer に同梱したものだけを動かし、
+  `display/` からは宣言 (JSON と画像) しか読まない ([0027](docs/decisions/0027-renderer-host-and-layer-plugins.md)・[renderer.md](docs/design/renderer.md))
 
 ## 検証コマンド
 
