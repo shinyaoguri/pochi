@@ -1,0 +1,12 @@
+{
+  "loop": false,
+  "steps": [
+    { "state": "working", "host": { "cpu": 0.88, "mem": 0.7, "thermal": "serious" },
+      "jobs": [
+        { "repo": "mylab/paper", "workflow": "build", "job": "latex", "actor": "alice", "event": "pull_request", "ref": "feat/figure", "startedAgo": 95 },
+        { "repo": "mylab/site", "workflow": "ci", "job": "test (macos, 1.27)", "actor": "bob", "event": "push", "ref": "main", "startedAgo": 40 },
+        { "repo": "mylab/app", "workflow": "release", "actor": "carol", "event": "workflow_dispatch", "ref": "v1.2.0", "startedAgo": 12 },
+        { "repo": "mylab/tools", "workflow": "nightly", "actor": "github-actions[bot]", "event": "schedule", "ref": "main", "startedAgo": 3 }
+      ] }
+  ]
+}

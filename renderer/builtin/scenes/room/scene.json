@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "name": "room",
+  "stage": { "width": 320, "height": 180, "rendering": "pixelated", "background": "#0e1116" },
+  "character": { "x": 128, "y": 152 },
+  "items": [
+    { "image": "wall.png", "x": 0, "y": 0 },
+    { "image": "window-day.png", "x": 40, "y": 26, "when": { "time": "06:00-18:00" } },
+    { "image": "window-night.png", "x": 40, "y": 26, "when": { "time": "18:00-06:00" } },
+    { "image": "shelf.png", "x": 270, "y": 60 },
+    { "image": "lamp-glow.png", "x": -6, "y": 64, "when": { "time": "18:00-06:00" } },
+    { "image": "lamp.png", "x": 16, "y": 88 },
+    { "image": "rug.png", "x": 83, "y": 144 },
+    { "image": "desk.png", "x": 168, "y": 108 },
+    { "image": "monitor-off.png", "x": 196, "y": 82,
+      "when": { "state": ["idle", "success", "failure", "cancelled", "offline", "syncing", "error"] } },
+    { "image": "monitor-on.png", "frames": 4, "fps": 3, "x": 196, "y": 82, "when": { "state": ["picking_up", "working"] } },
+    { "image": "mug.png", "x": 240, "y": 98 },
+    { "image": "plant.png", "x": 282, "y": 114, "front": true }
+  ]
+}

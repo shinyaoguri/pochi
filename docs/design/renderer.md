@@ -69,6 +69,7 @@ export default {
 | `ctx.params` | `display.json` でこのレイヤーの `with` に書いたデータ (JSON)。検査はプラグインが行う |
 | `ctx.scene`・`ctx.character` | このレイヤーが使うシーンパック・キャラクターパック (読み込み済みの JSON と、その中の画像の URL を返す `url(path)`) |
 | `ctx.stage` | 画面の座標 (`width`・`height`) と、実際の画面への拡大 (`scale`・`offsetX`・`offsetY`・`rendering`)。全レイヤーで共通 |
+| `ctx.stageBox()` | stage の座標で描ける要素を作って返す。画面への拡大と位置は、画面の大きさが変わってもホストが合わせ続ける |
 | `ctx.when(cond, view)` | 共通の表示条件 ([`when`](character-pack.md#表示条件-when)) を判定する |
 | `ctx.pickState(available, view)` | 割り当てのある状態の中から、`view.state` にいちばん近いものを返す (語彙のフォールバックを辿る) |
 | `ctx.log(...)` | 開発用の記録 (どのレイヤーからかが分かる形で出す) |
@@ -116,3 +117,20 @@ export default {
 - `cards` は、実行中のジョブ (`runners[].job`、開始の古い順) のあとに、終わってから 5 秒以内のジョブ (`recent[]`) を並べ、先頭 3 枚を出す。残りは `more` に数える
 - 実行中なのに `job` が `null` のランナー (API で busy と分かっただけ) は、カードにせず `jobs` にだけ数える
 - `conclusion` は状態プロトコルの値のまま。知らない値は `null` にそろえる
+- `connected` が `false` のときの `offline` は、エージェントにつながらないこと。状態プロトコルの `offline` (ランナーが GitHub につながらない) とは
+  見せ分けてよい (標準の `cards` は、パックの `lines` を使わずに「エージェントにつながっていません」と出す)
+
+## 開発のしかた
+
+ランナーも organization も無い手元の Mac で、表示側だけを動かせます。
+
+- `renderer/` を静的に配り (例: `python3 -m http.server 5173 --directory renderer`。Claude Code の `.claude/launch.json` の `renderer` も同じ)、
+  `http://localhost:5173/?mock=demo` を開く。筋書きは `dev/scenarios/` にあり、`?debug` で隅に状態を出す
+- 実際のエージェントにつなぐなら、手元の設定リポジトリを渡して起動する。`display/` を書き換えて試せる
+  (`--config-dir` のときは `sync.revision` が変わらないので、書き換えたらページを読み直す)
+
+  ```bash
+  pochi agent --hook-inbox ./tmp/inbox --config-dir ../pochi-config --allow-origin http://localhost:5173
+  ```
+
+- ロジックのテストは `node --test 'renderer/test/*.test.js'` (npm の依存は無い。`renderer/package.json` は ES modules にするためだけのもの)

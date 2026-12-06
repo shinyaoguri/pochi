@@ -30,7 +30,7 @@ pochi で作業する AI エージェント (Claude Code・Codex など) に共�
 
 ## 検証コマンド
 
-CI の `go-linux` / `go-macos` / `lint` / `pr-policy` ジョブと同じ:
+CI の `go-linux` / `go-macos` / `lint` / `pr-policy` / `renderer` ジョブと同じ:
 
 ```bash
 gofmt -l .
@@ -42,6 +42,7 @@ shellcheck scripts/*.sh internal/jobhook/*.sh
 actionlint
 actionlint templates/config/.github/workflows/*.yml
 PR_TITLE="feat: 例" ./scripts/check-pr-title.sh
+node --test 'renderer/test/*.test.js'
 ```
 
 `gofmt -l .` は何も出なければよい。`GOOS=linux go vet ./...` は、darwin 専用のファイルを外しても
@@ -87,7 +88,10 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
 - `internal/machine/` — マシン側の設定 (`/var/pochi/machine.json`: マシン ID・organization・App ID・設定リポジトリ) の読み書き。秘密は入れない
 - `internal/runner/` — actions/runner の取得・検証・展開と、organization への登録・削除 (`pochi runner`。[0020](docs/decisions/0020-runner-install-and-registration.md))。`_pochi` として動かし、pochi が作ったディレクトリには印を置く
 - テストは対象と同じディレクトリの `_test.go`
-- 表示側 (表示アプリの殻・renderer) は M4 でトップレベルの別ディレクトリに入る
+- `renderer/` — 標準 renderer ([renderer.md](docs/design/renderer.md)・[0027](docs/decisions/0027-renderer-host-and-layer-plugins.md))。
+  `runtime/` がホスト (依存ゼロ)、`plugins/` がレイヤープラグインと登録表 (`registry.js`)、`builtin/` が同梱の標準素材 (仮素材)、
+  `dev/scenarios/` がモックの筋書き。`?mock=demo` で、エージェント無しで動かせる。テストは `renderer/test/` (`node --test`)
+- 表示アプリの殻は M4 でトップレベルの別ディレクトリ (`app/`) に入る
 - `docs/design/` — 設計の叩き台
 - `docs/decisions/` — ADR (状態 / 文脈 / 決定 / 影響)。設計判断はここへ残す
 - `scripts/` — CI とローカルで共用する検査スクリプト

@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "name": "shiba",
+  "displayName": "柴犬のぽち (仮素材)",
+  "rendering": "pixelated",
+  "anchor": { "x": 0.5, "y": 1 },
+  "animations": {
+    "idle": [
+      { "atlas": "shiba.json", "tag": "idle", "weight": 3 },
+      { "atlas": "shiba.json", "tag": "wag", "weight": 2 },
+      { "atlas": "shiba.json", "tag": "yawn", "weight": 1, "loop": false }
+    ],
+    "picking_up": { "atlas": "shiba.json", "tag": "alert" },
+    "working": { "atlas": "shiba.json", "tag": "work", "speedBy": { "metric": "cpu", "range": [0.6, 2.0] } },
+    "success": { "atlas": "shiba.json", "tag": "happy", "loop": false },
+    "failure": { "atlas": "shiba.json", "tag": "sad" },
+    "offline": { "atlas": "shiba.json", "tag": "sleep" }
+  },
+  "overlays": [
+    { "image": "sweat.png", "frames": 4, "fps": 8, "offset": { "x": 4, "y": -46 },
+      "when": { "metric": "mem", "above": 0.9 } }
+  ],
+  "lines": {
+    "picking_up": "ジョブを受け取ったワン!",
+    "working": "{actor} さんの {repo} をビルド中だワン",
+    "success": "できたワン!",
+    "failure": "失敗しちゃったワン…",
+    "offline": "GitHub につながらないワン…",
+    "syncing": "設定を反映中だワン",
+    "error": "設定の反映に失敗したワン (前の設定で動いてるワン)"
+  }
+}

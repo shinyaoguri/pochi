@@ -1,5 +1,5 @@
 # GitHub Actions と Go モジュールの依存を週次で監視する。
-# 標準 renderer は npm の依存を持たないので、エコシステムはこの 2 つだけ (docs/decisions/0008)。
+# 標準 renderer は npm の依存を持たないので、エコシステムはこの 2 つだけ (docs/decisions/0008・0027)。
 version: 2
 updates:
   - package-ecosystem: github-actions
