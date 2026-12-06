@@ -1,0 +1,149 @@
+:root {
+  color-scheme: dark;
+  --bg: #0e1116;
+  --card-bg: rgba(250, 247, 240, 0.95);
+  --card-fg: #1f1a14;
+  --card-sub: #6b6259;
+  --ok: #2f8f4e;
+  --ng: #c2412d;
+  --run: #2b6cb0;
+  --muted: #8a8178;
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", system-ui, sans-serif;
+}
+
+#stage {
+  position: fixed;
+  inset: 0;
+}
+
+.layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.stage-box {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  overflow: hidden;
+}
+
+.stage-box[data-rendering="pixelated"],
+.sprite[data-rendering="pixelated"] {
+  image-rendering: pixelated;
+}
+
+.stage-box[data-rendering="smooth"] .sprite:not([data-rendering]),
+.sprite[data-rendering="smooth"] {
+  image-rendering: auto;
+}
+
+.sprite {
+  position: absolute;
+  left: 0;
+  top: 0;
+  background-repeat: no-repeat;
+}
+
+.stage-box canvas {
+  display: block;
+}
+
+/* 吹き出し */
+.cards {
+  position: absolute;
+  top: 4vmin;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(56vmin, 90vw);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1.2vmin;
+  font-size: 2.2vmin;
+}
+
+.cards .line {
+  align-self: center;
+  background: var(--card-bg);
+  color: var(--card-fg);
+  padding: 1vmin 2vmin;
+  border-radius: 2vmin;
+  font-weight: 600;
+  position: relative;
+}
+
+.cards .badge {
+  align-self: center;
+  color: #fff;
+  background: var(--run);
+  border-radius: 999px;
+  padding: 0.3vmin 1.6vmin;
+  font-size: 1.8vmin;
+}
+
+.cards .card {
+  background: var(--card-bg);
+  color: var(--card-fg);
+  border-radius: 1.4vmin;
+  padding: 1vmin 1.6vmin;
+  border-left: 0.8vmin solid var(--run);
+}
+
+.cards .card.ok { border-left-color: var(--ok); }
+.cards .card.ng { border-left-color: var(--ng); }
+.cards .card.muted { border-left-color: var(--muted); }
+
+.cards .head {
+  display: flex;
+  justify-content: space-between;
+  gap: 1vmin;
+  font-weight: 600;
+}
+
+.cards .title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cards .right {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.cards .card.ok .right { color: var(--ok); }
+.cards .card.ng .right { color: var(--ng); }
+
+.cards .job,
+.cards .who {
+  color: var(--card-sub);
+  font-size: 1.8vmin;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cards .more {
+  align-self: center;
+  color: #e9e3d8;
+  font-size: 1.8vmin;
+}
+
+#debug {
+  position: fixed;
+  right: 8px;
+  bottom: 8px;
+  color: #9aa4b2;
+  font: 12px/1.4 ui-monospace, monospace;
+  white-space: pre;
+}

@@ -1,0 +1,20 @@
+{
+  "loop": true,
+  "steps": [
+    { "after": 3, "state": "idle" },
+    { "after": 6, "state": "picking_up",
+      "jobs": [{ "repo": "mylab/paper", "workflow": "build", "actor": "alice", "event": "pull_request", "ref": "feat/figure", "startedAgo": 0 }] },
+    { "after": 1.5, "state": "working", "host": { "cpu": 0.45, "mem": 0.5, "thermal": "nominal" },
+      "jobs": [{ "repo": "mylab/paper", "workflow": "build", "job": "latex", "actor": "alice", "event": "pull_request", "ref": "feat/figure", "startedAgo": 2 }] },
+    { "after": 5, "state": "working", "host": { "cpu": 0.93, "mem": 0.95, "thermal": "fair" },
+      "jobs": [{ "repo": "mylab/paper", "workflow": "build", "job": "latex", "actor": "alice", "event": "pull_request", "ref": "feat/figure", "startedAgo": 7 }] },
+    { "after": 6, "state": "success",
+      "recent": [{ "repo": "mylab/paper", "workflow": "build", "actor": "alice", "event": "pull_request", "ref": "feat/figure", "conclusion": "success", "finishedAgo": 0 }] },
+    { "after": 4, "state": "working", "host": { "cpu": 0.7, "mem": 0.5, "thermal": "nominal" },
+      "jobs": [{ "repo": "mylab/site", "workflow": "deploy", "job": "test (macos)", "actor": "dependabot[bot]", "event": "push", "ref": "main", "startedAgo": 3 }] },
+    { "after": 6, "state": "failure",
+      "recent": [{ "repo": "mylab/site", "workflow": "deploy", "actor": "dependabot[bot]", "event": "push", "ref": "main", "conclusion": "failure", "finishedAgo": 0 }] },
+    { "after": 4, "state": "offline", "connected": false },
+    { "after": 5, "state": "error", "sync": { "status": "error", "revision": "dev", "checkedAt": null } }
+  ]
+}
