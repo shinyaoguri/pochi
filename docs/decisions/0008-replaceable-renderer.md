@@ -2,7 +2,7 @@
 
 ## 状態
 
-採用 (2026-12-02)。[0002](0002-swift-and-web-rendering.md) の描画の部分 (TypeScript + PixiJS) を置き換える。エージェントが renderer とキャラクターパックを配る部分と、ツールチェーンを Swift の 1 系統に保つ前提は [0012](0012-split-monitor-and-display.md) で置き換え
+採用 (2026-12-02)。[0002](0002-swift-and-web-rendering.md) の描画の部分 (TypeScript + PixiJS) を置き換える。エージェントが renderer とキャラクターパックを配る部分と、ツールチェーンを Swift の 1 系統に保つ前提は [0012](0012-split-monitor-and-display.md) で置き換え。標準 renderer を素の JavaScript + Canvas 2D で書く部分は [0027](0027-renderer-host-and-layer-plugins.md) で、ホストとレイヤープラグインに分ける形に置き換え
 
 ## 文脈
 

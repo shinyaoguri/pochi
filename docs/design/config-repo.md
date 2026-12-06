@@ -10,12 +10,16 @@ Mac 1 台につき 1 つの GitHub リポジトリ (private を想定) を、そ
 pochi-config/
 ├── pochi.yaml              # このマシンの設定 (監視側が読む)
 └── display/                # 表示側のファイル (監視側は解釈せずに配る)
-    ├── display.json        # どのキャラクターを使うか (character-pack.md)
-    └── characters/
-        ├── shiba/          # キャラクターパック (character-pack.md)
-        │   ├── character.json
-        │   └── *.png
-        └── neko/
+    ├── display.json        # どのシーンとキャラクターを、どう重ねるか (character-pack.md)
+    ├── characters/
+    │   ├── shiba/          # キャラクターパック (character-pack.md)
+    │   │   ├── character.json
+    │   │   └── *.png
+    │   └── neko/
+    └── scenes/
+        └── room/           # シーンパック: 背景とアイテム (character-pack.md)
+            ├── scene.json
+            └── *.png
 ```
 
 `pochi.yaml` は監視側の設定、`display/` は表示側のファイルです。監視側は `display/` の中身を解釈しません ([ADR-0012](../decisions/0012-split-monitor-and-display.md))。
