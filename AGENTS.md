@@ -65,6 +65,8 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
 - `cmd/pochi/agent.go` — `pochi agent` の入口 (sampler・hook の読み取り・状態モデル・HTTP サーバーをつなぐ)
 - `cmd/pochi/agent_wiring.go`・`agent_auth.go` — 設定の同期・API の補完・リコンサイルを状態モデルへつなぐ配線と、
   最初に要るときまで作らないトークンの取得元 ([0026](docs/decisions/0026-agent-wiring.md))。外部 (置き場・GitHub・時計・ランナーと LaunchDaemon の境界) は `agentDeps` で差し替える
+- `cmd/pochi/agent_doctor.go` — エージェントが起動時と 1 日 1 回回す `internal/doctor` の検査 ([0032](docs/decisions/0032-doctor.md))。状態にもログにも、警告の id までしか出さない。
+  `agentDeps.doctor` のゼロ値は「調べない」(テストが、動かしている Mac を調べないように)
 - `cmd/pochi/init.go` — `pochi init` ([0025](docs/decisions/0025-init-and-machine-settings.md))。root で通して動かし、`_pochi` の段は同じコマンドを起こし直す。
   段を足すときは「済んでいるかを先に確かめる」形を保つ。`machineTokens` は、エージェントがマシン側の設定からトークンの取得元を作るのにも使う
 - `cmd/pochi/install.go` — `pochi install` (自分を `service.Layout.BinPath` へ置く) と `pochi uninstall` (`pochi init` の逆) ([0028](docs/decisions/0028-distribution-and-uninstall.md))
@@ -74,7 +76,7 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
 - `internal/protocol/` — 状態プロトコル ([state-protocol.md](docs/design/state-protocol.md)) の語彙と、`Snapshot` の型。
   文書・JSON Schema (`schema/v1/`) と一緒に直す。`schematest/` は、JSON がスキーマに合うかを確かめるテスト用の検証器
   (対応するキーワードを絞ってある。スキーマに語彙を足すときは、ここにも足す)
-- `internal/state/` — 入力 (hook・補完・ランナーの online/busy・負荷・同期) から snapshot を組み立てる状態モデル。
+- `internal/state/` — 入力 (hook・補完・ランナーの online/busy・負荷・同期・検査の警告) から snapshot を組み立てる状態モデル。
   マシン全体の `state` の決め方と、時間で決まる部分 (一瞬の状態・結果を待つ長さ) を持つ。HTTP も GitHub も知らない
 - `internal/server/` — `/v1/state`・`/v1/events` (SSE)・`/v1/display/...` の配信。`Host` と `Origin` の検査、`display/` の境界を持つ
 - `schema/v1/` — 状態プロトコルの JSON Schema と、その例 (表示側が fixture に使う)。監視側にも表示側にも属さない契約なので `internal/` の外に置く

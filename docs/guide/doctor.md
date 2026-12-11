@@ -23,6 +23,17 @@ sudo pochi doctor
 
 警告があっても終了コードは 0 です。ランナーもエージェントも止めません。
 
+## 画面の印
+
+エージェント (`pochi agent`) も、起動時と 1 日 1 回、同じ検査をします。警告があると、表示アプリの隅に「設定の確認 2 件 `pochi doctor`」のような小さな印が出ます。
+
+- 印に出るのは件数だけ。中身は、その Mac で `sudo pochi doctor` を実行して見る (エージェントは置き場や秘密鍵も調べられるので、sudo なしだと件数が合わないことがある)
+- 「調べられない」は数えない
+- 直したあと、印は次の検査まで残る。すぐ消すにはエージェントを起こし直す: `sudo launchctl kickstart -k system/io.github.shinyaoguri.pochi.agent`
+- 承知のうえで残している警告 (下の FileVault や SSH) でも、印は出続ける。印を出したくなければ、設定リポジトリの `display/display.json` に `layers` を書き、
+  `doctor` の行を入れない ([レイヤー](../design/character-pack.md#レイヤー))。印はどの警告のものもまとめて消える
+- `pochi init` の前と、`--config-dir` を付けたエージェントでは調べない
+
 ## 項目
 
 | 項目 | 補足 |

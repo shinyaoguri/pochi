@@ -92,6 +92,8 @@ curl -s http://127.0.0.1:27624/v1/state
 - [ ] LaunchDaemon として `_pochi` で動くエージェントが、`/var/pochi/machine.json`・秘密鍵・`/var/pochi/config` を読み書きできる
   (上の `sync` が `ok` になれば足りる) `[0026]`
 - [ ] 実際の GitHub で、App の JWT → インストール ID → インストールトークンの流れが通る (上と同じ) `[0026]`
+- [ ] 起動から 15 秒ほどで `doctor` が `null` でなくなり、`warnings` が、3 の `_pochi` での `pochi doctor` の警告と一致する。
+  説明やパスは、`/v1/state` にもエージェントのログにも出ていない `[0032]`
 
 ## 5. ジョブを流す
 
