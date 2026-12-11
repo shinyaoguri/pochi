@@ -267,7 +267,8 @@ func TestAgentServesStateFromHooksAndHost(t *testing.T) {
 	}
 }
 
-// 既定では、ほかのオリジンのページから読めない。--allow-origin で許可したオリジンだけが読める。
+// 既定で読めるのは表示アプリ (pochi://app) だけ。ほかのオリジンのページは --allow-origin で許可したものだけが読め、
+// 許可を足しても表示アプリは読めるままになる。
 func TestAgentCORSFlags(t *testing.T) {
 	get := func(a *testAgent, origin string) *http.Response {
 		t.Helper()
@@ -285,11 +286,16 @@ func TestAgentCORSFlags(t *testing.T) {
 	}
 
 	a := startAgent(t)
-	if resp := get(a, "http://localhost:5173"); resp.StatusCode != http.StatusForbidden {
-		t.Errorf("既定: status = %d", resp.StatusCode)
+	if resp := get(a, "pochi://app"); resp.StatusCode != http.StatusOK || resp.Header.Get("Access-Control-Allow-Origin") != "pochi://app" {
+		t.Errorf("既定の表示アプリ: status = %d, ACAO = %q", resp.StatusCode, resp.Header.Get("Access-Control-Allow-Origin"))
+	}
+	for _, origin := range []string{"http://localhost:5173", "null", "pochi://other"} {
+		if resp := get(a, origin); resp.StatusCode != http.StatusForbidden {
+			t.Errorf("既定の %s: status = %d", origin, resp.StatusCode)
+		}
 	}
 
-	b := startAgent(t, "--allow-origin", "http://localhost:5173", "--allow-origin", "pochi://app")
+	b := startAgent(t, "--allow-origin", "http://localhost:5173")
 	for _, origin := range []string{"http://localhost:5173", "pochi://app"} {
 		resp := get(b, origin)
 		if resp.StatusCode != http.StatusOK || resp.Header.Get("Access-Control-Allow-Origin") != origin {
