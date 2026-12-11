@@ -5,13 +5,17 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 
 	"github.com/shinyaoguri/pochi/internal/config"
+	"github.com/shinyaoguri/pochi/internal/displaypack"
 )
 
 // runValidate は `pochi validate [<dir>]`。設定リポジトリのディレクトリを検査し、問題を 1 行に 1 件ずつ列挙する。
 // 設定リポジトリの CI から呼ぶので、GitHub にもマシンの状態にも触れない (docs/design/config-repo.md)。
+//
+// display/ のパックの書式を見るのはここだけで、エージェントの同期の検査 (config.Load) には入れない (docs/decisions/0030)。
 func runValidate(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("pochi validate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -43,22 +47,35 @@ func runValidate(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	var problems config.Problems
-	switch {
-	case err == nil:
-		fmt.Fprintf(stdout, "%s: 問題は見つかりませんでした\n", filepath.Join(dir, config.FileName))
-		return exitOK
-	case errors.As(err, &problems):
-		for _, p := range problems {
-			// 手元でも CI のログでも辿れるよう、指定されたディレクトリからのパスにする
-			p.File = filepath.Join(dir, filepath.FromSlash(p.File))
-			fmt.Fprintln(stderr, p)
-		}
-		fmt.Fprintf(stderr, "pochi validate: %d 件の問題が見つかりました\n", len(problems))
-		return exitError
-	default:
+	if err != nil && !errors.As(err, &problems) {
 		fmt.Fprintf(stderr, "pochi validate: %v\n", err)
 		return exitError
 	}
+	// pochi.yaml に問題があっても、display/ の問題まで一度に見せる
+	display, err := displaypack.Check(os.DirFS(dir))
+	if err != nil {
+		fmt.Fprintf(stderr, "pochi validate: %v\n", err)
+		return exitError
+	}
+	problems = append(problems, display.Problems...)
+
+	// 手元でも CI のログでも辿れるよう、指定されたディレクトリからのパスにする
+	located := func(p config.Problem) config.Problem {
+		p.File = filepath.Join(dir, filepath.FromSlash(p.File))
+		return p
+	}
+	for _, p := range display.Notes {
+		fmt.Fprintf(stdout, "お知らせ: %s\n", located(p))
+	}
+	if len(problems) == 0 {
+		fmt.Fprintf(stdout, "%s: 問題は見つかりませんでした\n", filepath.Join(dir, config.FileName))
+		return exitOK
+	}
+	for _, p := range problems {
+		fmt.Fprintln(stderr, located(p))
+	}
+	fmt.Fprintf(stderr, "pochi validate: %d 件の問題が見つかりました\n", len(problems))
+	return exitError
 }
 
 func validateUsage(w io.Writer) {
@@ -68,8 +85,15 @@ func validateUsage(w io.Writer) {
   pochi validate [--org <org>] [<dir>]
 
 <dir> は設定リポジトリのディレクトリ (省略するとカレントディレクトリ)。
-pochi.yaml のスキーマと、pochi.yaml と display/ 配下の秘密情報らしき文字列を検査し、
-問題があれば列挙して 0 以外で終わる。
+次のものを検査し、問題があれば列挙して 0 以外で終わる。
+
+  - pochi.yaml のスキーマ
+  - display/ の display.json・キャラクターパック・シーンパックの書式と、参照する画像などがあるか
+    (標準 renderer の書式。ここが誤っていても、エージェントはランナーの構成を反映し続ける)
+  - pochi.yaml と display/ 配下の秘密情報らしき文字列
+
+display.json が display/ に無いパックを指しているときは、お知らせだけを出す
+(表示側が同梱の素材で描くので、誤りとは限らない)。
 
   --org <org>  runners[].scope がどれも organization <org> を指しているかも調べる
                (マシンが登録できるのは pochi init で決めた organization だけ。

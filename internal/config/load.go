@@ -20,6 +20,8 @@ func LoadDir(dir string) (*Config, error) {
 //
 // 検査するのは pochi.yaml のスキーマと、pochi.yaml と display/ 配下の秘密情報らしき文字列。
 // display/ の書式は表示側のものなので解釈しない (docs/decisions/0012)。display/ は無くてもよい。
+// エージェントの同期も使うので、パックの書式の検査 (internal/displaypack。pochi validate だけが呼ぶ) をここに足さない
+// (docs/decisions/0030)。
 //
 // 設定に問題があるときの error は Problems (errors.As で取り出せる)。それ以外の error は読み込みの失敗。
 func Load(fsys fs.FS) (*Config, error) {
