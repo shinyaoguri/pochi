@@ -1,0 +1,320 @@
+package doctor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os/user"
+	"regexp"
+	"strings"
+
+	"github.com/shinyaoguri/pochi/internal/ghauth"
+	"github.com/shinyaoguri/pochi/internal/machine"
+	"github.com/shinyaoguri/pochi/internal/runner"
+	"github.com/shinyaoguri/pochi/internal/service"
+)
+
+// 実行するコマンドは絶対パスで呼ぶ。root で動かされたときに、PATH に置かれた同名のものを拾わないようにする。
+// どれも設定を読むだけで、管理者権限は要らない。
+const (
+	fdesetupPath  = "/usr/bin/fdesetup"
+	launchctlPath = "/bin/launchctl"
+	firewallPath  = "/usr/libexec/ApplicationFirewall/socketfilterfw"
+)
+
+// 調べられなかったときの、次の手。
+const (
+	hintRoot = "sudo pochi doctor で実行すると調べられる"
+	hintInit = "sudo pochi init のあとで調べる"
+)
+
+// run はコマンドを実行し、前後の空白を除いた出力と終了コードを返す。起動できなければ err を返す。
+func (c *Checker) run(ctx context.Context, argv ...string) (out string, code int, err error) {
+	raw, err := c.Cmd.Run(ctx, argv)
+	out = strings.TrimSpace(string(raw))
+	var exitErr *service.ExitError
+	if errors.As(err, &exitErr) {
+		return out, exitErr.Code, nil
+	}
+	return out, 0, err
+}
+
+// unexpected は、コマンドの結果が知っている形でなかったときの結果。版の違いで文言が変わっても「問題なし」にしない。
+func unexpected(hint, command, out string, code int) finding {
+	line, _, _ := strings.Cut(out, "\n")
+	return unknown(hint, "%s の結果を読めない (終了コード %d: %q)", command, code, line)
+}
+
+// checkFileVault は、起動ボリュームの暗号化を調べる。
+// `fdesetup isactive` は、有効なら true と 0、無効なら false と 1 を返すと man page にある。
+func (c *Checker) checkFileVault(ctx context.Context) finding {
+	const settings = "システム設定 > プライバシーとセキュリティ > FileVault"
+	out, code, err := c.run(ctx, fdesetupPath, "isactive")
+	switch {
+	case err != nil:
+		return unknown(settings+" で確かめる", "fdesetup を実行できない: %v", err)
+	case code == 0 && out == "true":
+		return ok("有効")
+	case code == 1 && out == "false":
+		return warning(settings+" で有効にする (有効にすると、再起動のあと誰かがロックを解くまでランナーは動かない)",
+			"無効。GitHub App の秘密鍵が、暗号化されずにディスクに載っている")
+	}
+	return unexpected(settings+" で確かめる", "fdesetup isactive", out, code)
+}
+
+// launchctlNotFound は、`launchctl print` が、サービスが読み込まれていないときに返す終了コード
+// (`launchctl error 113` = Could not find specified service)。
+const launchctlNotFound = 113
+
+// checkSharing は、macOS の共有サービスが launchd に読み込まれているかで、有効かを調べる。
+func (c *Checker) checkSharing(ctx context.Context, name, label, plist string) finding {
+	settings := "システム設定 > 一般 > 共有 > " + name
+	// この macOS に無いラベルを問い合わせても「読み込まれていない」と返る。名前が変わっただけのものを
+	// 「問題なし」としないよう、定義があることを先に確かめる
+	if _, err := c.lstat(plist); err != nil {
+		return unknown(settings+" で確かめる", "この macOS でのサービスの定義 (%s) を確かめられない", plist)
+	}
+	out, code, err := c.run(ctx, launchctlPath, "print", "system/"+label)
+	switch {
+	case err != nil:
+		return unknown(settings+" で確かめる", "launchctl を実行できない: %v", err)
+	case code == 0:
+		return warning("使っていなければ "+settings+" をオフにする", "有効。ネットワークからこの Mac に入れる")
+	case code == launchctlNotFound:
+		return ok("無効")
+	}
+	return unexpected(settings+" で確かめる", "launchctl print system/"+label, out, code)
+}
+
+func (c *Checker) checkRemoteLogin(ctx context.Context) finding {
+	return c.checkSharing(ctx, "リモートログイン", "com.openssh.sshd", "/System/Library/LaunchDaemons/ssh.plist")
+}
+
+func (c *Checker) checkScreenSharing(ctx context.Context) finding {
+	return c.checkSharing(ctx, "画面共有", "com.apple.screensharing", "/System/Library/LaunchDaemons/com.apple.screensharing.plist")
+}
+
+// firewallRE は `socketfilterfw --getglobalstate` の出力 (`Firewall is enabled. (State = 1)` など)。
+var firewallRE = regexp.MustCompile(`^Firewall is ([a-z]+)\b.*\(State = ([0-9]+)\)$`)
+
+// checkFirewall は、アプリケーションファイアウォールを調べる。
+func (c *Checker) checkFirewall(ctx context.Context) finding {
+	const settings = "システム設定 > ネットワーク > ファイアウォール"
+	out, code, err := c.run(ctx, firewallPath, "--getglobalstate")
+	if err != nil {
+		return unknown(settings+" で確かめる", "socketfilterfw を実行できない: %v", err)
+	}
+	if match := firewallRE.FindStringSubmatch(out); code == 0 && match != nil {
+		// 言葉と番号の両方が知っている組み合わせのときだけ決める。1 は有効、2 は「すべての受信接続をブロック」
+		switch word, state := match[1], match[2]; {
+		case word == "disabled" && state == "0":
+			return warning(settings+" で有効にする", "無効")
+		case word == "enabled" && state == "1", word != "disabled" && state == "2":
+			return ok("有効")
+		}
+	}
+	return unexpected(settings+" で確かめる", "socketfilterfw --getglobalstate", out, code)
+}
+
+// checkDataPermissions は、pochi の置き場の所有者と権限を、用意する側 (service.Layout.Dirs) の値と比べる。
+func (c *Checker) checkDataPermissions(context.Context) finding {
+	if _, err := c.lstat(c.Layout.DataDir); errors.Is(err, fs.ErrNotExist) {
+		return unknown(hintInit, "%s がまだ無い", c.Layout.DataDir)
+	}
+	var problems, skipped []string
+	denied := false
+	for _, dir := range c.Layout.Dirs() {
+		info, err := c.lstat(dir.Path)
+		if err != nil {
+			reason := "調べられない"
+			switch {
+			case isDenied(err):
+				denied, reason = true, "読む権限が無い"
+			case errors.Is(err, fs.ErrNotExist):
+				reason = "無い"
+			}
+			skipped = append(skipped, fmt.Sprintf("%s (%s)", dir.Path, reason))
+			continue
+		}
+		uid, err := c.lookupUID(dir.Owner)
+		if err != nil {
+			skipped = append(skipped, fmt.Sprintf("%s (ユーザー %s が分からない)", dir.Path, dir.Owner))
+			continue
+		}
+		if err := dir.Check(info, uid); err != nil {
+			problems = append(problems, message(err))
+		}
+	}
+	hint := "sudo pochi runner setup で用意し直す"
+	switch {
+	case len(problems) > 0:
+		return warning(hint, "%s", strings.Join(problems, "、"))
+	case denied:
+		return unknown(hintRoot, "調べられない場所がある: %s", strings.Join(skipped, "、"))
+	case len(skipped) > 0:
+		return unknown(hint, "調べられない場所がある: %s", strings.Join(skipped, "、"))
+	}
+	return ok("どれも想定どおり")
+}
+
+// checkPrivateKey は、秘密鍵のファイルを開かずに、読むときと同じ条件 (ghauth) を満たすかを調べる。
+func (c *Checker) checkPrivateKey(context.Context) finding {
+	uid, err := c.lookupUID(c.Layout.User)
+	if err != nil {
+		var missing user.UnknownUserError
+		if errors.As(err, &missing) {
+			return unknown(hintInit, "ユーザー %s がまだ無い", c.Layout.User)
+		}
+		return unknown("", "ユーザー %s を調べられない: %v", c.Layout.User, err)
+	}
+	err = c.checkKey(c.KeyPath, uid)
+	switch {
+	case err == nil:
+		return ok("%s だけが読める", c.Layout.User)
+	case errors.Is(err, ghauth.ErrInsecureKeyFile):
+		return warning(fmt.Sprintf("sudo chown %s:%s と sudo chmod 600 で直す。ほかの人に読まれたおそれがあれば、App の設定画面で鍵を作り直す",
+			c.Layout.User, c.Layout.Group), "%s", message(err))
+	case isDenied(err):
+		return unknown(hintRoot, "%s を読む権限が無い", c.KeyPath)
+	case errors.Is(err, fs.ErrNotExist):
+		return unknown(hintInit, "%s がまだ無い", c.KeyPath)
+	}
+	return unknown("", "%s", message(err))
+}
+
+// checkSudoers は、エージェントに許した sudo の条件を調べる: sudoers が pochi の置いた文面のままで、
+// 許しているバイナリを隠しユーザーが書き換えられないこと (service.CheckSudoersBinary)。
+//
+// 文面は root でないと読めない (0440)。読めなければ、既定の置き場のバイナリに問題が無くても「問題なし」とは言わない。
+func (c *Checker) checkSudoers(context.Context) finding {
+	const fix = "sudo pochi install で置き直し、sudo pochi service install agent を実行する"
+	place := c.Layout.SudoersPlacement()
+	info, err := c.lstat(place.Path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		if _, err := c.lstat(c.Layout.PlistPath(service.AgentLabel())); err != nil {
+			return unknown(hintInit, "エージェントの LaunchDaemon も %s もまだ無い", place.Path)
+		}
+		reason := ""
+		if err := c.checkBinary(c.Layout.BinPath); err != nil {
+			reason = fmt.Sprintf(" (置けない理由: %s)", message(err))
+		}
+		return warning(fix, "%s が無い%s。エージェントは、設定の変更に合わせてランナーの LaunchDaemon を増減できない", place.Path, reason)
+	case isDenied(err):
+		return unknown(hintRoot, "%s を調べる権限が無い", place.Path)
+	case err != nil:
+		return unknown("", "%s を調べられない: %v", place.Path, err)
+	}
+	uid, err := c.lookupUID(place.Owner)
+	if err != nil {
+		return unknown("", "ユーザー %s を調べられない: %v", place.Owner, err)
+	}
+	if err := place.Check(info, uid); err != nil {
+		return warning(fix, "%s", message(err))
+	}
+
+	bin, readable := c.Layout.BinPath, true
+	data, err := c.readFile(place.Path)
+	switch {
+	case isDenied(err):
+		readable = false
+	case err != nil:
+		return unknown("", "%s を読めない: %v", place.Path, err)
+	default:
+		if bin, err = service.SudoersBinary(c.Layout, data); err != nil {
+			return warning(fix, "%s が、pochi の置く文面と違う", place.Path)
+		}
+	}
+
+	err = c.checkBinary(bin)
+	switch {
+	case isDenied(err), !readable && errors.Is(err, fs.ErrNotExist):
+		// 読めない文面が、既定の置き場でないバイナリを指しているかもしれない
+		return unknown(hintRoot, "許しているバイナリを確かめられない: %s", message(err))
+	case err != nil:
+		return warning(fix, "%s に sudo を許したバイナリの条件を満たさない: %s", c.Layout.User, message(err))
+	case !readable:
+		return unknown(hintRoot, "%s に問題は無いが、%s の文面を読む権限が無い", bin, place.Path)
+	}
+	return ok("%s のランナーの登録と解除だけを許している", bin)
+}
+
+// checkRunnerVersion は、導入済みのランナーが最新の版かを調べる。
+func (c *Checker) checkRunnerVersion(ctx context.Context) finding {
+	list, err := c.Runners.List()
+	switch {
+	case isDenied(err):
+		return unknown(hintRoot, "%s を読む権限が無い", c.Layout.RunnersDir)
+	case err != nil:
+		return unknown("", "%s", message(err))
+	}
+	versions := map[string]string{}
+	var names, skipped []string
+	for _, inst := range list {
+		if !inst.Registered {
+			continue // 登録の途中で止まった作りかけ。動いていない
+		}
+		version, err := c.Runners.InstalledVersion(inst)
+		if err != nil {
+			skipped = append(skipped, message(err))
+			continue
+		}
+		names = append(names, inst.Name)
+		versions[inst.Name] = version
+	}
+	if len(names) == 0 {
+		if len(skipped) > 0 {
+			return unknown("", "%s", strings.Join(skipped, "、"))
+		}
+		// 比べるものが無ければ、GitHub にも問い合わせない
+		return unknown(hintInit, "導入済みのランナーが無い")
+	}
+
+	latest, err := c.Runners.LatestRelease(ctx)
+	if err != nil {
+		return unknown("ネットワークを確かめて、しばらくしてからやり直す", "%s", message(err))
+	}
+	var old []string
+	for _, name := range names {
+		older, err := runner.OlderVersion(versions[name], latest.Version)
+		if err != nil {
+			skipped = append(skipped, message(err))
+		} else if older {
+			old = append(old, fmt.Sprintf("%s (%s)", name, versions[name]))
+		}
+	}
+	switch {
+	case len(old) > 0:
+		return warning("ランナーは普通、自分で更新する。何日も変わらなければ、ランナーのログを確かめるか作り直す",
+			"最新の %s より古い: %s", latest.Version, strings.Join(old, "、"))
+	case len(skipped) > 0:
+		return unknown("", "%s", strings.Join(skipped, "、"))
+	}
+	return ok("どれも最新 (%s)", latest.Version)
+}
+
+// checkForkPRApproval は、確かめる画面を案内する。
+//
+// 設定を返す API (`GET /orgs/{org}/actions/permissions/fork-pr-contributor-approval`) には organization の
+// Administration: read が要り、pochi の App は持たない。権限は増やさないので、いつも「調べられない」になる
+// (docs/decisions/0032)。
+func (c *Checker) checkForkPRApproval(context.Context) finding {
+	org := "<org>"
+	if m, err := machine.Load(c.Layout.MachineFile); err == nil {
+		org = m.Org
+	}
+	return unknown(
+		fmt.Sprintf("https://github.com/organizations/%s/settings/actions の「Approval for running fork pull request workflows from contributors」"+
+			"で、Require approval for all external contributors を選ぶ", org),
+		"pochi の GitHub App には、この設定を読む権限 (Administration: read) を持たせていない")
+}
+
+// message は、ほかのパッケージの誤りから、先頭のパッケージ名 (`service: ` など) を除いて表示用にする。
+func message(err error) string {
+	text := err.Error()
+	for _, prefix := range []string{"service: ", "ghauth: ", "runner: "} {
+		text = strings.TrimPrefix(text, prefix)
+	}
+	return text
+}
