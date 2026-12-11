@@ -81,6 +81,46 @@ func TestValidateListsProblems(t *testing.T) {
 	}
 }
 
+// --org を渡すと、runners[].scope がその organization を指しているかも調べる (#62)
+func TestValidateOrg(t *testing.T) {
+	twoRunners := validConfig + "  - scope: org:otherlab\n    count: 1\n"
+	tests := []struct {
+		name       string
+		yaml       string
+		args       []string
+		wantCode   int
+		wantStderr []string
+	}{
+		{"一致", validConfig, []string{"--org", "mylab"}, exitOK, nil},
+		{"大文字と小文字は区別しない", validConfig, []string{"--org", "MyLab"}, exitOK, nil},
+		{"--org が無ければ調べない", twoRunners, nil, exitOK, nil},
+		{"別の organization", twoRunners, []string{"--org", "mylab"}, exitError, []string{
+			"pochi.yaml:8: runners[1].scope: organization mylab を指してください", "1 件の問題",
+		}},
+		{"スキーマの問題が先", strings.Replace(twoRunners, "org:mylab", "repo:mylab/app", 1), []string{"--org", "mylab"}, exitError, []string{
+			"runners[0].scope: ", "1 件の問題",
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := writeConfig(t, tt.yaml)
+			var stdout, stderr bytes.Buffer
+			args := append(append([]string{"validate"}, tt.args...), dir)
+			if code := run(args, &stdout, &stderr); code != tt.wantCode {
+				t.Fatalf("終了コード = %d, want %d (stderr: %s)", code, tt.wantCode, stderr.String())
+			}
+			for _, want := range tt.wantStderr {
+				if !strings.Contains(stderr.String(), want) {
+					t.Errorf("stderr が %q を含まない:\n%s", want, stderr.String())
+				}
+			}
+			if tt.wantStderr == nil && stderr.Len() > 0 {
+				t.Errorf("stderr = %q", stderr.String())
+			}
+		})
+	}
+}
+
 func TestValidateErrors(t *testing.T) {
 	empty := t.TempDir()
 	tests := []struct {
@@ -94,7 +134,7 @@ func TestValidateErrors(t *testing.T) {
 		{"ディレクトリが無い", []string{"validate", filepath.Join(empty, "nope")}, exitError, "", "pochi validate: "},
 		{"引数が多い", []string{"validate", empty, empty}, exitUsage, "", "1 つだけ"},
 		{"未知のフラグ", []string{"validate", "--nope"}, exitUsage, "", "nope"},
-		{"ヘルプ", []string{"validate", "--help"}, exitOK, "pochi validate [<dir>]", ""},
+		{"ヘルプ", []string{"validate", "--help"}, exitOK, "pochi validate [--org <org>] [<dir>]", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

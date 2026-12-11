@@ -215,6 +215,26 @@ func (c *Config) Validate() Problems {
 	return v.problems
 }
 
+// CheckOrg は、runners[].scope がどれも organization org を指しているかを調べ、指していない項目を問題として返す。
+// 大文字と小文字は区別しない (GitHub が区別しない)。
+//
+// v1 のマシンが登録できるのは、マシン側の設定の organization 1 つだけ (docs/decisions/0026)。
+// スキーマの外の制約なので Validate には含めず、organization が分かるところ (設定リポジトリの CI の
+// `pochi validate --org`) から呼ぶ。
+func (c *Config) CheckOrg(org string) Problems {
+	v := &validator{cfg: c}
+	for i, r := range c.Runners {
+		got, ok := r.Scope.Org()
+		if !ok || strings.EqualFold(got, org) {
+			// org:<org> の形でないものは、Validate が指摘する
+			continue
+		}
+		v.add(fmt.Sprintf("runners[%d].scope", i),
+			"organization %s を指してください (このマシンが登録できるのは %s だけです): %q", org, org, r.Scope)
+	}
+	return v.problems
+}
+
 type validator struct {
 	cfg      *Config
 	problems Problems
