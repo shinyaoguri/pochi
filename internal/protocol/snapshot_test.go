@@ -39,6 +39,7 @@ func fullSnapshot() protocol.Snapshot {
 		Status: protocol.SyncOK, Revision: ptr("9b8e7d6"),
 		CheckedAt: ptr(time.Date(2026, 12, 2, 12, 35, 0, 0, time.UTC)),
 	}
+	s.Doctor = &protocol.Doctor{Warnings: []string{"filevault", "firewall"}}
 	return s
 }
 
@@ -51,8 +52,10 @@ func TestSnapshotMatchesSchema(t *testing.T) {
 	nullable.Recent[0].Conclusion = nil
 	idle := fullSnapshot()
 	idle.Runners[0].Job = nil
+	clean := fullSnapshot()
+	clean.Doctor.Warnings = []string{}
 	for name, snap := range map[string]protocol.Snapshot{
-		"空": empty, "全部入り": fullSnapshot(), "補完前": nullable, "ジョブなし": idle,
+		"空": empty, "全部入り": fullSnapshot(), "補完前": nullable, "ジョブなし": idle, "警告なし": clean,
 	} {
 		data, err := json.Marshal(snap)
 		if err != nil {
@@ -60,6 +63,42 @@ func TestSnapshotMatchesSchema(t *testing.T) {
 		}
 		if problems := schema.ValidateStrict(data); len(problems) > 0 {
 			t.Errorf("%s: スキーマに合わない: %s\n  %s", name, data, strings.Join(problems, "\n  "))
+		}
+	}
+}
+
+// doctor は v1 にあとから足したので、載せないエージェントの snapshot も v1 のままスキーマに合う。
+// 載せるなら、形は決まっている。
+func TestDoctorIsOptionalInSchema(t *testing.T) {
+	schema := schematest.LoadSnapshot(t)
+	with := func(change func(snap map[string]any)) []byte {
+		t.Helper()
+		data, err := json.Marshal(fullSnapshot())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var snap map[string]any
+		if err := json.Unmarshal(data, &snap); err != nil {
+			t.Fatal(err)
+		}
+		change(snap)
+		if data, err = json.Marshal(snap); err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	old := with(func(snap map[string]any) { delete(snap, "doctor") })
+	if problems := schema.ValidateStrict(old); len(problems) > 0 {
+		t.Errorf("doctor の無い古い snapshot が弾かれた: %v", problems)
+	}
+	for name, doctor := range map[string]any{
+		"件数だけ":            2,
+		"warnings が無い":    map[string]any{},
+		"warnings が null": map[string]any{"warnings": nil},
+		"id が文字列でない":      map[string]any{"warnings": []any{1}},
+	} {
+		if problems := schema.ValidateStrict(with(func(snap map[string]any) { snap["doctor"] = doctor })); len(problems) == 0 {
+			t.Errorf("%s: 通ってしまった", name)
 		}
 	}
 }

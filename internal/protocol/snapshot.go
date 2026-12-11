@@ -32,6 +32,8 @@ type Snapshot struct {
 	Host *Host `json:"host"`
 	// Sync は設定リポジトリとの同期の状態。
 	Sync Sync `json:"sync"`
+	// Doctor は設定の抜けの検査 (pochi doctor) の結果。まだ調べていない・調べない動かし方のときは null。
+	Doctor *Doctor `json:"doctor"`
 }
 
 // NewSnapshot は、type と v を埋め、配列を空にした Snapshot を返す。
@@ -143,6 +145,13 @@ type RecentJob struct {
 	Conclusion *Conclusion `json:"conclusion"`
 	// FinishedAt はジョブのステップがすべて終わった時刻 (UTC・秒単位)。
 	FinishedAt time.Time `json:"finishedAt"`
+}
+
+// Doctor は設定の抜けの検査の結果。読み取り専用で広く配るものなので、説明・パス・直し方は載せない (docs/decisions/0032)。
+type Doctor struct {
+	// Warnings は警告になった項目の id (pochi doctor の表示順)。無いときも null ではなく空の配列にする。
+	// 件数はこの長さ。調べられなかった項目は入らない。
+	Warnings []string `json:"warnings"`
 }
 
 // SyncStatus は設定リポジトリとの同期の状態。値は snapshot の sync.status に載る文字列そのもの。

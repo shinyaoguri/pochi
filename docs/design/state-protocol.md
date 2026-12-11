@@ -107,7 +107,8 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
     }
   ],
   "host": { "cpu": 0.82, "mem": 0.61, "thermal": "nominal" },
-  "sync": { "status": "ok", "revision": "9b8e7d6", "checkedAt": "2026-12-02T12:35:00Z" }
+  "sync": { "status": "ok", "revision": "9b8e7d6", "checkedAt": "2026-12-02T12:35:00Z" },
+  "doctor": { "warnings": ["filevault", "firewall"] }
 }
 ```
 
@@ -149,6 +150,12 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
 - `sync.revision` は、いま有効な設定のコミット。renderer は中身を解釈せず、変わったことだけを見る (`display/` を読み直すきっかけ)。有効な設定がまだ無ければ `null`
   (取り込んだ設定が別のマシンのもので、使っていないときも)
 - `sync.checkedAt` は、設定リポジトリの先頭を最後に確かめられた時刻。まだ確かめられていなければ `null`
+- `doctor` は、設定の抜けの検査 ([`pochi doctor`](../guide/doctor.md)) の結果 ([ADR-0032](../decisions/0032-doctor.md#結果は警告の-id-だけを状態プロトコルに載せる))。エージェントが起動時と 1 日 1 回調べる
+  - `doctor.warnings` は警告になった項目の id。件数はこの長さ。id は ADR-0032 の表の安定した名前で、項目は増えることがある (renderer は知らない id も 1 件と数える)
+  - まだ調べていない間 (起動から最長 15 秒ほど) と、調べない動かし方 (`--config-dir`・`pochi init` の前・macOS 以外) では `null`。renderer は何も出さない
+  - 調べられなかった項目は載せない。だから空の配列は「警告が無い」で、「すべて問題なし」とは限らない
+  - 説明・パス・直し方は載せない。知りたい人がその Mac で `sudo pochi doctor` を打つ
+  - `state` には影響しない
 
 ### 誰のジョブか
 
@@ -258,6 +265,8 @@ job hooks は「ジョブのステップがすべて終わった」ことは教�
 ## 互換性
 
 - フィールドの追加は同じバージョンのまま行う。renderer は知らないフィールドを無視する (JSON Schema も、知らないキーを誤りにしない)
+- v1 を確定させたあとに足したフィールド (いまは `doctor` だけ) は、JSON Schema の `required` に入れない。足す前のエージェントの `snapshot` も v1 のままだから。
+  新しいエージェントはいつも載せる (上の「どのキーも省きません」) が、renderer はキーが無いことを `null` と同じに扱う
 - 語彙 (`state`・`status`・`thermal`) に値を足すのも同じバージョンのまま行う (`conclusion` は GitHub の値のままなので、もともと閉じていない)。renderer は知らない値で落ちないようにする (知らない `state` は `idle` として描くことを推奨)
 - フィールドの削除・意味の変更をするときは、パスを `/v2/` に上げ、しばらく `/v1/` も配信し続ける
 

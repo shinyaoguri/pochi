@@ -1,22 +1,24 @@
 // Package state は、集めた入力からマシン 1 台ぶんの snapshot (internal/protocol) を組み立てる。
 //
-// 入力は 6 つで、どれも Model のメソッドとして受ける。届く順序に頼らず、同じ入力がもう一度来ても結果が変わらないようにしてある。
+// 入力は 7 つで、どれも Model のメソッドとして受ける。届く順序に頼らず、同じ入力がもう一度来ても結果が変わらないようにしてある。
 //
 //   - ApplyHookEvents — job hooks のイベント (internal/jobhook)。ジョブの開始・終了と「誰のジョブか」
 //   - ApplyJobInfo — API で補った結果 (conclusion)・ジョブ名・URL (internal/jobinfo)
 //   - ApplyRunners — API で見たランナーの idle / busy / offline (internal/jobinfo)。hook が届かないときの最低限の状態
 //   - SetHost — マシンの負荷 (internal/host)
 //   - SetSync・SetMachine・SetRunners — 設定リポジトリから決まるもの (internal/configsync・#11)
+//   - SetDoctor — 設定の抜けの検査の結果 (internal/doctor)
 //
 // マシン全体の state の決め方と、時間で決まる部分 (一瞬の状態を何秒出すか・結果を何秒待つか) の根拠は
 // docs/design/state-protocol.md と docs/decisions/0023。時計は Options で差し替えられる。
 //
-// このパッケージは HTTP も、設定の同期も、GitHub API も知らない (internal/configsync・internal/jobinfo を import しない)。
+// このパッケージは HTTP も、設定の同期も、GitHub API も知らない (internal/configsync・internal/jobinfo・internal/doctor を import しない)。
 // それぞれの値を上のメソッドへ写すのは、つなぐ側 (pochi agent) の役目。
 package state
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -135,6 +137,7 @@ type Model struct {
 	flashes  []flash
 	host     *protocol.Host
 	syncInfo protocol.Sync
+	doctor   *protocol.Doctor
 	subs     map[chan struct{}]struct{}
 	// wake は Run に「次に時間で変わる時刻が変わったかもしれない」と知らせる。
 	wake chan struct{}
@@ -379,6 +382,27 @@ func (m *Model) SetSync(s protocol.Sync) {
 	defer m.mu.Unlock()
 	m.syncInfo = s
 	m.notify()
+}
+
+// SetDoctor は設定の抜けの検査の結果を入れる。nil はまだ調べていない (snapshot の doctor が null になる)。
+// マシン全体の state には影響しない (警告は作業を止めない — docs/decisions/0005)。
+func (m *Model) SetDoctor(d *protocol.Doctor) {
+	d = copyDoctor(d)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if (d == nil) == (m.doctor == nil) && (d == nil || slices.Equal(d.Warnings, m.doctor.Warnings)) {
+		return
+	}
+	m.doctor = d
+	m.notify()
+}
+
+// copyDoctor は d の写しを返す。警告が無いときも、JSON で null にならないよう空の配列にする。
+func copyDoctor(d *protocol.Doctor) *protocol.Doctor {
+	if d == nil {
+		return nil
+	}
+	return &protocol.Doctor{Warnings: append([]string{}, d.Warnings...)}
 }
 
 // ApplyHookEvents は job hooks のイベントを、渡された順に反映する。
@@ -647,6 +671,7 @@ func (m *Model) Snapshot() protocol.Snapshot {
 		v := *m.host
 		snap.Host = &v
 	}
+	snap.Doctor = copyDoctor(m.doctor)
 
 	// 一瞬の状態。重なったら新しい方
 	var transient protocol.MachineState

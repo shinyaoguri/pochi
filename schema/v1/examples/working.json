@@ -36,5 +36,6 @@
     }
   ],
   "host": { "cpu": 0.82, "mem": 0.61, "thermal": "nominal" },
-  "sync": { "status": "ok", "revision": "9b8e7d6", "checkedAt": "2026-12-02T12:35:00Z" }
+  "sync": { "status": "ok", "revision": "9b8e7d6", "checkedAt": "2026-12-02T12:35:00Z" },
+  "doctor": { "warnings": [] }
 }
