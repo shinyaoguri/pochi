@@ -251,7 +251,8 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 			model.ApplyHookEvents(events)
 			if wire != nil {
 				wire.observe(events)
-				// 合図は中身が変わったときにしか届かない。時刻だけが進むもの (確かめた時刻) も、ここで写す
+				// 部品は値が変わると合図を出す (確かめた時刻だけが進んだときも)。ここでの読み直しは、
+				// 合図を出さない値が混じっても写し漏らさないための安全網 (docs/decisions/0026)
 				wire.refresh()
 			}
 			latest := sampler.Latest()
