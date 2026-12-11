@@ -178,6 +178,8 @@ func (c *client) apiRequest(ctx context.Context, rawURL string) (*http.Request, 
 
 // classify は、成功でない応答を失敗の種類に分ける。
 func (c *client) classify(what string, resp *http.Response, body []byte) error {
+	// 401 なら、App を外した・入れ直したなどでトークンが失効している。期限を待たずに取り直させる
+	ghauth.RejectUnauthorized(c.tokens, resp)
 	// GitHub のエラーは {"message": "..."}。読めなければ状態だけを伝える
 	var e struct {
 		Message string `json:"message"`

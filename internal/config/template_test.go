@@ -25,6 +25,10 @@ func TestTemplateIsValid(t *testing.T) {
 	if !strings.Contains(string(workflow), "run: pochi validate") {
 		t.Errorf("雛形のワークフローが pochi validate を呼んでいない")
 	}
+	// organization も調べる (マシンが登録できない scope を、マージ前に止める)
+	if !strings.Contains(string(workflow), `--org "${{ github.repository_owner }}"`) {
+		t.Errorf("雛形のワークフローが --org にリポジトリの owner を渡していない")
+	}
 }
 
 // 雛形の pochi.yaml にコメントで載せたランナーの例も、コメントを外せばそのまま読める。

@@ -78,6 +78,7 @@ func (m *Manager) runnersPage(ctx context.Context, org, pageURL string) (total i
 		return fail(err)
 	}
 	defer resp.Body.Close()
+	ghauth.RejectUnauthorized(m.Tokens, resp)
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
 	if err != nil {
 		return fail(err)

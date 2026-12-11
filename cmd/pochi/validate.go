@@ -15,6 +15,7 @@ import (
 func runValidate(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("pochi validate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	org := fs.String("org", "", "runners[].scope がこの organization を指しているかも調べる")
 	fs.Usage = func() {}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -34,7 +35,13 @@ func runValidate(args []string, stdout, stderr io.Writer) int {
 		dir = fs.Arg(0)
 	}
 
-	_, err := config.LoadDir(dir)
+	cfg, err := config.LoadDir(dir)
+	if err == nil && *org != "" {
+		// スキーマの問題があるうちは、organization は調べない (scope の形の誤りと二重に指摘しない)
+		if ps := cfg.CheckOrg(*org); len(ps) > 0 {
+			err = ps
+		}
+	}
 	var problems config.Problems
 	switch {
 	case err == nil:
@@ -58,10 +65,14 @@ func validateUsage(w io.Writer) {
 	fmt.Fprint(w, `pochi validate — 設定リポジトリを検査する
 
 使い方:
-  pochi validate [<dir>]
+  pochi validate [--org <org>] [<dir>]
 
 <dir> は設定リポジトリのディレクトリ (省略するとカレントディレクトリ)。
 pochi.yaml のスキーマと、pochi.yaml と display/ 配下の秘密情報らしき文字列を検査し、
 問題があれば列挙して 0 以外で終わる。
+
+  --org <org>  runners[].scope がどれも organization <org> を指しているかも調べる
+               (マシンが登録できるのは pochi init で決めた organization だけ。
+               設定リポジトリの CI は、リポジトリの owner を渡す)
 `)
 }

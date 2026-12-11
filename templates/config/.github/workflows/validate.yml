@@ -27,4 +27,5 @@ jobs:
       - name: pochi を入れる
         run: go install github.com/shinyaoguri/pochi/cmd/pochi@latest
       - name: 設定を検査する (pochi validate)
-        run: pochi validate
+        # ランナーを登録できるのは、このリポジトリの owner (pochi init で決めた organization) だけ
+        run: pochi validate --org "${{ github.repository_owner }}"

@@ -8,10 +8,10 @@
 ## 変更のしかた
 
 1. ブランチを切って `pochi.yaml` や `display/` を直し、PR を出す
-2. CI (`validate`) が `pochi validate` で設定を検査する
+2. CI (`validate`) が `pochi validate` で設定を検査する (`runners[].scope` が、このリポジトリの owner の organization を指しているかも見る)
 3. main にマージすると、Mac の pochi が 1 分ほどで取りに来て反映する。元に戻すときは revert する
 
-手元で確かめるときは、このディレクトリで `pochi validate` を実行します。
+手元で確かめるときは、このディレクトリで `pochi validate --org <organization>` を実行します。
 
 ## 書いてはいけないもの
 

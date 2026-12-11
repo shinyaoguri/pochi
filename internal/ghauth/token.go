@@ -24,6 +24,30 @@ type TokenSource interface {
 	Token(ctx context.Context) (string, error)
 }
 
+// Rejecter は、GitHub が受け付けなかったトークンを捨てられる TokenSource。
+// インストールトークンは期限より前にも失効する (App を外した・入れ直した) ので、API が 401 で断ったら、
+// 期限を待たずに取り直させる。
+type Rejecter interface {
+	// Reject は token を手元から捨てる。いま持っているトークンが token でなければ何もしない
+	// (並行した呼び出しが、もう取り直している)。
+	Reject(token string)
+}
+
+// RejectUnauthorized は、API の応答 resp が 401 なら、そのリクエストに載せたトークンを src に捨てさせる。
+// src が Rejecter でなければ何もしない。API を呼ぶ側は、成功でない応答を受けたらこれを呼ぶ。
+func RejectUnauthorized(src TokenSource, resp *http.Response) {
+	if resp == nil || resp.StatusCode != http.StatusUnauthorized || resp.Request == nil {
+		return
+	}
+	r, ok := src.(Rejecter)
+	if !ok {
+		return
+	}
+	if token, ok := strings.CutPrefix(resp.Request.Header.Get("Authorization"), "Bearer "); ok && token != "" {
+		r.Reject(token)
+	}
+}
+
 // StaticToken は決まった文字列を返す TokenSource。テストで取得元を差し替えるのに使う。
 type StaticToken string
 
@@ -31,6 +55,15 @@ type StaticToken string
 func (s StaticToken) Token(context.Context) (string, error) {
 	return string(s), nil
 }
+
+// ErrInstallationNotFound は、インストールトークンを取ろうとしたインストール ID が GitHub に無いとき (404) に返る。
+// App を organization から外したか、入れ直してインストール ID が替わった。インストール ID を引き直せば直ることがある
+// (OrgInstallationID。入っていなければ ErrNotInstalled になる)。
+var ErrInstallationNotFound = errors.New("ghauth: インストール ID のインストールが無い")
+
+// ErrUnauthorized は、App の JWT を GitHub が受け付けないとき (401) に返る。
+// 秘密鍵がその App のものでない・App ID の誤り・マシンの時計のずれのどれかで、人が直すまで続く。
+var ErrUnauthorized = errors.New("ghauth: GitHub が App の JWT を受け付けない (秘密鍵・App ID・時計を確かめる)")
 
 // DefaultBaseURL は GitHub API の既定のベース URL。
 const DefaultBaseURL = "https://api.github.com"
@@ -112,6 +145,8 @@ func setAppHeaders(req *http.Request, jwt string) {
 
 // Token は有効なインストールトークンを返す。手元のトークンの期限が近ければ取り直す。
 // 取り直しに失敗しても、手元のトークンがまだ期限内ならそれを返す (GitHub の一時的な不調で止まらないようにする)。
+// ただし ErrInstallationNotFound と ErrUnauthorized では手元のトークンも捨てて誤りを返す。インストールが消えれば
+// そのトークンは失効しているし、鍵の誤りは待っても直らないので、期限まで隠さずに知らせる。
 func (s *AppTokenSource) Token(ctx context.Context) (string, error) {
 	// 取得の間もロックを持ち、並行に呼ばれても取りに行くのは 1 回にする
 	s.mu.Lock()
@@ -123,6 +158,10 @@ func (s *AppTokenSource) Token(ctx context.Context) (string, error) {
 	}
 	token, expiresAt, err := s.fetch(ctx, now)
 	if err != nil {
+		if errors.Is(err, ErrInstallationNotFound) || errors.Is(err, ErrUnauthorized) {
+			s.token, s.expiresAt = "", time.Time{}
+			return "", err
+		}
 		if s.token != "" && now.Before(s.expiresAt) {
 			return s.token, nil
 		}
@@ -130,6 +169,15 @@ func (s *AppTokenSource) Token(ctx context.Context) (string, error) {
 	}
 	s.token, s.expiresAt = token, expiresAt
 	return token, nil
+}
+
+// Reject は Rejecter の実装。手元のトークンが token なら捨て、次の Token で取り直す。
+func (s *AppTokenSource) Reject(token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.token == token {
+		s.token, s.expiresAt = "", time.Time{}
+	}
 }
 
 // fetch はインストールトークンを 1 つ発行させる。
@@ -160,6 +208,12 @@ func (s *AppTokenSource) fetch(ctx context.Context, now time.Time) (string, time
 			Message string `json:"message"`
 		}
 		_ = json.Unmarshal(body, &e)
+		switch resp.StatusCode {
+		case http.StatusNotFound:
+			return "", time.Time{}, fmt.Errorf("%w: インストール ID %d (%s %s)", ErrInstallationNotFound, s.cfg.InstallationID, resp.Status, e.Message)
+		case http.StatusUnauthorized:
+			return "", time.Time{}, fmt.Errorf("%w: インストールトークンを取得できない: %s %s", ErrUnauthorized, resp.Status, e.Message)
+		}
 		return "", time.Time{}, fmt.Errorf("ghauth: インストールトークンを取得できない: %s %s", resp.Status, e.Message)
 	}
 	var out struct {

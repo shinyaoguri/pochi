@@ -1025,22 +1025,35 @@ func TestSubscribeNotifiesOnChange(t *testing.T) {
 	if !notified() {
 		t.Error("ランナーの一覧が入ったのに通知が無い")
 	}
-	h.step()
+	runners, checkedAt := h.tr.Runners()
+	// 一覧の中身が同じでも、確かめた時刻が進んだら知らせる (#62)
+	h.tr.Poll(context.Background())
+	if got, at := h.tr.Runners(); !slices.Equal(got, runners) || !at.After(checkedAt) {
+		t.Fatalf("一覧 = %v (確かめた時刻 %v)。中身は同じで時刻だけ進むはず", got, at)
+	}
+	if !notified() {
+		t.Error("確かめた時刻が進んだのに通知が無い")
+	}
+	// 時刻の来ていない Poll は何も問い合わせないので、知らせない
+	h.tr.Poll(context.Background())
 	if notified() {
 		t.Error("何も変わっていないのに通知が来た")
 	}
-	// ほかのマシンのランナーが変わっても、このマシンの分が同じなら知らせない
+	// ほかのマシンのランナーが変わっても、このマシンの分の一覧は変わらない
+	h.clock.Advance(runnersInterval)
+	runners, _ = h.tr.Runners()
 	h.gh.setRunners(
 		fakeRunner{ID: 1, Name: "mac-mini-1-1", Status: "online"},
 		fakeRunner{ID: 7, Name: "mac-mini-2-1", Status: "online", Busy: true},
 	)
-	h.step()
+	h.tr.Poll(context.Background())
 	if reqs := h.gh.runnerRequests(); reqs[len(reqs)-1].status != http.StatusOK {
 		t.Fatalf("一覧が変わったのに %d が返った", reqs[len(reqs)-1].status)
 	}
-	if notified() {
-		t.Error("ほかのマシンのランナーが変わっただけで通知が来た")
+	if got, _ := h.tr.Runners(); !slices.Equal(got, runners) {
+		t.Errorf("ほかのマシンのランナーで一覧が変わった: %v", got)
 	}
+	notified()
 	start := started("mac-mini-1-1", at(1))
 	h.tr.Observe(start)
 	if !notified() {

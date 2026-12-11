@@ -59,6 +59,9 @@ func OrgInstallationID(ctx context.Context, cfg AppConfig, org string) (int64, e
 			Message string `json:"message"`
 		}
 		_ = json.Unmarshal(body, &e)
+		if resp.StatusCode == http.StatusUnauthorized {
+			return 0, fmt.Errorf("%w: インストール ID を取得できない: %s %s", ErrUnauthorized, resp.Status, e.Message)
+		}
 		return 0, fmt.Errorf("ghauth: インストール ID を取得できない: %s %s", resp.Status, e.Message)
 	}
 	var out struct {

@@ -482,7 +482,7 @@ func (t *Tracker) Runners() (runners []Runner, checkedAt time.Time) {
 	return slices.Clone(t.runners), t.runnersCheckedAt
 }
 
-// Subscribe は、Jobs か Runners の中身が変わるたびに 1 つ値が届くチャネルを返す。
+// Subscribe は、Jobs か Runners が返す値 (一覧を確かめた時刻を含む) が変わるたびに 1 つ値が届くチャネルを返す。
 // 何が変わったかは載せないので、受けた側は読み直す。受け取りが遅れた分の通知は 1 つにまとまる。
 // cancel を呼ぶと通知を止める (チャネルは閉じない)。
 func (t *Tracker) Subscribe() (changed <-chan struct{}, cancel func()) {
@@ -631,12 +631,11 @@ func (t *Tracker) pollRunners(ctx context.Context) {
 			}
 			return 0
 		})
-		if !slices.Equal(runners, t.runners) {
-			t.runners = runners
-			t.notify()
-		}
+		t.runners = runners
 	}
+	// 一覧の中身が同じでも、確かめた時刻が進んだことを知らせる (受けた側は、一覧がまだ新しいと分かる)
 	t.runnersCheckedAt = now
+	t.notify()
 	t.runnersDue = now.Add(t.runnersDelay())
 }
 
