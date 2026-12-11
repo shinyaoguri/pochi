@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -412,6 +413,8 @@ type wiredFixture struct {
 	pollInterval time.Duration
 	// doctor は、start の前に入れると、設定の抜けの検査になる。
 	doctor func(context.Context) []doctor.Result
+	// listenLAN は、別の端末から見せるための待ち受けの代わり (実際には LAN へ公開しない)。
+	listenLAN func(address string) (net.Listener, error)
 }
 
 func newWiredFixture(t *testing.T) *wiredFixture {
@@ -469,6 +472,7 @@ func (f *wiredFixture) deps() agentDeps {
 		runners:        func(ghauth.TokenSource) reconcile.Runners { return f.runners },
 		services:       f.services,
 		doctor:         f.doctor,
+		listenLAN:      f.listenLAN,
 	}
 }
 

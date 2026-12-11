@@ -51,14 +51,14 @@ GitHub
 │       ├── 設定の取得と、ランナー構成の反映 (リコンサイル)
 │       ├── ジョブ状態の収集 (job hooks + API)
 │       ├── ホストの負荷の収集
-│       └── 状態と display/ の配信 (HTTP + SSE・localhost)
+│       └── 状態と display/ の配信 (HTTP + SSE・localhost。別の端末に見せるときは、トークン必須の待ち受けを足す)
 ├── actions/runner × N       … LaunchDaemon (_pochi ユーザー)。job hooks でエージェントへ通知
 └── pochi 表示アプリ          … 表示側。メニューバー常駐 + 全画面表示 (同梱の renderer を読み込むだけの殻)
 ```
 
 | 要素 | 実装 | 役割 |
 |---|---|---|
-| CLI | Go (`pochi` のサブコマンド) | GitHub App の作成、ランナーの導入・登録・削除、サービス化、`init`・`validate`・`doctor` |
+| CLI | Go (`pochi` のサブコマンド) | GitHub App の作成、ランナーの導入・登録・削除、サービス化、`init`・`validate`・`doctor`・`lan` |
 | エージェント | Go (`pochi agent`) | 設定リポジトリとの同期、ランナー構成の反映、状態の収集と配信、`display/` をそのまま配る |
 | 表示アプリ | Swift (AppKit) + WKWebView (`app/`。[ADR-0029](../decisions/0029-display-app-shell.md)) | 全画面表示、スリープ抑止、メニューバーからの操作。renderer を同梱し、描画は renderer に任せる |
 | renderer | 静的 Web バンドル (標準はビルド不要の JS のホスト + レイヤープラグイン — [renderer.md](renderer.md)) | 状態プロトコルと `display/` を読み、背景・キャラクター・吹き出しを重ねて動かす。プラグインの描画は好きな Web 技術で書け、renderer ごと差し替えもできる |
@@ -81,7 +81,7 @@ pochi が作ったランナーを見分ける印は [ADR-0020](../decisions/0020
 5. 1〜4 をまとめた状態を HTTP + SSE で配信する。設定リポジトリの `display/` も、中身を解釈せずにそのまま配る ([state-protocol.md](state-protocol.md))
 6. 表示側の renderer は状態に応じてキャラクターを動かす。標準 renderer は `display/` に置いたキャラクターパック・シーンパックの宣言に従う ([character-pack.md](character-pack.md)・[renderer.md](renderer.md))
 
-1〜5 が監視側、6 が表示側です。状態の配信と描画を分けてあるので、描画を作り替えても監視側は変わらず、将来は同じ画面を別の端末からも見られます。
+1〜5 が監視側、6 が表示側です。状態の配信と描画を分けてあるので、描画を作り替えても監視側は変わらず、同じ画面を別の端末のブラウザからも見られます (既定では見せません — [ADR-0033](../decisions/0033-lan-view.md))。
 
 ## マイルストーン
 
@@ -96,4 +96,4 @@ M1〜M3 は監視側、M4・M5 は表示側の作業です。表示側は状態�
 | M3 収集と配信 | job hooks・API・負荷の収集、状態プロトコル v1 の配信 |
 | M4 全画面表示 | 表示アプリの殻の選定と実装、標準 renderer、標準キャラクター |
 | M5 キャラクターパック | パックの読み込み・ホットリロード、`display/` からの読み込み |
-| Backlog | `pochi doctor` (CLI は済み — [ADR-0032](../decisions/0032-doctor.md)。結果を状態に載せるのはこれから)、別端末からの閲覧、JIT ランナー (見送り中。見直す条件は [ADR-0034](../decisions/0034-defer-jit-runners.md))、renderer の設定リポジトリ経由の配布、PAT 対応、repo 単位のランナー、キャラクター同士の連携 |
+| Backlog | 複数のマシンを並べて見る画面、JIT ランナー (見送り中。見直す条件は [ADR-0034](../decisions/0034-defer-jit-runners.md))、renderer の設定リポジトリ経由の配布、PAT 対応、repo 単位のランナー、キャラクター同士の連携 |

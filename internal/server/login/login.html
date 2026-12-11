@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>pochi</title>
+  <link rel="stylesheet" href="/login.css">
+</head>
+<body>
+  <main>
+    <h1>pochi</h1>
+    <p id="message">つないでいます…</p>
+    <form id="form" hidden>
+      <label for="token">閲覧のトークン</label>
+      <input id="token" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+      <button>開く</button>
+      <p class="hint">トークンは、pochi が動いている Mac で <code>sudo pochi lan link</code> を実行すると表示されます。</p>
+    </form>
+    <noscript>この画面には JavaScript が要ります。</noscript>
+  </main>
+  <script src="/login.js"></script>
+</body>
+</html>

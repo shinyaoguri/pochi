@@ -78,7 +78,12 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
   (対応するキーワードを絞ってある。スキーマに語彙を足すときは、ここにも足す)
 - `internal/state/` — 入力 (hook・補完・ランナーの online/busy・負荷・同期・検査の警告) から snapshot を組み立てる状態モデル。
   マシン全体の `state` の決め方と、時間で決まる部分 (一瞬の状態・結果を待つ長さ) を持つ。HTTP も GitHub も知らない
-- `internal/server/` — `/v1/state`・`/v1/events` (SSE)・`/v1/display/...` の配信。`Host` と `Origin` の検査、`display/` の境界を持つ
+- `internal/server/` — `/v1/state`・`/v1/events` (SSE)・`/v1/display/...` の配信。`Host` と `Origin` の検査、`display/` の境界を持つ。
+  別の端末に見せるための待ち受けは、`LANOptions` を渡した別の `Server` (`lan.go`。[0033](docs/decisions/0033-lan-view.md)): トークンと Cookie・renderer の静的ファイル・
+  トークンを渡すページ (`login/`)。認証の無い `--listen` の側には、この Mac の外から届く道を作らない
+- `internal/lantoken/` — 閲覧のトークンの作成・保管 (`/var/pochi/secrets/lan-token`) と、動いている間の作り直しに追いつく読み手
+- `cmd/pochi/lan.go`・`agent_lan.go` — `pochi lan` (見せる・やめる・作り直す。置き場には `_pochi` として触る) と、エージェントが別の端末向けの待ち受けを開く部分
+- `renderer.go` — 標準 renderer の静的ファイルの埋め込み (`go:embed`)。`renderer/` に `.go` を置かないため、ここだけ根に置く
 - `schema/v1/` — 状態プロトコルの JSON Schema と、その例 (表示側が fixture に使う)。監視側にも表示側にも属さない契約なので `internal/` の外に置く
 - `schema/display/v1/` — パックの書式 (`display.json`・`character.json`・`scene.json`) の JSON Schema と、通る例・弾く例 (`cases/`)
   ([character-pack.md](docs/design/character-pack.md)・[0030](docs/decisions/0030-pack-format-v1.md))。書式を変えるときは、スキーマ・例・`internal/displaypack`・
@@ -102,7 +107,7 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
 - `internal/ghapp/` — GitHub App を manifest フローで作る (`pochi app create`。[0016](docs/decisions/0016-app-manifest-flow.md))。秘密鍵は `KeySaver` に渡すだけで、保管は持たない
 - `internal/service/` — `_pochi` ユーザーと LaunchDaemon ([0017](docs/decisions/0017-launchdaemon-service-layout.md))。操作の組み立てと実行を分け、マシンに触るのは `Commander` の向こうだけ。
   sudoers の文面 (`sudoers.go`) のランナー名の正規表現は、`internal/reconcile` の `RunnerNamePattern` と一致させる ([0025](docs/decisions/0025-init-and-machine-settings.md))
-- `internal/machine/` — マシン側の設定 (`/var/pochi/machine.json`: マシン ID・organization・App ID・設定リポジトリ) の読み書き。秘密は入れない
+- `internal/machine/` — マシン側の設定 (`/var/pochi/machine.json`: マシン ID・organization・App ID・設定リポジトリ・別の端末に見せるポート) の読み書き。秘密は入れない
 - `internal/runner/` — actions/runner の取得・検証・展開と、organization への登録・削除 (`pochi runner`。[0020](docs/decisions/0020-runner-install-and-registration.md))。`_pochi` として動かし、pochi が作ったディレクトリには印を置く
 - テストは対象と同じディレクトリの `_test.go`
 - `renderer/` — 標準 renderer ([renderer.md](docs/design/renderer.md)・[0027](docs/decisions/0027-renderer-host-and-layer-plugins.md))。
@@ -111,7 +116,7 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
 - `app/` — 表示アプリの殻 (Swift Package。依存なし。[0029](docs/decisions/0029-display-app-shell.md))。`Sources/PochiDisplayCore` が画面なしでテストできる部分、
   `Sources/PochiDisplay` が AppKit・WebKit に触る薄い部分。renderer のオリジン (`RendererBundle.origin`) は、`cmd/pochi/agent.go` の `displayAppOrigin` と一致させる。
   `.app` は `scripts/build-app.sh` が `app/build/` に組み立てる。動かすと画面を覆うので、短く済ませて止める (Esc で終わる)。`.go` ファイルは置かない
-- `docs/guide/` — 使う人向けの手順 (導入・更新・取り除き、表示アプリ、設定の抜けの検査) と、実機確認の手順 (`real-machine-check.md`)
+- `docs/guide/` — 使う人向けの手順 (導入・更新・取り除き、表示アプリ、別の端末からの閲覧、設定の抜けの検査) と、実機確認の手順 (`real-machine-check.md`)
 - `docs/design/` — 設計の叩き台
 - `docs/decisions/` — ADR (状態 / 文脈 / 決定 / 影響)。設計判断はここへ残す
 - `scripts/` — CI とローカルで共用するスクリプト (検査と、表示アプリの組み立て)。リリース ([0031](docs/decisions/0031-release-by-tag-and-github-releases.md)) のものは、

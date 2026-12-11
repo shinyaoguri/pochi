@@ -59,6 +59,9 @@ type Machine struct {
 	AppSlug string
 	// ConfigRepo は、このマシンの設定リポジトリ。
 	ConfigRepo Repo
+	// LANPort は、別の端末からの閲覧 (docs/decisions/0033) を待ち受けるポート。0 なら LAN には公開しない (既定)。
+	// `pochi lan on` が書き、`pochi lan off` が 0 に戻す。閲覧のトークンは秘密なので、ここには入れない (internal/lantoken)。
+	LANPort int
 }
 
 // Repo は設定リポジトリの場所。
@@ -77,6 +80,12 @@ type file struct {
 	Org        string   `json:"org"`
 	App        fileApp  `json:"app"`
 	ConfigRepo fileRepo `json:"config_repo"`
+	// LAN は、公開していなければキーごと書かない。知らないキーを誤りにする前の版の pochi に戻しても読めるようにするため。
+	LAN *fileLAN `json:"lan,omitempty"`
+}
+
+type fileLAN struct {
+	Port int `json:"port"`
 }
 
 type fileApp struct {
@@ -88,6 +97,14 @@ type fileRepo struct {
 	Owner  string `json:"owner"`
 	Repo   string `json:"repo"`
 	Branch string `json:"branch"`
+}
+
+// CheckLANPort は、LAN からの閲覧に使えるポートかを確かめる。1024 未満は、ほかのサービスの決まった番号なので使わせない。
+func CheckLANPort(port int) error {
+	if port < 1024 || port > 65535 {
+		return fmt.Errorf("machine: LAN からの閲覧のポート %d が範囲外 (1024〜65535)", port)
+	}
+	return nil
 }
 
 // DefaultConfigRepo は、マシン ID が id のマシンの、既定の設定リポジトリを返す (`<org>/pochi-config-<id>` の main)。
@@ -128,6 +145,9 @@ func (m Machine) Validate() error {
 	}
 	if err := configsync.CheckTarget(m.ConfigRepo.Owner, m.ConfigRepo.Name, m.ConfigRepo.Branch); err != nil {
 		return fmt.Errorf("machine: 設定リポジトリ: %w", err)
+	}
+	if m.LANPort != 0 {
+		return CheckLANPort(m.LANPort)
 	}
 	return nil
 }
@@ -198,7 +218,16 @@ func Load(path string) (Machine, error) {
 		AppSlug:    raw.App.Slug,
 		ConfigRepo: Repo{Owner: raw.ConfigRepo.Owner, Name: raw.ConfigRepo.Repo, Branch: raw.ConfigRepo.Branch},
 	}
-	if err := m.Validate(); err != nil {
+	err = nil
+	if raw.LAN != nil {
+		// キーがあるのにポートが 0 のものを、「公開しない」と読み替えない
+		m.LANPort = raw.LAN.Port
+		err = CheckLANPort(m.LANPort)
+	}
+	if err == nil {
+		err = m.Validate()
+	}
+	if err != nil {
 		return Machine{}, fmt.Errorf("%s: %w", path, err)
 	}
 	return m, nil
@@ -210,12 +239,17 @@ func Save(path string, m Machine) error {
 	if err := m.Validate(); err != nil {
 		return err
 	}
+	var lan *fileLAN
+	if m.LANPort != 0 {
+		lan = &fileLAN{Port: m.LANPort}
+	}
 	data, err := json.MarshalIndent(file{
 		Version:    Version,
 		ID:         m.ID,
 		Org:        m.Org,
 		App:        fileApp{ID: m.AppID, Slug: m.AppSlug},
 		ConfigRepo: fileRepo{Owner: m.ConfigRepo.Owner, Repo: m.ConfigRepo.Name, Branch: m.ConfigRepo.Branch},
+		LAN:        lan,
 	}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("machine: マシン側の設定を書けない: %w", err)

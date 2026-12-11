@@ -10,6 +10,8 @@ renderer 全体の契約 (使ってよいのは状態プロトコルと `display
 ## 置き場
 
 ビルド不要の静的なファイルで、リポジトリの `renderer/` に置きます ([ADR-0014](../decisions/0014-repository-layout.md))。npm の依存は持ちません。
+表示アプリに同梱するほか、別の端末に見せるために pochi のバイナリにも埋め込みます (`renderer.go`。[ADR-0033](../decisions/0033-lan-view.md))。
+根にファイルやディレクトリを足したら、そちらにも足します (忘れると `go test` が落ちます)。
 
 ```
 renderer/
@@ -29,12 +31,13 @@ renderer/
 
 | クエリ | 意味 |
 |---|---|
-| `?agent=<URL>` | 状態とファイルを読むエージェント。省略すると `http://127.0.0.1:27624` |
+| `?agent=<URL>` | 状態とファイルを読むエージェント。省略すると `http://127.0.0.1:27624`。別の端末に見せるときは、エージェントが `?agent=/` (同じオリジン) を付けて開かせる |
 | `?mock=<名前>` | エージェントにつながず、`dev/scenarios/<名前>.json` の筋書きを流す (開発用) |
 
 ## ホストがすること
 
-1. 状態を受け取る。`EventSource` で `/v1/events` を読み、つながらない間は `offline` として描かせる
+1. 状態を受け取る。`EventSource` で `/v1/events` を読み、つながらない間は `offline` として描かせる。
+   エージェントが配ったページ ([別の端末からの閲覧](state-protocol.md#別の端末からの閲覧)) では、トークンが無効になったら (401) `/login` へ移る
 2. snapshot と現在時刻から view model を作る ([view model](#view-model))。時刻だけで変わる部分 (経過時間・終わったジョブを消す) のため、snapshot が来なくても 1 秒ごとに作り直す
 3. `sync.revision` が変わったら `display/display.json` と、そこから参照されるパックを読み直す。読めない・[検査](character-pack.md#書式の検査)に落ちたときは直前のものを使い続け、
    1 度も読めていなければ同梱の標準素材を使う
@@ -135,6 +138,17 @@ export default {
 
   ```bash
   pochi agent --hook-inbox ./tmp/inbox --config-dir ../pochi-config --allow-origin http://localhost:5173
+  ```
+
+- 別の端末に見せるときの動き (認証・埋め込んだ renderer) は、公開せずにこの Mac の中だけで試せる。トークンは英大文字と `2`〜`7` の 26 文字を、自分だけが読めるファイルに置く。
+  埋め込みはビルドしたときの `renderer/` なので、直したらビルドし直す
+
+  ```bash
+  (umask 077; LC_ALL=C tr -dc 'A-Z2-7' < /dev/urandom | head -c 26 > ./tmp/lan-token)
+  ```
+
+  ```bash
+  pochi agent --hook-inbox ./tmp/inbox --config-dir ../pochi-config --lan-listen 127.0.0.1:27625 --lan-token-file ./tmp/lan-token
   ```
 
 - 表示アプリに載せて見るなら、`./scripts/build-app.sh` で同梱し直して `open app/build/pochi.app --args -mock demo` ([表示アプリ](../guide/display-app.md))。

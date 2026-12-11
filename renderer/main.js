@@ -59,7 +59,10 @@ if (mock) {
   if (!scenario) throw new Error(`筋書き ${mock} がありません`);
   playScenario(scenario, { onSnapshot, onConnected: (c) => (connected = c) });
 } else {
-  connectSSE(agent, { onSnapshot, onConnected: (c) => (connected = c) });
+  // エージェントが配ったページ (別の端末から見ているとき) なら、トークンが無効になったら入れ直す画面へ移る。
+  // 表示アプリと開発サーバーはオリジンが違うので、ここは通らない (docs/decisions/0033)
+  const onDenied = agent.origin === location.origin ? () => location.replace(new URL("login", agent)) : null;
+  connectSSE(agent, { onSnapshot, onConnected: (c) => (connected = c), onDenied });
 }
 if (revision === undefined) await reload(null);
 

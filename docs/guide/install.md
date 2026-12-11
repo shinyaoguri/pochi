@@ -93,6 +93,8 @@ curl -s http://127.0.0.1:27624/v1/state
 
 ランナーの構成は、設定リポジトリの `pochi.yaml` を PR で直すと、エージェントが取り込んで揃えます。
 
+ほかの端末のブラウザからも様子を見たいときは [lan-view.md](lan-view.md) (既定では見せません)。
+
 ## 更新する
 
 新しい版を「1. pochi を用意する」のとおりに用意して、同じコマンドで置き直します。いまの版は `pochi --version`、版ごとの変更は [Releases](https://github.com/shinyaoguri/pochi/releases) で見られます。エージェントは新しいバイナリで起こし直されます。

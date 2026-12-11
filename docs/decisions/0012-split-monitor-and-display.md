@@ -4,7 +4,8 @@
 
 採用 (2026-12-03)。[0002](0002-swift-and-web-rendering.md) の「CLI・エージェント・表示アプリをすべて Swift で書く」前提、
 [0008](0008-replaceable-renderer.md) の「エージェントが renderer とキャラクターパックを配る」部分、
-[0003](0003-gitops-config-repository.md) の「設定に合わせてキャラクターを揃える」部分を置き換える。経緯は #37
+[0003](0003-gitops-config-repository.md) の「設定に合わせてキャラクターを揃える」部分を置き換える。経緯は #37。
+「監視側は renderer を配らない」は、別の端末に見せる場合に限って [0033](0033-lan-view.md) で改めた
 
 ## 文脈
 
