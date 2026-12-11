@@ -1,0 +1,349 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/shinyaoguri/pochi/internal/machine"
+	"github.com/shinyaoguri/pochi/internal/runner"
+	"github.com/shinyaoguri/pochi/internal/service"
+)
+
+// installDeps は `pochi install`・`pochi uninstall` がマシンに触るところ。テストで差し替える。
+type installDeps struct {
+	goos string
+	euid int
+	// executable は、いま動いている pochi の場所を返す。
+	executable func() (string, error)
+	service    *service.Manager
+	// local は、置き場のランナーを読むのに使う (root は隠しユーザーの置き場も読める)。
+	local *runner.Manager
+	// runAs は argv を別のユーザーとして実行する (init_exec_unix.go の execAs)。
+	runAs func(ctx context.Context, username string, argv []string, stdout, stderr io.Writer) error
+	// stdin は、消す前の確かめの答えを読む。
+	stdin io.Reader
+}
+
+func newInstallDeps() installDeps {
+	layout := service.DefaultLayout()
+	return installDeps{
+		goos:       runtime.GOOS,
+		euid:       os.Geteuid(),
+		executable: os.Executable,
+		service:    &service.Manager{Layout: layout, Cmd: service.ExecCommander{}},
+		local:      &runner.Manager{Layout: layout},
+		runAs:      execAs(layout),
+		stdin:      os.Stdin,
+	}
+}
+
+// runInstall は `pochi install` の入口。
+func runInstall(args []string, stdout, stderr io.Writer) int {
+	return installMain(context.Background(), newInstallDeps(), args, stdout, stderr)
+}
+
+// runUninstall は `pochi uninstall` の入口。
+func runUninstall(args []string, stdout, stderr io.Writer) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return uninstallMain(ctx, newInstallDeps(), args, stdout, stderr)
+}
+
+const installUsage = `pochi install — pochi のバイナリを /usr/local/bin/pochi に root の所有で置く (導入と更新)
+
+使い方:
+  sudo ./pochi install [--dry-run]
+
+いま実行している pochi を /usr/local/bin/pochi へ写す。同じ内容が置かれていれば何もしない。
+エージェントが LaunchDaemon として入っていれば、置いたあとに新しいバイナリで起こし直す。
+sudoers (エージェントがランナーの LaunchDaemon を増減するための許可) は、root の所有で管理者以外が
+書き換えられない場所にある pochi にしか置かれないので、Homebrew の置き場ではなくここへ入れる。
+
+sudo を付けずに実行するか --dry-run を付けると、行う操作を表示するだけで何も変えない。
+初めて入れたあとは sudo pochi init --org <org> で初期設定する。
+`
+
+func installMain(ctx context.Context, deps installDeps, args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("pochi install", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() {}
+	dryRun := flags.Bool("dry-run", false, "")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprint(stdout, installUsage)
+			return exitOK
+		}
+		fmt.Fprint(stderr, "\n"+installUsage)
+		return exitUsage
+	}
+	if flags.NArg() > 0 {
+		fmt.Fprintf(stderr, "pochi install: 余分な引数 %q\n\n%s", flags.Args(), installUsage)
+		return exitUsage
+	}
+	if deps.goos != "darwin" {
+		fmt.Fprintln(stderr, "pochi install: macOS でだけ使えます")
+		return exitError
+	}
+	fail := func(err error) int {
+		fmt.Fprintf(stderr, "pochi install: %v\n", err)
+		return exitError
+	}
+
+	m := deps.service
+	dst := m.Layout.BinPath
+	src, err := deps.executable()
+	if err == nil {
+		src, err = filepath.EvalSymlinks(src)
+	}
+	if err != nil {
+		return fail(fmt.Errorf("pochi 自身の場所が分からない: %w", err))
+	}
+	steps, err := m.PlanInstallBinary(src)
+	if err != nil {
+		return fail(err)
+	}
+	agentInstalled := slices.Contains(mustLabels(m), service.AgentLabel())
+
+	if len(steps) == 0 {
+		fmt.Fprintf(stdout, "pochi は %s に置かれています (同じ内容)。変更はありません\n", dst)
+		return exitOK
+	}
+	printPlan(stdout, steps)
+	if agentInstalled {
+		fmt.Fprintf(stdout, "置いたあと、エージェントを %s で入れ直して起こし直します (内容は置いたあとに表示します)\n", dst)
+	}
+	if *dryRun {
+		return exitOK
+	}
+	if deps.euid != 0 {
+		fmt.Fprintln(stderr, "\npochi install: 管理者権限が要るので何も実行していません。上の操作でよければ sudo を付けて実行し直してください")
+		return exitError
+	}
+	fmt.Fprintln(stdout, "\n実行します")
+	if err := m.Apply(ctx, steps, stdout); err != nil {
+		return fail(err)
+	}
+
+	if !agentInstalled {
+		fmt.Fprintf(stdout, `
+%s に置きました。初めてなら、次のコマンドでこの Mac を初期設定します:
+  sudo pochi init --org <org>
+`, dst)
+		return exitOK
+	}
+	// エージェントを、置いた場所のバイナリで入れ直す (Homebrew などから移したときは plist の場所が変わる)。
+	// sudoers は置いたバイナリを確かめてから置くので、置いたあとで計画する
+	svc := serviceDeps{goos: deps.goos, euid: deps.euid, executable: func() (string, error) { return dst, nil }, manager: m}
+	refresh, err := planInstall(ctx, svc, "agent", dst, "", false, stderr)
+	if err != nil {
+		return fail(err)
+	}
+	if !slices.ContainsFunc(refresh, isBootstrap) {
+		// plist は同じまま。動いているエージェントは古いバイナリを開いたままなので、起こし直す
+		restart, err := m.PlanRestart(ctx, service.AgentLabel())
+		if err != nil {
+			return fail(err)
+		}
+		refresh = append(refresh, restart...)
+	}
+	if len(refresh) > 0 {
+		fmt.Fprintln(stdout, "\nエージェントを新しいバイナリで動かします")
+		if err := m.Apply(ctx, refresh, stdout); err != nil {
+			return fail(err)
+		}
+	}
+	fmt.Fprintf(stdout, "\n%s を更新しました。状態は pochi service status で確かめられます\n", dst)
+	return exitOK
+}
+
+// mustLabels は、plist が置かれている pochi のサービスのラベルを返す。読めなければ空 (表示の補助にしか使わない)。
+func mustLabels(m *service.Manager) []string {
+	labels, _ := m.Labels()
+	return labels
+}
+
+func isBootstrap(step service.Step) bool {
+	return len(step.Argv) >= 2 && step.Argv[1] == "bootstrap"
+}
+
+const uninstallUsage = `pochi uninstall — pochi init と pochi install の逆を行い、この Mac から pochi を取り除く
+
+使い方:
+  sudo pochi uninstall [--dry-run] [--yes] [--keep-registrations]
+
+次の順に行う:
+  1. エージェントの LaunchDaemon と sudoers を外す (これ以降、ランナーを増やさない)
+  2. ランナーの LaunchDaemon を外す
+  3. ランナーの GitHub への登録を解除する (_pochi として pochi runner remove を実行する)
+  4. /var/pochi (ランナー・秘密鍵・設定の写し)・/Library/Logs/pochi・_pochi ユーザーとグループ・/usr/local/bin/pochi を消す
+
+GitHub App と設定リポジトリは消さない (消し方を最後に表示する)。消したものは戻せないので、
+行う操作を表示してから確かめる。--yes を付けると確かめずに進む。--dry-run は表示するだけで何も変えない。
+
+フラグ:
+  --keep-registrations    3 を行わない (GitHub に届かない・秘密鍵が無いとき)。登録は organization の設定から消す
+`
+
+func uninstallMain(ctx context.Context, deps installDeps, args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("pochi uninstall", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() {}
+	dryRun := flags.Bool("dry-run", false, "")
+	yes := flags.Bool("yes", false, "")
+	keepRegistrations := flags.Bool("keep-registrations", false, "")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprint(stdout, uninstallUsage)
+			return exitOK
+		}
+		fmt.Fprint(stderr, "\n"+uninstallUsage)
+		return exitUsage
+	}
+	if flags.NArg() > 0 {
+		fmt.Fprintf(stderr, "pochi uninstall: 余分な引数 %q\n\n%s", flags.Args(), uninstallUsage)
+		return exitUsage
+	}
+	if deps.goos != "darwin" {
+		fmt.Fprintln(stderr, "pochi uninstall: macOS でだけ使えます")
+		return exitError
+	}
+	fail := func(err error) int {
+		fmt.Fprintf(stderr, "pochi uninstall: %v\n", err)
+		return exitError
+	}
+
+	m := deps.service
+	l := m.Layout
+	mach, err := machine.Load(l.MachineFile)
+	haveMachine := err == nil
+	if err != nil && !errors.Is(err, machine.ErrNotInitialized) {
+		// 読めない (権限が無い・壊れている)。GitHub の登録を解除できないだけなので、表示して先へ進む
+		fmt.Fprintf(stderr, "警告: マシン側の設定 %s を読めません: %v\n", l.MachineFile, err)
+	}
+
+	// 1・2. LaunchDaemon と sudoers。エージェントを先に外す (外している間に、リコンサイルがランナーを戻さないように)
+	labels, err := m.Labels()
+	if err != nil {
+		return fail(err)
+	}
+	services, err := m.PlanUninstall(ctx, service.AgentLabel())
+	if err != nil {
+		return fail(err)
+	}
+	services = append(services, m.PlanRemoveSudoers()...)
+	for _, label := range labels {
+		if label == service.AgentLabel() {
+			continue
+		}
+		steps, err := m.PlanUninstall(ctx, label)
+		if err != nil {
+			return fail(err)
+		}
+		services = append(services, steps...)
+	}
+
+	// 3. GitHub への登録の解除。置き場が無ければ、解除するものが無い
+	var registered []string
+	instances, err := deps.local.List()
+	if err != nil {
+		return fail(err)
+	}
+	for _, inst := range instances {
+		if inst.Registered {
+			registered = append(registered, inst.Name)
+		}
+	}
+	deregister := len(registered) > 0 && !*keepRegistrations
+	if deregister && !haveMachine {
+		return fail(fmt.Errorf("ランナー %s の登録を解除するには、マシン側の設定 %s (GitHub App の ID) が要ります。"+
+			"GitHub の登録を残して進むなら --keep-registrations を付けてください", strings.Join(registered, "・"), l.MachineFile))
+	}
+
+	// 4. 置き場・ユーザー・バイナリ
+	teardown, err := m.PlanTeardown(ctx)
+	if err != nil {
+		return fail(err)
+	}
+
+	if len(services) == 0 && !deregister && len(teardown) == 0 {
+		fmt.Fprintln(stdout, "pochi はこの Mac に入っていません。変更はありません")
+		return exitOK
+	}
+	if len(services) > 0 {
+		fmt.Fprintln(stdout, "== 1・2. LaunchDaemon と sudoers を外す")
+		printPlan(stdout, services)
+	}
+	if deregister {
+		fmt.Fprintf(stdout, "\n== 3. ランナーの GitHub への登録を解除する (%s として実行する)\n  pochi runner remove --app-id %d %s\n",
+			l.User, mach.AppID, strings.Join(registered, " "))
+	}
+	if len(teardown) > 0 {
+		fmt.Fprintln(stdout, "\n== 4. 置き場・ユーザー・バイナリを消す")
+		printPlan(stdout, teardown)
+	}
+	if *dryRun {
+		return exitOK
+	}
+	if deps.euid != 0 {
+		fmt.Fprintln(stderr, "\npochi uninstall: 管理者権限が要るので何も実行していません。上の操作でよければ sudo を付けて実行し直してください")
+		return exitError
+	}
+	if !*yes {
+		fmt.Fprint(stdout, "\n消したものは戻せません。続けますか? [y/N] ")
+		answer, _ := bufio.NewReader(deps.stdin).ReadString('\n')
+		if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+			fmt.Fprintln(stdout, "\n何も変えずに終わります")
+			return exitError
+		}
+	}
+
+	fmt.Fprintln(stdout, "\n実行します")
+	if err := m.Apply(ctx, services, stdout); err != nil {
+		return fail(err)
+	}
+	if deregister {
+		bin, err := deps.executable()
+		if err != nil {
+			return fail(fmt.Errorf("pochi 自身の場所が分からない: %w", err))
+		}
+		argv := append([]string{bin, "runner", "remove", "--app-id", strconv.FormatInt(mach.AppID, 10)}, registered...)
+		if err := deps.runAs(ctx, l.User, argv, stdout, stderr); err != nil {
+			// ここで止めれば、置き場 (秘密鍵とランナー) が残るので、直してやり直せる
+			fmt.Fprintf(stderr, `
+pochi uninstall: ランナーの登録を解除できませんでした (%v)。置き場とユーザーは消さずに止めます。
+上の表示に従って直してから同じコマンドをやり直すか、GitHub の登録を残して進むなら --keep-registrations を付けてください。
+`, err)
+			return exitError
+		}
+	}
+	if err := m.Apply(ctx, teardown, stdout); err != nil {
+		return fail(err)
+	}
+
+	fmt.Fprintln(stdout, "\npochi を取り除きました。")
+	if len(registered) > 0 && !deregister {
+		where := "organization の設定 (Settings > Actions > Runners)"
+		if haveMachine {
+			where = "https://github.com/organizations/" + mach.Org + "/settings/actions/runners"
+		}
+		fmt.Fprintf(stdout, "  GitHub に登録が残っているランナー: %s\n    %s から消してください\n", strings.Join(registered, "・"), where)
+	}
+	if haveMachine {
+		fmt.Fprintf(stdout, `  GitHub App と設定リポジトリは残してあります。要らなければ消してください:
+    GitHub App:       %s (Advanced > Delete GitHub App)
+    設定リポジトリ:   https://github.com/%s/%s/settings (Danger Zone > Delete this repository)
+`, appSettingsURL(mach), mach.ConfigRepo.Owner, mach.ConfigRepo.Name)
+	}
+	return exitOK
+}
