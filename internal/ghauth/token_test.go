@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -250,9 +251,78 @@ func TestAppTokenSourceRefreshFailure(t *testing.T) {
 	}
 	// 期限ちょうどからは、失効したトークンを返さずエラーにする
 	clock.Advance(time.Minute)
-	if token, err := src.Token(context.Background()); err == nil {
-		t.Errorf("期限が切れたのに Token がエラーにならず %q を返した", token)
+	token, err := src.Token(context.Background())
+	if err == nil {
+		t.Fatalf("期限が切れたのに Token がエラーにならず %q を返した", token)
 	}
+	// 5xx は待てば直るもので、インストールや鍵の問題とは見分ける
+	if errors.Is(err, ErrInstallationNotFound) || errors.Is(err, ErrUnauthorized) {
+		t.Errorf("5xx のエラー %q に種類が付いている", err)
+	}
+}
+
+// 404 (インストールが無い) と 401 (JWT が通らない) は種類で見分けられ、期限内の手元のトークンも返さない。
+// 待っても直らないか、手元のトークンがもう使えないので、期限まで隠さずに知らせる
+func TestAppTokenSourcePermanentFailures(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+		wantIs error
+	}{
+		{"インストールが無い", http.StatusNotFound, ErrInstallationNotFound},
+		{"JWT が通らない", http.StatusUnauthorized, ErrUnauthorized},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src, gh, clock := newTestSource(t)
+			mustToken(t, src)
+			gh.SetFail(tt.status)
+
+			// 取り直しの時刻 (期限の 5 分前) を過ぎたが、まだ期限内
+			clock.Advance(56 * time.Minute)
+			token, err := src.Token(context.Background())
+			if err == nil {
+				t.Fatalf("Token がエラーにならず %q を返した", token)
+			}
+			if !errors.Is(err, tt.wantIs) {
+				t.Errorf("エラー %q が %v でない", err, tt.wantIs)
+			}
+			// 直れば取り直す (捨てたトークンには戻らない)
+			gh.SetFail(0)
+			if got := mustToken(t, src); got != "token-2" {
+				t.Errorf("直ったあとの Token = %q, want token-2", got)
+			}
+		})
+	}
+}
+
+// API が 401 で断ったトークンは、期限を待たずに捨てて取り直す (App を外した・入れ直したとき。#62)
+func TestRejectUnauthorized(t *testing.T) {
+	src, gh, _ := newTestSource(t)
+	response := func(status int, token string) *http.Response {
+		req := httptest.NewRequest(http.MethodGet, "/orgs/mylab/actions/runners", nil)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		return &http.Response{StatusCode: status, Request: req}
+	}
+	mustToken(t, src)
+
+	// 401 でない応答・別のトークン・トークンの無いリクエストでは捨てない
+	RejectUnauthorized(src, response(http.StatusForbidden, "token-1"))
+	RejectUnauthorized(src, response(http.StatusUnauthorized, "token-0"))
+	RejectUnauthorized(src, response(http.StatusUnauthorized, ""))
+	RejectUnauthorized(src, nil)
+	if got := mustToken(t, src); got != "token-1" || gh.Issued() != 1 {
+		t.Fatalf("Token = %q (発行 %d 回), want token-1", got, gh.Issued())
+	}
+	// 手元のトークンが断られたら、次の Token で取り直す
+	RejectUnauthorized(src, response(http.StatusUnauthorized, "token-1"))
+	if got := mustToken(t, src); got != "token-2" {
+		t.Errorf("断られたあとの Token = %q, want token-2", got)
+	}
+	// Rejecter でない取得元には何もしない
+	RejectUnauthorized(StaticToken("x"), response(http.StatusUnauthorized, "x"))
 }
 
 func TestAppTokenSourceBrokenResponse(t *testing.T) {

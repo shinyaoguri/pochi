@@ -58,7 +58,8 @@ func TestOrgInstallationIDErrors(t *testing.T) {
 		wantIs error
 	}{
 		{"インストールされていない", http.StatusNotFound, `{"message":"Not Found"}`, "mylab", ErrNotInstalled},
-		{"鍵が合わない", http.StatusUnauthorized, `{"message":"Bad credentials"}`, "Bad credentials", nil},
+		{"鍵が合わない", http.StatusUnauthorized, `{"message":"Bad credentials"}`, "Bad credentials", ErrUnauthorized},
+		{"GitHub の不調", http.StatusBadGateway, `{"message":"Bad Gateway"}`, "502", nil},
 		{"JSON でない", http.StatusOK, `<html>`, "解釈できない", nil},
 		{"id が無い", http.StatusOK, `{"app_id":123456}`, "id が無い", nil},
 		{"別の App のインストール", http.StatusOK, `{"id":1,"app_id":999}`, "App ID が 999", nil},
@@ -75,6 +76,9 @@ func TestOrgInstallationIDErrors(t *testing.T) {
 			}
 			if tt.wantIs != nil && !errors.Is(err, tt.wantIs) {
 				t.Errorf("エラー %q が %v でない", err, tt.wantIs)
+			}
+			if tt.wantIs == nil && (errors.Is(err, ErrNotInstalled) || errors.Is(err, ErrUnauthorized)) {
+				t.Errorf("エラー %q に、待っても直らない種類が付いている", err)
 			}
 		})
 	}

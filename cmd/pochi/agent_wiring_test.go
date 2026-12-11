@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -71,6 +72,10 @@ type fakeAgentGitHub struct {
 	mu sync.Mutex
 	// installed は、App が mylab に入っているか。
 	installed bool
+	// installation は、いまのインストール ID (0 なら 777)。App を入れ直すと替わり、古い ID のトークンは失効する。
+	installation int64
+	// badKey が true の間は、App の JWT を受け付けない (鍵が App のものでない)。
+	badKey bool
 	// down が true の間は、どのリクエストにも 503 を返す。
 	down bool
 	// head は設定リポジトリの先頭のコミット。空なら、リポジトリが無いもの (404) として返す。
@@ -86,7 +91,10 @@ func newFakeAgentGitHub(t *testing.T) *fakeAgentGitHub {
 	t.Helper()
 	g := &fakeAgentGitHub{installed: true, tarballs: map[string][]byte{}, jobs: map[string][]map[string]any{}}
 	authorized := func(w http.ResponseWriter, r *http.Request) bool {
-		if r.Header.Get("Authorization") != "Bearer "+wiredToken {
+		g.mu.Lock()
+		token := g.tokenLocked()
+		g.mu.Unlock()
+		if r.Header.Get("Authorization") != "Bearer "+token {
 			http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
 			return false
 		}
@@ -102,10 +110,10 @@ func newFakeAgentGitHub(t *testing.T) *fakeAgentGitHub {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /orgs/mylab/installation", func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
-		installed := g.installed
+		installed, id, badKey := g.installed, g.installationLocked(), g.badKey
 		g.mu.Unlock()
 		// App の JWT で呼ばれる (インストールトークンではない)
-		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ey") {
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ey") || badKey {
 			http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
 			return
 		}
@@ -113,12 +121,23 @@ func newFakeAgentGitHub(t *testing.T) *fakeAgentGitHub {
 			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
 			return
 		}
-		fmt.Fprint(w, `{"id":777,"app_id":123456,"account":{"login":"mylab"}}`)
+		fmt.Fprintf(w, `{"id":%d,"app_id":123456,"account":{"login":"mylab"}}`, id)
 	})
-	mux.HandleFunc("POST /app/installations/777/access_tokens", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /app/installations/{id}/access_tokens", func(w http.ResponseWriter, r *http.Request) {
+		g.mu.Lock()
+		current, token, badKey := g.installationLocked(), g.tokenLocked(), g.badKey
+		g.mu.Unlock()
+		if badKey {
+			http.Error(w, `{"message":"A JSON web token could not be decoded"}`, http.StatusUnauthorized)
+			return
+		}
+		if r.PathValue("id") != strconv.FormatInt(current, 10) {
+			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+			return
+		}
 		w.WriteHeader(http.StatusCreated)
 		// ghauth は実時間で期限を見る
-		fmt.Fprintf(w, `{"token":%q,"expires_at":%q}`, wiredToken, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+		fmt.Fprintf(w, `{"token":%q,"expires_at":%q}`, token, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
 	})
 	mux.HandleFunc("GET /repos/mylab/pochi-config-mac-mini-1/commits/heads/main", func(w http.ResponseWriter, r *http.Request) {
 		if !authorized(w, r) {
@@ -192,6 +211,22 @@ func newFakeAgentGitHub(t *testing.T) *fakeAgentGitHub {
 	}))
 	t.Cleanup(g.srv.Close)
 	return g
+}
+
+// installationLocked は、いまのインストール ID を返す。mu を持って呼ぶ。
+func (g *fakeAgentGitHub) installationLocked() int64 {
+	if g.installation == 0 {
+		return 777
+	}
+	return g.installation
+}
+
+// tokenLocked は、いまのインストールのトークンを返す。入れ直すと替わる。mu を持って呼ぶ。
+func (g *fakeAgentGitHub) tokenLocked() string {
+	if id := g.installationLocked(); id != 777 {
+		return fmt.Sprintf("%s_%d", wiredToken, id)
+	}
+	return wiredToken
 }
 
 func (g *fakeAgentGitHub) set(change func()) {
@@ -964,6 +999,34 @@ func TestAgentWiredAppNotInstalled(t *testing.T) {
 	a.stopped()
 }
 
+// App を入れ直すと、インストール ID が替わり、手元のトークンは失効する。起こし直さずに、引き直した ID で同期を続ける (#62)。
+func TestAgentWiredAppReinstalled(t *testing.T) {
+	f := newWiredFixture(t)
+	f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
+	a := f.start()
+	s := a.events()
+	s.until("ok", synced(commitSHA("a"), 1))
+
+	f.gh.set(func() { f.gh.installation = 778 })
+	f.gh.push(t, commitSHA("b"), wiredConfig(mylabRunners(2)))
+	s.until("入れ直したあとの設定", synced(commitSHA("b"), 2))
+	a.stopped()
+}
+
+// 鍵が App のものでない (GitHub が JWT を受け付けない) のは、待っても直らないので error にする (#62)。
+func TestAgentWiredKeyRejected(t *testing.T) {
+	f := newWiredFixture(t)
+	f.gh.set(func() { f.gh.badKey = true })
+	f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
+	a := f.start()
+	s := a.events()
+	s.until("error", func(snap protocol.Snapshot) bool { return snap.Sync.Status == protocol.SyncError })
+	check(t, "stderr", a.stderr.String(), "GitHub が App の JWT を受け付けない")
+	f.gh.set(func() { f.gh.badKey = false })
+	s.until("ok", synced(commitSHA("a"), 1))
+	a.stopped()
+}
+
 func TestMachineAuth(t *testing.T) {
 	now := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
 	var opens int
@@ -1041,6 +1104,147 @@ func TestMachineAuth(t *testing.T) {
 	if !slices.Equal(reported, want) {
 		t.Errorf("記録 = %q, want %q", reported, want)
 	}
+}
+
+// fakeTokens は、決まった誤りかトークンを返す ghauth.TokenSource。
+type fakeTokens struct {
+	token string
+	err   error
+}
+
+func (f *fakeTokens) Token(context.Context) (string, error) { return f.token, f.err }
+
+// 取得元が作り直さないと直らない誤りを返したときの扱い (#62)
+func TestMachineAuthRebuildsSource(t *testing.T) {
+	now := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	gone := fmt.Errorf("%w: インストール ID 1", ghauth.ErrInstallationNotFound)
+	badKey := fmt.Errorf("%w: 401 Bad credentials", ghauth.ErrUnauthorized)
+
+	type world struct {
+		auth     *machineAuth
+		opened   []*fakeTokens
+		next     func() (*fakeTokens, error)
+		reported []error
+	}
+	setup := func(next func() (*fakeTokens, error)) *world {
+		w := &world{next: next}
+		w.auth = newMachineAuth(
+			func(context.Context) (ghauth.TokenSource, error) {
+				src, err := w.next()
+				if err != nil {
+					return nil, err
+				}
+				w.opened = append(w.opened, src)
+				return src, nil
+			},
+			func() error { return nil }, // 鍵ファイルは読める
+			func() time.Time { return now },
+			func(err error) { w.reported = append(w.reported, err) },
+		)
+		return w
+	}
+	ctx := context.Background()
+
+	t.Run("App を入れ直した", func(t *testing.T) {
+		// 1 つ目の取得元 (古いインストール ID) はインストールが無いと返す。引き直した 2 つ目は取れる
+		old, renewed := &fakeTokens{token: "old"}, &fakeTokens{token: "new"}
+		queue := []*fakeTokens{old, renewed}
+		w := setup(func() (*fakeTokens, error) {
+			src := queue[0]
+			queue = queue[1:]
+			return src, nil
+		})
+		if token, err := w.auth.Token(ctx); err != nil || token != "old" {
+			t.Fatalf("Token = %q, %v", token, err)
+		}
+		old.err = gone
+		// 起こし直さずに、同じ呼び出しの中で引き直したトークンを返す
+		if token, err := w.auth.Token(ctx); err != nil || token != "new" {
+			t.Fatalf("入れ直したあとの Token = %q, %v", token, err)
+		}
+		if len(w.opened) != 2 || w.auth.Blocked() {
+			t.Errorf("作った取得元 = %d 個, blocked = %v", len(w.opened), w.auth.Blocked())
+		}
+		if len(w.reported) != 3 || !errors.Is(w.reported[1], ghauth.ErrInstallationNotFound) || w.reported[2] != nil {
+			t.Errorf("記録 = %v", w.reported)
+		}
+	})
+
+	t.Run("App を外した", func(t *testing.T) {
+		src := &fakeTokens{token: "old"}
+		opens := 0
+		w := setup(func() (*fakeTokens, error) {
+			opens++
+			if opens == 1 {
+				return src, nil
+			}
+			return nil, fmt.Errorf("%w: mylab", ghauth.ErrNotInstalled)
+		})
+		w.auth.Token(ctx)
+		src.err = gone
+		// 引き直すと、入っていないと分かる。待っても直らない
+		if _, err := w.auth.Token(ctx); !errors.Is(err, ghauth.ErrNotInstalled) || !w.auth.Blocked() || opens != 2 {
+			t.Fatalf("err = %v, blocked = %v, opens = %d", err, w.auth.Blocked(), opens)
+		}
+	})
+
+	t.Run("引き直してもインストールが無い", func(t *testing.T) {
+		w := setup(func() (*fakeTokens, error) { return &fakeTokens{err: gone}, nil })
+		if _, err := w.auth.Token(ctx); !errors.Is(err, ghauth.ErrInstallationNotFound) {
+			t.Fatalf("err = %v", err)
+		}
+		// 作り直すのは 1 度だけ。間隔の中は問い合わせない
+		if _, err := w.auth.Token(ctx); err == nil || len(w.opened) != 2 {
+			t.Fatalf("間隔の中: err = %v, 作った取得元 = %d 個", err, len(w.opened))
+		}
+		if w.auth.Blocked() {
+			t.Error("入っているかは引き直しで確かめているので、blocked にしない")
+		}
+	})
+
+	t.Run("鍵が App のものでない", func(t *testing.T) {
+		src := &fakeTokens{token: "t", err: badKey}
+		w := setup(func() (*fakeTokens, error) { return src, nil })
+		if _, err := w.auth.Token(ctx); !errors.Is(err, ghauth.ErrUnauthorized) || !w.auth.Blocked() {
+			t.Fatalf("err = %v, blocked = %v", err, w.auth.Blocked())
+		}
+		select {
+		case <-w.auth.changed:
+		default:
+			t.Error("blocked になったのに知らせが無い")
+		}
+		// その場では作り直さず、間隔を空ける
+		if _, err := w.auth.Token(ctx); err == nil || len(w.opened) != 1 {
+			t.Fatalf("間隔の中: err = %v, 作った取得元 = %d 個", err, len(w.opened))
+		}
+		// 鍵が直れば戻る
+		now = now.Add(authRetryInterval)
+		src.err = nil
+		if token, err := w.auth.Token(ctx); err != nil || token != "t" || w.auth.Blocked() {
+			t.Fatalf("直ったあと: Token = %q, %v, blocked = %v", token, err, w.auth.Blocked())
+		}
+	})
+
+	t.Run("インストール ID を引く段で鍵が通らない", func(t *testing.T) {
+		w := setup(func() (*fakeTokens, error) { return nil, badKey })
+		// 鍵ファイルは読めても、GitHub が受け付けなければ待っても直らない
+		if _, err := w.auth.Token(ctx); !errors.Is(err, ghauth.ErrUnauthorized) || !w.auth.Blocked() {
+			t.Fatalf("err = %v, blocked = %v", err, w.auth.Blocked())
+		}
+	})
+
+	t.Run("一時的な誤りでは作り直さない", func(t *testing.T) {
+		src := &fakeTokens{token: "t", err: errors.New("ghauth: インストールトークンを取得できない: 502 Bad Gateway")}
+		w := setup(func() (*fakeTokens, error) { return src, nil })
+		for range 2 {
+			if _, err := w.auth.Token(ctx); err == nil {
+				t.Fatal("誤りが返らない")
+			}
+		}
+		if len(w.opened) != 1 || w.auth.Blocked() {
+			t.Errorf("作った取得元 = %d 個, blocked = %v", len(w.opened), w.auth.Blocked())
+		}
+	})
 }
 
 func TestOwnRunners(t *testing.T) {

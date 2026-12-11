@@ -58,6 +58,8 @@ func (m *Manager) runnerToken(ctx context.Context, org, kind string) (string, er
 		return fail(err)
 	}
 	defer resp.Body.Close()
+	// 401 なら、App を外した・入れ直したなどでトークンが失効している。期限を待たずに取り直させる
+	ghauth.RejectUnauthorized(m.Tokens, resp)
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
 	if err != nil {
 		return fail(err)
