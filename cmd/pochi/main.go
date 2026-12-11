@@ -65,6 +65,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runRunner(fs.Args()[1:], stdout, stderr)
 	case "init":
 		return runInit(fs.Args()[1:], stdout, stderr)
+	case "install":
+		return runInstall(fs.Args()[1:], stdout, stderr)
+	case "uninstall":
+		return runUninstall(fs.Args()[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "pochi: 未知のサブコマンド %q\n", cmd)
 		usage(stderr, fs)
@@ -79,12 +83,14 @@ func usage(w io.Writer, fs *flag.FlagSet) {
   pochi [フラグ] <サブコマンド>
 
 サブコマンド:
-  init     この Mac を organization のランナーにする (最初の 1 回の設定。pochi init --help)
-  agent    常駐エージェントを起動し、状態を配る (pochi agent --help)
-  validate 設定リポジトリを検査する (pochi validate --help)
-  app      このマシン専用の GitHub App を作る (pochi app create)
-  service  ランナーとエージェントを LaunchDaemon として登録・操作する
-  runner   公式のランナーを導入し、organization に登録・削除する (pochi runner --help)
+  install   pochi を /usr/local/bin に root の所有で置く (導入と更新。sudo ./pochi install)
+  init      この Mac を organization のランナーにする (最初の 1 回の設定。pochi init --help)
+  uninstall pochi init と pochi install の逆を行う (pochi uninstall --help)
+  agent     常駐エージェントを起動し、状態を配る (pochi agent --help)
+  validate  設定リポジトリを検査する (pochi validate --help)
+  app       このマシン専用の GitHub App を作る (pochi app create)
+  service   ランナーとエージェントを LaunchDaemon として登録・操作する
+  runner    公式のランナーを導入し、organization に登録・削除する (pochi runner --help)
 
 フラグ:
 `)

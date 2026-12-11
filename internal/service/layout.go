@@ -54,6 +54,9 @@ type Layout struct {
 	LogDir string
 	// LaunchDaemonsDir は plist の置き場。
 	LaunchDaemonsDir string
+	// BinPath は pochi のバイナリの置き場 (`pochi install` が置く。docs/decisions/0028)。sudoers が許すバイナリなので、
+	// root の所有で、根までのディレクトリも管理者以外が書けない場所にする (CheckSudoersBinary)。
+	BinPath string
 	// SudoersFile は、隠しユーザーに LaunchDaemon の登録と解除だけを許す sudoers の drop-in (docs/decisions/0025)。
 	// sudo は名前に `.` を含むファイルを読まないので、拡張子を付けない。
 	SudoersFile string
@@ -73,6 +76,7 @@ func DefaultLayout() Layout {
 		MachineFile:      "/var/pochi/machine.json",
 		LogDir:           "/Library/Logs/pochi",
 		LaunchDaemonsDir: "/Library/LaunchDaemons",
+		BinPath:          "/usr/local/bin/pochi",
 		SudoersFile:      "/etc/sudoers.d/pochi",
 	}
 }

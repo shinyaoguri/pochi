@@ -16,7 +16,9 @@ pochi で作業する AI エージェント (Claude Code・Codex など) に共�
   API による補完 (`internal/jobinfo`)・リコンサイル (`internal/reconcile`) もつなぐ ([0026](docs/decisions/0026-agent-wiring.md)。
   配線は `cmd/pochi/agent_wiring.go`。部品同士は import でつながず、値を写すのは配線の役目)。無ければ hook と負荷だけを配る。
   実機 (実際の organization・sudoers) での確認は残っている。各マイルストーンの範囲は overview.md の表を参照
-- 初期設定は `sudo pochi init --org <org>` ([0025](docs/decisions/0025-init-and-machine-settings.md))。`pochi agent` は起動時にマシン側の設定を読む
+- 初期設定は `sudo pochi init --org <org>` ([0025](docs/decisions/0025-init-and-machine-settings.md))。`pochi agent` は起動時にマシン側の設定を読む。
+  pochi は `sudo ./pochi install` で `/usr/local/bin` に root の所有で置き、`sudo pochi uninstall` で取り除く
+  ([0028](docs/decisions/0028-distribution-and-uninstall.md)・[docs/guide/install.md](docs/guide/install.md))
 - 設定の読み込みと検証 (`internal/config`・`pochi validate`) が入っている。スキーマは [config-repo.md](docs/design/config-repo.md)
 - 監視側は標準ライブラリで書き、依存を足すときは理由を PR に書く。
   `pochi.yaml` も YAML ライブラリを使わず、必要な部分集合だけを `internal/config` で読む ([0019](docs/decisions/0019-yaml-subset-and-config-template.md))。
@@ -60,6 +62,7 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
   最初に要るときまで作らないトークンの取得元 ([0026](docs/decisions/0026-agent-wiring.md))。外部 (置き場・GitHub・時計・ランナーと LaunchDaemon の境界) は `agentDeps` で差し替える
 - `cmd/pochi/init.go` — `pochi init` ([0025](docs/decisions/0025-init-and-machine-settings.md))。root で通して動かし、`_pochi` の段は同じコマンドを起こし直す。
   段を足すときは「済んでいるかを先に確かめる」形を保つ。`machineTokens` は、エージェントがマシン側の設定からトークンの取得元を作るのにも使う
+- `cmd/pochi/install.go` — `pochi install` (自分を `service.Layout.BinPath` へ置く) と `pochi uninstall` (`pochi init` の逆) ([0028](docs/decisions/0028-distribution-and-uninstall.md))
 - `internal/protocol/` — 状態プロトコル ([state-protocol.md](docs/design/state-protocol.md)) の語彙と、`Snapshot` の型。
   文書・JSON Schema (`schema/v1/`) と一緒に直す。`schematest/` は、JSON がスキーマに合うかを確かめるテスト用の検証器
   (対応するキーワードを絞ってある。スキーマに語彙を足すときは、ここにも足す)
@@ -92,6 +95,7 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
   `runtime/` がホスト (依存ゼロ)、`plugins/` がレイヤープラグインと登録表 (`registry.js`)、`builtin/` が同梱の標準素材 (仮素材)、
   `dev/scenarios/` がモックの筋書き。`?mock=demo` で、エージェント無しで動かせる。テストは `renderer/test/` (`node --test`)
 - 表示アプリの殻は M4 でトップレベルの別ディレクトリ (`app/`) に入る
+- `docs/guide/` — 使う人向けの手順 (導入・更新・取り除き)
 - `docs/design/` — 設計の叩き台
 - `docs/decisions/` — ADR (状態 / 文脈 / 決定 / 影響)。設計判断はここへ残す
 - `scripts/` — CI とローカルで共用する検査スクリプト

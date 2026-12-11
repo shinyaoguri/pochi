@@ -47,6 +47,7 @@ LaunchDaemon として動かす」の、具体的な作り方を決める。経�
 | `/var/pochi/config/` | `_pochi`・700 (エージェントが作る) | 設定リポジトリの last-known-good ([0021](0021-config-sync-and-last-known-good.md)) |
 | `/Library/Logs/pochi/<agent\|runner.名前>.log` | ディレクトリは root・755、ファイルは `_pochi`・644 (#54) | 標準出力と標準エラー (同じファイル) |
 | `/Library/LaunchDaemons/<ラベル>.plist` | root・644 | LaunchDaemon の定義 |
+| `/usr/local/bin/pochi` | root・755 (`pochi install` が置く。[0028](0028-distribution-and-uninstall.md)) | pochi のバイナリ。sudoers が許すので、root の所有で管理者以外が書けない場所に置く |
 
 - ラベルは `io.github.shinyaoguri.pochi.agent` と `io.github.shinyaoguri.pochi.runner.<名前>`。持っているドメインが無いので
   GitHub のアカウントを逆順にする。ランナー名は英数字で始まる英数字・`_`・`-` の 64 文字まで (ラベルの区切りの `.` を含めない)

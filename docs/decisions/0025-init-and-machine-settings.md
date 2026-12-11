@@ -184,7 +184,7 @@ sudoers が通したあとも、root として動く `pochi service` が自分�
 
 - 初期設定は `sudo pochi init --org <org>` の 1 つになる。手での 4 つのコマンド ([0020](0020-runner-install-and-registration.md)) も残る
 - `pochi` のバイナリは `/usr/local/bin` に root の所有で置く。Homebrew で入れたものは、sudoers が置かれない (警告が出る)。
-  配布のしかたを決めるときに、この前提を満たす置き方にする
+  → 置き方は `sudo ./pochi install` に決めた ([0028](0028-distribution-and-uninstall.md))
 - `pochi agent` は、起動時に `machine.Load` でマシン側の設定を読み、`machineTokens` でトークンの取得元を作って、
   設定の同期 (`configsync`) と API の補完 (`jobinfo`) へ渡す。配線は別の PR
   → [0026](0026-agent-wiring.md)。トークンの取得元は起動時ではなく、最初に要るときに作る (鍵が無くても起動する)
@@ -192,4 +192,4 @@ sudoers が通したあとも、root として動く `pochi service` が自分�
   受け口は `/var/pochi/hooks/inbox` で、ランナーを消すと、そのランナーの受け口のファイルも消す
 - マシン ID を変えるには、App・`machine.json`・鍵を消して `pochi init` からやり直す。ID だけを書き換える道は用意しない
   (ランナー名・App の名前・設定リポジトリの名前に入っている)
-- アンインストール (`pochi init` の逆) は、まだ 1 つのコマンドになっていない。`sudo pochi service uninstall agent` が sudoers を消す
+- アンインストール (`pochi init` の逆) は `sudo pochi uninstall` ([0028](0028-distribution-and-uninstall.md))。`sudo pochi service uninstall agent` も sudoers を消す
