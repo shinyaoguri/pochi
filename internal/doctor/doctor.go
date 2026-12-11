@@ -85,7 +85,8 @@ type Checker struct {
 	// Timeout は 1 回の検査を打ち切る時間。
 	Timeout time.Duration
 
-	// 以下はファイルとユーザーの読み取りの境界。テストで差し替える。
+	// 以下は時計と、ファイルとユーザーの読み取りの境界。テストで差し替える。
+	now         func() time.Time
 	lstat       func(path string) (fs.FileInfo, error)
 	readFile    func(path string) ([]byte, error)
 	lookupUID   func(name string) (int, error)
@@ -101,6 +102,7 @@ func New(layout service.Layout) *Checker {
 		Cmd:         ExecCommander{},
 		Runners:     &runner.Manager{Layout: layout},
 		Timeout:     DefaultTimeout,
+		now:         time.Now,
 		lstat:       os.Lstat,
 		readFile:    os.ReadFile,
 		lookupUID:   lookupUID,
