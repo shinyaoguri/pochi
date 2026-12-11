@@ -10,6 +10,9 @@
 //   - Host ヘッダー: 自分のアドレス宛てのリクエストだけを受ける (DNS rebinding で別の名前から向けさせない)
 //   - Origin ヘッダー: 許可したオリジンにだけ CORS のヘッダーを返し、それ以外のオリジンからのリクエストは断る
 //
+// この Mac の外から届くアドレスで待ち受けるときは、Options.LAN を渡した別の Server にする (lan.go。docs/decisions/0033)。
+// そちらは、トークンを Cookie に替えた相手にだけ読ませ、renderer の静的ファイルも配る。
+//
 // snapshot をどう組み立てるかは知らない (Source から受け取るだけ)。
 package server
 
@@ -80,6 +83,8 @@ type Options struct {
 	// DisplayDir は、いま配る display/ のディレクトリを返す。配るものが無いときは空文字列。
 	// リクエストのたびに呼ぶので、設定のリビジョンが替われば次のリクエストから新しいほうを配る。nil なら何も配らない。
 	DisplayDir func() string
+	// LAN を渡すと、別の端末から見せるための待ち受けになる。AllowedOrigins・AllowedHosts は使わない。
+	LAN *LANOptions
 
 	// KeepAlive・WriteTimeout・MaxEventClients は、0 以下なら既定値。
 	KeepAlive       time.Duration
@@ -102,6 +107,7 @@ type Server struct {
 	maxEventClients int64
 	newTicker       func(time.Duration) (<-chan time.Time, func())
 	logf            func(string, ...any)
+	lan             *lan // nil なら、この Mac の中だけに配る
 
 	eventClients atomic.Int64
 }
@@ -152,6 +158,12 @@ func New(opts Options) (*Server, error) {
 	if s.logf == nil {
 		s.logf = func(string, ...any) {}
 	}
+	if opts.LAN != nil {
+		var err error
+		if s.lan, err = newLAN(*opts.LAN, s.logf); err != nil {
+			return nil, err
+		}
+	}
 	return s, nil
 }
 
@@ -173,6 +185,9 @@ func normalizeOrigin(raw string) (string, error) {
 // Serve は ln で待ち受け、ctx が終わるまで配り続ける。ctx が終わると、張ったままの SSE の接続も閉じて nil を返す。
 // ln は Serve が閉じる。
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	if s.lan != nil {
+		ln = limitConns(ln, s.lan.maxConns)
+	}
 	srv := &http.Server{
 		Handler:           s.Handler(ln.Addr()),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -203,6 +218,9 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 
 // Handler は、addr で待ち受けるときのハンドラーを返す。addr は Host ヘッダーの検査に使う。
 func (s *Server) Handler(addr net.Addr) http.Handler {
+	if s.lan != nil {
+		return http.HandlerFunc(s.serveLAN)
+	}
 	hosts := s.allowedHosts(addr)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// 別の名前でこのサーバーへ向けさせる攻撃 (DNS rebinding) を避けるため、自分のアドレス宛てだけを受ける。
@@ -231,17 +249,26 @@ func (s *Server) Handler(addr net.Addr) http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		switch {
-		case r.URL.Path == statePath:
-			s.serveState(w, r)
-		case r.URL.Path == eventsPath:
-			s.serveEvents(w, r)
-		case strings.HasPrefix(r.URL.Path, displayPrefix):
-			s.serveDisplay(w, r, strings.TrimPrefix(r.URL.Path, displayPrefix))
-		default:
+		if !s.serveProtocol(w, r, nil) {
 			http.NotFound(w, r)
 		}
 	})
+}
+
+// serveProtocol は状態プロトコルのパスに答える。そのどれでもなければ、何もせずに false を返す。
+// alive は serveEvents に渡す。
+func (s *Server) serveProtocol(w http.ResponseWriter, r *http.Request, alive func() bool) bool {
+	switch {
+	case r.URL.Path == statePath:
+		s.serveState(w, r)
+	case r.URL.Path == eventsPath:
+		s.serveEvents(w, r, alive)
+	case strings.HasPrefix(r.URL.Path, displayPrefix):
+		s.serveDisplay(w, r, strings.TrimPrefix(r.URL.Path, displayPrefix))
+	default:
+		return false
+	}
+	return true
 }
 
 // allowedHosts は、受け付ける Host ヘッダーの集合を返す。
@@ -315,7 +342,9 @@ func (s *Server) serveState(w http.ResponseWriter, r *http.Request) {
 //
 // 接続ごとに自分の購読と自分のゴルーチンを持つので、読むのが遅いクライアントが止めるのは自分の接続だけ。
 // 通知は 1 つにまとまるので、遅れたクライアントにも溜めずに最新の snapshot を送る。
-func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
+//
+// alive が nil でなければ、書くたびに先に確かめ、false になったら接続を終える (トークンが作り直されたとき)。
+func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request, alive func() bool) {
 	if s.eventClients.Add(1) > s.maxEventClients {
 		s.eventClients.Add(-1)
 		http.Error(w, "too many event streams", http.StatusServiceUnavailable)
@@ -339,6 +368,9 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
 
 	var last []byte
 	write := func(chunks ...[]byte) error {
+		if alive != nil && !alive() {
+			return errors.New("server: 見せてよい相手ではなくなった")
+		}
 		s.setWriteDeadline(w, s.writeTimeout)
 		for _, chunk := range chunks {
 			if _, err := w.Write(chunk); err != nil {
