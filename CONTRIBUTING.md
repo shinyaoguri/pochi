@@ -11,7 +11,7 @@
 
 ## 検証コマンド
 
-監視側は Go (docs/decisions/0013)。CI は次の検査を回している (`gofmt -l .` は何も出なければよい):
+監視側は Go (docs/decisions/0013)、表示アプリは Swift (docs/decisions/0029)。CI は次の検査を回している (`gofmt -l .` は何も出なければよい):
 
 ```bash
 gofmt -l .
@@ -24,9 +24,12 @@ actionlint
 actionlint templates/config/.github/workflows/*.yml
 PR_TITLE="feat: 例" ./scripts/check-pr-title.sh
 node --test 'renderer/test/*.test.js'
+swift test --package-path app
+./scripts/build-app.sh
 ```
 
 `GOOS=linux go vet ./...` は、darwin 専用のファイルを外してもビルドが通ること (CI の `go-linux` ジョブ) を手元で確かめる。
+最後の 2 つは macOS でだけ動く (CI の `app` ジョブ)。
 
 ## PR の出し方
 

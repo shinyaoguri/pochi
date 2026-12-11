@@ -13,13 +13,17 @@ sudo ./pochi install
 sudo pochi init --org <org>
 ```
 
+キャラクターを画面に出すには、表示アプリを入れます。手順は [docs/guide/display-app.md](docs/guide/display-app.md)。
+
 ## 構成
 
 - `cmd/pochi/`・`internal/` — 監視側 (CLI とエージェント) の Go のソースとテスト
-- `docs/guide/` — 使い方 (導入・更新・取り除き)
+- `app/` — 表示アプリの殻 (Swift)
+- `renderer/` — 標準 renderer (描画)
+- `docs/guide/` — 使い方 (導入・更新・取り除き・表示アプリ)
 - `docs/design/` — 設計の叩き台 (全体像は [overview.md](docs/design/overview.md))
 - `docs/decisions/` — 設計判断の記録 (ADR)
-- `scripts/` — CI とローカルで共用する検査スクリプト
+- `scripts/` — CI とローカルで共用するスクリプト
 
 ## 開発
 
