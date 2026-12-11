@@ -81,6 +81,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runValidate(fs.Args()[1:], stdout, stderr)
 	case "doctor":
 		return runDoctor(fs.Args()[1:], stdout, stderr)
+	case "lan":
+		return runLAN(fs.Args()[1:], stdout, stderr)
 	case "service":
 		return runService(fs.Args()[1:], stdout, stderr)
 	case "runner":
@@ -111,6 +113,7 @@ func usage(w io.Writer, fs *flag.FlagSet) {
   agent     常駐エージェントを起動し、状態を配る (pochi agent --help)
   validate  設定リポジトリを検査する (pochi validate --help)
   doctor    この Mac の設定の抜けを調べる (警告だけで、何も変えない)
+  lan       同じネットワークの別の端末のブラウザから見られるようにする (pochi lan --help)
   app       このマシン専用の GitHub App を作る (pochi app create)
   service   ランナーとエージェントを LaunchDaemon として登録・操作する
   runner    公式のランナーを導入し、organization に登録・削除する (pochi runner --help)
