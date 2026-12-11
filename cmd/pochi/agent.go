@@ -75,6 +75,13 @@ type agentDeps struct {
 	// doctor は設定の抜けの検査 (agent_doctor.go)。nil なら調べない
 	// (テストがこの Mac の設定を調べないように、ゼロ値を「調べない」にしてある)。
 	doctor func(ctx context.Context) []doctor.Result
+
+	// 以下は、別の端末からの閲覧 (agent_lan.go) が使う。
+
+	// listenLAN は、この Mac の外から届くアドレスで待ち受ける。nil なら net.Listen。
+	listenLAN func(address string) (net.Listener, error)
+	// localNames は、この Mac を指す名前を返す。nil なら IP アドレスでだけ開ける。
+	localNames func() []string
 }
 
 const agentUsage = `pochi agent — 常駐エージェントを起動する
@@ -86,12 +93,14 @@ SIGINT か SIGTERM で終わる。ふつうは pochi service install agent で L
   pochi agent [フラグ]
 
 フラグ:
-  --listen <アドレス>       待ち受けるアドレス (既定 %s)。この Mac の外へ広げると、LAN の誰でも状態を読める
+  --listen <アドレス>       待ち受けるアドレス (既定 %s)。この Mac の中だけ (127.0.0.1・localhost・[::1])
   --hook-inbox <ディレクトリ>  job hook の受け口 (既定 %s)
   --config-dir <ディレクトリ>  手元の設定リポジトリを読み、マシンの名前と display/ に使う (開発用)。
                            渡すと、マシン側の設定があっても GitHub とは同期せず、ランナーの構成にも触れない
   --allow-origin <オリジン>  表示アプリ (%s) のほかに CORS で読ませるオリジン (繰り返し指定できる)。例: http://localhost:5173
-  --allow-host <ホスト>     待ち受けるアドレスのほかに受け付ける Host ヘッダー (繰り返し指定できる)
+  --allow-host <ホスト>     --listen のアドレスのほかに受け付ける Host ヘッダー (繰り返し指定できる)
+  --lan-listen <アドレス>   別の端末から見せるための待ち受けを足す (開発用。ふつうは sudo pochi lan on)。閲覧のトークンが無ければ起動しない
+  --lan-token-file <ファイル>  --lan-listen の閲覧のトークン (既定 %s)
 `
 
 // stringList は、繰り返し指定できるフラグの値。
@@ -111,7 +120,8 @@ func runAgent(args []string, stdout, stderr io.Writer) int {
 	layout := service.DefaultLayout()
 	deps := agentDeps{
 		pollInterval: defaultPollInterval, layout: layout, executable: os.Executable,
-		doctor: agentDoctor(runtime.GOOS, layout),
+		localNames: localNames(lookupLocalNames, time.Now),
+		doctor:     agentDoctor(runtime.GOOS, layout),
 	}
 	return agentMain(ctx, deps, args, stdout, stderr)
 }
@@ -129,9 +139,11 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 	inbox := fs.String("hook-inbox", defaultHookInbox(), "")
 	configDir := fs.String("config-dir", "", "")
 	var origins, hosts stringList
+	lanListen := fs.String("lan-listen", "", "")
+	lanTokenFile := fs.String("lan-token-file", lanTokenPath(deps.layout), "")
 	fs.Var(&origins, "allow-origin", "")
 	fs.Var(&hosts, "allow-host", "")
-	usage := fmt.Sprintf(agentUsage, defaultListen, defaultHookInbox(), displayAppOrigin)
+	usage := fmt.Sprintf(agentUsage, defaultListen, defaultHookInbox(), displayAppOrigin, lanTokenPath(service.DefaultLayout()))
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, usage)
@@ -142,6 +154,11 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "pochi agent: 余計な引数 %q\n\n%s", fs.Arg(0), usage)
+		return exitUsage
+	}
+	listenAddr, err := resolveLocal(*listen)
+	if err != nil {
+		fmt.Fprintf(stderr, "pochi agent: --listen %s: %v\n", *listen, err)
 		return exitUsage
 	}
 	// LaunchDaemon ではこの出力がそのままログになるので、時刻を付ける
@@ -159,6 +176,7 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 	var wire *wiring
 	// initialized は、pochi init が済んだマシンか。設定の抜けを調べるのはこのときだけ
 	initialized := false
+	lanPort := 0 // マシン側の設定が、別の端末から見せることにしているポート
 	switch {
 	case *configDir != "":
 		cfg, err := config.LoadDir(*configDir)
@@ -185,6 +203,7 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 			logger.Printf("マシン側の設定を読めません。job hook と負荷だけを配ります: %v", err)
 			model.SetSync(protocol.Sync{Status: protocol.SyncError})
 		default:
+			lanPort = m.LANPort
 			if wire, err = newWiring(deps, m, model, logger); err != nil {
 				logger.Printf("設定の同期を始められません。job hook と負荷だけを配ります: %v", err)
 				model.SetSync(protocol.Sync{Status: protocol.SyncError})
@@ -197,13 +216,11 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 		}
 	}
 
-	srv, err := server.New(server.Options{
-		Source:         model,
-		AllowedOrigins: append([]string{displayAppOrigin}, origins...),
-		AllowedHosts:   hosts,
-		DisplayDir:     displayDir,
-		Logf:           logger.Printf,
-	})
+	options := server.Options{Source: model, DisplayDir: displayDir, Logf: logger.Printf}
+	lanOptions := options
+	options.AllowedOrigins = append([]string{displayAppOrigin}, origins...)
+	options.AllowedHosts = hosts
+	srv, err := server.New(options)
 	if err != nil {
 		fmt.Fprintf(stderr, "pochi agent: %v\n", err)
 		return exitUsage
@@ -212,13 +229,34 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 		fmt.Fprintf(stderr, "pochi agent: %v\n", err)
 		return exitError
 	}
-	ln, err := net.Listen("tcp", *listen)
+	ln, err := net.ListenTCP("tcp", listenAddr)
 	if err != nil {
 		fmt.Fprintf(stderr, "pochi agent: %s で待ち受けられません: %v\n", *listen, err)
 		return exitError
 	}
-	if tcp, ok := ln.Addr().(*net.TCPAddr); ok && !tcp.IP.IsLoopback() {
-		logger.Printf("警告: %s はこの Mac の外からも届きます。状態を読むのに認証はありません", ln.Addr())
+
+	// 別の端末から見せるための待ち受け。トークンが無ければ、決して開かない
+	lanAddress, tokenFile := *lanListen, *lanTokenFile
+	if lanAddress == "" && lanPort != 0 {
+		// アドレスを選ばずに待ち受ける (DHCP で変わる)。何が書かれていても、誰に見せるかはトークンで決まる
+		lanAddress, tokenFile = fmt.Sprintf(":%d", lanPort), lanTokenPath(deps.layout)
+	}
+	var lanSrv *server.Server
+	var lanLn net.Listener
+	if lanAddress != "" {
+		lanSrv, lanLn, err = openLAN(deps, lanAddress, tokenFile, lanOptions, logger)
+		switch {
+		case err == nil:
+			logger.Printf("別の端末からの閲覧を %s で受け付けます (リンクは sudo pochi lan link)", lanLn.Addr())
+		case *lanListen != "":
+			ln.Close()
+			fmt.Fprintf(stderr, "pochi agent: 別の端末からの閲覧を始められません: %v\n", err)
+			return exitError
+		default:
+			// LaunchDaemon として動いている。落ちると launchd が起こし直し続け、ランナーの構成も揃わなくなるので、
+			// 公開だけをやめて動き続ける (docs/decisions/0033)
+			logger.Printf("別の端末からの閲覧を始められません。この Mac の中にだけ配ります (sudo pochi lan on をやり直してください): %v", err)
+		}
 	}
 	fmt.Fprintf(stdout, "pochi agent: http://%s で待ち受けています\n", ln.Addr())
 
@@ -241,6 +279,14 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 			cancel()
 		}
 	})
+	if lanSrv != nil {
+		run(func() {
+			// こちらが止まっても、この Mac の中への配信とランナーの管理は続ける
+			if err := lanSrv.Serve(ctx, lanLn); err != nil {
+				logger.Printf("別の端末からの閲覧を終わります: %v", err)
+			}
+		})
+	}
 	run(func() { model.Run(ctx) })
 	if wire != nil {
 		wire.start(ctx, run)
