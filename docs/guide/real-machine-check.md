@@ -95,6 +95,15 @@ curl -s http://127.0.0.1:27624/v1/state
 - [ ] 起動から 15 秒ほどで `doctor` が `null` でなくなり、`warnings` が、3 の `_pochi` での `pochi doctor` の警告と一致する。
   説明やパスは、`/v1/state` にもエージェントのログにも出ていない `[0032]`
 
+### 別の端末からの閲覧
+
+`sudo pochi lan on` を実行し、[lan-view.md](lan-view.md) のとおりに別の端末で開く。**確かめ終えたら `sudo pochi lan off`。リンクとトークンは記録に貼らない。**
+
+- [ ] `.local` の名前のリンクで開け、キャラクターが動く。iPhone (Safari)・Mac 以外の端末でも試す `[0033]`
+- [ ] ファイアウォールを有効にした Mac で開けるか。開けなければ、許可を足すと開けるか。`sudo ./pochi install` で更新したあとも開けるか `[0033]`
+- [ ] `sudo pochi lan renew` で、見ている端末が 15 秒以内にトークンを入れる画面へ移る `[0033]`
+- [ ] `sudo pochi lan off` のあと開けなくなり、表示アプリは動き続ける `[0033]`
+
 ## 5. ジョブを流す
 
 試験用のリポジトリに、次のワークフローを置いて手で起こす (`workflow_dispatch`)。

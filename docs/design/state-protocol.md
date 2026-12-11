@@ -7,7 +7,8 @@ v1 として確定しています。実装は `internal/protocol` (型)・`inter
 
 ## 接続
 
-すべて普通の HTTP で、既定は `127.0.0.1:27624` だけで待ち受けます (`pochi agent --listen` で変えられます)。
+すべて普通の HTTP で、`127.0.0.1:27624` で待ち受けます (`pochi agent --listen` で、この Mac の中のほかのアドレスに変えられます)。
+[別の端末に見せる](#別の端末からの閲覧)ときは、これとは別の待ち受けを開きます。
 
 | パス | 内容 |
 |---|---|
@@ -15,7 +16,7 @@ v1 として確定しています。実装は `internal/protocol` (型)・`inter
 | `GET /v1/events` | Server-Sent Events。接続直後に `snapshot` を 1 回送り、以降は変化があるたびに `snapshot` を送る |
 | `GET /v1/display/...` | 設定リポジトリの `display/` 配下のファイル (エージェントは中身を解釈せずに配る。書式は [character-pack.md](character-pack.md)) |
 
-renderer は表示側が同梱するので、エージェントは配りません ([ADR-0012](../decisions/0012-split-monitor-and-display.md))。
+renderer は表示側が同梱するので、エージェントは配りません ([ADR-0012](../decisions/0012-split-monitor-and-display.md)。別の端末に見せるときだけは配ります)。
 読み取り専用で、受け付けるメソッドは `GET`・`HEAD` (と CORS の preflight の `OPTIONS`) だけです。
 
 - 差分は送らない。1 台分なら十分に小さく、取りこぼしても次の `snapshot` で必ず正しい状態に戻る
@@ -62,7 +63,27 @@ renderer は表示側が同梱するので、エージェントは配りませ�
 - renderer が `display/` の画像を Canvas に描いて読み出すなら、`<img crossorigin="anonymous">` で読む (CORS のヘッダーが付く)。
   `crossorigin` を付けない `<img>` は `Origin` を送らないので、どのページからでも画像を表示はできる (中身は読めない)
 
-別端末からの閲覧 (Backlog・#21) では、待ち受けを LAN に広げ、読み取り専用のトークンを必須にします。いまは `--listen` で広げても認証は無いので、広げると起動時に警告を出します。操作の入口は作りません。
+上の 3 つは、この Mac の中への配信の話です。この待ち受けには認証が無いので、`--listen` にこの Mac の外から届くアドレスを渡すと、起動を断ります。
+
+### 別の端末からの閲覧
+
+既定では見せません。`sudo pochi lan on` で見せることにすると ([手順](../guide/lan-view.md)・[ADR-0033](../decisions/0033-lan-view.md))、
+エージェントは別の待ち受け (既定は `:27625`) を開き、同じ `/v1/` のパスに、標準 renderer の静的ファイルを足して配ります。
+
+| パス | 認証 | 内容 |
+|---|---|---|
+| `GET /login` | 要らない | トークンを渡すページ。リンクは `http://<この Mac>:27625/login#<トークン>` |
+| `POST /login` | 要らない | `{"token": "<トークン>"}` (`Content-Type: application/json`) を受け取り、合っていれば `204` と Cookie を返す。違えば `401` |
+| `GET /v1/...` | Cookie | 上の表と同じ |
+| `GET /`・そのほか | Cookie | 標準 renderer。認証が無ければ、`/` は `/login` へ送る |
+
+- 認証が無い・切れた・トークンが作り直されたときは `401` を返す。`EventSource` は再接続をやめるので、renderer は `/v1/state` を確かめ、`401` なら `/login` へ移る。
+  開いたままの SSE は、トークンが作り直されると、次に送るとき (長くて 15 秒後) に切れる
+- `Host` は、接続が届いた IP アドレスか、この Mac の名前 (`<名前>.local`・ホスト名) だけを受ける
+- `Origin` は同じオリジンだけを受け、CORS のヘッダーは返さない。`--allow-origin` と `--allow-host` は、こちらには効かない
+- SSE の上限 (32 本) は、この Mac の中への配信とは別に数える
+- 操作の入口は無い。`POST /login` は Cookie を渡すだけで、エージェントの状態を変えない
+- 平文の HTTP なので、同じネットワークで通信を見られる相手には、状態も Cookie も読まれうる
 
 ## メッセージ
 
