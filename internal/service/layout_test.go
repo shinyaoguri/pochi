@@ -1,6 +1,8 @@
 package service
 
 import (
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -30,5 +32,49 @@ func TestDefaultLayoutPaths(t *testing.T) {
 	// 秘密情報の置き場に、秘密でないものを混ぜない
 	if strings.HasPrefix(l.MachineFile, l.SecretsDir) {
 		t.Errorf("マシン側の設定が秘密情報の置き場にある: %s", l.MachineFile)
+	}
+}
+
+// 用意した置き場は、Placement.Check を通る。緩い権限・別の所有者・別の種類は通らない。
+func TestPlacementCheck(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "secrets")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := Placement{Path: dir, Owner: "_pochi", Mode: fs.ModeDir | 0o700}
+	for _, tt := range []struct {
+		name string
+		mode fs.FileMode
+		uid  int
+		want string // 空なら通る
+	}{
+		{"想定どおり", 0o700, os.Getuid(), ""},
+		{"想定より厳しい", 0o500, os.Getuid(), ""},
+		{"ほかの人が入れる", 0o701, os.Getuid(), "0701"},
+		{"所有者が違う", 0o700, os.Getuid() + 1, "所有者が _pochi でない"},
+	} {
+		if err := os.Chmod(dir, tt.mode); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Lstat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = p.Check(info, tt.uid)
+		if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+			t.Errorf("%s: Check = %v, want %q", tt.name, err, tt.want)
+		}
+	}
+
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Check(info, os.Getuid()); err == nil {
+		t.Error("ディレクトリのはずの場所にあるファイルを通した")
 	}
 }

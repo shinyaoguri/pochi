@@ -121,6 +121,35 @@ func TestSudoersContentRejects(t *testing.T) {
 	}
 }
 
+func TestSudoersBinary(t *testing.T) {
+	l := DefaultLayout()
+	for _, bin := range []string{testBin, "/opt/homebrew/bin/pochi"} {
+		data, err := SudoersContent(l, bin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := SudoersBinary(l, data); err != nil || got != bin {
+			t.Errorf("SudoersBinary = %q, %v。want %q", got, err, bin)
+		}
+	}
+
+	data, err := SudoersContent(l, testBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, changed := range map[string]string{
+		"空":          "",
+		"何でも許す":      "_pochi ALL = (root) NOPASSWD: ALL\n",
+		"規則を足した":     string(data) + "_pochi ALL = (root) NOPASSWD: ALL\n",
+		"引数を広げた":     strings.Replace(string(data), "(install|uninstall)", "(install|uninstall|stop)", 1),
+		"使えないパスを許した": strings.Replace(string(data), testBin, "/usr/local/bin/*", 1),
+	} {
+		if bin, err := SudoersBinary(l, []byte(changed)); err == nil {
+			t.Errorf("%s: 変えられた文面を受け付けた (%s)", name, bin)
+		}
+	}
+}
+
 func TestManagedRunnerName(t *testing.T) {
 	for _, name := range []string{"mac-mini-1-1", "a-1", "0-999", "a-b-c-10"} {
 		if !ManagedRunnerName(name) {

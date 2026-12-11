@@ -132,19 +132,12 @@ func (m *Manager) listIDs(ctx context.Context, path, key string) (map[string]int
 // dirSteps は pochi のディレクトリを作り、所有者と権限をそろえる操作を返す。
 // install -d は既にあるディレクトリにも所有者と権限を当て直すので、毎回入れてよい。
 func dirSteps(l Layout) []Step {
-	private := func(desc, dir string) Step {
-		return run(desc, installPath, "-d", "-o", l.User, "-g", l.Group, "-m", "700", dir)
+	var steps []Step
+	for _, d := range l.Dirs() {
+		steps = append(steps, run(d.Desc, installPath, "-d", "-o", d.Owner, "-g", d.Group,
+			"-m", strconv.FormatUint(uint64(d.Mode.Perm()), 8), d.Path))
 	}
-	return []Step{
-		private("データの根を "+l.User+" だけが入れるようにする", l.DataDir),
-		private("ホームを作る", l.HomeDir),
-		private("ランナーの置き場を作る", l.RunnersDir),
-		private("秘密情報の置き場を作る", l.SecretsDir),
-		// ログは管理者が sudo なしで読めるよう、誰でも読めるようにする。置き場は root の所有にして、
-		// 隠しユーザー (ジョブ) がログの名前をシンボリックリンクなどへ差し替えられないようにする (#54)。
-		// ファイルは LaunchDaemon を置くときに 1 つずつ用意する (Manager.PlanInstall)
-		run("ログの置き場を作る", installPath, "-d", "-o", "root", "-g", "wheel", "-m", "755", l.LogDir),
-	}
+	return steps
 }
 
 // SecureSteps は path 以下を隠しユーザーの所有にし、本人だけが読めるようにする操作を返す。
