@@ -131,6 +131,8 @@ func newWiring(deps agentDeps, m machine.Machine, model *state.Model, logger *lo
 		Owner: m.ConfigRepo.Owner, Repo: m.ConfigRepo.Name, Branch: m.ConfigRepo.Branch,
 		Tokens: w.auth, Dir: filepath.Join(layout.DataDir, configDirName), BaseURL: deps.apiBaseURL,
 		Now: deps.clock.Now, After: deps.clock.After,
+		// 別のマシンの設定は取り込まない。取り込むと last-known-good に戻れなくなる (#55)
+		Accept: m.CheckConfig,
 	})
 	if err != nil {
 		return nil, err
@@ -268,8 +270,8 @@ func (w *wiring) activity(name string) reconcile.Activity {
 	return reconcile.ActivityIdle
 }
 
-// adopt は、設定の同期がいま有効にしているリビジョンを、このマシンで使えるか確かめて返す。
-// 同じリビジョンは 1 度しか確かめない。
+// adopt は、設定の同期がいま有効にしているリビジョンを、このマシンで使える形にして返す。
+// 同じリビジョンは 1 度しか確かめない。別のマシンの設定は、configsync が取り込む前に弾いている (Options.Accept)。
 func (w *wiring) adopt() adoptedConfig {
 	w.adoptMu.Lock()
 	defer w.adoptMu.Unlock()
@@ -281,17 +283,11 @@ func (w *wiring) adopt() adoptedConfig {
 	if w.adopted.source == rev.Config {
 		return w.adopted
 	}
-	a := adoptedConfig{source: rev.Config}
-	if err := w.machine.CheckConfig(rev.Config); err != nil {
-		// 別のマシンの設定。構成にも、名前にも、display/ にも使わない
-		a.problem = err
-	} else {
-		a.cfg, a.sha, a.dir = rev.Config, rev.SHA, rev.Dir
-		if own, foreign := ownRunners(rev.Config, w.machine.Org); len(foreign) > 0 {
-			a.cfg = own
-			a.problem = fmt.Errorf("%s の %s が organization %s を指していない (このマシンが登録できるのは %s だけ。その項目は反映しない)",
-				config.FileName, strings.Join(foreign, "・"), w.machine.Org, w.machine.Org)
-		}
+	a := adoptedConfig{source: rev.Config, cfg: rev.Config, sha: rev.SHA, dir: rev.Dir}
+	if own, foreign := ownRunners(rev.Config, w.machine.Org); len(foreign) > 0 {
+		a.cfg = own
+		a.problem = fmt.Errorf("%s の %s が organization %s を指していない (このマシンが登録できるのは %s だけ。その項目は反映しない)",
+			config.FileName, strings.Join(foreign, "・"), w.machine.Org, w.machine.Org)
 	}
 	w.adopted = a
 	return a

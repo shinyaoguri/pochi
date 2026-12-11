@@ -735,7 +735,7 @@ func TestAgentWiredReportsUnusableConfig(t *testing.T) {
 		if code, _ := a.getDisplay(); code != http.StatusNotFound {
 			t.Errorf("別のマシンの display/ を配っている: %d", code)
 		}
-		check(t, "stderr", a.stderr.String(), `取り込んだ設定を使えません: machine: 設定リポジトリの設定がこのマシンのものでない: pochi.yaml の id が "mac-mini-2"`)
+		check(t, "stderr", a.stderr.String(), `設定を同期できません: configsync: このマシンでは使えない設定: machine: 設定リポジトリの設定がこのマシンのものでない: pochi.yaml の id が "mac-mini-2"`)
 
 		// このマシンの設定に直ると、そこから構成を揃える。それまでは 1 つも登録していない
 		f.gh.push(t, commitSHA("b"), wiredConfig(mylabRunners(1)))
@@ -743,6 +743,36 @@ func TestAgentWiredReportsUnusableConfig(t *testing.T) {
 		if got := f.runners.addedSpecs(); len(got) != 1 || got[0].MachineID != "mac-mini-1" {
 			t.Errorf("登録したランナー = %+v", got)
 		}
+		a.stopped()
+	})
+
+	// このマシンの設定で動いているところへ別のマシンの設定が来ても、直前の設定のまま構成を保つ (#55)
+	t.Run("このマシンの設定のあとに別のマシンの設定", func(t *testing.T) {
+		f := newWiredFixture(t)
+		f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
+		a := f.start()
+		s := a.events()
+		s.until("ok", synced(commitSHA("a"), 1))
+
+		other := wiredConfig(mylabRunners(2))
+		other["pochi.yaml"] = strings.Replace(other["pochi.yaml"], "id: mac-mini-1", "id: mac-mini-2", 1)
+		f.gh.push(t, commitSHA("b"), other)
+		kept := s.until("error で、a のまま", func(snap protocol.Snapshot) bool {
+			return isError(snap) && snap.Sync.Revision != nil && *snap.Sync.Revision == commitSHA("a")
+		})
+		if kept.Machine.DisplayName != "ぽち 1 号" || len(kept.Runners) != 1 {
+			t.Errorf("snapshot = %+v", kept)
+		}
+		if code, _ := a.getDisplay(); code != http.StatusOK {
+			t.Errorf("直前の設定の display/ を配っていない: %d", code)
+		}
+		if got := f.services.installedNames(); len(got) != 1 {
+			t.Errorf("別のマシンの設定で構成を変えた: %q", got)
+		}
+
+		// このマシンの設定に直ると、そこから揃える
+		f.gh.push(t, commitSHA("c"), wiredConfig(mylabRunners(2)))
+		s.until("ok", synced(commitSHA("c"), 2))
 		a.stopped()
 	})
 
