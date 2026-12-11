@@ -140,8 +140,10 @@ func dirSteps(l Layout) []Step {
 		private("ホームを作る", l.HomeDir),
 		private("ランナーの置き場を作る", l.RunnersDir),
 		private("秘密情報の置き場を作る", l.SecretsDir),
-		// ログは管理者が sudo なしで読めるよう、書けるのは本人だけ・読むのは誰でもにする
-		run("ログの置き場を作る", installPath, "-d", "-o", l.User, "-g", l.Group, "-m", "755", l.LogDir),
+		// ログは管理者が sudo なしで読めるよう、誰でも読めるようにする。置き場は root の所有にして、
+		// 隠しユーザー (ジョブ) がログの名前をシンボリックリンクなどへ差し替えられないようにする (#54)。
+		// ファイルは LaunchDaemon を置くときに 1 つずつ用意する (Manager.PlanInstall)
+		run("ログの置き場を作る", installPath, "-d", "-o", "root", "-g", "wheel", "-m", "755", l.LogDir),
 	}
 }
 

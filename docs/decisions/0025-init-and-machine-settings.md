@@ -147,7 +147,7 @@ sudoers が通したあとも、root として動く `pochi service` が自分�
 
 - サブコマンドは `install`・`uninstall` だけ、対象は `runner/<名前>` 1 つだけ、名前は上の正規表現に合うものだけ
 - `--bin`・`--dir` などのフラグを受け付けない。ランナーのディレクトリは名前から決まる既定の場所だけ
-- `_pochi` ユーザーと置き場の用意 (`PlanSetup`)・再帰的な `chown`/`chmod` (`SecureSteps`) を行わない。行うのは plist の書き込みと `launchctl` だけ
+- `_pochi` ユーザーと置き場の用意 (`PlanSetup`)・再帰的な `chown`/`chmod` (`SecureSteps`) を行わない。行うのは plist の書き込みと、ランナー名から決まるログファイルの用意 (root の所有の置き場の中。[0017](0017-launchdaemon-service-layout.md)) と、`launchctl` だけ
 - plist の中身は、ランナー名と `Layout` の定数だけから組み立てる。`_pochi` が書けるファイル (印・`machine.json`・`.runner`) の値を使わない
 
 `SUDO_USER` は sudo 自身が設定し、呼び出した側は偽れない (sudo を通さずに root で動かせる人は、もともと何でもできる)。

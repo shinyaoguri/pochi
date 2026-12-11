@@ -178,7 +178,8 @@ func TestServiceRestrictedForRunnerUser(t *testing.T) {
 		})
 	}
 
-	// 許す形: 登録。隠しユーザーの置き場には触れず (dscl・install・chown・chmod を呼ばない)、plist と launchctl だけ
+	// 許す形: 登録。隠しユーザーの置き場には触れず (dscl・install -d・chown・chmod を呼ばない)、
+	// plist・名前から決まるログファイル・launchctl だけ
 	deps, cmd := newServiceDeps(t, 0)
 	deps.sudoUser = "_pochi"
 	code, _, stderr := svcRun(deps, "install", "runner/mac-mini-1-1")
@@ -186,9 +187,10 @@ func TestServiceRestrictedForRunnerUser(t *testing.T) {
 		t.Fatalf("install: %d (%s)", code, stderr)
 	}
 	label := "io.github.shinyaoguri.pochi.runner.mac-mini-1-1"
+	logLine := service.Quote([]string{"/usr/bin/install", "-o", "_pochi", "-g", "_pochi", "-m", "644", "/dev/null", deps.manager.Layout.LogPath(label)})
 	for _, call := range cmd.mutations() {
-		if !strings.HasPrefix(call, "/bin/launchctl ") {
-			t.Errorf("launchctl 以外を実行した: %s", call)
+		if !strings.HasPrefix(call, "/bin/launchctl ") && call != logLine {
+			t.Errorf("launchctl とログファイルの用意以外を実行した: %s", call)
 		}
 	}
 	data, err := os.ReadFile(deps.manager.Layout.PlistPath(label))

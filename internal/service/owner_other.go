@@ -8,3 +8,8 @@ import "io/fs"
 func ownerUID(fs.FileInfo) (int, bool) {
 	return 0, false
 }
+
+// linkCount は unix 以外では名前の数を取れない。
+func linkCount(fs.FileInfo) (uint64, bool) {
+	return 0, false
+}

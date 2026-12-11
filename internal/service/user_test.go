@@ -142,6 +142,13 @@ func TestFreeID(t *testing.T) {
 	}
 }
 
+// setupManager は、ログの置き場を実機の場所のままにした Manager を返す (PlanSetup は置き場を読まないので、計画の文面だけを比べる)。
+func setupManager(t *testing.T, cmd *fakeCommander) *Manager {
+	m := newManager(t, cmd)
+	m.Layout.LogDir = DefaultLayout().LogDir
+	return m
+}
+
 func TestPlanSetup(t *testing.T) {
 	ctx := context.Background()
 	dirs := []string{
@@ -149,12 +156,12 @@ func TestPlanSetup(t *testing.T) {
 		"/usr/bin/install -d -o _pochi -g _pochi -m 700 /var/pochi/home",
 		"/usr/bin/install -d -o _pochi -g _pochi -m 700 /var/pochi/runners",
 		"/usr/bin/install -d -o _pochi -g _pochi -m 700 /var/pochi/secrets",
-		"/usr/bin/install -d -o _pochi -g _pochi -m 755 /Library/Logs/pochi",
+		"/usr/bin/install -d -o root -g wheel -m 755 /Library/Logs/pochi",
 	}
 
 	t.Run("ユーザーがあればディレクトリだけ", func(t *testing.T) {
 		cmd := &fakeCommander{users: "_pochi 450\n", groups: "_pochi 450\n"}
-		steps, err := newManager(t, cmd).PlanSetup(ctx)
+		steps, err := setupManager(t, cmd).PlanSetup(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -168,7 +175,7 @@ func TestPlanSetup(t *testing.T) {
 
 	t.Run("ユーザーが無ければ、作ってからディレクトリ", func(t *testing.T) {
 		cmd := &fakeCommander{users: "root 0\n_other 450\n", groups: "wheel 0\n"}
-		steps, err := newManager(t, cmd).PlanSetup(ctx)
+		steps, err := setupManager(t, cmd).PlanSetup(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}

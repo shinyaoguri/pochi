@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -71,6 +72,7 @@ func newManager(t *testing.T, cmd *fakeCommander) *Manager {
 	t.Helper()
 	l := DefaultLayout()
 	l.LaunchDaemonsDir = t.TempDir()
+	l.LogDir = t.TempDir()
 	return &Manager{Layout: l, Cmd: cmd, Sleep: func(time.Duration) {}}
 }
 
@@ -93,6 +95,18 @@ func testJob(t *testing.T, m *Manager) Job {
 
 const runnerLabel = "io.github.shinyaoguri.pochi.runner.mac-01"
 
+// readyLog は、job のログファイルを用意済みにする (前に入れたときに作られたもの)。
+func readyLog(t *testing.T, job Job) {
+	t.Helper()
+	if err := os.WriteFile(job.LogPath, []byte("前のログ\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func createLogLine(job Job) string {
+	return Quote([]string{"/usr/bin/install", "-o", "_pochi", "-g", "_pochi", "-m", "644", "/dev/null", job.LogPath})
+}
+
 func TestPlanInstallFresh(t *testing.T) {
 	cmd := &fakeCommander{}
 	m := newManager(t, cmd)
@@ -105,6 +119,7 @@ func TestPlanInstallFresh(t *testing.T) {
 	data, _ := job.Plist()
 	want := []string{
 		Step{Kind: StepWriteFile, Path: path, Data: data}.String(),
+		createLogLine(job),
 		"/bin/launchctl enable system/" + runnerLabel,
 		"/bin/launchctl bootstrap system " + path,
 	}
@@ -146,6 +161,7 @@ func TestPlanInstallUnchangedIsNoop(t *testing.T) {
 	cmd := &fakeCommander{loaded: map[string]string{runnerLabel: ""}}
 	m := newManager(t, cmd)
 	job := testJob(t, m)
+	readyLog(t, job)
 	data, _ := job.Plist()
 	if err := os.WriteFile(m.Layout.PlistPath(runnerLabel), data, 0o644); err != nil {
 		t.Fatal(err)
@@ -163,6 +179,7 @@ func TestPlanInstallChangedReloads(t *testing.T) {
 	cmd := &fakeCommander{loaded: map[string]string{runnerLabel: ""}}
 	m := newManager(t, cmd)
 	job := testJob(t, m)
+	readyLog(t, job)
 	path := m.Layout.PlistPath(runnerLabel)
 	if err := os.WriteFile(path, []byte("古い内容"), 0o600); err != nil {
 		t.Fatal(err)
@@ -197,6 +214,7 @@ func TestPlanInstallSameButNotLoaded(t *testing.T) {
 	cmd := &fakeCommander{}
 	m := newManager(t, cmd)
 	job := testJob(t, m)
+	readyLog(t, job)
 	data, _ := job.Plist()
 	path := m.Layout.PlistPath(runnerLabel)
 	if err := os.WriteFile(path, data, 0o644); err != nil {
@@ -497,5 +515,97 @@ func TestQuote(t *testing.T) {
 		if got := Quote(tt.argv); got != tt.want {
 			t.Errorf("Quote(%q) = %s, want %s", tt.argv, got, tt.want)
 		}
+	}
+}
+
+// 置き場が隠しユーザーの所有だった頃に差し替えられたログファイルは、消して作り直す (#54)。
+// 差し替えた先 (リンクの先・もう 1 つの名前) には触れない。
+func TestPlanInstallReplacesTamperedLog(t *testing.T) {
+	cases := []struct {
+		name   string
+		tamper func(t *testing.T, path, victim string)
+	}{
+		{"シンボリックリンク", func(t *testing.T, path, victim string) {
+			if err := os.Symlink(victim, path); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"ほかに名前を持つファイル", func(t *testing.T, path, victim string) {
+			if err := os.Link(victim, path); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := &fakeCommander{loaded: map[string]string{runnerLabel: ""}}
+			m := newManager(t, cmd)
+			job := testJob(t, m)
+			data, _ := job.Plist()
+			if err := os.WriteFile(m.Layout.PlistPath(runnerLabel), data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			victim := filepath.Join(t.TempDir(), "victim")
+			if err := os.WriteFile(victim, []byte("守るもの"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			tc.tamper(t, job.LogPath, victim)
+
+			// plist が同じで読み込み済みでも、ログを作り直してから起こし直す
+			steps, err := m.PlanInstall(context.Background(), job)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []string{
+				"/bin/launchctl bootout system/" + runnerLabel,
+				"/bin/launchctl print system/" + runnerLabel + "  (失敗するまで繰り返す)",
+				job.LogPath + " を削除する",
+				createLogLine(job),
+				"/bin/launchctl enable system/" + runnerLabel,
+				Quote([]string{"/bin/launchctl", "bootstrap", "system", m.Layout.PlistPath(runnerLabel)}),
+			}
+			if got := stepLines(steps); !reflect.DeepEqual(got, want) {
+				t.Fatalf("操作が違う:\n got %q\nwant %q", got, want)
+			}
+			// 消すのは名前だけで、差し替えた先は残る
+			if err := m.Apply(context.Background(), steps[2:3], &bytes.Buffer{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(job.LogPath); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("差し替えられたログが残っている: %v", err)
+			}
+			if got, _ := os.ReadFile(victim); string(got) != "守るもの" {
+				t.Errorf("差し替えた先が変わった: %q", got)
+			}
+		})
+	}
+}
+
+// ログがあれば作り直さない (それまでのログを残す)。無ければ、読み込み済みでも作ってから起こし直す。
+func TestPlanInstallLogMissingWhileLoaded(t *testing.T) {
+	cmd := &fakeCommander{loaded: map[string]string{runnerLabel: ""}}
+	m := newManager(t, cmd)
+	job := testJob(t, m)
+	data, _ := job.Plist()
+	if err := os.WriteFile(m.Layout.PlistPath(runnerLabel), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	steps, err := m.PlanInstall(context.Background(), job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stepLines(steps); !slices.Contains(got, createLogLine(job)) || slices.Contains(got, job.LogPath+" を削除する") {
+		t.Errorf("ログを作るだけの操作になっていない: %q", got)
+	}
+}
+
+func TestPlanInstallRejectsLogDirectory(t *testing.T) {
+	m := newManager(t, &fakeCommander{})
+	job := testJob(t, m)
+	if err := os.Mkdir(job.LogPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.PlanInstall(context.Background(), job); err == nil {
+		t.Error("ログの場所がディレクトリなのに計画した")
 	}
 }
