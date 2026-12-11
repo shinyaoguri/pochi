@@ -115,15 +115,22 @@ func TestParseRejectsUnsupportedVocabulary(t *testing.T) {
 		schema string
 		want   string
 	}{
-		{"知らないキーワード", `{"type": "object", "additionalProperties": false}`, "additionalProperties"},
-		{"入れ子の知らないキーワード", `{"properties": {"a": {"pattern": "^a$"}}}`, "pattern"},
-		{"items の中", `{"items": {"minLength": 1}}`, "minLength"},
-		{"anyOf の中", `{"anyOf": [{"oneOf": []}]}`, "oneOf"},
+		{"知らないキーワード", `{"type": "object", "patternProperties": {}}`, "patternProperties"},
+		{"入れ子の知らないキーワード", `{"properties": {"a": {"multipleOf": 2}}}`, "multipleOf"},
+		{"items の中", `{"items": {"uniqueItems": true}}`, "uniqueItems"},
+		{"anyOf の中", `{"anyOf": [{"allOf": []}]}`, "allOf"},
+		{"oneOf の中", `{"oneOf": [{"allOf": []}]}`, "allOf"},
+		{"additionalProperties の中", `{"additionalProperties": {"not": {}}}`, "not"},
+		{"dependentSchemas の中", `{"dependentSchemas": {"a": {"not": {}}}}`, "not"},
 		{"$defs の中", `{"$defs": {"a": {"not": {}}}}`, "not"},
 		{"知らない型", `{"type": "date"}`, "date"},
 		{"知らない format", `{"format": "uri"}`, "format"},
 		{"文書の外への参照", `{"$ref": "https://example.com/a.json"}`, "$ref"},
 		{"無い参照先", `{"$ref": "#/$defs/nope"}`, "nope"},
+		{"1 つの文書だけを渡したときの、別のファイルへの参照", `{"$ref": "common.schema.json#/$defs/a"}`, "$ref"},
+		{"Go に無い正規表現 (先読み)", `{"pattern": "^(?!a)"}`, "pattern"},
+		{"数でない minItems", `{"minItems": "1"}`, "minItems"},
+		{"負の maxLength", `{"maxLength": -1}`, "maxLength"},
 		{"オブジェクトの const", `{"const": {}}`, "const"},
 		{"配列を含む enum", `{"enum": [[1]]}`, "enum"},
 		{"根がオブジェクトでない", `true`, "根"},
@@ -172,6 +179,26 @@ func TestValidateKeywords(t *testing.T) {
 		{"anyOf のどれか", `{"anyOf": [{"type": "null"}, {"type": "string"}]}`, `"a"`, true},
 		{"anyOf のどれでもない", `{"anyOf": [{"type": "null"}, {"type": "string"}]}`, `1`, false},
 		{"$ref", `{"$ref": "#/$defs/a", "$defs": {"a": {"type": "string"}}}`, `1`, false},
+		{"oneOf のちょうど 1 つ", `{"oneOf": [{"required": ["a"]}, {"required": ["b"]}]}`, `{"a": 1}`, true},
+		{"oneOf の両方", `{"oneOf": [{"required": ["a"]}, {"required": ["b"]}]}`, `{"a": 1, "b": 1}`, false},
+		{"oneOf のどちらでもない", `{"oneOf": [{"required": ["a"]}, {"required": ["b"]}]}`, `{}`, false},
+		{"exclusiveMinimum の境界", `{"exclusiveMinimum": 0}`, `0`, false},
+		{"exclusiveMinimum より大きい", `{"exclusiveMinimum": 0}`, `0.1`, true},
+		{"pattern", `{"pattern": "^a+$"}`, `"aa"`, true},
+		{"pattern に合わない", `{"pattern": "^a+$"}`, `"ab"`, false},
+		{"pattern は文字列以外を見ない", `{"pattern": "^a+$"}`, `1`, true},
+		{"minLength は文字で数える", `{"minLength": 2}`, `"あ"`, false},
+		{"maxLength は文字で数える", `{"maxLength": 2}`, `"ああ"`, true},
+		{"maxLength より長い", `{"maxLength": 2}`, `"あああ"`, false},
+		{"minItems の境界", `{"minItems": 1}`, `[1]`, true},
+		{"minItems より少ない", `{"minItems": 1}`, `[]`, false},
+		{"maxItems より多い", `{"maxItems": 1}`, `[1, 2]`, false},
+		{"minProperties より少ない", `{"minProperties": 1}`, `{}`, false},
+		{"additionalProperties: false", `{"properties": {"a": {}}, "additionalProperties": false}`, `{"a": 1, "b": 1}`, false},
+		{"additionalProperties のスキーマに合う", `{"properties": {"a": {}}, "additionalProperties": {"type": "string"}}`, `{"a": 1, "b": "x"}`, true},
+		{"additionalProperties のスキーマに合わない", `{"additionalProperties": {"type": "string"}}`, `{"b": 1}`, false},
+		{"dependentSchemas のキーがある", `{"dependentSchemas": {"a": {"required": ["b"]}}}`, `{"a": 1}`, false},
+		{"dependentSchemas のキーが無い", `{"dependentSchemas": {"a": {"required": ["b"]}}}`, `{"c": 1}`, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -184,5 +211,66 @@ func TestValidateKeywords(t *testing.T) {
 				t.Errorf("ok = %v のはず: %v", tt.ok, problems)
 			}
 		})
+	}
+}
+
+// ValidateStrict は、$ref の参照先のキーも知っているものとして数え、additionalProperties を書いたノードはその指定に従う。
+func TestValidateStrictKeys(t *testing.T) {
+	const extends = `{"$ref": "#/$defs/base", "properties": {"x": {}}, "$defs": {"base": {"properties": {"image": {}}}}}`
+	tests := []struct {
+		name   string
+		schema string
+		doc    string
+		ok     bool
+	}{
+		{"参照先と自分のキー", extends, `{"image": 1, "x": 1}`, true},
+		{"どちらにも無いキー", extends, `{"image": 1, "y": 1}`, false},
+		{"additionalProperties: true", `{"properties": {"a": {}}, "additionalProperties": true}`, `{"b": 1}`, true},
+		{"anyOf の枝の中", `{"anyOf": [{"properties": {"a": {}}}, {"type": "array"}]}`, `{"b": 1}`, false},
+		{"中身を決めていないノード", `{"required": ["b"]}`, `{"b": 1}`, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			schema, err := Parse([]byte(tt.schema))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if problems := schema.Validate([]byte(tt.doc)); len(problems) > 0 {
+				t.Errorf("Validate では通るはず: %v", problems)
+			}
+			if problems := schema.ValidateStrict([]byte(tt.doc)); tt.ok != (len(problems) == 0) {
+				t.Errorf("ok = %v のはず: %v", tt.ok, problems)
+			}
+		})
+	}
+}
+
+// 別のファイルへの $ref は、参照先のファイルの中の #/$defs もたどる。参照先の語彙も確かめる。
+func TestRefToSiblingFile(t *testing.T) {
+	files := map[string]string{
+		"common.json": `{"$defs": {"list": {"type": "array", "items": {"$ref": "#/$defs/item"}}, "item": {"type": "string"}}}`,
+		"broken.json": `{"$defs": {"a": {"not": {}}}}`,
+	}
+	read := func(name string) ([]byte, error) {
+		data, ok := files[name]
+		if !ok {
+			return nil, os.ErrNotExist
+		}
+		return []byte(data), nil
+	}
+	schema, err := parse([]byte(`{"$ref": "common.json#/$defs/list"}`), read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problems := schema.Validate([]byte(`["a"]`)); len(problems) > 0 {
+		t.Errorf("合うはず: %v", problems)
+	}
+	if problems := schema.Validate([]byte(`[1]`)); len(problems) == 0 {
+		t.Error("弾かれなかった")
+	}
+	for _, ref := range []string{"broken.json#/$defs/a", "none.json#/$defs/a", "common.json#/$defs/nope", "../common.json#/$defs/list", "common.json"} {
+		if _, err := parse([]byte(`{"$ref": "`+ref+`"}`), read); err == nil {
+			t.Errorf("%s が誤りにならなかった", ref)
+		}
 	}
 }

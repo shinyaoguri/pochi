@@ -1,11 +1,14 @@
-// Package schematest は、状態プロトコルの JSON Schema (schema/v1/snapshot.schema.json) に JSON が合うかを、テストの中で確かめる。
+// Package schematest は、リポジトリの JSON Schema に JSON が合うかを、テストの中で確かめる。
+// 対象は、状態プロトコル (schema/v1/) と、パックの書式 (schema/display/v1/ — docs/decisions/0030)。
 //
 // 標準ライブラリに JSON Schema の検証器は無く、監視側は依存を持たない (docs/design/overview.md) ので、
 // スキーマが使う語彙を絞り、その部分集合だけを見る (docs/decisions/0023)。
 // **知らないキーワードがスキーマにあれば、黙って無視せず誤りにする。** スキーマに語彙を足すときは、ここにも足す。
 //
-// 対応するキーワード: type・const・enum・required・properties・items・anyOf・$ref (文書内の #/$defs/<名前> だけ)・
-// minimum・maximum・format (date-time だけ)。$schema・$id・title・description・$defs は読み飛ばす。
+// 対応するキーワード: type・const・enum・required・properties・additionalProperties・minProperties・dependentSchemas・
+// items・minItems・maxItems・anyOf・oneOf・$ref (#/$defs/<名前> と、同じディレクトリの <ファイル名>#/$defs/<名前> だけ)・
+// minimum・exclusiveMinimum・maximum・minLength・maxLength・pattern (Go と JavaScript で同じ意味になるものだけを書く)・
+// format (date-time だけ)。$schema・$id・title・description・$defs は読み飛ばす。
 //
 // テスト専用。製品のコードからは import しない。
 package schematest
@@ -17,10 +20,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // SnapshotPath は、リポジトリの根から見た snapshot のスキーマの場所。
@@ -32,6 +37,11 @@ const ExamplesDir = "schema/v1/examples"
 // Schema は読み込んだスキーマ。
 type Schema struct {
 	root map[string]any
+	// files は、$ref でたどった別のファイルの根 (ファイル名 → 中身)
+	files map[string]map[string]any
+	// read は、スキーマと同じディレクトリのファイルを読む。1 つの文書だけを渡されたときは nil
+	read     func(name string) ([]byte, error)
+	patterns map[string]*regexp.Regexp
 }
 
 // RepoRoot は、テストの作業ディレクトリから上へたどって go.mod のあるディレクトリを返す。
@@ -56,19 +66,45 @@ func RepoRoot(t testing.TB) string {
 // LoadSnapshot はリポジトリに置いた snapshot のスキーマを読む。
 func LoadSnapshot(t testing.TB) *Schema {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(RepoRoot(t), filepath.FromSlash(SnapshotPath)))
+	return Load(t, SnapshotPath)
+}
+
+// Load は、リポジトリの根から見た path のスキーマを読む。$ref は、同じディレクトリのスキーマも指せる。
+func Load(t testing.TB, path string) *Schema {
+	t.Helper()
+	full := filepath.Join(RepoRoot(t), filepath.FromSlash(path))
+	data, err := os.ReadFile(full)
 	if err != nil {
 		t.Fatalf("スキーマを読めない: %v", err)
 	}
-	s, err := Parse(data)
+	s, err := parse(data, func(name string) ([]byte, error) {
+		return os.ReadFile(filepath.Join(filepath.Dir(full), name))
+	})
 	if err != nil {
-		t.Fatalf("%s: %v", SnapshotPath, err)
+		t.Fatalf("%s: %v", path, err)
 	}
 	return s
 }
 
-// Parse はスキーマを読み、対応していないキーワードや形があれば誤りにする。
+// Parse はスキーマを読み、対応していないキーワードや形があれば誤りにする。別のファイルへの $ref は使えない。
 func Parse(data []byte) (*Schema, error) {
+	return parse(data, nil)
+}
+
+func parse(data []byte, read func(string) ([]byte, error)) (*Schema, error) {
+	s := &Schema{files: map[string]map[string]any{}, read: read, patterns: map[string]*regexp.Regexp{}}
+	root, err := decodeRoot(data)
+	if err != nil {
+		return nil, err
+	}
+	s.root = root
+	if err := s.check(root, root, "#"); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func decodeRoot(data []byte) (map[string]any, error) {
 	v, err := decode(data)
 	if err != nil {
 		return nil, fmt.Errorf("スキーマが JSON でない: %w", err)
@@ -77,11 +113,7 @@ func Parse(data []byte) (*Schema, error) {
 	if !ok {
 		return nil, errors.New("スキーマの根がオブジェクトでない")
 	}
-	s := &Schema{root: root}
-	if err := s.check(root, "#"); err != nil {
-		return nil, err
-	}
-	return s, nil
+	return root, nil
 }
 
 // Validate は doc がスキーマに合うかを確かめ、合わない箇所を「場所: 理由」の形で返す。合えば空。
@@ -92,6 +124,7 @@ func (s *Schema) Validate(doc []byte) []string {
 // ValidateStrict は Validate に加えて、スキーマの properties に無いキーも誤りにする。
 // スキーマそのものは知らないキーを許す (フィールドの追加は同じ版のまま行う) が、監視側が送るメッセージは
 // すべてのキーがスキーマに書かれているべきなので、自分の出力の検査にはこちらを使う。
+// additionalProperties を書いたノードは、その指定に従う (true なら何を足してもよい)。
 func (s *Schema) ValidateStrict(doc []byte) []string {
 	return s.validate(doc, true)
 }
@@ -102,7 +135,7 @@ func (s *Schema) validate(doc []byte, strict bool) []string {
 		return []string{"$: JSON でない: " + err.Error()}
 	}
 	c := &checker{schema: s, strict: strict}
-	c.value(s.root, v, "$")
+	c.value(s.root, s.root, v, "$", false)
 	return c.problems
 }
 
@@ -125,8 +158,8 @@ var ignoredKeywords = map[string]bool{"$schema": true, "$id": true, "title": tru
 
 const defsPrefix = "#/$defs/"
 
-// check は、スキーマが対応している語彙だけで書かれているかを確かめる。
-func (s *Schema) check(node map[string]any, at string) error {
+// check は、スキーマが対応している語彙だけで書かれているかを確かめる。doc は node の入っている文書の根。
+func (s *Schema) check(doc, node map[string]any, at string) error {
 	for key, raw := range node {
 		here := at + "/" + key
 		switch key {
@@ -166,51 +199,65 @@ func (s *Schema) check(node map[string]any, at string) error {
 					return fmt.Errorf("%s: 文字列でない要素がある", here)
 				}
 			}
-		case "properties", "$defs":
+		case "properties", "$defs", "dependentSchemas":
 			children, ok := raw.(map[string]any)
 			if !ok {
 				return fmt.Errorf("%s: オブジェクトでない", here)
 			}
 			for name, child := range children {
-				sub, ok := child.(map[string]any)
-				if !ok {
-					return fmt.Errorf("%s/%s: オブジェクトでない", here, name)
-				}
-				if err := s.check(sub, here+"/"+name); err != nil {
+				if err := s.checkChild(doc, child, here+"/"+name); err != nil {
 					return err
 				}
 			}
-		case "items":
-			sub, ok := raw.(map[string]any)
-			if !ok {
-				return fmt.Errorf("%s: オブジェクトでない", here)
+		case "additionalProperties":
+			if _, ok := raw.(bool); ok {
+				continue
 			}
-			if err := s.check(sub, here); err != nil {
+			if err := s.checkChild(doc, raw, here); err != nil {
 				return err
 			}
-		case "anyOf":
+		case "items":
+			if err := s.checkChild(doc, raw, here); err != nil {
+				return err
+			}
+		case "anyOf", "oneOf":
 			list, ok := raw.([]any)
 			if !ok || len(list) == 0 {
 				return fmt.Errorf("%s: 空でない配列でない", here)
 			}
 			for i, item := range list {
-				sub, ok := item.(map[string]any)
-				if !ok {
-					return fmt.Errorf("%s/%d: オブジェクトでない", here, i)
-				}
-				if err := s.check(sub, fmt.Sprintf("%s/%d", here, i)); err != nil {
+				if err := s.checkChild(doc, item, fmt.Sprintf("%s/%d", here, i)); err != nil {
 					return err
 				}
 			}
 		case "$ref":
 			ref, _ := raw.(string)
-			if _, err := s.resolve(ref); err != nil {
+			if _, _, err := s.resolve(doc, ref); err != nil {
 				return fmt.Errorf("%s: %w", here, err)
 			}
-		case "minimum", "maximum":
+		case "minimum", "maximum", "exclusiveMinimum":
 			if _, ok := raw.(json.Number); !ok {
 				return fmt.Errorf("%s: 数でない", here)
 			}
+		case "minItems", "maxItems", "minProperties", "minLength", "maxLength":
+			n, ok := raw.(json.Number)
+			if !ok {
+				return fmt.Errorf("%s: 数でない", here)
+			}
+			if i, err := n.Int64(); err != nil || i < 0 {
+				return fmt.Errorf("%s: 0 以上の整数でない", here)
+			}
+		case "pattern":
+			expr, ok := raw.(string)
+			if !ok {
+				return fmt.Errorf("%s: 文字列でない", here)
+			}
+			// Go の正規表現に無い書き方 (先読みなど) は、ここで誤りになる
+			re, err := regexp.Compile(expr)
+			if err != nil {
+				return fmt.Errorf("%s: %w", here, err)
+			}
+			s.patterns[expr] = re
 		case "format":
 			if raw != "date-time" {
 				return fmt.Errorf("%s: 対応していない format %v", here, raw)
@@ -224,18 +271,54 @@ func (s *Schema) check(node map[string]any, at string) error {
 	return nil
 }
 
-// resolve は文書内の参照 (#/$defs/<名前>) をたどる。
-func (s *Schema) resolve(ref string) (map[string]any, error) {
-	name, ok := strings.CutPrefix(ref, defsPrefix)
-	if !ok || name == "" || strings.Contains(name, "/") {
-		return nil, fmt.Errorf("対応していない参照 %q (%s<名前> だけ)", ref, defsPrefix)
+func (s *Schema) checkChild(doc map[string]any, raw any, at string) error {
+	sub, ok := raw.(map[string]any)
+	if !ok {
+		return fmt.Errorf("%s: オブジェクトでない", at)
 	}
-	defs, _ := s.root["$defs"].(map[string]any)
+	return s.check(doc, sub, at)
+}
+
+// resolve は参照 (#/$defs/<名前> か <ファイル名>#/$defs/<名前>) をたどり、参照先と、それが入っている文書の根を返す。
+func (s *Schema) resolve(doc map[string]any, ref string) (map[string]any, map[string]any, error) {
+	file, fragment, _ := strings.Cut(ref, "#")
+	name, ok := strings.CutPrefix("#"+fragment, defsPrefix)
+	if !ok || name == "" || strings.Contains(name, "/") || strings.ContainsAny(file, `/\:`) || (file != "" && s.read == nil) {
+		return nil, nil, fmt.Errorf("対応していない参照 %q (%s<名前> か、同じディレクトリの <ファイル名>%s<名前> だけ)", ref, defsPrefix, defsPrefix)
+	}
+	if file != "" {
+		other, err := s.loadFile(file)
+		if err != nil {
+			return nil, nil, fmt.Errorf("参照先 %q: %w", ref, err)
+		}
+		doc = other
+	}
+	defs, _ := doc["$defs"].(map[string]any)
 	sub, ok := defs[name].(map[string]any)
 	if !ok {
-		return nil, fmt.Errorf("参照先 %q が無い", ref)
+		return nil, nil, fmt.Errorf("参照先 %q が無い", ref)
 	}
-	return sub, nil
+	return doc, sub, nil
+}
+
+// loadFile は、$ref が指す同じディレクトリのスキーマを 1 度だけ読み、語彙を確かめる。
+func (s *Schema) loadFile(name string) (map[string]any, error) {
+	if root, ok := s.files[name]; ok {
+		return root, nil
+	}
+	data, err := s.read(name)
+	if err != nil {
+		return nil, err
+	}
+	root, err := decodeRoot(data)
+	if err != nil {
+		return nil, err
+	}
+	s.files[name] = root
+	if err := s.check(root, root, name+"#"); err != nil {
+		return nil, err
+	}
+	return root, nil
 }
 
 func typeNames(raw any) ([]string, error) {
@@ -267,11 +350,14 @@ func (c *checker) fail(at, format string, args ...any) {
 }
 
 // value は v が node に合うかを確かめる。スキーマの形は Parse で確かめてあるので、ここでは型の検査を繰り返さない。
-func (c *checker) value(node map[string]any, v any, at string) {
+//
+// doc は node の入っている文書の根。part は、同じ値を見ている別のノードの一部として呼ばれたか ($ref の参照先など)。
+// 知らないキーは、part でないノードが、参照先のキーも合わせてまとめて見る。
+func (c *checker) value(doc, node map[string]any, v any, at string, part bool) {
 	if ref, ok := node["$ref"].(string); ok {
 		// Parse で解決できることを確かめてある
-		target, _ := c.schema.resolve(ref)
-		c.value(target, v, at)
+		targetDoc, target, _ := c.schema.resolve(doc, ref)
+		c.value(targetDoc, target, v, at, true)
 	}
 	if raw, ok := node["type"]; ok {
 		names, _ := typeNames(raw)
@@ -304,7 +390,7 @@ func (c *checker) value(node map[string]any, v any, at string) {
 		var tried []string
 		for _, item := range list {
 			sub := &checker{schema: c.schema, strict: c.strict}
-			sub.value(item.(map[string]any), v, at)
+			sub.value(doc, item.(map[string]any), v, at, false)
 			if len(sub.problems) == 0 {
 				matched = true
 				break
@@ -315,11 +401,29 @@ func (c *checker) value(node map[string]any, v any, at string) {
 			c.fail(at, "anyOf のどれにも合わない [%s]", strings.Join(tried, "; "))
 		}
 	}
+	if list, ok := node["oneOf"].([]any); ok {
+		matched := 0
+		for _, item := range list {
+			sub := &checker{schema: c.schema, strict: c.strict}
+			sub.value(doc, item.(map[string]any), v, at, false)
+			if len(sub.problems) == 0 {
+				matched++
+			}
+		}
+		if matched != 1 {
+			c.fail(at, "oneOf のちょうど 1 つに合わない (%d 個に合う)", matched)
+		}
+	}
 	if n, ok := v.(json.Number); ok {
 		got, _ := n.Float64()
 		if limit, ok := node["minimum"].(json.Number); ok {
 			if lower, _ := limit.Float64(); got < lower {
 				c.fail(at, "%s が minimum %s より小さい", n, limit)
+			}
+		}
+		if limit, ok := node["exclusiveMinimum"].(json.Number); ok {
+			if lower, _ := limit.Float64(); got <= lower {
+				c.fail(at, "%s が exclusiveMinimum %s 以下", n, limit)
 			}
 		}
 		if limit, ok := node["maximum"].(json.Number); ok {
@@ -328,10 +432,16 @@ func (c *checker) value(node map[string]any, v any, at string) {
 			}
 		}
 	}
-	if str, ok := v.(string); ok && node["format"] == "date-time" {
-		if _, err := time.Parse(time.RFC3339, str); err != nil {
-			c.fail(at, "date-time (RFC 3339) でない (%q)", str)
+	if str, ok := v.(string); ok {
+		if node["format"] == "date-time" {
+			if _, err := time.Parse(time.RFC3339, str); err != nil {
+				c.fail(at, "date-time (RFC 3339) でない (%q)", str)
+			}
 		}
+		if expr, ok := node["pattern"].(string); ok && !c.schema.patterns[expr].MatchString(str) {
+			c.fail(at, "pattern %s に合わない (%q)", expr, str)
+		}
+		c.size(node, "minLength", "maxLength", utf8.RuneCountInString(str), at)
 	}
 	if obj, ok := v.(map[string]any); ok {
 		if list, ok := node["required"].([]any); ok {
@@ -341,7 +451,10 @@ func (c *checker) value(node map[string]any, v any, at string) {
 				}
 			}
 		}
+		c.size(node, "minProperties", "", len(obj), at)
 		props, _ := node["properties"].(map[string]any)
+		dependents, _ := node["dependentSchemas"].(map[string]any)
+		additional, hasAdditional := node["additionalProperties"]
 		// 報告の順序を安定させる
 		keys := make([]string, 0, len(obj))
 		for key := range obj {
@@ -349,23 +462,70 @@ func (c *checker) value(node map[string]any, v any, at string) {
 		}
 		sort.Strings(keys)
 		for _, key := range keys {
-			sub, known := props[key].(map[string]any)
-			switch {
-			case known:
-				c.value(sub, obj[key], at+"."+key)
-			case c.strict && declaresObject(node):
-				// $ref や anyOf だけのノードは、中身を参照先が決めるのでここでは見ない
-				c.fail(at, "スキーマに無いキー %q", key)
+			if sub, ok := dependents[key].(map[string]any); ok {
+				c.value(doc, sub, v, at, true)
+			}
+			if sub, ok := props[key].(map[string]any); ok {
+				c.value(doc, sub, obj[key], at+"."+key, false)
+				continue
+			}
+			if sub, ok := additional.(map[string]any); ok {
+				c.value(doc, sub, obj[key], at+"."+key, false)
+			} else if hasAdditional && additional == false {
+				c.fail(at, "additionalProperties が許さないキー %q", key)
+			}
+		}
+		if c.strict && !part {
+			known := map[string]bool{}
+			if declared, open := c.declared(doc, node, known); declared && !open {
+				for _, key := range keys {
+					if !known[key] {
+						c.fail(at, "スキーマに無いキー %q", key)
+					}
+				}
 			}
 		}
 	}
 	if arr, ok := v.([]any); ok {
+		c.size(node, "minItems", "maxItems", len(arr), at)
 		if sub, ok := node["items"].(map[string]any); ok {
 			for i, item := range arr {
-				c.value(sub, item, fmt.Sprintf("%s[%d]", at, i))
+				c.value(doc, sub, item, fmt.Sprintf("%s[%d]", at, i), false)
 			}
 		}
 	}
+}
+
+// size は、長さや個数 n が node の下限 (キーワード lower) と上限 (upper。無ければ空文字列) に収まるかを確かめる。
+func (c *checker) size(node map[string]any, lower, upper string, n int, at string) {
+	if limit, ok := node[lower].(json.Number); ok {
+		if least, _ := limit.Int64(); int64(n) < least {
+			c.fail(at, "%d が %s %d より小さい", n, lower, least)
+		}
+	}
+	if limit, ok := node[upper].(json.Number); ok {
+		if most, _ := limit.Int64(); int64(n) > most {
+			c.fail(at, "%d が %s %d より大きい", n, upper, most)
+		}
+	}
+}
+
+// declared は、node と、その $ref の参照先が properties に挙げたキーを known に集める。
+// declared はオブジェクトの中身を決めているノードがあったか、open は additionalProperties を書いたノードがあったか
+// (あれば、知らないキーの扱いはそちらが決める)。anyOf・oneOf の枝は、枝ごとに見るのでここでは数えない。
+func (c *checker) declared(doc, node map[string]any, known map[string]bool) (declared, open bool) {
+	declared = declaresObject(node)
+	_, open = node["additionalProperties"]
+	props, _ := node["properties"].(map[string]any)
+	for key := range props {
+		known[key] = true
+	}
+	if ref, ok := node["$ref"].(string); ok {
+		targetDoc, target, _ := c.schema.resolve(doc, ref)
+		d, o := c.declared(targetDoc, target, known)
+		declared, open = declared || d, open || o
+	}
+	return declared, open
 }
 
 // declaresObject は、node がオブジェクトの中身を自分で決めているか (properties を持つか、型に object を挙げているか) を返す。
