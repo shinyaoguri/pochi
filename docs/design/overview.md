@@ -95,4 +95,4 @@ M1〜M3 は監視側、M4・M5 は表示側の作業です。表示側は状態�
 | M3 収集と配信 | job hooks・API・負荷の収集、状態プロトコル v1 の配信 |
 | M4 全画面表示 | 表示アプリの殻の選定と実装、標準 renderer、標準キャラクター |
 | M5 キャラクターパック | パックの読み込み・ホットリロード、`display/` からの読み込み |
-| Backlog | `pochi doctor`、別端末からの閲覧、JIT ランナー、renderer の設定リポジトリ経由の配布、PAT 対応、repo 単位のランナー、キャラクター同士の連携 |
+| Backlog | `pochi doctor`、別端末からの閲覧、JIT ランナー (見送り中。見直す条件は [ADR-0034](../decisions/0034-defer-jit-runners.md))、renderer の設定リポジトリ経由の配布、PAT 対応、repo 単位のランナー、キャラクター同士の連携 |
