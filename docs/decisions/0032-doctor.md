@@ -1,0 +1,114 @@
+# 0032. `pochi doctor` は読むだけで調べ、分からないものは「問題なし」にしない
+
+## 状態
+
+採用 (2026-12-12)。#20 の前半 (CLI)。[0005](0005-security-baseline.md) が決めた「`pochi doctor` で環境を検査する。警告だけで作業は止めない」の、
+項目・調べ方・結果の形を決める。結果を状態プロトコルに載せる部分 (#20 の後半) は別に決める
+
+## 文脈
+
+0005 は性善説で運用し、設定の抜けは `pochi doctor` で気付ければよいとした。決まっていなかったのは次のとおり。
+
+- 何を、どのコマンドやファイルで調べるか。管理者でないユーザー・`_pochi`・root のどれで、どこまで分かるか
+- 分からないときに何と言うか。macOS のコマンドの出力は版で変わりうる
+- fork からの PR の承認設定を、App の 3 つの権限 ([0004](0004-github-app-authentication.md)) で読めるか
+- 次の段で、エージェント (`_pochi` の LaunchDaemon) が起動時と 1 日 1 回、同じ検査を回せる形
+
+## 決定
+
+### 結果は「問題なし・警告・調べられない」の 3 つ。知らないものは「調べられない」に倒す
+
+- **確かめられたときだけ「問題なし」と言う。** コマンドの出力と終了コードが、知っている組み合わせのときだけ判断し、
+  権限の不足・知らない出力・コマンドが無い・時間切れは、理由を添えて「調べられない」にする
+- 見えた範囲に問題があれば、ほかに調べられない場所が残っていても「警告」にする
+- 警告があっても終了コードは 0。使い方の誤りは 2。macOS でない・途中で止めた (Ctrl-C) ときは、結果を出していないので 1
+- 何も変えない。`sudo` も呼ばない ([0017](0017-launchdaemon-service-layout.md))。管理者権限が要る項目は `sudo pochi doctor` を案内する
+- `pochi init` の前の Mac では、pochi が置くものを調べる項目がすべて「調べられない」になる (警告にはしない)
+
+### 項目と、誰として調べられるか
+
+id は安定した名前で、表示の文面を変えても変えない (状態プロトコルに載せる約束)。
+○ は「問題なし」まで言える、△ は問題は見つけられるが「問題なし」とは言えない、× は調べられない。
+
+| id | 調べること | 調べ方 | 管理者 (sudo なし) | `_pochi` | root |
+|---|---|---|---|---|---|
+| `filevault` | ディスクの暗号化 | `fdesetup isactive` | ○ | ○ | ○ |
+| `remote-login` | SSH が有効でないか | `launchctl print system/com.openssh.sshd` | ○ | ○ | ○ |
+| `screen-sharing` | 画面共有が有効でないか | `launchctl print system/com.apple.screensharing` | ○ | ○ | ○ |
+| `firewall` | アプリケーションファイアウォール | `socketfilterfw --getglobalstate` | ○ | ○ | ○ |
+| `data-permissions` | `/var/pochi` と下のディレクトリ、ログの置き場の所有者と権限 | `lstat`。期待値は `service.Layout.Dirs` | △ (`/var/pochi` とログの置き場だけ見える) | ○ | ○ |
+| `private-key` | GitHub App の秘密鍵の所有者と権限 | `lstat`。条件は `ghauth` が読むときと同じ | × | ○ | ○ |
+| `sudoers` | `/etc/sudoers.d/pochi` の文面と、許しているバイナリを書き換えられないこと | `service.SudoersBinary`・`service.CheckSudoersBinary` | △ (文面は 0440 で読めない) | △ (同じ) | ○ |
+| `runner-version` | 導入済みのランナーが最新か | ランナーの置き場と GitHub Releases API (認証なし) | × | ○ | ○ |
+| `fork-pr-approval` | fork からの PR の承認設定 | 確かめる画面の URL を案内するだけ | × | × | × |
+
+- `管理者 (sudo なし)` の列のうち、上の 4 つのコマンドが root なしで読めることは macOS 27.2 で確かめた。`_pochi` と root の列は、
+  ファイルの権限と man page からの見込み (「まだ確かめていないこと」)
+- `_pochi` で確かめられないのは `sudoers` の「問題なし」と `fork-pr-approval` だけ。どちらも警告を見落とすのではなく「調べられない」になるので、
+  警告を数えるエージェントからも、そのまま使える
+
+調べ方の根拠:
+
+- **FileVault**: `fdesetup isactive` は、有効なら `true` と 0、無効なら `false` と 1 を返すと man page に書かれている。
+  人が読む文の `fdesetup status` より、こちらに頼る。言葉と終了コードの両方が合うときだけ判断する
+- **共有サービス**: `systemsetup -getremotelogin` は root が要る。`launchctl print` は要らず、有効なら 0、読み込まれていなければ 113
+  (`launchctl error 113` = Could not find specified service) で終わる。この macOS に無いラベルでも 113 になるので、
+  先に `/System/Library/LaunchDaemons/` に定義があることを確かめ、無ければ「調べられない」にする
+- **ファイアウォール**: 出力の言葉 (`enabled`・`disabled`) と番号 (`State = 0`・`1`・`2`) の両方が、知っている組み合わせのときだけ判断する
+- **所有者と権限**: 期待値を doctor に写さず、用意する側と同じ値を使う。想定より緩いものだけを警告にし、厳しいものは警告にしない
+- **sudoers**: root なら文面を読み、pochi が置く文面と同じかを確かめてから、許しているバイナリを `CheckSudoersBinary` に通す。
+  読めないときは既定の置き場 (`/usr/local/bin/pochi`) を調べる。エージェントが入っているのに sudoers が無いのも警告にする
+  (設定を変えるたびに、人が `sudo pochi service install` を打つことになる)
+- **ランナーの版**: 印 ([0020](0020-runner-install-and-registration.md)) の版は導入したときのもので、ランナーは自分で更新する。
+  更新すると `bin` が `bin.<版>` へのリンクに替わる (actions/runner の `update.sh.template`) ので、リンクならその名前、
+  展開したままのディレクトリなら印の版を使う。文書化されていない作りなので、知らない形なら「調べられない」にする。
+  **`Runner.Listener --version` は実行しない。** ランナーのディレクトリは `_pochi` (ジョブ) が書き換えられ、`sudo pochi doctor` が root として動かすことになる
+
+### fork からの PR の承認設定は、権限を増やさずに画面を案内する
+
+設定を返す API は `GET /orgs/{org}/actions/permissions/fork-pr-contributor-approval` で、GitHub App には organization の
+**Administration: read** が要る ([権限の一覧](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps))。
+pochi の App が持つのは Contents: read・Actions: read・Self-hosted runners: write だけなので読めない。
+
+Administration: read は organization の設定を広く読める権限で、この 1 項目のためにマシンに置く鍵へ足すのは
+[0005](0005-security-baseline.md) の「用途に必要な分だけ」に合わない。いつも「調べられない」とし、
+`https://github.com/organizations/<org>/settings/actions` と選ぶ値を示す。`<org>` は、`machine.json` を読めれば埋める。
+
+### PAT で運用しているかは調べない
+
+#20 と [0004](0004-github-app-authentication.md) は、PAT で運用していれば警告するとしていた。[0009](0009-github-app-only-in-v1.md) で v1 の認証は
+GitHub App だけになり、pochi に PAT を渡す道が無い。いつも「問題なし」になる項目は、調べたように見えるだけなので入れない。PAT に対応するときに足す。
+
+### `internal/doctor` は CLI を知らず、固まったコマンドを待ち続けない
+
+- `doctor.New(layout).Run(ctx)` が、id・状態・説明・次の手を、決まった順に返す。表示と終了コードは `cmd/pochi/doctor.go` が持つ
+- 項目は並べて調べ、全体を 15 秒で打ち切る (ctx でも打ち切れる)。時間切れの項目だけが「調べられない」になり、終わった項目の結果は残る
+- コマンドは打ち切りで kill する。子プロセスが出力を握って残っても 1 秒で戻る。kill しても終わらないときは、結果を待たずに `Run` が返る
+  (そのコマンドを待つ goroutine は、コマンドが終わるまで残る)
+- 外部コマンドは `service.Commander`、ファイルとユーザーの読み取りは関数で差し替え、項目ごとに 3 つの結果をテストする。OS で分けるビルドは無い
+
+## 検討した案
+
+- **警告があれば終了コードを 1 にする**: 不採用。スクリプトや CI から呼んだときに作業が止まり、0005 の「警告だけ」に反する
+- **分からない項目を表示しない**: 不採用。出ていない項目は「問題なし」と読まれる
+- **権限の要る項目のために doctor が `sudo` を呼ぶ**: 不採用。pochi は `sudo` を呼ばない。エージェントからも呼ばれる
+- **ポート (22・5900) に接続して共有サービスを調べる**: 不採用。別のプログラムが同じポートを使っていても区別が付かない
+- **最新より何日か遅れるまではランナーの版を警告しない**: 見送り。新しい版が出てからランナーが自分で更新するまで、数日は警告が出うる。
+  表示に出す段 (#20 の後半) で煩わしければ、公開からの日数で猶予を置く
+
+## まだ確かめていないこと
+
+- `_pochi` の LaunchDaemon から、上の 4 つのコマンドが同じ結果を返すこと
+- SSH と画面共有を有効にした Mac で、`launchctl print` が 0 で終わること。「リモートマネジメント」で画面共有が動いているときに、どう見えるか
+- ファイアウォールが「すべての受信接続をブロック」のときの出力 (`State = 2`)。違っていれば「調べられない」になる
+- 自分で更新したランナーの `bin` が、実機でも `bin.<版>` へのリンクになっていること
+
+確かめる手順は [real-machine-check.md](../guide/real-machine-check.md) にある。
+
+## 影響
+
+- `sudo` なしの `pochi doctor` では、pochi の置き場に関わる項目の多くが「調べられない」になる。すべて見るには `sudo pochi doctor` が要る
+- FileVault と無人運転は両立しない部分がある。有効にすると、再起動のあと誰かがロックを解くまで LaunchDaemon は動かず、
+  0005 の「誰もログインしていなくても再起動後に動き出す」が成り立たない。どちらを取るかは置き場所によるので、doctor は知らせるだけにする
+- SSH や画面共有で手入れしている Mac では、その警告が出続ける。項目ごとに黙らせる仕組みは入れていない
+- 項目を足すときは、id を決め、上の表に行を足し、3 つの結果のテストを書く

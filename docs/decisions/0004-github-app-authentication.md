@@ -2,7 +2,7 @@
 
 ## 状態
 
-採用 (2026-12-02)。fine-grained PAT に対応する部分は [0009](0009-github-app-only-in-v1.md) で、repo 単位のランナーに対応する部分は [0010](0010-org-runners-only-in-v1.md) で、App を全マシンで共有して秘密鍵をマシンごとに発行する部分は [0011](0011-independent-machines.md) で、管理者の `gh` 認証を使う部分は [0016](0016-app-manifest-flow.md) で置き換え
+採用 (2026-12-02)。fine-grained PAT に対応する部分は [0009](0009-github-app-only-in-v1.md) で、repo 単位のランナーに対応する部分は [0010](0010-org-runners-only-in-v1.md) で、App を全マシンで共有して秘密鍵をマシンごとに発行する部分は [0011](0011-independent-machines.md) で、管理者の `gh` 認証を使う部分は [0016](0016-app-manifest-flow.md) で置き換え。PAT の運用を `pochi doctor` が警告する部分は [0032](0032-doctor.md) で外した
 
 ## 文脈
 

@@ -60,6 +60,23 @@ ls -l /Library/Logs/pochi
   ログファイルを消して `sudo launchctl kickstart -k system/io.github.shinyaoguri.pochi.agent` したあとに作られるファイルの所有者で確かめる
   (root の所有で作られれば root で開いている) `[0017]`・#54
 
+### 設定の抜けの検査
+
+```bash
+sudo pochi doctor
+```
+
+```bash
+sudo -u _pochi /usr/local/bin/pochi doctor
+```
+
+- [ ] root では、fork からの PR の承認設定のほかに「調べられない」が無い。表示された organization の URL が、その設定の画面を開く `[0032]`
+- [ ] `_pochi` では、それに加えて sudo の項目だけが「調べられない」になる。ほかの結果は root と同じ `[0032]`
+- [ ] システム設定でリモートログイン・画面共有・リモートマネジメントを 1 つずつオンにすると警告になり、戻すと消える `[0032]`
+- [ ] ファイアウォールの「すべての受信接続をブロック」をオンにしても、有効と出る `[0032]`
+- [ ] 何日か動かして自分で更新したランナーの `bin` が、`bin.<版>` へのリンクになっている
+  (`sudo ls -l /var/pochi/runners/<マシン ID>-1`)。ランナーの版の項目が、その版で判断している `[0032]`
+
 ## 4. 状態の配信
 
 ```bash
