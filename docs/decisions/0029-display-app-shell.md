@@ -45,6 +45,7 @@
 ### 配り方は、手元でビルドした ad-hoc 署名の `.app`
 
 `/Applications/pochi.app` に置く。Developer ID の署名と公証は、ビルド済みの配布物を置くとき (#65) に決める。
+→ ビルド済みの `.app` も GitHub Releases に置き、署名は ad-hoc のままにした ([0031](0031-release-by-tag-and-github-releases.md))
 
 ## 検討した案
 

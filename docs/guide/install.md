@@ -5,13 +5,49 @@ pochi を Mac に入れて、organization のセルフホストランナーに�
 
 ## 前提
 
-- macOS (Apple シリコンか Intel)。ランナーにする Mac ごとに 1 回ずつ行う
+- macOS 13 以上 (Apple シリコンか Intel)。ランナーにする Mac ごとに 1 回ずつ行う。CI で確かめているのは macOS 26 (Apple シリコン) だけ
 - その Mac の管理者アカウント (`sudo` を使う)
 - ランナーを登録する organization の管理者 (GitHub App を作ってインストールする)
-- ビルドする Mac に、Go (`go.mod` の `go` の版以上) と Xcode Command Line Tools (`xcode-select --install`)。
-  負荷の取得に cgo を使うので、macOS の上でビルドする
 
-## 1. ビルドする
+## 1. pochi を用意する
+
+配布物を取るか、手元でビルドします。[Releases](https://github.com/shinyaoguri/pochi/releases) に版が 1 つも無い間は、配布物はまだありません。「手元でビルドする」へ進んでください。
+
+### 配布物を取る
+
+Apple シリコンと Intel のどちらでも同じファイルです。空のディレクトリで行います。
+
+```bash
+curl -fLO https://github.com/shinyaoguri/pochi/releases/latest/download/pochi-macos-universal.tar.gz
+```
+
+```bash
+curl -fLO https://github.com/shinyaoguri/pochi/releases/latest/download/SHA256SUMS
+```
+
+チェックサムを確かめます。`pochi-macos-universal.tar.gz: OK` と出なければ、使わずに取り直します。
+
+```bash
+shasum -a 256 --ignore-missing -c SHA256SUMS
+```
+
+```bash
+tar -xzf pochi-macos-universal.tar.gz
+```
+
+```bash
+./pochi --version
+```
+
+特定の版を取るときは、URL の `latest/download` を `download/v0.1.0` の形に替えます。
+
+配布物には Apple の公証がありません ([ADR-0031](../decisions/0031-release-by-tag-and-github-releases.md))。`curl` で取れば止められませんが、
+ブラウザや AirDrop で受け取ったファイルには quarantine の印が付き、展開した `pochi` も Gatekeeper に止められます。
+チェックサムを確かめたうえで、`xattr -d com.apple.quarantine ./pochi` で印を外します。
+
+### 手元でビルドする
+
+Go (`go.mod` の `go` の版以上) と Xcode Command Line Tools (`xcode-select --install`) が要ります。負荷の取得に cgo を使うので、macOS の上でビルドします。
 
 ```bash
 git clone https://github.com/shinyaoguri/pochi.git
@@ -21,9 +57,7 @@ git clone https://github.com/shinyaoguri/pochi.git
 cd pochi && go build -o pochi ./cmd/pochi
 ```
 
-別の Mac でビルドして写すときは、ランナーにする Mac の CPU (`uname -m` が `arm64` か `x86_64`) に合わせて
-`GOARCH=arm64` か `GOARCH=amd64` を付ける。ブラウザや AirDrop で受け取ったファイルには quarantine の印が付き、
-署名の無いバイナリは Gatekeeper に止められる。`scp` で写すか、`xattr -d com.apple.quarantine ./pochi` で印を外す。
+できるのは、ビルドした Mac の CPU と macOS 用です。別の Mac に入れるときは、その Mac でビルドするか、配布物を使います。
 
 ## 2. 置く
 
@@ -61,7 +95,7 @@ curl -s http://127.0.0.1:27624/v1/state
 
 ## 更新する
 
-新しい版をビルドして、同じコマンドで置き直します。エージェントは新しいバイナリで起こし直されます。
+新しい版を「1. pochi を用意する」のとおりに用意して、同じコマンドで置き直します。いまの版は `pochi --version`、版ごとの変更は [Releases](https://github.com/shinyaoguri/pochi/releases) で見られます。エージェントは新しいバイナリで起こし直されます。
 
 ```bash
 sudo ./pochi install

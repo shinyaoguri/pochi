@@ -6,20 +6,50 @@
 ## 前提
 
 - macOS 15 以上
-- ビルドする Mac に Xcode Command Line Tools (Swift 6.2 以上)
 - 状態を出すには、その Mac で `pochi agent` が動いていること ([install.md](install.md))。止まっている間も、つながっていない様子を描き続けます
 
 ## 入れる
+
+配布物を取るか、手元でビルドして、`/Applications` に置きます。
+[Releases](https://github.com/shinyaoguri/pochi/releases) に版が 1 つも無い間は、配布物はまだありません。「手元でビルドする」へ進んでください。
+
+### 配布物を取る
+
+Apple シリコンと Intel のどちらでも同じファイルです。空のディレクトリで行います。
+
+```bash
+curl -fLO https://github.com/shinyaoguri/pochi/releases/latest/download/pochi-app-macos-universal.zip
+```
+
+```bash
+curl -fLO https://github.com/shinyaoguri/pochi/releases/latest/download/SHA256SUMS
+```
+
+チェックサムを確かめます。`pochi-app-macos-universal.zip: OK` と出なければ、使わずに取り直します。
+
+```bash
+shasum -a 256 --ignore-missing -c SHA256SUMS
+```
+
+```bash
+ditto -x -k pochi-app-macos-universal.zip /Applications
+```
+
+### 手元でビルドする
+
+Xcode Command Line Tools (Swift 6.2 以上) が要ります。リポジトリの中で行います。
 
 ```bash
 ./scripts/build-app.sh
 ```
 
-`app/build/pochi.app` ができます (ビルドした Mac の CPU 用)。`/Applications` に置いて開きます。
+`app/build/pochi.app` ができます (ビルドした Mac の CPU 用)。
 
 ```bash
 ditto app/build/pochi.app /Applications/pochi.app
 ```
+
+### 開く
 
 ```bash
 open /Applications/pochi.app
@@ -27,8 +57,8 @@ open /Applications/pochi.app
 
 開くと全画面表示が始まります。**Esc で終わります** (アプリはメニューバーに残ります)。
 
-別の Mac へ写すと、署名が無いので Gatekeeper に止められます。その Mac でビルドするか、写したあとに
-`xattr -dr com.apple.quarantine /Applications/pochi.app` で印を外します。
+Apple の公証が無いので、ブラウザや AirDrop で受け取ったものは Gatekeeper に止められます。`curl` で取るか、
+チェックサムを確かめて `/Applications` に置いたあとに `xattr -dr com.apple.quarantine /Applications/pochi.app` で印を外します。
 
 ## メニュー
 
@@ -62,7 +92,7 @@ open /Applications/pochi.app --args -mock demo
 
 ## 更新する・取り除く
 
-更新は、メニューの「pochi を終了」で終わらせ、ビルドし直して同じ場所に置きます。
+更新は、メニューの「pochi を終了」で終わらせ、`/Applications/pochi.app` を捨ててから、「入れる」のとおりに新しい版を置きます。
 取り除くときは「ログイン時に起動」をオフにしてから終わらせ、`/Applications/pochi.app` を捨てます。
 
 ## うまくいかないとき

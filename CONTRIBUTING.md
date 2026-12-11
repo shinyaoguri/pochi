@@ -24,6 +24,7 @@ actionlint
 actionlint templates/config/.github/workflows/*.yml
 PR_TITLE="feat: 例" ./scripts/check-pr-title.sh
 node --test 'renderer/test/*.test.js'
+node --test 'scripts/test/*.test.mjs'
 swift test --package-path app
 ./scripts/build-app.sh
 ```
@@ -34,3 +35,24 @@ swift test --package-path app
 ## PR の出し方
 
 テンプレート (目的・変更点・確認方法) を埋める。CI が green になってからマージする。
+
+## リリース
+
+版の正本は git のタグ `v0.x.y` ([ADR-0031](docs/decisions/0031-release-by-tag-and-github-releases.md))。リリースのための PR は要らない。
+
+- 変更履歴は手で書かない。リリースノートが、前のタグからの PR タイトルを type ごとに並べる (だから PR タイトルは使う人が読む文にする)
+- 出すのは main の先端で、CI が通っているときだけ。まず `dry_run` (既定) で起こし、run の画面のノートと、artifact の配布物を見る
+
+```bash
+gh workflow run release.yml -f bump=minor
+```
+
+- よければ `dry_run` を外して起こす。配布物が揃ってから Release が公開され、タグもそのとき付く
+
+```bash
+gh workflow run release.yml -f bump=minor -f dry_run=false
+```
+
+- `bump` は、機能の追加か互換性の無い変更があれば `minor`、直しだけなら `patch` (最初のリリースはどちらでも `v0.1.0`)
+- 出した版は消したり打ち直したりしない。壊れていたら次の `patch` を出す
+- 配布物の組み立ては手元の Mac でも試せる: `./scripts/build-release.sh 0.0.1`、続けて `./scripts/verify-release.sh 0.0.1` (`dist/` にできる)
