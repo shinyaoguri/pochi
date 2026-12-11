@@ -112,6 +112,8 @@ GitHub にもマシンの状態にも触れないので、設定リポジトリ�
 検査するもの:
 
 - `pochi.yaml` があり、上のスキーマに沿っていること
+- `display/` の `display.json`・キャラクターパック・シーンパックが[標準 renderer の書式](character-pack.md#書式の検査)に沿い、
+  参照する画像・Aseprite の JSON・タグがパックの中にそろっていること。`display.json` が指していないパックも見る ([ADR-0030](../decisions/0030-pack-format-v1.md))
 - `pochi.yaml` と `display/` 配下のすべてのファイルに、秘密情報らしき文字列が無いこと ([秘密情報の扱い](#秘密情報の扱い))
 - `display/` 配下が通常のファイルとディレクトリだけであること (シンボリックリンクは、リンク先を検査も配信もできないので弾く)
 - `--org` を渡したときは、`runners[].scope` がどれもその organization を指していること (大文字と小文字は区別しない)。
@@ -121,10 +123,16 @@ GitHub にもマシンの状態にも触れないので、設定リポジトリ�
 
 検査しないもの:
 
-- `display/` の書式 (`display.json` がどのパックを指すか、`character.json` の中身)。
-  表示側の書式なので監視側は解釈せず ([ADR-0012](../decisions/0012-split-monitor-and-display.md))、
-  指すパックが無いときは表示側が同梱の標準キャラクターで描く ([character-pack.md](character-pack.md#どのキャラクターを使うか))
+- `layers[].use` の id が renderer に入っているかと、`with` に書くプラグインごとのデータ (renderer ごとに違う)
+- パックの書式と関係の無い名前のファイルの中身 (秘密情報だけを見る)。別の renderer で独自の書式を使うなら、
+  `display.json`・`character.json`・`scene.json` とは違う名前にする
 - GitHub の側の状態 (organization や runner group が実在するか、App の ID が正しいか)
+
+`display.json` が `display/` に無いパックを指しているときは、失敗にせず、標準出力に「お知らせ」を出します。
+表示側が同梱の素材で描くので ([character-pack.md](character-pack.md#どのキャラクターを使うか))、同梱の名前を書いたのか綴りの間違いなのかを見分けられないためです。
+
+このうちパックの書式を見るのは `pochi validate` だけです。エージェントは `display/` を解釈せず ([ADR-0012](../decisions/0012-split-monitor-and-display.md))、
+パックが誤っていても `pochi.yaml` は反映します。誤ったパックは、表示側が受け付けずに直前のもので描き続けます。
 
 ## 取得と反映
 
@@ -135,7 +143,7 @@ GitHub にもマシンの状態にも触れないので、設定リポジトリ�
    - 展開するのは `pochi.yaml` と `display/` の下だけ。ほかのファイルはマシンに置かない
    - 展開先の外を指す名前、`pochi.yaml` と `display/` の下のシンボリックリンクなど、上限を超える tarball は受け付けない
      (上限の既定は、項目の数 10,000・1 ファイル 16 MiB・合計 128 MiB)
-3. 展開したリビジョン丸ごとを `pochi validate` と同じ検査で検証し、通ったら last-known-good として保存して一括で差し替える
+3. 展開したリビジョン丸ごとを `pochi validate` と同じ検査 (パックの書式を除く) で検証し、通ったら last-known-good として保存して一括で差し替える
    (`/var/pochi/config/`。再起動したあとは、保存済みの設定から始まる)。
    通らなければ last-known-good のまま動き続け、`sync.status` を `error` にする。直したコミットが入れば `ok` に戻る
 4. ランナーの構成を揃える (リコンサイル。60 秒ごとと、設定が替わったとき・待っていたランナーが空いたとき)
@@ -171,7 +179,7 @@ GitHub にもマシンの状態にも触れないので、設定リポジトリ�
 どの設定リポジトリを見るか (owner/repo) は、設定リポジトリの中には書けないので、マシンの側に持ちます。`pochi init` が `/var/pochi/machine.json` に書きます ([ADR-0025](../decisions/0025-init-and-machine-settings.md))。`pochi init` は、取り込んだ `pochi.yaml` の `id` と `github.app_id` がマシン側の設定と合うことを確かめてから先へ進みます (エージェントが同じ検査をするのは、同期をつなぐ PR から)。
 
 `display/` 配下は、検証で秘密情報の検査だけをかけ、エージェントが解釈せずにそのまま配ります (`GET /v1/display/...` — [state-protocol.md](state-protocol.md#接続))。
-書式は表示側が定めます ([character-pack.md](character-pack.md))。
+書式は表示側が定め、`pochi validate` が PR の時点で検査します ([character-pack.md](character-pack.md#書式の検査))。
 
 ## 秘密情報の扱い
 

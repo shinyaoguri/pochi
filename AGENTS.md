@@ -20,7 +20,8 @@ pochi で作業する AI エージェント (Claude Code・Codex など) に共�
 - 初期設定は `sudo pochi init --org <org>` ([0025](docs/decisions/0025-init-and-machine-settings.md))。`pochi agent` は起動時にマシン側の設定を読む。
   pochi は、GitHub Releases の配布物か手元でビルドしたものを、`sudo ./pochi install` で `/usr/local/bin` に root の所有で置き、`sudo pochi uninstall` で取り除く
   ([0028](docs/decisions/0028-distribution-and-uninstall.md)・[docs/guide/install.md](docs/guide/install.md))
-- 設定の読み込みと検証 (`internal/config`・`pochi validate`) が入っている。スキーマは [config-repo.md](docs/design/config-repo.md)
+- 設定の読み込みと検証 (`internal/config`・`pochi validate`) が入っている。スキーマは [config-repo.md](docs/design/config-repo.md)。
+  `pochi validate` は `display/` のパックの書式も見る。**エージェントの同期が使う `config.Load` には入れない** ([0030](docs/decisions/0030-pack-format-v1.md))
 - 監視側は標準ライブラリで書き、依存を足すときは理由を PR に書く。
   `pochi.yaml` も YAML ライブラリを使わず、必要な部分集合だけを `internal/config` で読む ([0019](docs/decisions/0019-yaml-subset-and-config-template.md))。
   macOS の API を呼ぶ部分は `_darwin.go` (cgo) に閉じ込め、darwin 以外ではスタブを返すようにして Linux でもビルド・テストできる形を保つ
@@ -74,6 +75,10 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
   マシン全体の `state` の決め方と、時間で決まる部分 (一瞬の状態・結果を待つ長さ) を持つ。HTTP も GitHub も知らない
 - `internal/server/` — `/v1/state`・`/v1/events` (SSE)・`/v1/display/...` の配信。`Host` と `Origin` の検査、`display/` の境界を持つ
 - `schema/v1/` — 状態プロトコルの JSON Schema と、その例 (表示側が fixture に使う)。監視側にも表示側にも属さない契約なので `internal/` の外に置く
+- `schema/display/v1/` — パックの書式 (`display.json`・`character.json`・`scene.json`) の JSON Schema と、通る例・弾く例 (`cases/`)
+  ([character-pack.md](docs/design/character-pack.md)・[0030](docs/decisions/0030-pack-format-v1.md))。書式を変えるときは、スキーマ・例・`internal/displaypack`・
+  `renderer/runtime/packs.js` と `conditions.js` を一緒に直す (Go と JS のテストが同じ例を読むので、忘れると落ちる)
+- `internal/displaypack/` — `display/` のパックの検査 (構造と、参照する画像・Aseprite の JSON)。呼ぶのは `cmd/pochi/validate.go` だけ
 - `internal/host/` — CPU・メモリ・熱状態の取得 (darwin だけ cgo) と、定期的に取る sampler
 - `internal/ghauth/` — GitHub App の秘密鍵の保管と、インストールトークンの取得元 (`TokenSource`)。
   GitHub API を呼ぶパッケージは `TokenSource` を受け取る ([0015](docs/decisions/0015-app-key-storage-and-token-source.md))

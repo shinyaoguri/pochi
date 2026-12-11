@@ -36,7 +36,7 @@ renderer/
 
 1. 状態を受け取る。`EventSource` で `/v1/events` を読み、つながらない間は `offline` として描かせる
 2. snapshot と現在時刻から view model を作る ([view model](#view-model))。時刻だけで変わる部分 (経過時間・終わったジョブを消す) のため、snapshot が来なくても 1 秒ごとに作り直す
-3. `sync.revision` が変わったら `display/display.json` と、そこから参照されるパックを読み直す。読めない・検査に落ちたときは直前のものを使い続け、
+3. `sync.revision` が変わったら `display/display.json` と、そこから参照されるパックを読み直す。読めない・[検査](character-pack.md#書式の検査)に落ちたときは直前のものを使い続け、
    1 度も読めていなければ同梱の標準素材を使う
 4. シーンパックの `stage` から、全レイヤーで共通の座標と拡大を決める ([座標と拡大](character-pack.md#座標と拡大))
 5. `display.json` の `layers` の順に、レイヤーを下から重ねる。各レイヤーに専用の `<div>` (画面全体を覆い、重ね順はホストが決める) を作り、プラグインの `mount` を呼ぶ
@@ -135,4 +135,6 @@ export default {
 
 - 表示アプリに載せて見るなら、`./scripts/build-app.sh` で同梱し直して `open app/build/pochi.app --args -mock demo` ([表示アプリ](../guide/display-app.md))。
   開発サーバーの renderer を殻に読み込ませるなら `--args -rendererURL 'http://localhost:5173/?mock=demo'`
+- パックの書式と、参照するファイルがそろっているかは `pochi validate ../pochi-config` で確かめられる。
+  書式を変えるときは、`runtime/packs.js`・`conditions.js` と一緒に、JSON Schema・例・Go の検査も直す ([書式の検査](character-pack.md#書式の検査))
 - ロジックのテストは `node --test 'renderer/test/*.test.js'` (npm の依存は無い。`renderer/package.json` は ES modules にするためだけのもの)
