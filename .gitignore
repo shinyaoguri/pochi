@@ -24,3 +24,6 @@ tmp/
 # 表示アプリのビルド生成物 (swift build・scripts/build-app.sh)
 /app/.build/
 /app/build/
+
+# リリースの配布物 (scripts/build-release.sh)
+/dist/

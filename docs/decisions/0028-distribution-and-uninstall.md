@@ -30,7 +30,7 @@ sudoers を置くのは、pochi のバイナリと、根までのすべてのデ
   `pochi service install agent` と同じ計画を置いた場所のバイナリで作り直し (plist と sudoers が別の場所を指していれば直す)、
   plist が変わらなければ `launchctl kickstart -k` で起こし直す。ランナーは actions/runner なので、pochi の更新では起こし直さない
 - それまでは GitHub Releases に配布物を置かない。手元で `go build ./cmd/pochi` したものを入れる (cgo を使うので macOS の上でビルドする)。
-  リリースの仕組み (版の正本・配布物・チェックサム) は別に決める
+  リリースの仕組み (版の正本・配布物・チェックサム) は別に決める → [0031](0031-release-by-tag-and-github-releases.md) で決めた
 
 ### `sudo pochi uninstall` で、`pochi init` と `pochi install` の逆を行う
 

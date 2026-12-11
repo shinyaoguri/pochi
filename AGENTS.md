@@ -18,7 +18,7 @@ pochi で作業する AI エージェント (Claude Code・Codex など) に共�
   配線は `cmd/pochi/agent_wiring.go`。部品同士は import でつながず、値を写すのは配線の役目)。無ければ hook と負荷だけを配る。
   実機 (実際の organization・sudoers) での確認は残っている (手順は [docs/guide/real-machine-check.md](docs/guide/real-machine-check.md))。各マイルストーンの範囲は overview.md の表を参照
 - 初期設定は `sudo pochi init --org <org>` ([0025](docs/decisions/0025-init-and-machine-settings.md))。`pochi agent` は起動時にマシン側の設定を読む。
-  pochi は `sudo ./pochi install` で `/usr/local/bin` に root の所有で置き、`sudo pochi uninstall` で取り除く
+  pochi は、GitHub Releases の配布物か手元でビルドしたものを、`sudo ./pochi install` で `/usr/local/bin` に root の所有で置き、`sudo pochi uninstall` で取り除く
   ([0028](docs/decisions/0028-distribution-and-uninstall.md)・[docs/guide/install.md](docs/guide/install.md))
 - 設定の読み込みと検証 (`internal/config`・`pochi validate`) が入っている。スキーマは [config-repo.md](docs/design/config-repo.md)
 - 監視側は標準ライブラリで書き、依存を足すときは理由を PR に書く。
@@ -46,6 +46,7 @@ actionlint
 actionlint templates/config/.github/workflows/*.yml
 PR_TITLE="feat: 例" ./scripts/check-pr-title.sh
 node --test 'renderer/test/*.test.js'
+node --test 'scripts/test/*.test.mjs'
 swift test --package-path app
 ./scripts/build-app.sh
 ```
@@ -103,5 +104,9 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
 - `docs/guide/` — 使う人向けの手順 (導入・更新・取り除き、表示アプリ) と、実機確認の手順 (`real-machine-check.md`)
 - `docs/design/` — 設計の叩き台
 - `docs/decisions/` — ADR (状態 / 文脈 / 決定 / 影響)。設計判断はここへ残す
-- `scripts/` — CI とローカルで共用するスクリプト (検査と、表示アプリの組み立て)
+- `scripts/` — CI とローカルで共用するスクリプト (検査と、表示アプリの組み立て)。リリース ([0031](docs/decisions/0031-release-by-tag-and-github-releases.md)) のものは、
+  `release.mjs` (版の計算とノート。テストは `scripts/test/`)・`build-release.sh` (配布物を `dist/` に作る)・`verify-release.sh` (展開して確かめる)。
+  配布物の名前を変えるときは、`docs/guide/` の手順と一緒に直す
+- `.github/workflows/release.yml` — 人が起こすリリース (既定は `dry_run`)。版の正本は git のタグで、リリースはリポジトリのファイルを変えない。
+  タグを手で打たない。**人に頼まれずに起こさない**。`CHANGELOG.md` には書き足さない (変更履歴はリリースノート)
 - `.github/workflows/freshness.yml` — 週次のリンク切れ検知。検知結果は label:freshness の Issue に起票される

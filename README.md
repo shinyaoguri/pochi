@@ -5,10 +5,10 @@ macOS で動く GitHub Actions のセルフホストランナーを、簡単に�
 
 ## 導入
 
-ランナーにする Mac で、ビルドして置き、初期設定します。手順の詳細・更新・取り除き方は [docs/guide/install.md](docs/guide/install.md)。
+ランナーにする Mac に pochi を置き、初期設定します。pochi は [Releases](https://github.com/shinyaoguri/pochi/releases) から取るか、
+手元でビルドします (まだ版が出ていない間はビルドだけ)。取り方・更新・取り除き方は [docs/guide/install.md](docs/guide/install.md)。
 
 ```bash
-go build -o pochi ./cmd/pochi
 sudo ./pochi install
 sudo pochi init --org <org>
 ```

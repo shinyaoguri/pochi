@@ -72,4 +72,5 @@ Go の標準ライブラリに YAML は無く、監視側は標準ライブラ�
 - スキーマに項目を足すときは、型の読み取り (`internal/config/decode.go`)・検証・config-repo.md の表・雛形を一緒に直す
 - 設定リポジトリの CI は、リリースができるまで `go install github.com/shinyaoguri/pochi/cmd/pochi@latest` で `pochi` を入れる。
   リリースの仕組みが入ったら、版を固定したバイナリの取得に替える
+  → 替えない。配布物は macOS 用で、CI は `ubuntu-latest` で動く ([0031](0031-release-by-tag-and-github-releases.md))
 - template リポジトリを作る作業 (GitHub 上のリポジトリの作成と、`templates/config/` の中身の反映) が残る

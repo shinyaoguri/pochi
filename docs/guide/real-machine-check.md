@@ -27,6 +27,7 @@ sudo ./pochi install
 
 - [ ] `ls -l /usr/local/bin/pochi` が `root wheel` で `-rwxr-xr-x`。`/usr/local/bin` が無かった Mac では、作られたディレクトリも `root wheel` で 755 `[0028]`
 - [ ] もう一度 `sudo ./pochi install` を実行すると「変更はありません」
+- [ ] (リリースが出ていれば) [install.md](install.md) の「配布物を取る」のとおりに取った `pochi` が、Gatekeeper に止められずに動き、`pochi --version` がその版を出す `[0031]`
 
 ## 2. 初期設定する
 
