@@ -91,6 +91,7 @@ export default {
 | `sprite` | キャラクターパックのキャラクター ([キャラクターパック](character-pack.md#キャラクターパック)) | DOM |
 | `particles` | 汗・湯気などの粒 (`with.kind`・`with.when`) | Canvas 2D |
 | `cards` | 吹き出し ([ジョブの見せ方](character-pack.md#ジョブの見せ方)) | DOM (文字列は `textContent` で描く) |
+| `doctor` | 設定の抜け (`pochi doctor` の警告) を件数で知らせる、左下の小さな印。`with.when` で出す場面を絞れる ([ADR-0032](../decisions/0032-doctor.md#結果は警告の-id-だけを状態プロトコルに載せる)) | DOM と Canvas 2D (ドット絵の札) |
 
 ## view model
 
@@ -110,6 +111,7 @@ export default {
   ],
   more: 0,                       // 3 枚に入りきらなかった件数 (「ほか n 件」)
   sync: { status: "ok", revision: "9b8e7d6" } | null,
+  doctor: { warnings: ["filevault", "firewall"] } | null,   // 警告になった項目の id。件数はこの長さ
   now: 1764678896000             // view を作った時刻 (ms)
 }
 ```
@@ -117,6 +119,8 @@ export default {
 - `cards` は、実行中のジョブ (`runners[].job`、開始の古い順) のあとに、終わってから 5 秒以内のジョブ (`recent[]`) を並べ、先頭 3 枚を出す。残りは `more` に数える
 - 実行中なのに `job` が `null` のランナー (API で busy と分かっただけ) は、カードにせず `jobs` にだけ数える
 - `conclusion` は状態プロトコルの値のまま。知らない値は `null` にそろえる
+- `doctor` が `null` になるのは、まだ調べていない・キーの無い古いエージェント・知らない形・つながっていないとき。`null` と空の `warnings` のどちらでも、何も出さない。
+  項目は増えるので、知らない id も件数に入れる
 - `connected` が `false` のときの `offline` は、エージェントにつながらないこと。状態プロトコルの `offline` (ランナーが GitHub につながらない) とは
   見せ分けてよい (標準の `cards` は、パックの `lines` を使わずに「エージェントにつながっていません」と出す)
 
@@ -125,7 +129,7 @@ export default {
 ランナーも organization も無い手元の Mac で、表示側だけを動かせます。
 
 - `renderer/` を静的に配り (例: `python3 -m http.server 5173 --directory renderer`。Claude Code の `.claude/launch.json` の `renderer` も同じ)、
-  `http://localhost:5173/?mock=demo` を開く。筋書きは `dev/scenarios/` にあり、`?debug` で隅に状態を出す
+  `http://localhost:5173/?mock=demo` を開く。筋書きは `dev/scenarios/` にあり (`demo`・`four-jobs`・`offline`・`doctor`)、`?debug` で隅に状態を出す
 - 実際のエージェントにつなぐなら、手元の設定リポジトリを渡して起動する。`display/` を書き換えて試せる
   (`--config-dir` のときは `sync.revision` が変わらないので、書き換えたらページを読み直す)
 

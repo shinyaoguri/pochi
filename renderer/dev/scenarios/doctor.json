@@ -1,0 +1,12 @@
+{
+  "loop": true,
+  "steps": [
+    { "after": 4, "state": "idle", "doctor": { "warnings": ["filevault", "firewall"] } },
+    { "after": 8, "state": "working", "host": { "cpu": 0.88, "mem": 0.7, "thermal": "fair" },
+      "doctor": { "warnings": ["filevault", "firewall"] },
+      "jobs": [{ "repo": "mylab/paper", "workflow": "build", "job": "latex", "actor": "alice", "event": "pull_request", "ref": "feat/figure", "startedAgo": 12 }] },
+    { "after": 8, "connected": false },
+    { "after": 4, "state": "idle", "doctor": { "warnings": [] } },
+    { "after": 4, "state": "syncing", "doctor": null }
+  ]
+}

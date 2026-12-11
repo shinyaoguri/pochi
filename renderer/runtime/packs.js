@@ -19,6 +19,7 @@ export function defaultLayers() {
     { use: "backdrop", with: { part: "front" } },
     { use: "particles", with: { kind: "steam", when: { state: ["working"], metric: "cpu", above: 0.8 } } },
     { use: "cards", with: {} },
+    { use: "doctor", with: {} },
   ];
 }
 

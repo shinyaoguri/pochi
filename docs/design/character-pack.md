@@ -48,12 +48,15 @@ display/
     { "use": "sprite" },
     { "use": "backdrop",  "with": { "part": "front" } },
     { "use": "particles", "with": { "kind": "steam", "when": { "state": ["working"], "metric": "cpu", "above": 0.8 } } },
-    { "use": "cards" }
+    { "use": "cards" },
+    { "use": "doctor" }
   ]
 }
 ```
 
 - 先に書いたものが下になる
+- `layers` を書くと、書いたものだけを描く。既定のレイヤーがあとから増えても、書いた `display.json` の画面は変わらない
+  (`doctor` は設定の抜けを知らせる小さな印 — [標準プラグイン](renderer.md#標準プラグイン)。要らなければ書かない)
 - `use` は renderer に入っているプラグインの id ([標準プラグイン](renderer.md#標準プラグイン))。知らない id のレイヤーは飛ばす
 - `with` はそのプラグインに渡すデータ。`scene`・`character` を `with` に書くと、そのレイヤーだけ別のパックを使う。
   `when` は[表示条件](#表示条件-when)。この 3 つは全プラグインで同じ意味を持ち、ほかのキーはプラグインが決める
