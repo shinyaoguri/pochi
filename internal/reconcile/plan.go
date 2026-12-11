@@ -264,6 +264,13 @@ func groupOf(group string) string {
 	return group
 }
 
+// SameShape は、a と b が同じ形のランナー (マシン ID・scope・runner group・ラベル) かを返す。
+// scope とラベルは大文字小文字を区別せず、ラベルの並び順と重複も問わない (GitHub が区別しないため)。
+// ランナーの形を比べる側 (pochi init など) は、この規則を自分で書かずにこれを使う。
+func SameShape(a, b runner.Spec) bool {
+	return shapeKey(a.MachineID, a.Scope, a.Group, a.Labels) == shapeKey(b.MachineID, b.Scope, b.Group, b.Labels)
+}
+
 // shapeKey は、ランナーの形を比べるための鍵を返す。
 func shapeKey(machineID string, scope config.Scope, group string, labels []string) string {
 	lower := make([]string, len(labels))

@@ -23,6 +23,7 @@ import (
 	"github.com/shinyaoguri/pochi/internal/ghapp"
 	"github.com/shinyaoguri/pochi/internal/ghauth"
 	"github.com/shinyaoguri/pochi/internal/machine"
+	"github.com/shinyaoguri/pochi/internal/reconcile"
 	"github.com/shinyaoguri/pochi/internal/runner"
 	"github.com/shinyaoguri/pochi/internal/service"
 )
@@ -906,20 +907,12 @@ func (c *initCmd) addRunners(ctx context.Context, gh initGitHub, m machine.Machi
 }
 
 // sameRunner は、inst が設定の項目 r のとおりに登録されたランナーかを返す。
+// 比べ方はリコンサイルと同じにする (違うと、init が足したランナーをリコンサイルが余分と見なして消す。#56)。
 func sameRunner(inst runner.Instance, machineID string, r config.Runner) bool {
-	if inst.MachineID != machineID || inst.Scope != r.Scope || inst.Group != r.Group {
-		return false
-	}
-	// GitHub はラベルの大文字と小文字を区別しない。並び順も問わない
-	norm := func(labels []string) []string {
-		out := make([]string, len(labels))
-		for i, label := range labels {
-			out[i] = strings.ToLower(label)
-		}
-		sort.Strings(out)
-		return out
-	}
-	return slices.Equal(norm(inst.Labels), norm(r.Labels))
+	return reconcile.SameShape(
+		runner.Spec{MachineID: inst.MachineID, Scope: inst.Scope, Group: inst.Group, Labels: inst.Labels},
+		runner.Spec{MachineID: machineID, Scope: r.Scope, Group: r.Group, Labels: r.Labels},
+	)
 }
 
 // machineTokens は、マシン側の設定 m と秘密鍵 keyPath から、GitHub API に渡すトークンの取得元を作る。

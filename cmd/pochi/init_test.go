@@ -983,3 +983,29 @@ func TestOpenInitGitHub(t *testing.T) {
 		t.Error("鍵が無いのに開けた")
 	}
 }
+
+// sameRunner は、リコンサイルと同じ規則でランナーの形を比べる (#56)。
+// scope (organization 名) とラベルは大文字小文字を区別せず、ラベルの並び順と重複も問わない。
+func TestSameRunnerFollowsReconcileRule(t *testing.T) {
+	inst := runner.Instance{MachineID: "m1", Scope: "org:MyLab", Group: config.DefaultRunnerGroup, Labels: []string{"gpu", "Fast"}}
+	cases := []struct {
+		name string
+		r    config.Runner
+		want bool
+	}{
+		{"同じ", config.Runner{Scope: "org:MyLab", Group: config.DefaultRunnerGroup, Labels: []string{"gpu", "Fast"}}, true},
+		{"scope の大文字小文字だけが違う", config.Runner{Scope: "org:mylab", Group: config.DefaultRunnerGroup, Labels: []string{"gpu", "Fast"}}, true},
+		{"ラベルの並び・大文字小文字・重複だけが違う", config.Runner{Scope: "org:MyLab", Group: config.DefaultRunnerGroup, Labels: []string{"fast", "GPU", "gpu"}}, true},
+		{"organization が違う", config.Runner{Scope: "org:other", Group: config.DefaultRunnerGroup, Labels: []string{"gpu", "Fast"}}, false},
+		{"グループが違う", config.Runner{Scope: "org:MyLab", Group: "ci", Labels: []string{"gpu", "Fast"}}, false},
+		{"ラベルが違う", config.Runner{Scope: "org:MyLab", Group: config.DefaultRunnerGroup, Labels: []string{"gpu"}}, false},
+	}
+	for _, tc := range cases {
+		if got := sameRunner(inst, "m1", tc.r); got != tc.want {
+			t.Errorf("%s: sameRunner = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if sameRunner(inst, "m2", cases[0].r) {
+		t.Error("マシン ID が違うのに同じランナーと見なした")
+	}
+}
