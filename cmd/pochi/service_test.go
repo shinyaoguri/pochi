@@ -37,6 +37,11 @@ func (c *recordingCommander) Run(_ context.Context, argv []string) ([]byte, erro
 		return []byte(out), nil
 	case strings.Contains(line, "launchctl bootout system/"):
 		delete(c.loaded, strings.TrimPrefix(argv[2], "system/"))
+	case argv[0] == "/usr/bin/install" && len(argv) >= 2 && argv[len(argv)-2] == os.DevNull:
+		// ログファイルの用意。次の計画で「用意済み」と読めるよう、置き場 (テストでは一時ディレクトリ) に作る
+		if err := os.WriteFile(argv[len(argv)-1], nil, 0o644); err != nil {
+			return nil, err
+		}
 	case line == "/usr/bin/sudo -V":
 		return []byte("Sudo version 1.9.17p2\nSudoers policy plugin version 1.9.17p2\n"), nil
 	case strings.Contains(line, "-list /Users"):
@@ -64,6 +69,7 @@ func newServiceDeps(t *testing.T, euid int) (serviceDeps, *recordingCommander) {
 	cmd := &recordingCommander{loaded: map[string]string{}}
 	layout := service.DefaultLayout()
 	layout.LaunchDaemonsDir = t.TempDir()
+	layout.LogDir = t.TempDir()
 	layout.SudoersFile = filepath.Join(t.TempDir(), "pochi")
 	return serviceDeps{
 		goos:       "darwin",
@@ -139,15 +145,16 @@ func TestServiceInstallAsRoot(t *testing.T) {
 	}
 	label := "io.github.shinyaoguri.pochi.runner.a"
 	got := cmd.mutations()
-	// ユーザー (11) → ディレクトリ (5) → 所有者と権限 (2) → launchctl (2) の順
-	if len(got) != 20 {
-		t.Fatalf("実行したコマンドの数 = %d, want 20: %q", len(got), got)
+	// ユーザー (11) → ディレクトリ (5) → 所有者と権限 (2) → ログファイル (1) → launchctl (2) の順
+	if len(got) != 21 {
+		t.Fatalf("実行したコマンドの数 = %d, want 21: %q", len(got), got)
 	}
 	for i, want := range map[int]string{
 		0:  "/usr/bin/dscl . -create /Groups/_pochi",
 		11: "/usr/bin/install -d -o _pochi -g _pochi -m 700 /var/pochi",
 		16: "/usr/sbin/chown -R -h _pochi:_pochi /opt/runners/a",
-		19: "/bin/launchctl bootstrap system " + deps.manager.Layout.PlistPath(label),
+		18: service.Quote([]string{"/usr/bin/install", "-o", "_pochi", "-g", "_pochi", "-m", "644", "/dev/null", deps.manager.Layout.LogPath(label)}),
+		20: "/bin/launchctl bootstrap system " + deps.manager.Layout.PlistPath(label),
 	} {
 		if got[i] != want {
 			t.Errorf("got[%d] = %q, want %q", i, got[i], want)

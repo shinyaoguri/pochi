@@ -6,7 +6,7 @@
 LaunchDaemon として動かす」の、具体的な作り方を決める。経緯は #7。
 ランナーのディレクトリの中身と作り方は [0020](0020-runner-install-and-registration.md) で決めた
 
-実機での確認 (再起動後にログインなしでランナーがオンラインになること) は、この ADR を書いた時点では済んでいない。
+実機での確認 (再起動後にログインなしでランナーがオンラインになること、launchd がログを root と `UserName` のどちらで開くか) は、この ADR を書いた時点では済んでいない。
 確認して食い違いがあれば、この ADR を改訂する。
 
 ## 文脈
@@ -45,7 +45,7 @@ LaunchDaemon として動かす」の、具体的な作り方を決める。経�
 | `/var/pochi/runners/<名前>/` | `_pochi`・本人だけ (`chown -R` と `chmod -R go-rwx`) | ランナー 1 インスタンス。中身は #6 |
 | `/var/pochi/secrets/` | `_pochi`・700 | 秘密鍵・トークン ([0004](0004-github-app-authentication.md))。中のファイルも本人だけにする。GitHub App の秘密鍵は `app-private-key.pem` ([0015](0015-app-key-storage-and-token-source.md)) |
 | `/var/pochi/config/` | `_pochi`・700 (エージェントが作る) | 設定リポジトリの last-known-good ([0021](0021-config-sync-and-last-known-good.md)) |
-| `/Library/Logs/pochi/<agent\|runner.名前>.log` | ディレクトリは `_pochi`・755 | 標準出力と標準エラー (同じファイル) |
+| `/Library/Logs/pochi/<agent\|runner.名前>.log` | ディレクトリは root・755、ファイルは `_pochi`・644 (#54) | 標準出力と標準エラー (同じファイル) |
 | `/Library/LaunchDaemons/<ラベル>.plist` | root・644 | LaunchDaemon の定義 |
 
 - ラベルは `io.github.shinyaoguri.pochi.agent` と `io.github.shinyaoguri.pochi.runner.<名前>`。持っているドメインが無いので
@@ -54,6 +54,10 @@ LaunchDaemon として動かす」の、具体的な作り方を決める。経�
   `/Users/_pochi` にしないのは、普通のユーザーの並びに隠しユーザーのホームを混ぜないため
 - ログだけ `/Library/Logs` に出して誰でも読めるようにするのは、様子を見るのに sudo を要らなくするため。
   ランナーの標準出力に出るのは、受けたジョブの名前と結果くらいで、ジョブのログは出ない (ジョブのログは `runners/<名前>/_diag` に残り、本人しか読めない)
+- ログの置き場は root の所有にする (#54)。`_pochi` はジョブを動かすユーザーなので、置き場を書けると、ジョブがログの名前を
+  シンボリックリンクなどへ差し替えられる。launchd がログを root で開くなら、任意のファイルへの追記になりうる。
+  launchd がログを root と `UserName` のどちらで開いても書けるよう、ファイルは LaunchDaemon を置くときに `_pochi` の所有で先に作る。
+  既にあるファイルがシンボリックリンクやほかに名前を持つファイルなら、消して作り直す (置き場が `_pochi` の所有だった頃の名残を消す)
 
 ### plist の中身
 

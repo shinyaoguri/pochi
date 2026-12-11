@@ -94,7 +94,11 @@ func (m *Manager) PlanInstall(ctx context.Context, job Job) ([]Step, error) {
 	if err != nil {
 		return nil, err
 	}
-	if same && isLoaded {
+	logSteps, err := m.logSteps(job)
+	if err != nil {
+		return nil, err
+	}
+	if same && isLoaded && len(logSteps) == 0 {
 		return nil, nil
 	}
 
@@ -110,7 +114,46 @@ func (m *Manager) PlanInstall(ctx context.Context, job Job) ([]Step, error) {
 			Data: data,
 		})
 	}
+	steps = append(steps, logSteps...)
 	return append(steps, m.bootstrapSteps(job.Label)...), nil
+}
+
+// logSteps は、job のログファイルを用意する操作を返す。用意できていれば何も返さない。
+//
+// ログの置き場は root の所有なので、隠しユーザーはその中の名前を差し替えられない。launchd がログを
+// root と UserName のどちらで開いても書けるよう、ファイルは UserName の所有で先に作っておく (#54)。
+// 置き場が隠しユーザーの所有だった頃に差し替えられたもの (シンボリックリンク・ほかに名前を持つファイルなど) は、
+// 消して作り直す。ファイルの中身 (それまでのログ) は残す。
+func (m *Manager) logSteps(job Job) ([]Step, error) {
+	path := job.LogPath
+	info, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return nil, fmt.Errorf("service: ログファイルを確かめられない: %w", err)
+	case safeLogFile(info):
+		return nil, nil
+	default:
+		if info.IsDir() {
+			return nil, fmt.Errorf("service: ログファイルの場所 %s がディレクトリになっている", path)
+		}
+		steps := []Step{{Kind: StepRemoveFile, Desc: "差し替えられたログファイルを消す", Path: path}}
+		return append(steps, m.createLogStep(job)), nil
+	}
+	return []Step{m.createLogStep(job)}, nil
+}
+
+func (m *Manager) createLogStep(job Job) Step {
+	return run("ログファイルを用意する", installPath, "-o", job.UserName, "-g", job.GroupName, "-m", "644", os.DevNull, job.LogPath)
+}
+
+// safeLogFile は、ログファイルがそのまま使える (通常のファイルで、ほかに名前を持たない) かを返す。
+func safeLogFile(info os.FileInfo) bool {
+	if !info.Mode().IsRegular() {
+		return false
+	}
+	n, ok := linkCount(info)
+	return ok && n == 1
 }
 
 // PlanUninstall は登録を解除する操作を返す。登録されていなければ何も返さない。

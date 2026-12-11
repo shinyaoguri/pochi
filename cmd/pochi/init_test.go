@@ -111,7 +111,8 @@ func newInitFixture(t *testing.T) *initFixture {
 	layout.MachineFile = filepath.Join(root, "machine.json")
 	layout.SudoersFile = filepath.Join(root, "sudoers.d", "pochi")
 	layout.LaunchDaemonsDir = filepath.Join(root, "LaunchDaemons")
-	for _, dir := range []string{layout.RunnersDir, layout.SecretsDir, layout.LaunchDaemonsDir, filepath.Dir(layout.SudoersFile)} {
+	layout.LogDir = filepath.Join(root, "Logs")
+	for _, dir := range []string{layout.RunnersDir, layout.SecretsDir, layout.LaunchDaemonsDir, layout.LogDir, filepath.Dir(layout.SudoersFile)} {
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
