@@ -1,0 +1,160 @@
+# 実機確認の手順
+
+監視側 (M1〜M3) のテストは、一時ディレクトリ・記録するだけの Commander・httptest の GitHub で行っている。
+各 ADR の「まだ確かめていないこと」は、実際の Mac と organization でしか確かめられない。
+この文書は、それらを導入の流れの順に並べたもの。結果は記録用の Issue (#66) に書き、食い違いがあれば ADR を直す。
+
+各項目の `[0025]` などは、その項目を挙げた ADR。確かめたら、ADR の「まだ確かめていないこと」から外す。
+
+## 用意するもの
+
+- ランナーにする Mac (以下「実機」)。管理者アカウントでログインできること。**本番のランナーが無い Mac** を使う
+- 試験用の organization (本番の organization とランナー名が重ならないもの)。その管理者であること
+- その organization の中の、試験用のリポジトリ 1 つ。ワークフローを置いてジョブを流すのに使う
+- 実機で pochi をビルドできること (Go と Xcode Command Line Tools)。または別の Mac でビルドしたバイナリ ([install.md](install.md))
+
+記録には、各段のコマンドの出力の要点と、期待と違ったところを残す。秘密鍵・トークン・`machine.json` の中身は貼らない。
+
+## 1. 置く
+
+```bash
+go build -o pochi ./cmd/pochi
+```
+
+```bash
+sudo ./pochi install
+```
+
+- [ ] `ls -l /usr/local/bin/pochi` が `root wheel` で `-rwxr-xr-x`。`/usr/local/bin` が無かった Mac では、作られたディレクトリも `root wheel` で 755 `[0028]`
+- [ ] もう一度 `sudo ./pochi install` を実行すると「変更はありません」
+
+## 2. 初期設定する
+
+```bash
+sudo pochi init --org <試験用の org>
+```
+
+- [ ] `_pochi` ユーザーが作られる: `dscl . -read /Users/_pochi UniqueID PrimaryGroupID NFSHomeDirectory UserShell IsHidden` `[0017]`
+- [ ] root で起こした `open` が、ログインしている管理者のブラウザで GitHub の App 作成画面を開く (開かなくても URL が表示される) `[0025]`
+- [ ] App の作成とインストールを終えると先へ進む。`_pochi` に切り替えた段が `/usr/local/bin/pochi` を実行でき、`/var/pochi` を読み書きできる
+  (`syscall.Credential` での切り替えと、`user.Lookup("_pochi")` が隠しユーザーを引けること) `[0025]`
+- [ ] 設定リポジトリの作り方が表示され、作ると先へ進む
+- [ ] ランナーが 1 つ登録される。`sudo -u _pochi` 相当の環境 (ログインシェルが `/usr/bin/false`・ホームが `/var/pochi/home`) で `config.sh` が登録を終える `[0020]`
+- [ ] `/etc/sudoers.d/pochi` が置かれる (`sudo cat /etc/sudoers.d/pochi`)。警告が出ていない `[0025]`
+- [ ] organization の Settings > Actions > Runners で、`<マシン ID>-1` がオンラインになる `[0020]`
+
+## 3. 置き場とログ
+
+```bash
+ls -ld /var/pochi /var/pochi/* /Library/Logs/pochi
+```
+
+```bash
+ls -l /Library/Logs/pochi
+```
+
+- [ ] `/var/pochi` とその下が `_pochi` の所有で 700 (ランナーのディレクトリは本人だけ) `[0017]`
+- [ ] `/Library/Logs/pochi` が `root wheel` で 755、中のログファイルが `_pochi` の所有で 644 `[0017]`・#54
+- [ ] ログファイルに追記されている (`tail /Library/Logs/pochi/agent.log`)。**launchd がログを root と `UserName` のどちらで開くか**を、
+  ログファイルを消して `sudo launchctl kickstart -k system/io.github.shinyaoguri.pochi.agent` したあとに作られるファイルの所有者で確かめる
+  (root の所有で作られれば root で開いている) `[0017]`・#54
+
+## 4. 状態の配信
+
+```bash
+pochi service status
+```
+
+```bash
+curl -s http://127.0.0.1:27624/v1/state
+```
+
+- [ ] `pochi service status` で、エージェントとランナーが動いている
+- [ ] `/v1/state` の `machine`・`sync` (`status` が `ok`・`revision` が設定リポジトリの先頭)・`runners` (`idle`)・負荷が入っている
+- [ ] LaunchDaemon として `_pochi` で動くエージェントが、`/var/pochi/machine.json`・秘密鍵・`/var/pochi/config` を読み書きできる
+  (上の `sync` が `ok` になれば足りる) `[0026]`
+- [ ] 実際の GitHub で、App の JWT → インストール ID → インストールトークンの流れが通る (上と同じ) `[0026]`
+
+## 5. ジョブを流す
+
+試験用のリポジトリに、次のワークフローを置いて手で起こす (`workflow_dispatch`)。
+
+```yaml
+name: pochi-check
+on: workflow_dispatch
+jobs:
+  sleep:
+    runs-on: [self-hosted, macOS]
+    steps:
+      - run: sleep 60
+  fail:
+    runs-on: [self-hosted, macOS]
+    steps:
+      - run: exit 1
+```
+
+```bash
+curl -sN http://127.0.0.1:27624/v1/events
+```
+
+- [ ] ジョブが始まると、job hooks が `/var/pochi/hooks/inbox/<ランナー名>.jsonl` に追記され、`runners[].status` が `busy` になる `[0018]`
+- [ ] ジョブ名と URL が API で補われる。started の hook から `runner_name` が API に映るまでの長さを測って記録する `[0022]`
+- [ ] 終わると `recent[]` に `conclusion` (`success`・`failure`) が入る。completed の hook から API に `conclusion` が出るまでの長さを測って記録する `[0022]`・`[0023]`
+- [ ] ランナーの一覧を、App の Self-hosted runners: write の権限で読める (busy / idle が反映される) `[0022]`
+
+## 6. 設定の変更とリコンサイル
+
+設定リポジトリの `pochi.yaml` を PR で直してマージし、次の周期 (`sync.interval`) を待つ。
+
+- [ ] `count` を 1 → 2 にすると、`<マシン ID>-2` が登録されて LaunchDaemon として動く (エージェントが `sudo -n /usr/local/bin/pochi service install runner/<名前>` を通せる) `[0024]`・`[0026]`
+- [ ] `labels` を変えると、ランナーが作り直されて新しいラベルで登録される `[0024]`
+- [ ] `count` を 2 → 1 にすると、1 つが登録を解除されて消える。ジョブを実行中のランナーは消さない (ジョブを流しながら減らす) `[0024]`
+- [ ] `pochi.yaml` の `id` を別の値にすると、`sync.status` が `error` になり、直前の設定のままランナーが残る。直すと `ok` に戻る (#55)
+- [ ] sudoers の規則が、決めた形だけを許す `[0024]`・`[0025]`。次の 1 つ目は 0 で、2 つ目と 3 つ目は 0 以外で終わる (`echo $?`)
+
+  ```bash
+  sudo -u _pochi /usr/bin/sudo -n -l /usr/local/bin/pochi service install runner/<マシン ID>-1
+  ```
+
+  ```bash
+  sudo -u _pochi /usr/bin/sudo -n -l /usr/local/bin/pochi service install --dir /tmp runner/<マシン ID>-1
+  ```
+
+  ```bash
+  sudo -u _pochi /usr/bin/sudo -n -l /usr/local/bin/pochi service install agent
+  ```
+
+## 7. 再起動
+
+- [ ] 実機を再起動し、**誰もログインしないまま**、エージェントとランナーが動き出し、organization の一覧でオンラインに戻る `[0017]`
+- [ ] 起動直後 (ネットワークがまだ上がっていない) の失敗のあと、30 秒おきの作り直しで `sync` が `ok` に戻る `[0026]`
+
+## 8. 更新
+
+```bash
+sudo ./pochi install
+```
+
+(中身の違うバイナリを作って置き直す。たとえば `go build -ldflags "-X main.version=0.0.1"`)
+
+- [ ] 動いているエージェントが落ちずに、`kickstart -k` で新しいバイナリに移る (`pochi --version` と、`ps -o lstart -p <エージェントの pid>`) `[0028]`
+
+## 9. 取り除く
+
+```bash
+sudo pochi uninstall --dry-run
+```
+
+```bash
+sudo pochi uninstall
+```
+
+- [ ] 表示された操作のとおりに、LaunchDaemon・sudoers・登録・`/var/pochi`・ログ・`_pochi`・`/usr/local/bin/pochi` が無くなる
+- [ ] organization の一覧から、このマシンのランナーが消える。GitHub の側で既に消えている登録への `config.sh remove` が成功で終わる
+  (一覧から手で 1 つ消しておいてから取り除く) `[0020]`
+- [ ] App と設定リポジトリの消し方 (URL) が表示される
+- [ ] もう一度 `sudo pochi init --org <試験用の org>` から始めると、`_pochi` が同じ UID・GID で作り直される `[0028]`
+
+## ほかに気付いたこと
+
+手順にないことで気付いたこと (表示の分かりにくさ・待ち時間の長さ・ドキュメントとの違い) も記録に書く。

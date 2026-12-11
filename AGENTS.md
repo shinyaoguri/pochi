@@ -15,7 +15,7 @@ pochi で作業する AI エージェント (Claude Code・Codex など) に共�
   HTTP + SSE で配る (`internal/server`)。マシン側の設定 (`internal/machine`) があれば、設定の同期 (`internal/configsync`)・
   API による補完 (`internal/jobinfo`)・リコンサイル (`internal/reconcile`) もつなぐ ([0026](docs/decisions/0026-agent-wiring.md)。
   配線は `cmd/pochi/agent_wiring.go`。部品同士は import でつながず、値を写すのは配線の役目)。無ければ hook と負荷だけを配る。
-  実機 (実際の organization・sudoers) での確認は残っている。各マイルストーンの範囲は overview.md の表を参照
+  実機 (実際の organization・sudoers) での確認は残っている (手順は [docs/guide/real-machine-check.md](docs/guide/real-machine-check.md))。各マイルストーンの範囲は overview.md の表を参照
 - 初期設定は `sudo pochi init --org <org>` ([0025](docs/decisions/0025-init-and-machine-settings.md))。`pochi agent` は起動時にマシン側の設定を読む。
   pochi は `sudo ./pochi install` で `/usr/local/bin` に root の所有で置き、`sudo pochi uninstall` で取り除く
   ([0028](docs/decisions/0028-distribution-and-uninstall.md)・[docs/guide/install.md](docs/guide/install.md))
@@ -95,7 +95,7 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
   `runtime/` がホスト (依存ゼロ)、`plugins/` がレイヤープラグインと登録表 (`registry.js`)、`builtin/` が同梱の標準素材 (仮素材)、
   `dev/scenarios/` がモックの筋書き。`?mock=demo` で、エージェント無しで動かせる。テストは `renderer/test/` (`node --test`)
 - 表示アプリの殻は M4 でトップレベルの別ディレクトリ (`app/`) に入る
-- `docs/guide/` — 使う人向けの手順 (導入・更新・取り除き)
+- `docs/guide/` — 使う人向けの手順 (導入・更新・取り除き) と、実機確認の手順 (`real-machine-check.md`)
 - `docs/design/` — 設計の叩き台
 - `docs/decisions/` — ADR (状態 / 文脈 / 決定 / 影響)。設計判断はここへ残す
 - `scripts/` — CI とローカルで共用する検査スクリプト
