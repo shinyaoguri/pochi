@@ -8,11 +8,17 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
+	"strings"
 )
 
-// version は pochi の版。リリースのビルドでは -ldflags "-X main.version=..." で上書きする。
-// まだリリースが無いので 0.0.0。リリースの仕組みを入れるときに版の正本を決める。
-var version = "0.0.0"
+// unknownVersion は、版が分からないビルド (git の外でのビルド・go run・go test) が名乗る版。
+const unknownVersion = "0.0.0"
+
+// version は pochi の版 (先頭の v は付けない)。正本は git のタグで、リリースのビルドは
+// -ldflags "-X main.version=..." で上書きする (scripts/build-release.sh。docs/decisions/0031)。
+// 上書きされていなければ、main が resolveVersion で埋める。
+var version = unknownVersion
 
 // 終了コード。2 は使い方の誤り (flag パッケージの慣習に合わせる)。
 const (
@@ -22,7 +28,21 @@ const (
 )
 
 func main() {
+	version = resolveVersion(version, debug.ReadBuildInfo)
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// resolveVersion は、リリースのビルドが上書きした版 (injected) があればそれを、無ければ Go がバイナリに埋めた版を返す。
+// `go install ...@v0.1.0` ならタグの版、リポジトリの中での go build なら Go がコミットから作る版になる。
+func resolveVersion(injected string, read func() (*debug.BuildInfo, bool)) string {
+	if injected != "" && injected != unknownVersion {
+		return injected
+	}
+	info, ok := read()
+	if !ok || info.Main.Version == "" || info.Main.Version == "(devel)" {
+		return unknownVersion
+	}
+	return strings.TrimPrefix(info.Main.Version, "v")
 }
 
 // run はコマンドラインを解釈して実行し、終了コードを返す。テストから呼べるよう、出力先を引数で受け取る。

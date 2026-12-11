@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"runtime/debug"
 	"strings"
 	"testing"
 )
@@ -32,6 +33,35 @@ func TestRun(t *testing.T) {
 			}
 			check(t, "stdout", stdout.String(), tt.wantStdout)
 			check(t, "stderr", stderr.String(), tt.wantStderr)
+		})
+	}
+}
+
+func TestResolveVersion(t *testing.T) {
+	built := func(v string) func() (*debug.BuildInfo, bool) {
+		return func() (*debug.BuildInfo, bool) {
+			return &debug.BuildInfo{Main: debug.Module{Path: "github.com/shinyaoguri/pochi", Version: v}}, true
+		}
+	}
+	tests := []struct {
+		name     string
+		injected string
+		read     func() (*debug.BuildInfo, bool)
+		want     string
+	}{
+		{"リリースのビルドは -ldflags の版", "0.2.0", built("v0.0.0-20261211154143-539ec83dedf9"), "0.2.0"},
+		{"go install はタグの版", unknownVersion, built("v0.1.0"), "0.1.0"},
+		{"go build はコミットから作った版", unknownVersion, built("v0.1.1-0.20261211154143-539ec83dedf9+dirty"), "0.1.1-0.20261211154143-539ec83dedf9+dirty"},
+		{"版の無いビルド", unknownVersion, built("(devel)"), unknownVersion},
+		{"版が空", unknownVersion, built(""), unknownVersion},
+		{"空で上書きされた", "", built("v0.1.0"), "0.1.0"},
+		{"ビルドの情報が読めない", unknownVersion, func() (*debug.BuildInfo, bool) { return nil, false }, unknownVersion},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := resolveVersion(tt.injected, tt.read); got != tt.want {
+				t.Errorf("resolveVersion(%q) = %q, want %q", tt.injected, got, tt.want)
+			}
 		})
 	}
 }
