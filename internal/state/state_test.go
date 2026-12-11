@@ -113,7 +113,7 @@ func TestInitialSnapshot(t *testing.T) {
 	f := newFixture(t)
 	got := asJSON(t, f.snap())
 	want := `{"type":"snapshot","v":1,"machine":{"id":"","displayName":""},"state":"syncing","runners":[],"recent":[],` +
-		`"host":null,"sync":{"status":"syncing","revision":null,"checkedAt":null}}`
+		`"host":null,"sync":{"status":"syncing","revision":null,"checkedAt":null},"doctor":null}`
 	if got != want {
 		t.Errorf("最初の snapshot:\n got %s\nwant %s", got, want)
 	}
@@ -153,6 +153,59 @@ func TestMachineAndSyncAndHost(t *testing.T) {
 	f.m.SetHost(nil)
 	if got := f.snap().Host; got != nil {
 		t.Errorf("値なしは null のはず: %+v", got)
+	}
+}
+
+// doctor は、調べるまで null、警告が無ければ空の配列。state には影響しない。
+func TestDoctor(t *testing.T) {
+	f := newFixture(t)
+	f.m.SetSync(protocol.Sync{Status: protocol.SyncOK})
+	if got := f.snap().Doctor; got != nil {
+		t.Errorf("調べる前は null のはず: %+v", got)
+	}
+	f.m.SetDoctor(&protocol.Doctor{})
+	if got := asJSON(t, f.snap().Doctor); got != `{"warnings":[]}` {
+		t.Errorf("警告なし = %s", got)
+	}
+
+	ids := []string{"filevault", "firewall"}
+	f.m.SetDoctor(&protocol.Doctor{Warnings: ids})
+	ids[0] = "書き換えた"
+	f.wantState(protocol.Idle)
+	s := f.snap()
+	if got := asJSON(t, s.Doctor); got != `{"warnings":["filevault","firewall"]}` {
+		t.Errorf("警告あり = %s", got)
+	}
+	// 返した snapshot を書き換えても Model は変わらない
+	s.Doctor.Warnings[0] = "x"
+	if got := f.snap().Doctor.Warnings[0]; got != "filevault" {
+		t.Errorf("Snapshot が Model と値を共有している: %q", got)
+	}
+
+	// 変わったときだけ知らせる (1 日 1 回、同じ結果が届く)
+	changed, cancel := f.m.Subscribe()
+	defer cancel()
+	for _, tt := range []struct {
+		name   string
+		set    *protocol.Doctor
+		notify bool
+	}{
+		{"同じ結果", &protocol.Doctor{Warnings: []string{"filevault", "firewall"}}, false},
+		{"件数が同じで中身が違う", &protocol.Doctor{Warnings: []string{"filevault", "sudoers"}}, true},
+		{"警告が消えた", &protocol.Doctor{}, true},
+		{"警告が無いまま", &protocol.Doctor{Warnings: []string{}}, false},
+		{"分からなくなった", nil, true},
+	} {
+		f.m.SetDoctor(tt.set)
+		got := false
+		select {
+		case <-changed:
+			got = true
+		default:
+		}
+		if got != tt.notify {
+			t.Errorf("%s: 知らせた = %v, want %v", tt.name, got, tt.notify)
+		}
 	}
 }
 

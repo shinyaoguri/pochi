@@ -139,6 +139,34 @@ html, body {
   font-size: 1.8vmin;
 }
 
+/* 設定の抜けの印 (隅に小さく) */
+.doctor-mark {
+  position: absolute;
+  left: 2.5vmin;
+  bottom: 2.5vmin;
+  display: flex;
+  align-items: center;
+  gap: 1vmin;
+  padding: 0.6vmin 1.2vmin 0.6vmin 0.6vmin;
+  border-radius: 1vmin;
+  background: rgba(14, 17, 22, 0.6);
+  color: #e9e3d8;
+  font-size: 1.8vmin;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+
+.doctor-mark .icon {
+  display: block;
+  image-rendering: pixelated;
+}
+
+.doctor-mark .command {
+  color: #b9b0a2;
+  font-family: ui-monospace, monospace;
+  font-size: 1.6vmin;
+}
+
 #debug {
   position: fixed;
   right: 8px;

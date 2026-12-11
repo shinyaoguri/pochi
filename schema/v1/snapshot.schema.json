@@ -41,6 +41,10 @@
         "revision": { "type": ["string", "null"], "description": "いま有効な設定のリビジョン。まだ無ければ null" },
         "checkedAt": { "type": ["string", "null"], "format": "date-time" }
       }
+    },
+    "doctor": {
+      "description": "設定の抜けの検査 (pochi doctor) の結果。まだ調べていない・調べない動かし方のときは null。v1 にあとから足したので、古いエージェントの snapshot には無い (required に入れない)",
+      "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/doctor" }]
     }
   },
   "$defs": {
@@ -94,6 +98,17 @@
         "cpu": { "type": "number", "minimum": 0, "maximum": 1 },
         "mem": { "type": "number", "minimum": 0, "maximum": 1 },
         "thermal": { "enum": ["nominal", "fair", "serious", "critical"] }
+      }
+    },
+    "doctor": {
+      "type": "object",
+      "required": ["warnings"],
+      "properties": {
+        "warnings": {
+          "description": "警告になった項目の id (docs/decisions/0032 の表)。件数はこの長さ。項目は増えるので enum にしない。調べられなかった項目は入らない",
+          "type": "array",
+          "items": { "type": "string" }
+        }
       }
     }
   }

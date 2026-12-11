@@ -3,7 +3,8 @@
 // 筋書きの書式:
 //   { "loop": true, "steps": [ { "after": 秒, "state": "...", "connected": true,
 //       "host": {...} | null, "jobs": [ { "repo", "workflow", "actor", "event", "ref", "job", "startedAgo": 秒 } ],
-//       "recent": [ { ..., "conclusion", "finishedAgo": 秒 } ], "sync": {...} } ] }
+//       "recent": [ { ..., "conclusion", "finishedAgo": 秒 } ], "sync": {...},
+//       "doctor": { "warnings": [ 項目の id ] } | null } ] }
 // after は前の手順からの秒数。startedAgo・finishedAgo はその手順を流した時刻からの秒数で、時刻に直して載せる。
 
 export function scenarioSnapshot(step, now) {
@@ -29,6 +30,7 @@ export function scenarioSnapshot(step, now) {
     })),
     host: step.host === undefined ? { cpu: 0.2, mem: 0.4, thermal: "nominal" } : step.host,
     sync: step.sync ?? { status: "ok", revision: "dev", checkedAt: new Date(now).toISOString() },
+    doctor: step.doctor === undefined ? { warnings: [] } : step.doctor,
   };
 }
 

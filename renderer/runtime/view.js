@@ -10,7 +10,7 @@ export function buildView(snapshot, { connected, now }) {
   if (!connected || !snapshot) {
     return {
       connected: false, state: "offline", machine: null, host: null,
-      jobs: 0, cards: [], more: 0, sync: null, now,
+      jobs: 0, cards: [], more: 0, sync: null, doctor: null, now,
     };
   }
   const runners = Array.isArray(snapshot.runners) ? snapshot.runners : [];
@@ -52,8 +52,14 @@ export function buildView(snapshot, { connected, now }) {
     cards: all.slice(0, MAX_CARDS),
     more: Math.max(0, all.length - MAX_CARDS),
     sync: snapshot.sync ? { status: snapshot.sync.status, revision: snapshot.sync.revision ?? null } : null,
+    doctor: doctorOf(snapshot.doctor),
     now,
   };
+}
+
+// doctorOf は設定の抜けの検査の結果。まだ調べていない (null)・キーの無い古いエージェント・知らない形は、どれも null にする。
+function doctorOf(d) {
+  return Array.isArray(d?.warnings) ? { warnings: d.warnings.filter((id) => typeof id === "string") } : null;
 }
 
 function jobFields(j) {

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/shinyaoguri/pochi/internal/config"
+	"github.com/shinyaoguri/pochi/internal/doctor"
 	"github.com/shinyaoguri/pochi/internal/ghauth"
 	"github.com/shinyaoguri/pochi/internal/host"
 	"github.com/shinyaoguri/pochi/internal/jobhook"
@@ -409,6 +410,8 @@ type wiredFixture struct {
 	stateOptions state.Options
 	// pollInterval は、start の前に書き換えると、受け口と負荷を見る間隔を差し替える。
 	pollInterval time.Duration
+	// doctor は、start の前に入れると、設定の抜けの検査になる。
+	doctor func(context.Context) []doctor.Result
 }
 
 func newWiredFixture(t *testing.T) *wiredFixture {
@@ -465,6 +468,7 @@ func (f *wiredFixture) deps() agentDeps {
 		stateOptions:   f.stateOptions,
 		runners:        func(ghauth.TokenSource) reconcile.Runners { return f.runners },
 		services:       f.services,
+		doctor:         f.doctor,
 	}
 }
 

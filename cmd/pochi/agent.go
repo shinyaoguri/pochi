@@ -11,11 +11,13 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/shinyaoguri/pochi/internal/config"
+	"github.com/shinyaoguri/pochi/internal/doctor"
 	"github.com/shinyaoguri/pochi/internal/ghauth"
 	"github.com/shinyaoguri/pochi/internal/host"
 	"github.com/shinyaoguri/pochi/internal/jobhook"
@@ -69,6 +71,10 @@ type agentDeps struct {
 	// nil なら実物 (*runner.Manager と *reconcile.SudoServices)。
 	runners  func(tokens ghauth.TokenSource) reconcile.Runners
 	services reconcile.Services
+
+	// doctor は設定の抜けの検査 (agent_doctor.go)。nil なら調べない
+	// (テストがこの Mac の設定を調べないように、ゼロ値を「調べない」にしてある)。
+	doctor func(ctx context.Context) []doctor.Result
 }
 
 const agentUsage = `pochi agent — 常駐エージェントを起動する
@@ -102,7 +108,11 @@ func (l *stringList) Set(v string) error {
 func runAgent(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	deps := agentDeps{pollInterval: defaultPollInterval, layout: service.DefaultLayout(), executable: os.Executable}
+	layout := service.DefaultLayout()
+	deps := agentDeps{
+		pollInterval: defaultPollInterval, layout: layout, executable: os.Executable,
+		doctor: agentDoctor(runtime.GOOS, layout),
+	}
 	return agentMain(ctx, deps, args, stdout, stderr)
 }
 
@@ -147,6 +157,8 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 	model := state.New(stateOptions)
 	displayDir := func() string { return "" }
 	var wire *wiring
+	// initialized は、pochi init が済んだマシンか。設定の抜けを調べるのはこのときだけ
+	initialized := false
 	switch {
 	case *configDir != "":
 		cfg, err := config.LoadDir(*configDir)
@@ -164,6 +176,7 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 		// マシン側の設定の場所が渡されていない (テスト)。hook と負荷だけを配る
 	default:
 		m, err := machine.Load(deps.layout.MachineFile)
+		initialized = !errors.Is(err, machine.ErrNotInitialized)
 		switch {
 		case errors.Is(err, machine.ErrNotInitialized):
 			logger.Printf("マシン側の設定がありません (pochi init が済んでいません)。job hook と負荷だけを配ります")
@@ -231,6 +244,9 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 	run(func() { model.Run(ctx) })
 	if wire != nil {
 		wire.start(ctx, run)
+	}
+	if initialized && deps.doctor != nil {
+		run(func() { watchDoctor(ctx, deps.doctor, deps.clock, model, logger) })
 	}
 
 	// 負荷。対応していない OS では値なしのまま (snapshot の host は null) 動き続ける

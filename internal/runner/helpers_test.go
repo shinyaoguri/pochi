@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/shinyaoguri/pochi/internal/ghauth"
 	"github.com/shinyaoguri/pochi/internal/service"
@@ -31,6 +32,9 @@ const (
 	testRegToken    = "REG-TOKEN-SECRET"
 	testRemoveToken = "REMOVE-TOKEN-SECRET"
 )
+
+// testPublishedAt は、配布物の版が公開された時刻。
+var testPublishedAt = time.Date(2026, 10, 26, 14, 45, 12, 0, time.UTC)
 
 // tarEntry は tar の 1 項目。
 type tarEntry struct {
@@ -132,7 +136,8 @@ func (g *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			size = int64(len(g.tarball))
 		}
 		json.NewEncoder(w).Encode(map[string]any{
-			"tag_name": "v" + testVersion,
+			"tag_name":     "v" + testVersion,
+			"published_at": testPublishedAt.Format(time.RFC3339),
 			"assets": []map[string]any{
 				{"name": "actions-runner-linux-x64-" + testVersion + ".tar.gz", "size": 1, "digest": "sha256:" + strings.Repeat("0", 64), "browser_download_url": g.srv.URL + "/nope"},
 				{"name": testAsset, "size": size, "digest": digest, "browser_download_url": g.srv.URL + "/download"},

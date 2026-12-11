@@ -36,6 +36,8 @@ type Release struct {
 	SHA256 string
 	// Size は配布物のバイト数。
 	Size int64
+	// PublishedAt は公開された時刻 (UTC)。応答から読めなければゼロ値 (導入には使わないので、誤りにしない)。
+	PublishedAt time.Time
 }
 
 var (
@@ -105,8 +107,9 @@ func (m *Manager) LatestRelease(ctx context.Context) (Release, error) {
 // parseRelease は Releases API の応答から、platform 向けの配布物を選ぶ。
 func parseRelease(body []byte, platform string) (Release, error) {
 	var out struct {
-		TagName string `json:"tag_name"`
-		Assets  []struct {
+		TagName     string `json:"tag_name"`
+		PublishedAt string `json:"published_at"`
+		Assets      []struct {
 			Name   string `json:"name"`
 			Size   int64  `json:"size"`
 			Digest string `json:"digest"`
@@ -134,7 +137,13 @@ func parseRelease(body []byte, platform string) (Release, error) {
 		if asset.URL == "" || asset.Size <= 0 {
 			return Release{}, fmt.Errorf("runner: %s の取得元か大きさがリリースの情報に無い", name)
 		}
-		return Release{Version: version, AssetName: name, URL: asset.URL, SHA256: sum, Size: asset.Size}, nil
+		publishedAt, err := time.Parse(time.RFC3339, out.PublishedAt)
+		if err != nil {
+			publishedAt = time.Time{}
+		}
+		return Release{
+			Version: version, AssetName: name, URL: asset.URL, SHA256: sum, Size: asset.Size, PublishedAt: publishedAt.UTC(),
+		}, nil
 	}
 	return Release{}, fmt.Errorf("runner: リリース %s に %s が無い", out.TagName, name)
 }

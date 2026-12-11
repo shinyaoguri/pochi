@@ -245,7 +245,7 @@ func TestState(t *testing.T) {
 		t.Fatalf("スキーマに合わない: %s\n  %s", body, strings.Join(problems, "\n  "))
 	}
 	want := `{"type":"snapshot","v":1,"machine":{"id":"mac-mini-1","displayName":"ぽち 1 号"},"state":"idle","runners":[],"recent":[],` +
-		`"host":{"cpu":0.5,"mem":0.25,"thermal":"nominal"},"sync":{"status":"ok","revision":null,"checkedAt":null}}` + "\n"
+		`"host":{"cpu":0.5,"mem":0.25,"thermal":"nominal"},"sync":{"status":"ok","revision":null,"checkedAt":null},"doctor":null}` + "\n"
 	if body != want {
 		t.Errorf("本文:\n got %s\nwant %s", body, want)
 	}

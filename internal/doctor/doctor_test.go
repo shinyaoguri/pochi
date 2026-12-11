@@ -59,6 +59,8 @@ type fakeRunners struct {
 	versions  map[string]string
 	latest    string
 	latestErr error
+	// published は、最新版が公開された時刻。
+	published time.Time
 	// asked は、最新版を問い合わせたか。
 	asked bool
 }
@@ -74,7 +76,7 @@ func (r *fakeRunners) InstalledVersion(inst runner.Instance) (string, error) {
 
 func (r *fakeRunners) LatestRelease(context.Context) (runner.Release, error) {
 	r.asked = true
-	return runner.Release{Version: r.latest}, r.latestErr
+	return runner.Release{Version: r.latest, PublishedAt: r.published}, r.latestErr
 }
 
 // fixture は、初期設定が済んで何も問題の無い Mac を、一時ディレクトリの上に作ったもの。
@@ -133,6 +135,8 @@ func newFixture(t *testing.T) *fixture {
 			list:     []runner.Instance{{Name: "mac-1-1", Registered: true}, {Name: "mac-1-2", Registered: true}},
 			versions: map[string]string{"mac-1-1": "2.340.0", "mac-1-2": "2.340.0"},
 			latest:   "2.340.0",
+			// 猶予はとうに過ぎている
+			published: testNow.Add(-60 * 24 * time.Hour),
 		},
 	}
 	c := New(l)
@@ -162,6 +166,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	c.lookupUID = func(string) (int, error) { return os.Getuid(), nil }
 	c.checkBinary = func(string) error { return nil }
+	c.now = func() time.Time { return testNow }
 	f.Checker = c
 	return f
 }
@@ -196,6 +201,9 @@ func remove(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 }
+
+// testNow は、doctor に見せる現在時刻。
+var testNow = time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
 
 // result は、すべてを調べて id の結果だけを返す。
 func (f *fixture) result(t *testing.T, id ID) Result {
@@ -363,6 +371,19 @@ func TestChecks(t *testing.T) {
 
 		{"最新", RunnerVersion, nil, OK, "2.340.0", ""},
 		{"1 つだけ古い", RunnerVersion, func(_ *testing.T, f *fixture) { f.runners.versions["mac-1-2"] = "2.99.1" }, Warning, "最新の 2.340.0 より古い: mac-1-2 (2.99.1)", "更新"},
+		{"古いが、猶予が終わる直前", RunnerVersion, func(_ *testing.T, f *fixture) {
+			f.runners.versions["mac-1-2"] = "2.99.1"
+			f.runners.published = testNow.Add(-RunnerUpdateGrace + time.Second)
+		}, Unknown, "最新の 2.340.0 より古いが、公開されたばかり", "待つだけでよい"},
+		{"古いまま、猶予が終わった", RunnerVersion, func(_ *testing.T, f *fixture) {
+			f.runners.versions["mac-1-2"] = "2.99.1"
+			f.runners.published = testNow.Add(-RunnerUpdateGrace)
+		}, Warning, "最新の 2.340.0 より古い: mac-1-2 (2.99.1)", "更新"},
+		{"公開されたばかりの版に、もう更新している", RunnerVersion, func(_ *testing.T, f *fixture) { f.runners.published = testNow.Add(-time.Hour) }, OK, "2.340.0", ""},
+		{"古く、公開された時刻が分からない", RunnerVersion, func(_ *testing.T, f *fixture) {
+			f.runners.versions["mac-1-2"] = "2.99.1"
+			f.runners.published = time.Time{}
+		}, Warning, "mac-1-2 (2.99.1)", "更新"},
 		{"公開より新しい", RunnerVersion, func(_ *testing.T, f *fixture) { f.runners.latest = "2.339.9" }, OK, "", ""},
 		{"最新版を取れない", RunnerVersion, func(_ *testing.T, f *fixture) {
 			f.runners.latestErr = errors.New("runner: リリースの情報を取得できない: 403")

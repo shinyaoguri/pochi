@@ -31,14 +31,28 @@ func TestLatestRelease(t *testing.T) {
 		t.Fatalf("LatestRelease: %v", err)
 	}
 	want := Release{
-		Version:   testVersion,
-		AssetName: testAsset,
-		URL:       gh.srv.URL + "/download",
-		SHA256:    sha256Hex(gh.tarball),
-		Size:      int64(len(gh.tarball)),
+		Version:     testVersion,
+		AssetName:   testAsset,
+		URL:         gh.srv.URL + "/download",
+		SHA256:      sha256Hex(gh.tarball),
+		Size:        int64(len(gh.tarball)),
+		PublishedAt: testPublishedAt,
 	}
 	if rel != want {
 		t.Errorf("LatestRelease = %+v, want %+v", rel, want)
+	}
+}
+
+// 公開された時刻は導入には使わないので、読めなくても配布物は選べる。
+func TestParseReleaseWithoutPublishedAt(t *testing.T) {
+	assets := `"assets":[{"name":"` + testAsset + `","size":10,"digest":"sha256:` + strings.Repeat("a", 64) + `","browser_download_url":"https://example.test/a"}]`
+	for name, published := range map[string]string{
+		"無い": ``, "null": `"published_at":null,`, "時刻でない": `"published_at":"きのう",`,
+	} {
+		rel, err := parseRelease([]byte(`{"tag_name":"v2.338.2",`+published+assets+`}`), testPlatform)
+		if err != nil || rel.Version != testVersion || !rel.PublishedAt.IsZero() {
+			t.Errorf("%s: parseRelease = %+v, %v", name, rel, err)
+		}
 	}
 }
 

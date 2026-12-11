@@ -8,6 +8,7 @@ import (
 	"os/user"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/shinyaoguri/pochi/internal/ghauth"
 	"github.com/shinyaoguri/pochi/internal/machine"
@@ -240,7 +241,15 @@ func (c *Checker) checkSudoers(context.Context) finding {
 	return ok("%s のランナーの登録と解除だけを許している", bin)
 }
 
+// RunnerUpdateGrace は、新しい版が公開されてから、古いランナーを警告にするまでの猶予。
+// ランナーは、ジョブを受け取ったときか、受け取らなければ公開から 1 週間のうちに自分で更新する (GitHub の文書)。
+// それに 3 日の余裕を足した。
+const RunnerUpdateGrace = 10 * 24 * time.Hour
+
 // checkRunnerVersion は、導入済みのランナーが最新の版かを調べる。
+//
+// 新しい版が出た直後は、どのランナーも古い。自分で更新するのを待つ間 (RunnerUpdateGrace) は、更新が止まっているのかを
+// 見分けられないので「調べられない」にする。公開された時刻が分からなければ、猶予は置かない。
 func (c *Checker) checkRunnerVersion(ctx context.Context) finding {
 	list, err := c.Runners.List()
 	switch {
@@ -284,9 +293,14 @@ func (c *Checker) checkRunnerVersion(ctx context.Context) finding {
 			old = append(old, fmt.Sprintf("%s (%s)", name, versions[name]))
 		}
 	}
+	if deadline := latest.PublishedAt.Add(RunnerUpdateGrace); len(old) > 0 && c.now().Before(deadline) {
+		return unknown(fmt.Sprintf("待つだけでよい。ランナーは普通、公開から 1 週間のうちに自分で更新する。%s を過ぎても古いままなら警告にする",
+			deadline.Local().Format(time.DateOnly)),
+			"最新の %s より古いが、公開されたばかりなので、更新が止まっているのかはまだ分からない: %s", latest.Version, strings.Join(old, "、"))
+	}
 	switch {
 	case len(old) > 0:
-		return warning("ランナーは普通、自分で更新する。何日も変わらなければ、ランナーのログを確かめるか作り直す",
+		return warning("ランナーは普通、自分で更新する。ランナーのログを確かめるか作り直す",
 			"最新の %s より古い: %s", latest.Version, strings.Join(old, "、"))
 	case len(skipped) > 0:
 		return unknown("", "%s", strings.Join(skipped, "、"))

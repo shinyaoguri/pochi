@@ -6,5 +6,6 @@
   "runners": [],
   "recent": [],
   "host": null,
-  "sync": { "status": "syncing", "revision": null, "checkedAt": null }
+  "sync": { "status": "syncing", "revision": null, "checkedAt": null },
+  "doctor": null
 }
