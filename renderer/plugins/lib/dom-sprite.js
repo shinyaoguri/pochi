@@ -1,7 +1,7 @@
 // 標準プラグインが共用する、DOM (背景画像の位置をずらす) によるスプライト。
 
 import { asepriteFrames, stripFrames, Player } from "../../runtime/anim.js";
-import { isSafePath } from "../../runtime/packs.js";
+import { isImagePath } from "../../runtime/packs.js";
 
 // loadAnimation はアニメーションの宣言 (横一列のシート / Aseprite) を読み、{ image, frames, loop } にする。
 export async function loadAnimation(pack, spec) {
@@ -11,7 +11,7 @@ export async function loadAnimation(pack, spec) {
     const atlas = await res.json();
     const dir = spec.atlas.includes("/") ? spec.atlas.slice(0, spec.atlas.lastIndexOf("/") + 1) : "";
     const imagePath = dir + (atlas?.meta?.image ?? "");
-    if (!isSafePath(imagePath)) throw new Error(`${spec.atlas}: meta.image がパックの中のファイル名ではありません`);
+    if (!isImagePath(imagePath)) throw new Error(`${spec.atlas}: meta.image がパックの中の PNG のファイル名ではありません`);
     const frames = asepriteFrames(atlas, spec.tag);
     if (!frames || frames.length === 0) throw new Error(`${spec.atlas}: タグ ${spec.tag} がありません`);
     return { image: pack.url(imagePath), frames, loop: spec.loop ?? true };

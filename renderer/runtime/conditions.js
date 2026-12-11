@@ -1,30 +1,30 @@
 // 表示条件 when (docs/design/character-pack.md の「表示条件」)。式は持たず、決まった形の構造だけを判定する。
 
-const METRICS = ["cpu", "mem", "jobs"];
+import { STATES } from "./vocab.js";
+
+export const METRICS = ["cpu", "mem", "jobs"];
 const THERMALS = ["nominal", "fair", "serious", "critical"];
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$/;
 const KEYS = new Set(["state", "metric", "above", "below", "thermal", "time"]);
 
 // validateWhen は when の書き方の誤りを列挙する (空なら正しい)。where は誤りの場所の名前。
+// 配列は 1 段だけ (OR の中に OR を書いても意味が増えない)。知らない条件は、読み飛ばすと意味が変わるので誤りにする。
 export function validateWhen(cond, where = "when") {
-  if (cond === undefined) return [];
-  if (Array.isArray(cond)) {
-    if (cond.length === 0) return [`${where}: 空の配列は書けません`];
-    return cond.flatMap((c, i) => validateWhen(c, `${where}[${i}]`));
-  }
-  if (cond === null || typeof cond !== "object") return [`${where}: オブジェクトか配列で書きます`];
+  if (!Array.isArray(cond)) return validateCondition(cond, where);
+  if (cond.length === 0) return [`${where}: 空の配列は書けません`];
+  return cond.flatMap((c, i) => validateCondition(c, `${where}[${i}]`));
+}
+
+function validateCondition(cond, where) {
+  if (cond === null || typeof cond !== "object" || Array.isArray(cond)) return [`${where}: 条件をオブジェクトで書きます`];
   const errs = [];
   const keys = Object.keys(cond);
   if (keys.length === 0) errs.push(`${where}: 条件がありません`);
   for (const k of keys) {
-    if (!KEYS.has(k)) errs.push(`${where}: 知らない条件 ${k}`);
+    if (!KEYS.has(k)) errs.push(`${where}.${k}: 知らない条件です`);
   }
-  if ("state" in cond && !isStringArray(cond.state)) errs.push(`${where}.state: 文字列の配列で書きます`);
-  if ("thermal" in cond) {
-    if (!isStringArray(cond.thermal) || !cond.thermal.every((t) => THERMALS.includes(t))) {
-      errs.push(`${where}.thermal: ${THERMALS.join(" / ")} の配列で書きます`);
-    }
-  }
+  if ("state" in cond && !isListOf(cond.state, STATES)) errs.push(`${where}.state: 状態の語彙から 1 つ以上を配列で書きます`);
+  if ("thermal" in cond && !isListOf(cond.thermal, THERMALS)) errs.push(`${where}.thermal: ${THERMALS.join(" / ")} から 1 つ以上を配列で書きます`);
   const hasBound = "above" in cond || "below" in cond;
   if ("metric" in cond) {
     if (!METRICS.includes(cond.metric)) errs.push(`${where}.metric: ${METRICS.join(" / ")} のどれかです`);
@@ -33,7 +33,7 @@ export function validateWhen(cond, where = "when") {
     errs.push(`${where}: above・below には metric が要ります`);
   }
   for (const b of ["above", "below"]) {
-    if (b in cond && typeof cond[b] !== "number") errs.push(`${where}.${b}: 数で書きます`);
+    if (b in cond && !Number.isFinite(cond[b])) errs.push(`${where}.${b}: 数で書きます`);
   }
   if ("time" in cond && !(typeof cond.time === "string" && TIME_RE.test(cond.time))) {
     errs.push(`${where}.time: "HH:MM-HH:MM" の形で書きます`);
@@ -83,6 +83,7 @@ function inTimeRange(range, date) {
   return from < to ? now >= from && now < to : now >= from || now < to;
 }
 
-function isStringArray(v) {
-  return Array.isArray(v) && v.every((x) => typeof x === "string");
+// isListOf は、v が vocab の語だけの、空でない配列かを返す。
+function isListOf(v, vocab) {
+  return Array.isArray(v) && v.length > 0 && v.every((x) => vocab.includes(x));
 }
