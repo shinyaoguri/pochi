@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shinyaoguri/pochi/internal/config"
 	"github.com/shinyaoguri/pochi/internal/ghauth"
 )
 
@@ -680,4 +681,65 @@ func TestNewRejectsBadOptions(t *testing.T) {
 			}
 		})
 	}
+}
+
+// acceptMachine は、id が want の設定だけを受け入れる Accept (別のマシンの設定を弾く。#55)。
+func acceptMachine(want string) func(*config.Config) error {
+	return func(cfg *config.Config) error {
+		if cfg.ID != want {
+			return fmt.Errorf("id が %q (このマシンは %q)", cfg.ID, want)
+		}
+		return nil
+	}
+}
+
+// Accept が断った設定は、検査を通らない設定と同じに扱う: last-known-good を保ち、error にして、取り直さない (#55)。
+func TestAcceptRejectionKeepsLastKnownGood(t *testing.T) {
+	g := newFakeGitHub(t)
+	g.push(t, sha("a"), map[string]string{"pochi.yaml": validYAML})
+	dir := t.TempDir()
+	s := newSyncer(t, g, dir, func(o *Options) { o.Accept = acceptMachine("mac-mini-1") })
+	mustSync(t, s)
+
+	g.push(t, sha("b"), map[string]string{"pochi.yaml": strings.Replace(validYAML, "mac-mini-1", "mac-mini-2", 1)})
+	err := s.Sync(context.Background())
+	var failure *Failure
+	if !errors.As(err, &failure) || failure.Kind != FailureInvalid || failure.Revision != sha("b") {
+		t.Fatalf("Sync = %v、コミット b の FailureInvalid のはず", err)
+	}
+	if !strings.Contains(failure.Message, `id が "mac-mini-2"`) {
+		t.Errorf("Message = %q、断った理由を持つはず", failure.Message)
+	}
+	wantRevision(t, s, sha("a"))
+	if st := s.Status(); st.State != StateError || st.Revision != sha("a") {
+		t.Errorf("Status = %+v、last-known-good のまま error のはず", st)
+	}
+	if err := s.Sync(context.Background()); !errors.As(err, &failure) || failure.Kind != FailureInvalid {
+		t.Errorf("2 回目の Sync = %v、FailureInvalid のままのはず", err)
+	}
+	if _, _, tarballs := g.counts(); tarballs != 2 {
+		t.Errorf("tarball = %d 回、断ったコミットを取り直さないはず", tarballs)
+	}
+
+	// 断った設定は保存しない: 起動し直しても a から始まる
+	restarted := newSyncer(t, g, dir, func(o *Options) { o.Accept = acceptMachine("mac-mini-1") })
+	wantRevision(t, restarted, sha("a"))
+}
+
+// 保存済みの設定も Accept に通す。断られたら、設定なしで始める (Accept を足す前に保存したものを使わない)。
+func TestAcceptRejectsStoredConfig(t *testing.T) {
+	g := newFakeGitHub(t)
+	g.push(t, sha("a"), map[string]string{"pochi.yaml": validYAML})
+	dir := t.TempDir()
+	mustSync(t, newSyncer(t, g, dir, nil))
+
+	s := newSyncer(t, g, dir, func(o *Options) { o.Accept = acceptMachine("mac-mini-2") })
+	wantRevision(t, s, "")
+	// 先頭が保存済みと同じコミットでも、取り直して断る
+	err := s.Sync(context.Background())
+	var failure *Failure
+	if !errors.As(err, &failure) || failure.Kind != FailureInvalid {
+		t.Fatalf("Sync = %v、FailureInvalid のはず", err)
+	}
+	wantRevision(t, s, "")
 }

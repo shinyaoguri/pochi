@@ -134,6 +134,10 @@ type Options struct {
 	Interval time.Duration
 	// Limits は tarball の展開の上限。ゼロ値の項目には既定値が入る。
 	Limits Limits
+	// Accept は、検査を通った設定を有効にする前に呼ぶ、呼ぶ側の検査 (別のマシンの設定を弾くなど)。
+	// 誤りを返した設定は、検査を通らない設定と同じに扱う (FailureInvalid。保存せず、last-known-good を保つ)。
+	// 保存済みの last-known-good も、起動時にこれを通す。nil なら何も弾かない。
+	Accept func(*config.Config) error
 	// Now は現在時刻を返す。nil なら time.Now。
 	Now func() time.Time
 	// After は d だけ待つためのチャネルを返す。nil なら time.After。テストで実時間を待たないために差し替える。
@@ -207,7 +211,8 @@ func New(opts Options) (*Syncer, error) {
 		store:  st,
 		subs:   make(map[chan struct{}]struct{}),
 	}
-	if rev := st.load(); rev != nil {
+	if rev := st.load(); rev != nil && s.accept(rev.Config) == nil {
+		// 断られたもの (Accept を足す前に保存した、別のマシンの設定など) は使わず、下の prune で消す
 		s.current = rev
 	}
 	// 前回の途中で残ったものを片付ける。失敗しても動作には響かない (次の差し替えでまた試す)
@@ -415,11 +420,22 @@ func (s *Syncer) fetch(ctx context.Context, sha string) (*Revision, error) {
 		}
 		return nil, fmt.Errorf("展開した設定を読めない: %w", err)
 	}
+	if err := s.accept(cfg); err != nil {
+		return nil, &syncError{kind: FailureInvalid, message: "このマシンでは使えない設定: " + err.Error()}
+	}
 	dir, err := s.store.commit(tmp, sha)
 	if err != nil {
 		return nil, err
 	}
 	return &Revision{SHA: sha, Config: cfg, Dir: dir}, nil
+}
+
+// accept は Options.Accept を呼ぶ (nil なら何も弾かない)。
+func (s *Syncer) accept(cfg *config.Config) error {
+	if s.opts.Accept == nil {
+		return nil
+	}
+	return s.opts.Accept(cfg)
 }
 
 // fail は失敗を Status に残し、*Failure を返す。sha は、分かっていれば失敗したコミット。
