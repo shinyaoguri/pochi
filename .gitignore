@@ -20,3 +20,7 @@ Thumbs.db
 # ログ・一時ファイル
 *.log
 tmp/
+
+# 表示アプリのビルド生成物 (swift build・scripts/build-app.sh)
+/app/.build/
+/app/build/
