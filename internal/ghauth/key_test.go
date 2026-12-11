@@ -172,6 +172,30 @@ func TestLoadPrivateKeyRejectsOtherOwner(t *testing.T) {
 	}
 }
 
+// CheckPrivateKeyFile は、鍵を読めないプロセスからも、読むときと同じ条件を確かめられる。
+func TestCheckPrivateKeyFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app-private-key.pem")
+	if err := CheckPrivateKeyFile(path, os.Geteuid()); !errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrInsecureKeyFile) {
+		t.Errorf("無いときの誤り = %v", err)
+	}
+	// 中身は開かないので、自分では読めない権限でも確かめられる
+	if err := os.WriteFile(path, nil, 0o200); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckPrivateKeyFile(path, os.Geteuid()); err != nil {
+		t.Errorf("条件を満たす鍵の誤り = %v", err)
+	}
+	if err := CheckPrivateKeyFile(path, os.Geteuid()+1); !errors.Is(err, ErrInsecureKeyFile) {
+		t.Errorf("所有者が違うときの誤り = %v", err)
+	}
+	if err := os.Chmod(path, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckPrivateKeyFile(path, os.Geteuid()); !errors.Is(err, ErrInsecureKeyFile) {
+		t.Errorf("権限が緩いときの誤り = %v", err)
+	}
+}
+
 func TestLoadPrivateKeyRejectsSymlink(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "real.pem")
