@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/shinyaoguri/pochi/schema/display/v1/character.schema.json",
+  "title": "pochi のキャラクターパック v1 (display/characters/<name>/character.json)",
+  "description": "説明は docs/design/character-pack.md。",
+  "type": "object",
+  "required": ["version", "animations"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "name": { "type": "string" },
+    "displayName": { "type": "string" },
+    "rendering": { "$ref": "common.schema.json#/$defs/rendering" },
+    "anchor": { "$ref": "common.schema.json#/$defs/point" },
+    "animations": {
+      "description": "状態ごとのアニメーション。配列にすると weight の重みで選ぶ",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "idle": { "$ref": "#/$defs/stateAnimations" },
+        "picking_up": { "$ref": "#/$defs/stateAnimations" },
+        "working": { "$ref": "#/$defs/stateAnimations" },
+        "success": { "$ref": "#/$defs/stateAnimations" },
+        "failure": { "$ref": "#/$defs/stateAnimations" },
+        "cancelled": { "$ref": "#/$defs/stateAnimations" },
+        "offline": { "$ref": "#/$defs/stateAnimations" },
+        "syncing": { "$ref": "#/$defs/stateAnimations" },
+        "error": { "$ref": "#/$defs/stateAnimations" }
+      }
+    },
+    "overlays": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/animation",
+        "properties": {
+          "offset": { "$ref": "common.schema.json#/$defs/point" },
+          "when": { "$ref": "common.schema.json#/$defs/when" }
+        }
+      }
+    },
+    "lines": {
+      "description": "状態ごとの文言",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "idle": { "$ref": "#/$defs/line" },
+        "picking_up": { "$ref": "#/$defs/line" },
+        "working": { "$ref": "#/$defs/line" },
+        "success": { "$ref": "#/$defs/line" },
+        "failure": { "$ref": "#/$defs/line" },
+        "cancelled": { "$ref": "#/$defs/line" },
+        "offline": { "$ref": "#/$defs/line" },
+        "syncing": { "$ref": "#/$defs/line" },
+        "error": { "$ref": "#/$defs/line" }
+      }
+    }
+  },
+  "$defs": {
+    "stateAnimations": {
+      "anyOf": [
+        { "$ref": "#/$defs/stateAnimation" },
+        { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/stateAnimation" } }
+      ]
+    },
+    "stateAnimation": {
+      "$ref": "common.schema.json#/$defs/animation",
+      "properties": {
+        "weight": { "type": "number", "exclusiveMinimum": 0 },
+        "speedBy": {
+          "description": "負荷に応じた再生速度。range は負荷 0 と 1 のときの倍率",
+          "type": "object",
+          "required": ["metric", "range"],
+          "properties": {
+            "metric": { "$ref": "common.schema.json#/$defs/metric" },
+            "range": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number", "minimum": 0 } }
+          }
+        }
+      }
+    },
+    "line": {
+      "description": "差し込みは {actor}・{repo}・{workflow}・{count} だけ。波括弧はほかの用途に使えない",
+      "type": "string",
+      "pattern": "^([^{}]|\\{(actor|repo|workflow|count)\\})*$"
+    }
+  }
+}

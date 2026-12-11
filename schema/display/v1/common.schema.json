@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/shinyaoguri/pochi/schema/display/v1/common.schema.json",
+  "title": "pochi のパックの書式 v1 で共通の定義",
+  "description": "display.json・character.json・scene.json が参照する定義。説明は docs/design/character-pack.md。知らないキーは誤りにしない (古い renderer が新しいパックを読めるようにする) が、pochi validate は綴りの間違いとして指摘する。",
+  "$defs": {
+    "packName": {
+      "description": "パックの名前 (display/characters/・display/scenes/ の下のディレクトリの名前)",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+    },
+    "path": {
+      "description": "パックの中のファイル名。`..`・絶対パス・URL・`.` で始まる名前は書けない",
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*(/[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*)*$"
+    },
+    "imagePath": {
+      "description": "パックの中の PNG のファイル名",
+      "$ref": "#/$defs/path",
+      "pattern": "\\.png$"
+    },
+    "point": {
+      "type": "object",
+      "required": ["x", "y"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" }
+      }
+    },
+    "rendering": { "enum": ["pixelated", "smooth"] },
+    "state": {
+      "description": "状態プロトコル v1 の state の語彙",
+      "enum": ["idle", "picking_up", "working", "success", "failure", "cancelled", "offline", "syncing", "error"]
+    },
+    "metric": { "enum": ["cpu", "mem", "jobs"] },
+    "animation": {
+      "description": "横一列のスプライトシート (image) か、Aseprite の書き出し (atlas)。どちらか一方を書く",
+      "type": "object",
+      "oneOf": [{ "required": ["image"] }, { "required": ["atlas"] }],
+      "properties": {
+        "image": { "$ref": "#/$defs/imagePath" },
+        "frames": { "type": "integer", "minimum": 1, "maximum": 512 },
+        "fps": { "type": "number", "exclusiveMinimum": 0, "maximum": 60 },
+        "atlas": { "$ref": "#/$defs/path" },
+        "tag": { "type": "string" },
+        "loop": { "type": "boolean" }
+      }
+    },
+    "when": {
+      "description": "表示条件。配列で並べると、どれかを満たすとき (OR)",
+      "anyOf": [
+        { "$ref": "#/$defs/condition" },
+        { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/condition" } }
+      ]
+    },
+    "condition": {
+      "description": "複数書くと、すべてを満たすとき (AND)。読み飛ばすと意味が変わるので、知らないキーは誤り",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "state": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/state" } },
+        "metric": { "$ref": "#/$defs/metric" },
+        "above": { "type": "number" },
+        "below": { "type": "number" },
+        "thermal": { "type": "array", "minItems": 1, "items": { "enum": ["nominal", "fair", "serious", "critical"] } },
+        "time": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$" }
+      },
+      "dependentSchemas": {
+        "metric": { "anyOf": [{ "required": ["above"] }, { "required": ["below"] }] },
+        "above": { "required": ["metric"] },
+        "below": { "required": ["metric"] }
+      }
+    }
+  }
+}

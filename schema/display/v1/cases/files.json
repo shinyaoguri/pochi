@@ -1,0 +1,185 @@
+[
+  { "name": "参照するファイルがそろっている",
+    "files": {
+      "display.json": { "json": { "version": 1, "scene": "room", "character": "neko" } },
+      "characters/neko/character.json": { "json": { "version": 1,
+        "animations": {
+          "idle": [{ "atlas": "sheets/neko.json", "tag": "idle" }, { "atlas": "sheets/neko.json" }],
+          "working": { "image": "work.png", "frames": 4 }
+        },
+        "overlays": [{ "image": "sweat.png" }] } },
+      "characters/neko/sheets/neko.json": { "json": {
+        "frames": [{ "frame": { "x": 0, "y": 0, "w": 16, "h": 16 } }, { "frame": { "x": 16, "y": 0, "w": 16, "h": 16 } }],
+        "meta": { "image": "neko.png", "frameTags": [{ "name": "idle", "from": 0, "to": 1, "direction": "pingpong" }] } } },
+      "characters/neko/sheets/neko.png": { "png": [32, 16] },
+      "characters/neko/work.png": { "png": [64, 16] },
+      "characters/neko/sweat.png": { "png": [7, 5] },
+      "characters/README.md": { "text": "パックでないファイルは見ない" },
+      "scenes/room/scene.json": { "json": { "version": 1, "stage": { "width": 320, "height": 180 }, "items": [{ "image": "wall.png", "x": 0, "y": 0 }] } },
+      "scenes/room/wall.png": { "png": [320, 180] }
+    } },
+  { "name": "Aseprite の Hash 形式",
+    "files": {
+      "display.json": { "json": { "version": 1, "character": "neko" } },
+      "characters/neko/character.json": { "json": { "version": 1, "animations": { "idle": { "atlas": "neko.json", "tag": "idle" } } } },
+      "characters/neko/neko.json": { "json": {
+        "frames": { "neko 0.aseprite": { "frame": { "x": 0, "y": 0, "w": 16, "h": 16 }, "rotated": false } },
+        "meta": { "image": "neko.png", "frameTags": [{ "name": "idle", "from": 0, "to": 0 }] } } },
+      "characters/neko/neko.png": { "png": [16, 16] }
+    } },
+  { "name": "画像が無い",
+    "files": {
+      "display.json": { "json": { "version": 1 } },
+      "characters/neko/character.json": { "json": { "version": 1, "animations": { "idle": { "image": "idle.png" } } } },
+      "scenes/room/scene.json": { "json": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [{ "image": "wall.png", "x": 0, "y": 0 }] } }
+    },
+    "problems": ["characters/neko/character.json: animations.idle.image", "scenes/room/scene.json: items[0].image"] },
+  { "name": "画像の名前の大文字と小文字が違う",
+    "files": {
+      "display.json": { "json": { "version": 1 } },
+      "characters/neko/character.json": { "json": { "version": 1, "animations": { "idle": { "image": "Idle.png" } } } },
+      "characters/neko/idle.png": { "png": [8, 8] }
+    },
+    "problems": ["characters/neko/character.json: animations.idle.image"] },
+  { "name": "ほかのパックの画像は使えない",
+    "files": {
+      "display.json": { "json": { "version": 1 } },
+      "characters/neko/character.json": { "json": { "version": 1, "animations": { "idle": { "image": "inu/idle.png" } } } },
+      "characters/inu/character.json": { "json": { "version": 1, "animations": { "idle": { "image": "idle.png" } } } },
+      "characters/inu/idle.png": { "png": [8, 8] }
+    },
+    "problems": ["characters/neko/character.json: animations.idle.image"] },
+  { "name": "PNG として読めない画像",
+    "files": {
+      "display.json": { "json": { "version": 1 } },
+      "characters/neko/character.json": { "json": { "version": 1, "animations": { "idle": { "image": "idle.png" }, "working": { "image": "idle.png", "frames": 2 } } } },
+      "characters/neko/idle.png": { "text": "PNG ではない" }
+    },
+    "problems": ["characters/neko/idle.png"] },
+  { "name": "幅をフレームの数で割り切れない",
+    "files": {
+      "display.json": { "json": { "version": 1 } },
+      "characters/neko/character.json": { "json": { "version": 1, "animations": { "idle": { "image": "idle.png", "frames": 5 } } } },
+      "characters/neko/idle.png": { "png": [64, 16] }
+    },
+    "problems": ["characters/neko/character.json: animations.idle.frames"] },
+  { "name": "フレームの数が幅より大きい",
+    "files": {
+      "display.json": { "json": { "version": 1 } },
+      "characters/neko/character.json": { "json": { "version": 1, "animations": { "idle": { "image": "idle.png", "frames": 9 } } } },
+      "characters/neko/idle.png": { "png": [8, 8] }
+    },
+    "problems": ["characters/neko/character.json: animations.idle.frames"] },
+  { "name": "atlas が無い",
+    "files": {
+      "display.json": { "json": { "version": 1 } },
+      "characters/neko/character.json": { "json": { "version": 1, "animations": { "idle": { "atlas": "neko.json" } } } }
+    },
+    "problems": ["characters/neko/character.json: animations.idle.atlas"] },
+  { "name": "atlas が JSON でない (2 か所から使っていても 1 度だけ)",
+    "files": {
+      "display.json": { "json": { "version": 1 } },
+      "characters/neko/character.json": { "json": { "version": 1, "animations": { "idle": { "atlas": "neko.json" }, "working": { "atlas": "neko.json" } } } },
+      "characters/neko/neko.json": { "text": "{" }
+    },
+    "problems": ["characters/neko/neko.json"] },
+  { "name": "atlas に知らないタグ",
+    "files": {
+      "display.json": { "json": { "version": 1 } },
+      "characters/neko/character.json": { "json": { "version": 1, "animations": { "idle": [{ "atlas": "neko.json", "tag": "idle" }, { "atlas": "neko.json", "tag": "yawn" }] } } },
+      "characters/neko/neko.json": { "json": { "frames": [{ "frame": { "x": 0, "y": 0, "w": 8, "h": 8 } }], "meta": { "image": "neko.png", "frameTags": [{ "name": "idle", "from": 0, "to": 0 }] } } },
+      "characters/neko/neko.png": { "png": [8, 8] }
+    },
+    "problems": ["characters/neko/character.json: animations.idle[1].tag"] },
+  { "name": "atlas のタグがフレームの数を超える",
+    "files": {
+      "display.json": { "json": { "version": 1 } },
+      "characters/neko/character.json": { "json": { "version": 1, "animations": { "idle": { "atlas": "neko.json", "tag": "idle" } } } },
+      "characters/neko/neko.json": { "json": { "frames": [{ "frame": { "x": 0, "y": 0, "w": 8, "h": 8 } }], "meta": { "image": "neko.png", "frameTags": [{ "name": "idle", "from": 0, "to": 1 }] } } },
+      "characters/neko/neko.png": { "png": [8, 8] }
+    },
+    "problems": ["characters/neko/character.json: animations.idle.tag"] },
+  { "name": "atlas にフレームが無い",
+    "files": {
+      "display.json": { "json": { "version": 1 } },
+      "characters/neko/character.json": { "json": { "version": 1, "animations": { "idle": { "atlas": "neko.json" } } } },
+      "characters/neko/neko.json": { "json": { "frames": [], "meta": { "image": "neko.png" } } },
+      "characters/neko/neko.png": { "png": [8, 8] }
+    },
+    "problems": ["characters/neko/neko.json: frames"] },
+  { "name": "atlas のフレームの形が違う",
+    "files": {
+      "display.json": { "json": { "version": 1 } },
+      "characters/neko/character.json": { "json": { "version": 1, "animations": { "idle": { "atlas": "neko.json" } } } },
+      "characters/neko/neko.json": { "json": { "frames": [{ "frame": { "x": 0, "y": 0, "w": 8 } }, {}], "meta": { "image": "neko.png" } } },
+      "characters/neko/neko.png": { "png": [8, 8] }
+    },
+    "problems": ["characters/neko/neko.json: frames[0]"] },
+  { "name": "atlas のフレームが画像の外",
+    "files": {
+      "display.json": { "json": { "version": 1 } },
+      "characters/neko/character.json": { "json": { "version": 1, "animations": { "idle": { "atlas": "neko.json" } } } },
+      "characters/neko/neko.json": { "json": { "frames": [{ "frame": { "x": 0, "y": 0, "w": 8, "h": 8 } }, { "frame": { "x": 8, "y": 0, "w": 8, "h": 8 } }], "meta": { "image": "neko.png" } } },
+      "characters/neko/neko.png": { "png": [15, 8] }
+    },
+    "problems": ["characters/neko/neko.json: frames[1]"] },
+  { "name": "atlas の回転したフレーム",
+    "files": {
+      "display.json": { "json": { "version": 1 } },
+      "characters/neko/character.json": { "json": { "version": 1, "animations": { "idle": { "atlas": "neko.json" } } } },
+      "characters/neko/neko.json": { "json": { "frames": { "a": { "frame": { "x": 0, "y": 0, "w": 8, "h": 8 }, "rotated": true } }, "meta": { "image": "neko.png" } } },
+      "characters/neko/neko.png": { "png": [8, 8] }
+    },
+    "problems": ["characters/neko/neko.json: frames.a"] },
+  { "name": "atlas の meta.image が外を指す",
+    "files": {
+      "display.json": { "json": { "version": 1 } },
+      "characters/neko/character.json": { "json": { "version": 1, "animations": { "idle": { "atlas": "sheets/neko.json" } } } },
+      "characters/neko/sheets/neko.json": { "json": { "frames": [{ "frame": { "x": 0, "y": 0, "w": 8, "h": 8 } }], "meta": { "image": "../neko.png" } } },
+      "characters/neko/neko.png": { "png": [8, 8] }
+    },
+    "problems": ["characters/neko/sheets/neko.json: meta.image"] },
+  { "name": "atlas の meta.image が無い (atlas と同じディレクトリから探す)",
+    "files": {
+      "display.json": { "json": { "version": 1 } },
+      "characters/neko/character.json": { "json": { "version": 1, "animations": { "idle": { "atlas": "sheets/neko.json" } } } },
+      "characters/neko/sheets/neko.json": { "json": { "frames": [{ "frame": { "x": 0, "y": 0, "w": 8, "h": 8 } }], "meta": { "image": "neko.png" } } },
+      "characters/neko/neko.png": { "png": [8, 8] }
+    },
+    "problems": ["characters/neko/sheets/neko.json: meta.image"] },
+  { "name": "atlas に meta が無い",
+    "files": {
+      "display.json": { "json": { "version": 1 } },
+      "characters/neko/character.json": { "json": { "version": 1, "animations": { "idle": { "atlas": "neko.json" } } } },
+      "characters/neko/neko.json": { "json": { "frames": [{ "frame": { "x": 0, "y": 0, "w": 8, "h": 8 } }] } }
+    },
+    "problems": ["characters/neko/neko.json: meta"] },
+  { "name": "display.json が JSON でない",
+    "files": { "display.json": { "text": "{ \"version\": 1, }" } },
+    "problems": ["display.json"] },
+  { "name": "パックの JSON が無い",
+    "files": {
+      "display.json": { "json": { "version": 1 } },
+      "characters/neko/idle.png": { "png": [8, 8] }
+    },
+    "problems": ["characters/neko/character.json"] },
+  { "name": "パックのディレクトリの名前が、display.json から指せない",
+    "files": {
+      "display.json": { "json": { "version": 1 } },
+      "scenes/My Room/scene.json": { "json": { "version": 1, "stage": { "width": 1, "height": 1 } } }
+    },
+    "problems": ["scenes/My Room"] },
+  { "name": "display/ に無いパックを指す (renderer が同梱の素材で描く)",
+    "files": {
+      "display.json": { "json": { "version": 1, "scene": "room", "character": "neko", "layers": [{ "use": "sprite", "with": { "character": "inu" } }, { "use": "sprite", "with": { "character": "inu" } }] } },
+      "characters/neko/character.json": { "json": { "version": 1, "animations": { "idle": { "image": "idle.png" } } } },
+      "characters/neko/idle.png": { "png": [8, 8] }
+    },
+    "notes": ["display.json: scene", "display.json: layers[0].with.character"] },
+  { "name": "display.json が無いのにパックがある (パックは使われない)",
+    "files": {
+      "characters/neko/character.json": { "json": { "version": 1, "animations": { "idle": { "image": "idle.png" } } } },
+      "characters/neko/idle.png": { "png": [8, 8] }
+    },
+    "notes": ["display.json"] }
+]
