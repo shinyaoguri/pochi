@@ -105,6 +105,34 @@ func TestFileFormat(t *testing.T) {
 	}
 }
 
+// LAN からの閲覧の設定は往復で変わらない。公開していないときはキーを書かない
+// (TestFileFormat。知らないキーを誤りにする、前の版の pochi でも読めるようにするため)。
+func TestLANPort(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "machine.json")
+	want := sample()
+	want.LANPort = 27625
+	if err := Save(path, want); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Load(path); err != nil || got != want {
+		t.Errorf("読み直した値 = %+v, %v", got, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "\"lan\": {\n    \"port\": 27625\n  }") {
+		t.Errorf("書式が変わった:\n%s", data)
+	}
+	for _, port := range []int{-1, 80, 1023, 65536} {
+		m := sample()
+		m.LANPort = port
+		if err := Save(path, m); err == nil {
+			t.Errorf("ポート %d を書いた", port)
+		}
+	}
+}
+
 func TestLoadNotInitialized(t *testing.T) {
 	_, err := Load(filepath.Join(t.TempDir(), "machine.json"))
 	if !errors.Is(err, ErrNotInitialized) {
@@ -115,19 +143,22 @@ func TestLoadNotInitialized(t *testing.T) {
 func TestLoadRejects(t *testing.T) {
 	valid := `{"version":1,"id":"mac-mini-1","org":"mylab","app":{"id":1},"config_repo":{"owner":"mylab","repo":"r","branch":"main"}}`
 	tests := map[string]struct{ body, want string }{
-		"JSON でない":    {"version: 1\n", "解釈できない"},
-		"知らない版":       {strings.Replace(valid, `"version":1`, `"version":2`, 1), "版 2"},
-		"版が無い":        {strings.Replace(valid, `"version":1,`, ``, 1), "版 0"},
-		"知らないキー":      {strings.Replace(valid, `"org"`, `"installation_id":5,"org"`, 1), "installation_id"},
-		"秘密鍵を入れようとした": {strings.Replace(valid, `"id":1`, `"id":1,"private_key":"x"`, 1), "private_key"},
-		"余分な内容":       {valid + valid, "余分な内容"},
-		"App ID が無い":  {strings.Replace(valid, `"id":1`, `"id":0`, 1), "App ID"},
-		"マシン ID が大文字": {strings.Replace(valid, `mac-mini-1`, `Mac-Mini`, 1), "マシン ID"},
-		"org が正しくない":  {strings.Replace(valid, `"org":"mylab"`, `"org":"my lab"`, 1), "organization"},
-		"リポジトリ名に /":   {strings.Replace(valid, `"repo":"r"`, `"repo":"a/b"`, 1), "設定リポジトリ"},
-		"ブランチが無い":     {strings.Replace(valid, `"branch":"main"`, `"branch":""`, 1), "設定リポジトリ"},
-		"slug が正しくない": {strings.Replace(valid, `"id":1`, `"id":1,"slug":"a/b"`, 1), "slug"},
-		"大きすぎる":       {valid + strings.Repeat(" ", maxFileSize), "大きすぎる"},
+		"JSON でない":          {"version: 1\n", "解釈できない"},
+		"知らない版":             {strings.Replace(valid, `"version":1`, `"version":2`, 1), "版 2"},
+		"版が無い":              {strings.Replace(valid, `"version":1,`, ``, 1), "版 0"},
+		"知らないキー":            {strings.Replace(valid, `"org"`, `"installation_id":5,"org"`, 1), "installation_id"},
+		"秘密鍵を入れようとした":       {strings.Replace(valid, `"id":1`, `"id":1,"private_key":"x"`, 1), "private_key"},
+		"余分な内容":             {valid + valid, "余分な内容"},
+		"App ID が無い":        {strings.Replace(valid, `"id":1`, `"id":0`, 1), "App ID"},
+		"マシン ID が大文字":       {strings.Replace(valid, `mac-mini-1`, `Mac-Mini`, 1), "マシン ID"},
+		"org が正しくない":        {strings.Replace(valid, `"org":"mylab"`, `"org":"my lab"`, 1), "organization"},
+		"リポジトリ名に /":         {strings.Replace(valid, `"repo":"r"`, `"repo":"a/b"`, 1), "設定リポジトリ"},
+		"ブランチが無い":           {strings.Replace(valid, `"branch":"main"`, `"branch":""`, 1), "設定リポジトリ"},
+		"slug が正しくない":       {strings.Replace(valid, `"id":1`, `"id":1,"slug":"a/b"`, 1), "slug"},
+		"LAN のポートが 0":       {strings.Replace(valid, `"org"`, `"lan":{"port":0},"org"`, 1), "ポート 0"},
+		"LAN のポートが範囲外":      {strings.Replace(valid, `"org"`, `"lan":{"port":80},"org"`, 1), "ポート 80"},
+		"LAN にトークンを入れようとした": {strings.Replace(valid, `"org"`, `"lan":{"port":27625,"token":"x"},"org"`, 1), "token"},
+		"大きすぎる":             {valid + strings.Repeat(" ", maxFileSize), "大きすぎる"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
