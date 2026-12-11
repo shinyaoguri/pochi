@@ -48,6 +48,8 @@ Go の標準ライブラリに YAML は無く、監視側は標準ライブラ�
 
 ### `pochi validate` が見る範囲
 
+→ パックの書式と参照も `pochi validate` で見るように変えた ([0030](0030-pack-format-v1.md))。エージェントが解釈しないことは変わらない
+
 - 見るのは `pochi.yaml` のスキーマと、`pochi.yaml` と `display/` 配下の秘密情報らしき文字列だけにする
 - #9 の本文にあった「存在しないキャラクターの参照」の検査は入れない。どのキャラクターを使うかは [0012](0012-split-monitor-and-display.md) で
   `pochi.yaml` から `display/display.json` へ移り、監視側は `display/` を解釈しないと決めたため。

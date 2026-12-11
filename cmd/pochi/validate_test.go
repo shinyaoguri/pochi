@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/shinyaoguri/pochi/internal/config"
 )
 
 // writeConfig は一時ディレクトリに設定リポジトリを作り、その場所を返す。
@@ -16,6 +18,20 @@ func writeConfig(t *testing.T, pochiYAML string) string {
 		t.Fatal(err)
 	}
 	return dir
+}
+
+// writeDisplay は、設定リポジトリ dir の display/ にファイルを置く。
+func writeDisplay(t *testing.T, dir string, files map[string]string) {
+	t.Helper()
+	for name, data := range files {
+		path := filepath.Join(dir, "display", filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 const validConfig = `version: 1
@@ -52,13 +68,11 @@ func TestValidateListsProblems(t *testing.T) {
 	// 秘密情報らしき文字列は、リポジトリに置かないようここで組み立てる (明らかなダミー)
 	token := "ghp" + "_" + strings.Repeat("0", 36)
 	dir := writeConfig(t, strings.Replace(validConfig, "org:mylab", "repo:mylab/app", 1)+"# "+token+"\n")
-	if err := os.Mkdir(filepath.Join(dir, "display"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	pem := strings.Repeat("-", 5) + "BEGIN PRIVATE KEY" + strings.Repeat("-", 5)
-	if err := os.WriteFile(filepath.Join(dir, "display", "display.json"), []byte("{}\n"+pem+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeDisplay(t, dir, map[string]string{
+		"key.txt":      "\n" + pem + "\n",
+		"display.json": "{\n  \"version\": 2\n}\n",
+	})
 
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"validate", dir}, &stdout, &stderr); code != exitError {
@@ -69,8 +83,10 @@ func TestValidateListsProblems(t *testing.T) {
 	for _, want := range []string{
 		filepath.Join(dir, "pochi.yaml") + ":6: runners[0].scope: ",
 		filepath.Join(dir, "pochi.yaml") + ":8: 秘密情報らしき文字列",
-		filepath.Join(dir, "display", "display.json") + ":2: 秘密情報らしき文字列",
-		"3 件の問題が見つかりました",
+		filepath.Join(dir, "display", "key.txt") + ":2: 秘密情報らしき文字列",
+		// pochi.yaml に問題があっても、パックの書式まで一度に見せる
+		filepath.Join(dir, "display", "display.json") + ":2: version: ",
+		"4 件の問題が見つかりました",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("stderr が %q を含まない:\n%s", want, got)
@@ -79,6 +95,46 @@ func TestValidateListsProblems(t *testing.T) {
 	if strings.Contains(got, token) {
 		t.Errorf("stderr に秘密情報が写っている:\n%s", got)
 	}
+}
+
+// パックの誤りは pochi validate だけが見つける。エージェントの同期が使う config.LoadDir は通り、
+// ランナーの構成の反映を止めない (docs/decisions/0012・0030)。
+func TestValidateChecksPacksButLoadDoesNot(t *testing.T) {
+	dir := writeConfig(t, validConfig)
+	writeDisplay(t, dir, map[string]string{
+		"display.json":                   `{"version": 1, "character": "neko"}`,
+		"characters/neko/character.json": `{"version": 1, "animations": {"idle": {"image": "../idle.png"}}}`,
+	})
+	if _, err := config.LoadDir(dir); err != nil {
+		t.Errorf("config.LoadDir はパックの中身を見ないはず: %v", err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"validate", dir}, &stdout, &stderr); code != exitError {
+		t.Errorf("終了コード = %d, want %d", code, exitError)
+	}
+	want := filepath.Join(dir, "display", "characters", "neko", "character.json") + ":1: animations.idle.image: "
+	if !strings.Contains(stderr.String(), want) {
+		t.Errorf("stderr が %q を含まない:\n%s", want, stderr.String())
+	}
+}
+
+// display/ に無いパックを指していても、表示側が同梱の素材で描くので失敗にはせず、お知らせを出す。
+func TestValidateNotesMissingPack(t *testing.T) {
+	dir := writeConfig(t, validConfig)
+	writeDisplay(t, dir, map[string]string{"display.json": `{"version": 1, "character": "shiba"}`})
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"validate", dir}, &stdout, &stderr); code != exitOK {
+		t.Fatalf("終了コード = %d, want %d (stderr: %s)", code, exitOK, stderr.String())
+	}
+	for _, want := range []string{
+		"お知らせ: " + filepath.Join(dir, "display", "display.json") + ":1: character: display/characters/shiba は無い",
+		"問題は見つかりませんでした",
+	} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("stdout が %q を含まない:\n%s", want, stdout.String())
+		}
+	}
+	check(t, "stderr", stderr.String(), "")
 }
 
 // --org を渡すと、runners[].scope がその organization を指しているかも調べる (#62)

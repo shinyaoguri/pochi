@@ -1,0 +1,91 @@
+[
+  { "name": "いちばん小さい形", "result": "valid", "doc": { "version": 1, "animations": { "idle": { "image": "idle.png" } } } },
+  { "name": "すべてのキー", "result": "valid",
+    "doc": {
+      "version": 1, "name": "shiba", "displayName": "柴犬", "rendering": "pixelated", "anchor": { "x": 0.5, "y": 1 },
+      "animations": {
+        "idle": [
+          { "atlas": "sheets/shiba.json", "tag": "idle", "weight": 3 },
+          { "atlas": "sheets/shiba.json", "weight": 0.5, "loop": false }
+        ],
+        "working": { "image": "work.v2.png", "frames": 8, "fps": 12.5, "loop": true, "speedBy": { "metric": "cpu", "range": [0.5, 2] } }
+      },
+      "overlays": [
+        { "image": "sweat.png", "frames": 4, "fps": 8, "offset": { "x": 10, "y": -40 }, "when": { "metric": "cpu", "above": 0.8 } }
+      ],
+      "lines": { "working": "{actor} さんの {repo} ({workflow}) を {count} 件\nビルド中だワン", "idle": "" }
+    } },
+  { "name": "frames と fps の上限", "result": "valid", "doc": { "version": 1, "animations": { "idle": { "image": "a.png", "frames": 512, "fps": 60 } } } },
+  { "name": "整数は 1.0 とも書ける", "result": "valid", "doc": { "version": 1.0, "animations": { "idle": { "image": "a.png", "frames": 4.0 } } } },
+  { "name": "speedBy の倍率は 0 でも、逆順でもよい", "result": "valid",
+    "doc": { "version": 1, "animations": { "idle": { "image": "a.png", "speedBy": { "metric": "jobs", "range": [2, 0] } } } } },
+
+  { "name": "アニメーションの綴りの間違い", "result": "unknown_key", "at": "animations.idle.frame",
+    "doc": { "version": 1, "animations": { "idle": { "image": "a.png", "frame": 4 } } } },
+  { "name": "when は状態のアニメーションには書けない", "result": "unknown_key", "at": "animations.idle[0].when",
+    "doc": { "version": 1, "animations": { "idle": [{ "image": "a.png", "when": { "time": "18:00-06:00" } }] } } },
+  { "name": "weight は overlays には書けない", "result": "unknown_key", "at": "overlays[0].weight",
+    "doc": { "version": 1, "animations": { "idle": { "image": "a.png" } }, "overlays": [{ "image": "b.png", "weight": 1 }] } },
+  { "name": "speedBy の知らないキー", "result": "unknown_key", "at": "animations.idle.speedBy.min",
+    "doc": { "version": 1, "animations": { "idle": { "image": "a.png", "speedBy": { "metric": "cpu", "range": [1, 2], "min": 1 } } } } },
+  { "name": "anchor の知らないキー", "result": "unknown_key", "at": "anchor.z",
+    "doc": { "version": 1, "animations": { "idle": { "image": "a.png" } }, "anchor": { "x": 0, "y": 0, "z": 0 } } },
+  { "name": "根の知らないキー", "result": "unknown_key", "at": "overlay",
+    "doc": { "version": 1, "animations": { "idle": { "image": "a.png" } }, "overlay": [] } },
+
+  { "name": "根が文字列", "result": "invalid", "at": "", "doc": "shiba" },
+  { "name": "version が無い", "result": "invalid", "at": "version", "doc": { "animations": { "idle": { "image": "a.png" } } } },
+  { "name": "name が数", "result": "invalid", "at": "name", "doc": { "version": 1, "name": 1, "animations": { "idle": { "image": "a.png" } } } },
+  { "name": "rendering が語彙に無い", "result": "invalid", "at": "rendering", "doc": { "version": 1, "rendering": "blurry", "animations": { "idle": { "image": "a.png" } } } },
+  { "name": "anchor に y が無い", "result": "invalid", "at": "anchor.y", "doc": { "version": 1, "anchor": { "x": 0.5 }, "animations": { "idle": { "image": "a.png" } } } },
+  { "name": "anchor が配列", "result": "invalid", "at": "anchor", "doc": { "version": 1, "anchor": [0.5, 1], "animations": { "idle": { "image": "a.png" } } } },
+
+  { "name": "animations が無い", "result": "invalid", "at": "animations", "doc": { "version": 1 } },
+  { "name": "animations が空", "result": "invalid", "at": "animations", "doc": { "version": 1, "animations": {} } },
+  { "name": "animations が配列", "result": "invalid", "at": "animations", "doc": { "version": 1, "animations": [] } },
+  { "name": "状態が語彙に無い", "result": "invalid", "at": "animations.dancing", "doc": { "version": 1, "animations": { "dancing": { "image": "a.png" } } } },
+  { "name": "状態のアニメーションが空の配列", "result": "invalid", "at": "animations.idle", "doc": { "version": 1, "animations": { "idle": [] } } },
+  { "name": "アニメーションが文字列", "result": "invalid", "at": "animations.idle", "doc": { "version": 1, "animations": { "idle": "a.png" } } },
+  { "name": "image も atlas も無い", "result": "invalid", "at": "animations.idle", "doc": { "version": 1, "animations": { "idle": { "frames": 4 } } } },
+  { "name": "image と atlas の両方", "result": "invalid", "at": "animations.idle", "doc": { "version": 1, "animations": { "idle": { "image": "a.png", "atlas": "a.json" } } } },
+
+  { "name": "画像の名前が親を指す", "result": "invalid", "at": "animations.idle.image", "doc": { "version": 1, "animations": { "idle": { "image": "../neko/a.png" } } } },
+  { "name": "画像の名前の途中に ..", "result": "invalid", "at": "animations.idle.image", "doc": { "version": 1, "animations": { "idle": { "image": "a/../../b.png" } } } },
+  { "name": "画像の名前が URL", "result": "invalid", "at": "animations.idle.image", "doc": { "version": 1, "animations": { "idle": { "image": "https://example.com/a.png" } } } },
+  { "name": "画像の名前がスキームの無い URL", "result": "invalid", "at": "animations.idle.image", "doc": { "version": 1, "animations": { "idle": { "image": "//example.com/a.png" } } } },
+  { "name": "画像の名前が data URL", "result": "invalid", "at": "animations.idle.image", "doc": { "version": 1, "animations": { "idle": { "image": "data:image/png;base64,AAAA.png" } } } },
+  { "name": "画像の名前が絶対パス", "result": "invalid", "at": "animations.idle.image", "doc": { "version": 1, "animations": { "idle": { "image": "/etc/a.png" } } } },
+  { "name": "画像の名前が Windows のパス", "result": "invalid", "at": "animations.idle.image", "doc": { "version": 1, "animations": { "idle": { "image": "a\\b.png" } } } },
+  { "name": "画像の名前が % で書いた ..", "result": "invalid", "at": "animations.idle.image", "doc": { "version": 1, "animations": { "idle": { "image": "%2e%2e/a.png" } } } },
+  { "name": "画像の名前が . で始まる (エージェントが配らない)", "result": "invalid", "at": "animations.idle.image", "doc": { "version": 1, "animations": { "idle": { "image": "sheets/.a.png" } } } },
+  { "name": "画像の名前に改行", "result": "invalid", "at": "animations.idle.image", "doc": { "version": 1, "animations": { "idle": { "image": "a.png\n" } } } },
+  { "name": "画像の名前が空", "result": "invalid", "at": "animations.idle.image", "doc": { "version": 1, "animations": { "idle": { "image": "" } } } },
+  { "name": "画像が PNG でない", "result": "invalid", "at": "animations.idle.image", "doc": { "version": 1, "animations": { "idle": { "image": "a.jpg" } } } },
+  { "name": "atlas が外を指す", "result": "invalid", "at": "animations.idle.atlas", "doc": { "version": 1, "animations": { "idle": { "atlas": "../a.json" } } } },
+  { "name": "atlas がディレクトリ", "result": "invalid", "at": "animations.idle.atlas", "doc": { "version": 1, "animations": { "idle": { "atlas": "sheets/" } } } },
+
+  { "name": "frames が 0", "result": "invalid", "at": "animations.idle.frames", "doc": { "version": 1, "animations": { "idle": { "image": "a.png", "frames": 0 } } } },
+  { "name": "frames が上限を超える", "result": "invalid", "at": "animations.idle.frames", "doc": { "version": 1, "animations": { "idle": { "image": "a.png", "frames": 513 } } } },
+  { "name": "frames が小数", "result": "invalid", "at": "animations.idle.frames", "doc": { "version": 1, "animations": { "idle": { "image": "a.png", "frames": 1.5 } } } },
+  { "name": "fps が 0", "result": "invalid", "at": "animations.idle.fps", "doc": { "version": 1, "animations": { "idle": { "image": "a.png", "fps": 0 } } } },
+  { "name": "fps が上限を超える", "result": "invalid", "at": "animations.idle.fps", "doc": { "version": 1, "animations": { "idle": { "image": "a.png", "fps": 60.5 } } } },
+  { "name": "tag が数", "result": "invalid", "at": "animations.idle.tag", "doc": { "version": 1, "animations": { "idle": { "atlas": "a.json", "tag": 1 } } } },
+  { "name": "loop が文字列", "result": "invalid", "at": "animations.idle.loop", "doc": { "version": 1, "animations": { "idle": { "image": "a.png", "loop": "false" } } } },
+  { "name": "weight が 0", "result": "invalid", "at": "animations.idle[1].weight", "doc": { "version": 1, "animations": { "idle": [{ "image": "a.png" }, { "image": "a.png", "weight": 0 }] } } },
+  { "name": "speedBy が数", "result": "invalid", "at": "animations.idle.speedBy", "doc": { "version": 1, "animations": { "idle": { "image": "a.png", "speedBy": 2 } } } },
+  { "name": "speedBy の metric が語彙に無い", "result": "invalid", "at": "animations.idle.speedBy.metric", "doc": { "version": 1, "animations": { "idle": { "image": "a.png", "speedBy": { "metric": "gpu", "range": [1, 2] } } } } },
+  { "name": "speedBy に range が無い", "result": "invalid", "at": "animations.idle.speedBy.range", "doc": { "version": 1, "animations": { "idle": { "image": "a.png", "speedBy": { "metric": "cpu" } } } } },
+  { "name": "speedBy の range が 3 つ", "result": "invalid", "at": "animations.idle.speedBy.range", "doc": { "version": 1, "animations": { "idle": { "image": "a.png", "speedBy": { "metric": "cpu", "range": [1, 2, 3] } } } } },
+  { "name": "speedBy の range が負", "result": "invalid", "at": "animations.idle.speedBy.range", "doc": { "version": 1, "animations": { "idle": { "image": "a.png", "speedBy": { "metric": "cpu", "range": [-1, 2] } } } } },
+
+  { "name": "overlays が配列でない", "result": "invalid", "at": "overlays", "doc": { "version": 1, "animations": { "idle": { "image": "a.png" } }, "overlays": {} } },
+  { "name": "offset の x が文字列", "result": "invalid", "at": "overlays[0].offset.x", "doc": { "version": 1, "animations": { "idle": { "image": "a.png" } }, "overlays": [{ "image": "b.png", "offset": { "x": "1", "y": 0 } }] } },
+  { "name": "overlays の when が null", "result": "invalid", "at": "overlays[0].when", "doc": { "version": 1, "animations": { "idle": { "image": "a.png" } }, "overlays": [{ "image": "b.png", "when": null }] } },
+
+  { "name": "lines が配列", "result": "invalid", "at": "lines", "doc": { "version": 1, "animations": { "idle": { "image": "a.png" } }, "lines": [] } },
+  { "name": "lines の状態が語彙に無い", "result": "invalid", "at": "lines.sleeping", "doc": { "version": 1, "animations": { "idle": { "image": "a.png" } }, "lines": { "sleeping": "zzz" } } },
+  { "name": "lines が文字列でない", "result": "invalid", "at": "lines.idle", "doc": { "version": 1, "animations": { "idle": { "image": "a.png" } }, "lines": { "idle": 1 } } },
+  { "name": "lines の未知の差し込み", "result": "invalid", "at": "lines.working", "doc": { "version": 1, "animations": { "idle": { "image": "a.png" } }, "lines": { "working": "{actor} さんの {branch}" } } },
+  { "name": "lines の差し込みに空白", "result": "invalid", "at": "lines.working", "doc": { "version": 1, "animations": { "idle": { "image": "a.png" } }, "lines": { "working": "{ actor } さん" } } },
+  { "name": "lines の閉じていない波括弧", "result": "invalid", "at": "lines.working", "doc": { "version": 1, "animations": { "idle": { "image": "a.png" } }, "lines": { "working": "{actor さん" } } }
+]

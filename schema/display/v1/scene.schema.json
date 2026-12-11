@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/shinyaoguri/pochi/schema/display/v1/scene.schema.json",
+  "title": "pochi のシーンパック v1 (display/scenes/<name>/scene.json)",
+  "description": "説明は docs/design/character-pack.md。",
+  "type": "object",
+  "required": ["version", "stage"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "name": { "type": "string" },
+    "stage": {
+      "type": "object",
+      "required": ["width", "height"],
+      "properties": {
+        "width": { "type": "integer", "minimum": 1, "maximum": 4096 },
+        "height": { "type": "integer", "minimum": 1, "maximum": 4096 },
+        "rendering": { "$ref": "common.schema.json#/$defs/rendering" },
+        "background": {
+          "description": "#rgb・#rgba・#rrggbb・#rrggbbaa のどれか",
+          "type": "string",
+          "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+        }
+      }
+    },
+    "character": { "$ref": "common.schema.json#/$defs/point" },
+    "items": {
+      "description": "先に書いたものが下になる。x・y は画像の左上",
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/animation",
+        "required": ["x", "y"],
+        "properties": {
+          "x": { "type": "number" },
+          "y": { "type": "number" },
+          "front": { "type": "boolean" },
+          "when": { "$ref": "common.schema.json#/$defs/when" }
+        }
+      }
+    }
+  }
+}

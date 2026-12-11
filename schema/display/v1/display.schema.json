@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/shinyaoguri/pochi/schema/display/v1/display.schema.json",
+  "title": "pochi の display/display.json v1",
+  "description": "どのシーンとキャラクターを、どのレイヤーで重ねるか。説明は docs/design/character-pack.md。",
+  "type": "object",
+  "required": ["version"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "scene": { "$ref": "common.schema.json#/$defs/packName" },
+    "character": { "$ref": "common.schema.json#/$defs/packName" },
+    "layers": {
+      "description": "先に書いたものが下になる。省略すると標準の重ね方",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["use"],
+        "properties": {
+          "use": { "type": "string", "minLength": 1, "description": "プラグインの id。入っている id は renderer ごとに違うので、ここでは決めない" },
+          "with": {
+            "description": "プラグインに渡すデータ。scene・character・when は全プラグインで共通の意味を持ち、ほかのキーはプラグインが決める",
+            "type": "object",
+            "properties": {
+              "scene": { "$ref": "common.schema.json#/$defs/packName" },
+              "character": { "$ref": "common.schema.json#/$defs/packName" },
+              "when": { "$ref": "common.schema.json#/$defs/when" }
+            },
+            "additionalProperties": true
+          }
+        }
+      }
+    }
+  }
+}

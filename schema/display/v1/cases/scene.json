@@ -1,0 +1,64 @@
+[
+  { "name": "いちばん小さい形", "result": "valid", "doc": { "version": 1, "stage": { "width": 320, "height": 180 } } },
+  { "name": "すべてのキー", "result": "valid",
+    "doc": {
+      "version": 1, "name": "room",
+      "stage": { "width": 320, "height": 180, "rendering": "smooth", "background": "#1d2330" },
+      "character": { "x": 160, "y": 150.5 },
+      "items": [
+        { "image": "wall.png", "x": 0, "y": 0 },
+        { "image": "coffee.png", "frames": 4, "fps": 4, "x": -6, "y": 118, "front": true, "when": { "state": ["working", "picking_up"] } },
+        { "atlas": "cat.json", "tag": "sleep", "loop": false, "x": 1, "y": 2, "when": [{ "time": "18:00-06:00" }, { "thermal": ["serious", "critical"] }] }
+      ]
+    } },
+  { "name": "stage の上限", "result": "valid", "doc": { "version": 1, "stage": { "width": 4096, "height": 1 } } },
+  { "name": "透過つきの背景色", "result": "valid", "doc": { "version": 1, "stage": { "width": 1, "height": 1, "background": "#1D2330ff" } } },
+  { "name": "when は 1 つに複数書ける", "result": "valid",
+    "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [
+      { "image": "a.png", "x": 0, "y": 0, "when": { "state": ["idle"], "metric": "mem", "above": 0.2, "below": 0.8, "thermal": ["nominal"], "time": "00:00-23:59" } }
+    ] } },
+
+  { "name": "アイテムの綴りの間違い", "result": "unknown_key", "at": "items[0].fornt",
+    "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [{ "image": "a.png", "x": 0, "y": 0, "fornt": true }] } },
+  { "name": "speedBy はアイテムには書けない", "result": "unknown_key", "at": "items[0].speedBy",
+    "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [{ "image": "a.png", "x": 0, "y": 0, "speedBy": 1 }] } },
+  { "name": "stage の知らないキー", "result": "unknown_key", "at": "stage.color",
+    "doc": { "version": 1, "stage": { "width": 1, "height": 1, "color": "#000" } } },
+
+  { "name": "version が無い", "result": "invalid", "at": "version", "doc": { "stage": { "width": 1, "height": 1 } } },
+  { "name": "stage が無い", "result": "invalid", "at": "stage", "doc": { "version": 1 } },
+  { "name": "stage.height が無い", "result": "invalid", "at": "stage.height", "doc": { "version": 1, "stage": { "width": 320 } } },
+  { "name": "stage.width が文字列", "result": "invalid", "at": "stage.width", "doc": { "version": 1, "stage": { "width": "320", "height": 180 } } },
+  { "name": "stage.width が 0", "result": "invalid", "at": "stage.width", "doc": { "version": 1, "stage": { "width": 0, "height": 180 } } },
+  { "name": "stage.width が上限を超える", "result": "invalid", "at": "stage.width", "doc": { "version": 1, "stage": { "width": 4097, "height": 180 } } },
+  { "name": "stage.width が小数", "result": "invalid", "at": "stage.width", "doc": { "version": 1, "stage": { "width": 320.5, "height": 180 } } },
+  { "name": "rendering が語彙に無い", "result": "invalid", "at": "stage.rendering", "doc": { "version": 1, "stage": { "width": 1, "height": 1, "rendering": null } } },
+  { "name": "背景色が色の名前", "result": "invalid", "at": "stage.background", "doc": { "version": 1, "stage": { "width": 1, "height": 1, "background": "red" } } },
+  { "name": "背景色の桁数が違う (5 桁)", "result": "invalid", "at": "stage.background", "doc": { "version": 1, "stage": { "width": 1, "height": 1, "background": "#12345" } } },
+  { "name": "背景色のあとに余計なもの", "result": "invalid", "at": "stage.background", "doc": { "version": 1, "stage": { "width": 1, "height": 1, "background": "#123456;x" } } },
+  { "name": "character に x が無い", "result": "invalid", "at": "character.x", "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "character": { "y": 1 } } },
+
+  { "name": "items が配列でない", "result": "invalid", "at": "items", "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": {} } },
+  { "name": "アイテムが null", "result": "invalid", "at": "items[0]", "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [null] } },
+  { "name": "アイテムの y が無い", "result": "invalid", "at": "items[0].y", "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [{ "image": "a.png", "x": 0 }] } },
+  { "name": "アイテムの画像が外を指す", "result": "invalid", "at": "items[0].image", "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [{ "image": "..", "x": 0, "y": 0 }] } },
+  { "name": "front が数", "result": "invalid", "at": "items[0].front", "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [{ "image": "a.png", "x": 0, "y": 0, "front": 1 }] } },
+
+  { "name": "when が文字列", "result": "invalid", "at": "items[0].when", "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [{ "image": "a.png", "x": 0, "y": 0, "when": "working" }] } },
+  { "name": "when が空のオブジェクト", "result": "invalid", "at": "items[0].when", "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [{ "image": "a.png", "x": 0, "y": 0, "when": {} }] } },
+  { "name": "when が空の配列", "result": "invalid", "at": "items[0].when", "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [{ "image": "a.png", "x": 0, "y": 0, "when": [] }] } },
+  { "name": "when の配列の入れ子", "result": "invalid", "at": "items[0].when[0]", "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [{ "image": "a.png", "x": 0, "y": 0, "when": [[{ "state": ["idle"] }]] }] } },
+  { "name": "when の知らない条件 (読み飛ばすと、いつも出てしまう)", "result": "invalid", "at": "items[0].when.moon", "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [{ "image": "a.png", "x": 0, "y": 0, "when": { "moon": "full", "state": ["idle"] } }] } },
+  { "name": "when の state が文字列", "result": "invalid", "at": "items[0].when.state", "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [{ "image": "a.png", "x": 0, "y": 0, "when": { "state": "idle" } }] } },
+  { "name": "when の state が語彙に無い", "result": "invalid", "at": "items[0].when.state", "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [{ "image": "a.png", "x": 0, "y": 0, "when": { "state": ["idle", "workng"] } }] } },
+  { "name": "when の state が空", "result": "invalid", "at": "items[0].when.state", "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [{ "image": "a.png", "x": 0, "y": 0, "when": { "state": [] } }] } },
+  { "name": "when の thermal が語彙に無い", "result": "invalid", "at": "items[0].when.thermal", "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [{ "image": "a.png", "x": 0, "y": 0, "when": { "thermal": ["hot"] } }] } },
+  { "name": "when の metric が語彙に無い", "result": "invalid", "at": "items[0].when.metric", "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [{ "image": "a.png", "x": 0, "y": 0, "when": { "metric": "gpu", "above": 1 } }] } },
+  { "name": "when の metric に above も below も無い", "result": "invalid", "at": "items[0].when", "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [{ "image": "a.png", "x": 0, "y": 0, "when": { "metric": "cpu" } }] } },
+  { "name": "when の above に metric が無い", "result": "invalid", "at": "items[0].when", "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [{ "image": "a.png", "x": 0, "y": 0, "when": { "above": 0.5 } }] } },
+  { "name": "when の below に metric が無い", "result": "invalid", "at": "items[0].when", "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [{ "image": "a.png", "x": 0, "y": 0, "when": { "below": 0.5, "state": ["idle"] } }] } },
+  { "name": "when の above が文字列", "result": "invalid", "at": "items[0].when.above", "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [{ "image": "a.png", "x": 0, "y": 0, "when": { "metric": "cpu", "above": "80%" } }] } },
+  { "name": "when の time の時が範囲の外", "result": "invalid", "at": "items[0].when.time", "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [{ "image": "a.png", "x": 0, "y": 0, "when": { "time": "18:00-24:00" } }] } },
+  { "name": "when の time が 1 桁", "result": "invalid", "at": "items[0].when.time", "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [{ "image": "a.png", "x": 0, "y": 0, "when": { "time": "9:00-17:00" } }] } },
+  { "name": "when の誤りは、配列の何番目かを示す", "result": "invalid", "at": "items[0].when[1].time", "doc": { "version": 1, "stage": { "width": 1, "height": 1 }, "items": [{ "image": "a.png", "x": 0, "y": 0, "when": [{ "state": ["idle"] }, { "time": "夜" }] }] } }
+]

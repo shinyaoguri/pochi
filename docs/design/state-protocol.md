@@ -272,6 +272,6 @@ job hooks は「ジョブのステップがすべて終わった」ことは教�
 
 - 監視側は、送るメッセージがスキーマに合うこと・例を Go の型で読み書きしても変わらないことを `go test` で確かめる
 - 監視側は依存を持たないので、検証にはテスト用の小さな検証器 (`internal/protocol/schematest`) を使う。対応するキーワードは
-  `type`・`const`・`enum`・`required`・`properties`・`items`・`anyOf`・`$ref` (文書内の `#/$defs/<名前>`)・`minimum`・`maximum`・`format: date-time` だけで、
+  `internal/protocol/schematest` の先頭に並べたものだけで、
   **スキーマにそれ以外のキーワードを書くとテストが落ちる**。語彙を足すときは、検証器にも足す
 - 表示側は、好きな検証器でスキーマを使ってよい (上の部分集合は、どの検証器でも同じ意味になる)

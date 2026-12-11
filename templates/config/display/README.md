@@ -9,5 +9,6 @@ pochi のエージェントは中身を解釈せず、この Mac の表示アプ
 
 置かなければ、表示アプリに同梱の標準素材で描きます。置くのは JSON と画像だけにします (コードは動きません)。
 書式は [キャラクターパックとシーンパック](https://github.com/shinyaoguri/pochi/blob/main/docs/design/character-pack.md) を参照してください。
+書き方の誤りや、参照する画像が無いことは `pochi validate` が見つけます。
 
 トークンや秘密鍵はここにも置きません (`pochi validate` が弾きます)。

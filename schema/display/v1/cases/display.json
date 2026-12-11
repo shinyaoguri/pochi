@@ -1,0 +1,41 @@
+[
+  { "name": "version だけ", "result": "valid", "doc": { "version": 1 } },
+  { "name": "シーンとキャラクターの名前", "result": "valid", "doc": { "version": 1, "scene": "room", "character": "shiba-2_b" } },
+  { "name": "$schema を書ける", "result": "valid", "doc": { "$schema": "https://example.com/display.schema.json", "version": 1 } },
+  { "name": "レイヤーを並べる", "result": "valid",
+    "doc": { "version": 1, "layers": [
+      { "use": "backdrop", "with": { "part": "back", "scene": "room" } },
+      { "use": "sprite" },
+      { "use": "particles", "with": { "kind": "steam", "when": { "state": ["working"], "metric": "cpu", "above": 0.8 } } }
+    ] } },
+  { "name": "renderer に無い id と、プラグインが決める with のキーは見ない", "result": "valid",
+    "doc": { "version": 1, "layers": [{ "use": "My/Own.Plugin", "with": { "anything": [1, { "deep": null }] } }] } },
+  { "name": "レイヤーが 1 枚も無い", "result": "valid", "doc": { "version": 1, "layers": [] } },
+  { "name": "名前の長さの上限 (64 文字)", "result": "valid",
+    "doc": { "version": 1, "scene": "a234567890123456789012345678901234567890123456789012345678901234" } },
+
+  { "name": "知らないキー", "result": "unknown_key", "at": "charactor", "doc": { "version": 1, "charactor": "shiba" } },
+  { "name": "レイヤーの知らないキー", "result": "unknown_key", "at": "layers[0].wiht", "doc": { "version": 1, "layers": [{ "use": "sprite", "wiht": {} }] } },
+
+  { "name": "根が配列", "result": "invalid", "at": "", "doc": [] },
+  { "name": "根が null", "result": "invalid", "at": "", "doc": null },
+  { "name": "version が無い", "result": "invalid", "at": "version", "doc": {} },
+  { "name": "version が違う", "result": "invalid", "at": "version", "doc": { "version": 2 } },
+  { "name": "version が文字列", "result": "invalid", "at": "version", "doc": { "version": "1" } },
+  { "name": "名前が外を指す", "result": "invalid", "at": "character", "doc": { "version": 1, "character": "../etc" } },
+  { "name": "名前が大文字を含む", "result": "invalid", "at": "scene", "doc": { "version": 1, "scene": "Room" } },
+  { "name": "名前が空", "result": "invalid", "at": "scene", "doc": { "version": 1, "scene": "" } },
+  { "name": "名前が長い (65 文字)", "result": "invalid", "at": "scene",
+    "doc": { "version": 1, "scene": "a2345678901234567890123456789012345678901234567890123456789012345" } },
+  { "name": "名前が数", "result": "invalid", "at": "character", "doc": { "version": 1, "character": 123 } },
+  { "name": "名前が null", "result": "invalid", "at": "character", "doc": { "version": 1, "character": null } },
+  { "name": "layers が配列でない", "result": "invalid", "at": "layers", "doc": { "version": 1, "layers": {} } },
+  { "name": "レイヤーが文字列", "result": "invalid", "at": "layers[0]", "doc": { "version": 1, "layers": ["sprite"] } },
+  { "name": "use が無い", "result": "invalid", "at": "layers[1].use", "doc": { "version": 1, "layers": [{ "use": "sprite" }, { "with": {} }] } },
+  { "name": "use が空", "result": "invalid", "at": "layers[0].use", "doc": { "version": 1, "layers": [{ "use": "" }] } },
+  { "name": "with が配列", "result": "invalid", "at": "layers[0].with", "doc": { "version": 1, "layers": [{ "use": "sprite", "with": [] }] } },
+  { "name": "with が null", "result": "invalid", "at": "layers[0].with", "doc": { "version": 1, "layers": [{ "use": "sprite", "with": null }] } },
+  { "name": "with の名前が正しくない", "result": "invalid", "at": "layers[0].with.scene", "doc": { "version": 1, "layers": [{ "use": "backdrop", "with": { "scene": "A B" } }] } },
+  { "name": "with の when が正しくない", "result": "invalid", "at": "layers[0].with.when.eval",
+    "doc": { "version": 1, "layers": [{ "use": "particles", "with": { "when": { "state": ["idle"], "eval": "1" } } }] } }
+]
