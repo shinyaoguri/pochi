@@ -60,6 +60,23 @@ ls -l /Library/Logs/pochi
   ログファイルを消して `sudo launchctl kickstart -k system/io.github.shinyaoguri.pochi.agent` したあとに作られるファイルの所有者で確かめる
   (root の所有で作られれば root で開いている) `[0017]`・#54
 
+### 設定の抜けの検査
+
+```bash
+sudo pochi doctor
+```
+
+```bash
+sudo -u _pochi /usr/local/bin/pochi doctor
+```
+
+- [ ] root では、fork からの PR の承認設定のほかに「調べられない」が無い。表示された organization の URL が、その設定の画面を開く `[0032]`
+- [ ] `_pochi` では、それに加えて sudo の項目だけが「調べられない」になる。ほかの結果は root と同じ `[0032]`
+- [ ] システム設定でリモートログイン・画面共有・リモートマネジメントを 1 つずつオンにすると警告になり、戻すと消える `[0032]`
+- [ ] ファイアウォールの「すべての受信接続をブロック」をオンにしても、有効と出る `[0032]`
+- [ ] 何日か動かして自分で更新したランナーの `bin` が、`bin.<版>` へのリンクになっている
+  (`sudo ls -l /var/pochi/runners/<マシン ID>-1`)。ランナーの版の項目が、その版で判断している `[0032]`
+
 ## 4. 状態の配信
 
 ```bash
@@ -128,6 +145,9 @@ curl -sN http://127.0.0.1:27624/v1/events
   ```
 
 ## 7. 再起動
+
+FileVault が有効な Mac では、再起動のあと誰かがロックを解くまで LaunchDaemon は動かない ([ADR-0032](../decisions/0032-doctor.md))。
+次の項目は、FileVault が無効な Mac で確かめる。
 
 - [ ] 実機を再起動し、**誰もログインしないまま**、エージェントとランナーが動き出し、organization の一覧でオンラインに戻る `[0017]`
 - [ ] 起動直後 (ネットワークがまだ上がっていない) の失敗のあと、30 秒おきの作り直しで `sync` が `ok` に戻る `[0026]`

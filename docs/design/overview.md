@@ -70,6 +70,7 @@ CLI とエージェントは 1 つのバイナリで、配るもの・版を合�
 管理者権限が要る操作の見せ方は [ADR-0017](../decisions/0017-launchdaemon-service-layout.md) にあります。
 ランナーの取得・登録・削除は `pochi runner` が `_pochi` の権限で行います。配布物の確かめ方、名前の決め方、
 pochi が作ったランナーを見分ける印は [ADR-0020](../decisions/0020-runner-install-and-registration.md) にあります。
+`pochi doctor` は、FileVault・共有サービス・置き場の権限などの抜けを調べます。警告だけで、何も変えません ([ADR-0032](../decisions/0032-doctor.md))。
 
 ## データの流れ
 
@@ -95,4 +96,4 @@ M1〜M3 は監視側、M4・M5 は表示側の作業です。表示側は状態�
 | M3 収集と配信 | job hooks・API・負荷の収集、状態プロトコル v1 の配信 |
 | M4 全画面表示 | 表示アプリの殻の選定と実装、標準 renderer、標準キャラクター |
 | M5 キャラクターパック | パックの読み込み・ホットリロード、`display/` からの読み込み |
-| Backlog | `pochi doctor`、別端末からの閲覧、JIT ランナー (見送り中。見直す条件は [ADR-0034](../decisions/0034-defer-jit-runners.md))、renderer の設定リポジトリ経由の配布、PAT 対応、repo 単位のランナー、キャラクター同士の連携 |
+| Backlog | `pochi doctor` (CLI は済み — [ADR-0032](../decisions/0032-doctor.md)。結果を状態に載せるのはこれから)、別端末からの閲覧、JIT ランナー (見送り中。見直す条件は [ADR-0034](../decisions/0034-defer-jit-runners.md))、renderer の設定リポジトリ経由の配布、PAT 対応、repo 単位のランナー、キャラクター同士の連携 |

@@ -9,6 +9,7 @@ package service
 
 import (
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -79,6 +80,56 @@ func DefaultLayout() Layout {
 		BinPath:          "/usr/local/bin/pochi",
 		SudoersFile:      "/etc/sudoers.d/pochi",
 	}
+}
+
+// Placement は、pochi が置くもの 1 つの場所と、あるべき所有者・権限。
+type Placement struct {
+	// Desc は、置くときに見せる説明。
+	Desc string
+	// Path は場所。
+	Path string
+	// Owner と Group は所有者とグループの名前。
+	Owner, Group string
+	// Mode は種類 (ディレクトリなら fs.ModeDir) と権限。
+	Mode fs.FileMode
+}
+
+// Dirs は、pochi のディレクトリと、その所有者・権限を返す。用意する側 (Manager.PlanSetup) と
+// 確かめる側 (internal/doctor) が同じ値を使う。
+func (l Layout) Dirs() []Placement {
+	private := func(desc, dir string) Placement {
+		return Placement{Desc: desc, Path: dir, Owner: l.User, Group: l.Group, Mode: fs.ModeDir | 0o700}
+	}
+	return []Placement{
+		private("データの根を "+l.User+" だけが入れるようにする", l.DataDir),
+		private("ホームを作る", l.HomeDir),
+		private("ランナーの置き場を作る", l.RunnersDir),
+		private("秘密情報の置き場を作る", l.SecretsDir),
+		// ログは管理者が sudo なしで読めるよう、誰でも読めるようにする。置き場は root の所有にして、
+		// 隠しユーザー (ジョブ) がログの名前をシンボリックリンクなどへ差し替えられないようにする (#54)。
+		// ファイルは LaunchDaemon を置くときに 1 つずつ用意する (Manager.PlanInstall)
+		{Desc: "ログの置き場を作る", Path: l.LogDir, Owner: "root", Group: "wheel", Mode: fs.ModeDir | 0o755},
+	}
+}
+
+// SudoersPlacement は、sudoers の drop-in の場所と、あるべき所有者・権限を返す。
+func (l Layout) SudoersPlacement() Placement {
+	return Placement{Path: l.SudoersFile, Owner: "root", Group: "wheel", Mode: sudoersMode}
+}
+
+// Check は、p.Path を (リンクをたどらずに) 調べた info が、p のとおりかを確かめる。uid は p.Owner の番号。
+// 種類と所有者が同じで、権限が p.Mode より緩くなければよい (厳しい分は誤りにしない)。
+func (p Placement) Check(info fs.FileInfo, uid int) error {
+	if info.Mode().Type() != p.Mode.Type() {
+		return fmt.Errorf("service: %s の種類が想定と違う (%s)", p.Path, info.Mode())
+	}
+	if got, ok := ownerUID(info); !ok || got != uid {
+		return fmt.Errorf("service: %s の所有者が %s でない", p.Path, p.Owner)
+	}
+	if perm := info.Mode().Perm(); perm&^p.Mode.Perm() != 0 {
+		return fmt.Errorf("service: %s の権限が %04o (想定の %04o より緩い)", p.Path, perm, p.Mode.Perm())
+	}
+	return nil
 }
 
 // RunnerDir は名前から決まる、ランナーの既定のディレクトリ。

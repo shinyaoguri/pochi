@@ -119,3 +119,4 @@ sudo pochi uninstall
 
 - エージェントとランナーの標準出力: `/Library/Logs/pochi/agent.log`・`/Library/Logs/pochi/runner.<名前>.log` (sudo なしで読める)
 - LaunchDaemon の状態: `pochi service status`
+- 設定の抜け (ディスクの暗号化・共有サービス・置き場の権限など): `sudo pochi doctor` ([doctor.md](doctor.md))

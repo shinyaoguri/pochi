@@ -1,0 +1,547 @@
+package doctor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/user"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shinyaoguri/pochi/internal/ghauth"
+	"github.com/shinyaoguri/pochi/internal/machine"
+	"github.com/shinyaoguri/pochi/internal/runner"
+	"github.com/shinyaoguri/pochi/internal/service"
+)
+
+// reply は、模擬のコマンド 1 つの答え。
+type reply struct {
+	out  string
+	code int
+	err  error
+}
+
+// fakeCommander は、決めた答えを返すだけの Commander。項目は並べて呼ばれるので、動いている間は書き換えない。
+type fakeCommander map[string]reply
+
+func (c fakeCommander) Run(_ context.Context, argv []string) ([]byte, error) {
+	r, ok := c[strings.Join(argv, " ")]
+	if !ok {
+		return nil, fmt.Errorf("想定していないコマンド: %q", argv)
+	}
+	if r.err != nil {
+		return nil, r.err
+	}
+	if r.code != 0 {
+		return []byte(r.out), &service.ExitError{Argv: argv, Code: r.code, Output: r.out}
+	}
+	return []byte(r.out), nil
+}
+
+const (
+	cmdFileVault = "/usr/bin/fdesetup isactive"
+	cmdSSH       = "/bin/launchctl print system/com.openssh.sshd"
+	cmdScreen    = "/bin/launchctl print system/com.apple.screensharing"
+	cmdFirewall  = "/usr/libexec/ApplicationFirewall/socketfilterfw --getglobalstate"
+
+	notLoaded = "Bad request.\nCould not find service \"x\" in domain for system\n"
+)
+
+// fakeRunners は Runners の代わり。
+type fakeRunners struct {
+	list      []runner.Instance
+	listErr   error
+	versions  map[string]string
+	latest    string
+	latestErr error
+	// asked は、最新版を問い合わせたか。
+	asked bool
+}
+
+func (r *fakeRunners) List() ([]runner.Instance, error) { return r.list, r.listErr }
+
+func (r *fakeRunners) InstalledVersion(inst runner.Instance) (string, error) {
+	if v, ok := r.versions[inst.Name]; ok {
+		return v, nil
+	}
+	return "", errors.New("runner: " + inst.Name + " の版が分からない")
+}
+
+func (r *fakeRunners) LatestRelease(context.Context) (runner.Release, error) {
+	r.asked = true
+	return runner.Release{Version: r.latest}, r.latestErr
+}
+
+// fixture は、初期設定が済んで何も問題の無い Mac を、一時ディレクトリの上に作ったもの。
+// 置いたものの所有者はテストを動かすユーザーなので、`_pochi` も root もその番号に読み替える。
+type fixture struct {
+	*Checker
+	cmd     fakeCommander
+	runners *fakeRunners
+	// denied は、調べると権限の不足になる場所 (とその下)。
+	denied []string
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	root := t.TempDir()
+	l := service.DefaultLayout()
+	l.DataDir = filepath.Join(root, "pochi")
+	l.HomeDir = filepath.Join(l.DataDir, "home")
+	l.RunnersDir = filepath.Join(l.DataDir, "runners")
+	l.SecretsDir = filepath.Join(l.DataDir, "secrets")
+	l.MachineFile = filepath.Join(l.DataDir, "machine.json")
+	l.LogDir = filepath.Join(root, "logs")
+	l.LaunchDaemonsDir = filepath.Join(root, "LaunchDaemons")
+	l.SudoersFile = filepath.Join(root, "sudoers")
+
+	for _, dir := range l.Dirs() {
+		if err := os.Mkdir(dir.Path, dir.Mode.Perm()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(l.LaunchDaemonsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sudoers, err := service.SudoersContent(l, l.BinPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := filepath.Join(l.SecretsDir, "app-private-key.pem")
+	write(t, key, "鍵の代わり (doctor は中身を読まない)", 0o600)
+	write(t, l.SudoersFile, string(sudoers), 0o440)
+	write(t, l.PlistPath(service.AgentLabel()), "", 0o644)
+	if err := machine.Save(l.MachineFile, machine.Machine{
+		ID: "mac-1", Org: "mylab", AppID: 1, ConfigRepo: machine.DefaultConfigRepo("mylab", "mac-1"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	f := &fixture{
+		cmd: fakeCommander{
+			cmdFileVault: {out: "true\n"},
+			cmdSSH:       {out: notLoaded, code: 113},
+			cmdScreen:    {out: notLoaded, code: 113},
+			cmdFirewall:  {out: "Firewall is enabled. (State = 1) \n"},
+		},
+		runners: &fakeRunners{
+			list:     []runner.Instance{{Name: "mac-1-1", Registered: true}, {Name: "mac-1-2", Registered: true}},
+			versions: map[string]string{"mac-1-1": "2.340.0", "mac-1-2": "2.340.0"},
+			latest:   "2.340.0",
+		},
+	}
+	c := New(l)
+	c.KeyPath = key
+	c.Cmd = f.cmd
+	c.Runners = f.runners
+	c.lstat = func(path string) (fs.FileInfo, error) {
+		if strings.HasPrefix(path, "/System/Library/LaunchDaemons/") {
+			return os.Lstat(root) // 中身は見ないので、あることだけを示す
+		}
+		if err := f.deny("lstat", path); err != nil {
+			return nil, err
+		}
+		return os.Lstat(path)
+	}
+	c.readFile = func(path string) ([]byte, error) {
+		if err := f.deny("open", path); err != nil {
+			return nil, err
+		}
+		return os.ReadFile(path)
+	}
+	c.checkKey = func(path string, uid int) error {
+		if err := f.deny("lstat", path); err != nil {
+			return fmt.Errorf("ghauth: 秘密鍵を調べられない: %w", err)
+		}
+		return ghauth.CheckPrivateKeyFile(path, uid)
+	}
+	c.lookupUID = func(string) (int, error) { return os.Getuid(), nil }
+	c.checkBinary = func(string) error { return nil }
+	f.Checker = c
+	return f
+}
+
+func (f *fixture) deny(op, path string) error {
+	for _, d := range f.denied {
+		if path == d || strings.HasPrefix(path, d+"/") {
+			return &fs.PathError{Op: op, Path: path, Err: fs.ErrPermission}
+		}
+	}
+	return nil
+}
+
+func write(t *testing.T, path, data string, mode fs.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(data), mode); err != nil {
+		t.Fatal(err)
+	}
+	chmod(t, path, mode)
+}
+
+func chmod(t *testing.T, path string, mode fs.FileMode) {
+	t.Helper()
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func remove(t *testing.T, path string) {
+	t.Helper()
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// result は、すべてを調べて id の結果だけを返す。
+func (f *fixture) result(t *testing.T, id ID) Result {
+	t.Helper()
+	for _, r := range f.Run(context.Background()) {
+		if r.ID == id {
+			return r
+		}
+	}
+	t.Fatalf("項目 %s の結果が無い", id)
+	return Result{}
+}
+
+func TestChecks(t *testing.T) {
+	boom := reply{err: errors.New("起動できない")}
+	tests := []struct {
+		name  string
+		id    ID
+		setup func(t *testing.T, f *fixture)
+		want  Status
+		// detail と hint は、含まれるべき文字列。
+		detail, hint string
+	}{
+		{"有効", FileVault, nil, OK, "有効", ""},
+		{"無効", FileVault, func(_ *testing.T, f *fixture) { f.cmd[cmdFileVault] = reply{out: "false\n", code: 1} }, Warning, "無効", "FileVault"},
+		{"言葉と終了コードが食い違う", FileVault, func(_ *testing.T, f *fixture) { f.cmd[cmdFileVault] = reply{out: "false\n"} }, Unknown, "読めない", "FileVault"},
+		{"知らない出力", FileVault, func(_ *testing.T, f *fixture) { f.cmd[cmdFileVault] = reply{out: "Error: not supported", code: 11} }, Unknown, "終了コード 11", ""},
+		{"出力が空", FileVault, func(_ *testing.T, f *fixture) { f.cmd[cmdFileVault] = reply{} }, Unknown, "読めない", ""},
+		{"コマンドが無い", FileVault, func(_ *testing.T, f *fixture) { f.cmd[cmdFileVault] = boom }, Unknown, "起動できない", ""},
+
+		{"無効", RemoteLogin, nil, OK, "無効", ""},
+		{"有効", RemoteLogin, func(_ *testing.T, f *fixture) { f.cmd[cmdSSH] = reply{out: "system/com.openssh.sshd = {"} }, Warning, "有効", "リモートログイン"},
+		{"知らない終了コード", RemoteLogin, func(_ *testing.T, f *fixture) { f.cmd[cmdSSH] = reply{out: "denied", code: 1} }, Unknown, "終了コード 1", ""},
+		{"コマンドが無い", RemoteLogin, func(_ *testing.T, f *fixture) { f.cmd[cmdSSH] = boom }, Unknown, "起動できない", ""},
+		{"この macOS に定義が無い", RemoteLogin, func(_ *testing.T, f *fixture) {
+			f.lstat = func(path string) (fs.FileInfo, error) {
+				return nil, &fs.PathError{Op: "lstat", Path: path, Err: fs.ErrNotExist}
+			}
+		}, Unknown, "ssh.plist", ""},
+
+		{"無効", ScreenSharing, nil, OK, "無効", ""},
+		{"有効", ScreenSharing, func(_ *testing.T, f *fixture) {
+			f.cmd[cmdScreen] = reply{out: "system/com.apple.screensharing = {"}
+		}, Warning, "有効", "画面共有"},
+		{"知らない終了コード", ScreenSharing, func(_ *testing.T, f *fixture) { f.cmd[cmdScreen] = reply{code: 64} }, Unknown, "終了コード 64", ""},
+
+		{"有効", Firewall, nil, OK, "有効", ""},
+		{"すべての受信をブロック", Firewall, func(_ *testing.T, f *fixture) {
+			f.cmd[cmdFirewall] = reply{out: "Firewall is blocking all non-essential incoming connections. (State = 2)"}
+		}, OK, "有効", ""},
+		{"無効", Firewall, func(_ *testing.T, f *fixture) {
+			f.cmd[cmdFirewall] = reply{out: "Firewall is disabled. (State = 0)"}
+		}, Warning, "無効", "ファイアウォール"},
+		{"言葉と番号が食い違う", Firewall, func(_ *testing.T, f *fixture) {
+			f.cmd[cmdFirewall] = reply{out: "Firewall is disabled. (State = 1)"}
+		}, Unknown, "読めない", ""},
+		{"知らない番号", Firewall, func(_ *testing.T, f *fixture) {
+			f.cmd[cmdFirewall] = reply{out: "Firewall is enabled. (State = 3)"}
+		}, Unknown, "読めない", ""},
+		{"知らない文言", Firewall, func(_ *testing.T, f *fixture) {
+			f.cmd[cmdFirewall] = reply{out: "Firewall settings cannot be modified from command line on managed Mac computers."}
+		}, Unknown, "読めない", ""},
+		{"失敗した", Firewall, func(_ *testing.T, f *fixture) {
+			f.cmd[cmdFirewall] = reply{out: "Firewall is enabled. (State = 1)", code: 1}
+		}, Unknown, "終了コード 1", ""},
+
+		{"想定どおり", DataPermissions, nil, OK, "想定どおり", ""},
+		{"想定より厳しい", DataPermissions, func(t *testing.T, f *fixture) { chmod(t, f.Layout.LogDir, 0o700) }, OK, "", ""},
+		{"ほかの人が読める", DataPermissions, func(t *testing.T, f *fixture) { chmod(t, f.Layout.SecretsDir, 0o750) }, Warning, "secrets の権限が 0750", "runner setup"},
+		{"ログの置き場を誰でも書ける", DataPermissions, func(t *testing.T, f *fixture) { chmod(t, f.Layout.LogDir, 0o777) }, Warning, "logs の権限が 0777", ""},
+		{"所有者が違う", DataPermissions, func(_ *testing.T, f *fixture) {
+			f.lookupUID = func(name string) (int, error) {
+				if name == "root" {
+					return os.Getuid() + 1, nil
+				}
+				return os.Getuid(), nil
+			}
+		}, Warning, "logs の所有者が root でない", ""},
+		{"リンクに替わっている", DataPermissions, func(t *testing.T, f *fixture) {
+			remove(t, f.Layout.HomeDir)
+			if err := os.Symlink(f.Layout.RunnersDir, f.Layout.HomeDir); err != nil {
+				t.Fatal(err)
+			}
+		}, Warning, "home の種類が想定と違う", ""},
+		{"権限が無くても、見えた問題は伝える", DataPermissions, func(t *testing.T, f *fixture) {
+			chmod(t, f.Layout.DataDir, 0o755)
+			f.denied = []string{f.Layout.SecretsDir}
+		}, Warning, "pochi の権限が 0755", ""},
+		{"読む権限が無い", DataPermissions, func(_ *testing.T, f *fixture) { f.denied = []string{f.Layout.SecretsDir} }, Unknown, "secrets (読む権限が無い)", "sudo pochi doctor"},
+		{"一部が無い", DataPermissions, func(t *testing.T, f *fixture) { remove(t, f.Layout.HomeDir) }, Unknown, "home (無い)", "runner setup"},
+		{"ユーザーが分からない", DataPermissions, func(_ *testing.T, f *fixture) {
+			f.lookupUID = func(string) (int, error) { return 0, errors.New("引けない") }
+		}, Unknown, "ユーザー _pochi が分からない", ""},
+		{"pochi init の前", DataPermissions, func(t *testing.T, f *fixture) { remove(t, f.Layout.DataDir) }, Unknown, "まだ無い", "pochi init"},
+
+		{"本人だけ", PrivateKey, nil, OK, "_pochi だけ", ""},
+		{"ほかの人が読める", PrivateKey, func(t *testing.T, f *fixture) { chmod(t, f.KeyPath, 0o640) }, Warning, "0640", "chmod 600"},
+		{"所有者が違う", PrivateKey, func(_ *testing.T, f *fixture) {
+			f.lookupUID = func(string) (int, error) { return os.Getuid() + 1, nil }
+		}, Warning, "所有者", "chown _pochi:_pochi"},
+		{"読む権限が無い", PrivateKey, func(_ *testing.T, f *fixture) { f.denied = []string{f.Layout.SecretsDir} }, Unknown, "権限が無い", "sudo pochi doctor"},
+		{"まだ無い", PrivateKey, func(t *testing.T, f *fixture) { remove(t, f.KeyPath) }, Unknown, "まだ無い", "pochi init"},
+		{"ユーザーがまだ無い", PrivateKey, func(_ *testing.T, f *fixture) {
+			f.lookupUID = func(name string) (int, error) { return 0, user.UnknownUserError(name) }
+		}, Unknown, "_pochi がまだ無い", "pochi init"},
+
+		{"条件を満たす", Sudoers, nil, OK, "/usr/local/bin/pochi", ""},
+		{"バイナリを書き換えられる", Sudoers, func(_ *testing.T, f *fixture) {
+			f.checkBinary = func(string) error {
+				return errors.New("service: /usr/local/bin を所有者以外が書ける (権限 0775)")
+			}
+		}, Warning, "/usr/local/bin を所有者以外が書ける", "pochi install"},
+		{"文面が許す、別の場所のバイナリを確かめる", Sudoers, func(t *testing.T, f *fixture) {
+			data, err := service.SudoersContent(f.Layout, "/opt/homebrew/bin/pochi")
+			if err != nil {
+				t.Fatal(err)
+			}
+			remove(t, f.Layout.SudoersFile)
+			write(t, f.Layout.SudoersFile, string(data), 0o440)
+			f.checkBinary = func(bin string) error {
+				if bin == f.Layout.BinPath {
+					return nil
+				}
+				return errors.New("service: " + bin + " の所有者が違う")
+			}
+		}, Warning, "/opt/homebrew/bin/pochi", ""},
+		{"文面が広げられている", Sudoers, func(t *testing.T, f *fixture) {
+			remove(t, f.Layout.SudoersFile)
+			write(t, f.Layout.SudoersFile, "_pochi ALL = (root) NOPASSWD: ALL\n", 0o440)
+		}, Warning, "文面と違う", ""},
+		{"ほかの人が書ける", Sudoers, func(t *testing.T, f *fixture) { chmod(t, f.Layout.SudoersFile, 0o666) }, Warning, "0666", ""},
+		{"置かれていない", Sudoers, func(t *testing.T, f *fixture) { remove(t, f.Layout.SudoersFile) }, Warning, "増減できない", "service install agent"},
+		{"バイナリの条件を満たさず、置かれていない", Sudoers, func(t *testing.T, f *fixture) {
+			remove(t, f.Layout.SudoersFile)
+			f.checkBinary = func(string) error { return errors.New("service: /usr/local/bin の所有者が uid 0 でない") }
+		}, Warning, "置けない理由: /usr/local/bin の所有者", ""},
+		{"エージェントを入れる前", Sudoers, func(t *testing.T, f *fixture) {
+			remove(t, f.Layout.SudoersFile)
+			remove(t, f.Layout.PlistPath(service.AgentLabel()))
+		}, Unknown, "まだ無い", "pochi init"},
+		{"文面を読めない", Sudoers, func(_ *testing.T, f *fixture) {
+			f.readFile = func(path string) ([]byte, error) {
+				return nil, &fs.PathError{Op: "open", Path: path, Err: fs.ErrPermission}
+			}
+		}, Unknown, "文面を読む権限が無い", "sudo pochi doctor"},
+		{"文面は読めないが、既定の置き場に問題がある", Sudoers, func(_ *testing.T, f *fixture) {
+			f.readFile = func(path string) ([]byte, error) {
+				return nil, &fs.PathError{Op: "open", Path: path, Err: fs.ErrPermission}
+			}
+			f.checkBinary = func(string) error { return errors.New("service: 書ける") }
+		}, Warning, "書ける", ""},
+		{"文面を読めず、既定の置き場にも無い", Sudoers, func(_ *testing.T, f *fixture) {
+			f.readFile = func(path string) ([]byte, error) {
+				return nil, &fs.PathError{Op: "open", Path: path, Err: fs.ErrPermission}
+			}
+			f.checkBinary = func(bin string) error {
+				return fmt.Errorf("service: %s を確かめられない: %w", bin, fs.ErrNotExist)
+			}
+		}, Unknown, "確かめられない", "sudo pochi doctor"},
+		{"許したバイナリが無い", Sudoers, func(_ *testing.T, f *fixture) {
+			f.checkBinary = func(bin string) error {
+				return fmt.Errorf("service: %s を確かめられない: %w", bin, fs.ErrNotExist)
+			}
+		}, Warning, "/usr/local/bin/pochi", ""},
+
+		{"最新", RunnerVersion, nil, OK, "2.340.0", ""},
+		{"1 つだけ古い", RunnerVersion, func(_ *testing.T, f *fixture) { f.runners.versions["mac-1-2"] = "2.99.1" }, Warning, "最新の 2.340.0 より古い: mac-1-2 (2.99.1)", "更新"},
+		{"公開より新しい", RunnerVersion, func(_ *testing.T, f *fixture) { f.runners.latest = "2.339.9" }, OK, "", ""},
+		{"最新版を取れない", RunnerVersion, func(_ *testing.T, f *fixture) {
+			f.runners.latestErr = errors.New("runner: リリースの情報を取得できない: 403")
+		}, Unknown, "取得できない", "ネットワーク"},
+		{"最新版を読めない", RunnerVersion, func(_ *testing.T, f *fixture) { f.runners.latest = "" }, Unknown, "版として読めない", ""},
+		{"1 つの版が分からない", RunnerVersion, func(_ *testing.T, f *fixture) { delete(f.runners.versions, "mac-1-2") }, Unknown, "mac-1-2 の版が分からない", ""},
+		{"1 つは分からず、1 つは古い", RunnerVersion, func(_ *testing.T, f *fixture) { f.runners.versions = map[string]string{"mac-1-1": "2.1.0"} }, Warning, "mac-1-1", ""},
+		{"作りかけは数えない", RunnerVersion, func(_ *testing.T, f *fixture) {
+			f.runners.list[1].Registered = false
+			f.runners.versions["mac-1-2"] = "2.1.0"
+		}, OK, "", ""},
+		{"読む権限が無い", RunnerVersion, func(_ *testing.T, f *fixture) {
+			f.runners.listErr = fmt.Errorf("runner: 読めない: %w", fs.ErrPermission)
+		}, Unknown, "権限が無い", "sudo pochi doctor"},
+		{"印が壊れている", RunnerVersion, func(_ *testing.T, f *fixture) {
+			f.runners.listErr = errors.New("runner: 印 x を解釈できない")
+		}, Unknown, "印 x を解釈できない", ""},
+
+		{"画面を案内する", ForkPRApproval, nil, Unknown, "Administration: read", "https://github.com/organizations/mylab/settings/actions"},
+		{"organization が分からない", ForkPRApproval, func(t *testing.T, f *fixture) { remove(t, f.Layout.MachineFile) }, Unknown, "", "https://github.com/organizations/<org>/settings/actions"},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.id)+"/"+tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			if tt.setup != nil {
+				tt.setup(t, f)
+			}
+			got := f.result(t, tt.id)
+			if got.Status != tt.want {
+				t.Errorf("Status = %d, want %d (%+v)", got.Status, tt.want, got)
+			}
+			if !strings.Contains(got.Detail, tt.detail) || got.Detail == "" {
+				t.Errorf("Detail = %q, %q を含まない", got.Detail, tt.detail)
+			}
+			if !strings.Contains(got.Hint, tt.hint) {
+				t.Errorf("Hint = %q, %q を含まない", got.Hint, tt.hint)
+			}
+		})
+	}
+}
+
+// 導入済みのランナーが無ければ、GitHub に問い合わせない。
+func TestRunnerVersionWithoutRunners(t *testing.T) {
+	f := newFixture(t)
+	f.runners.list = nil
+	if got := f.result(t, RunnerVersion); got.Status != Unknown {
+		t.Errorf("結果 = %+v", got)
+	}
+	if f.runners.asked {
+		t.Error("最新版を問い合わせた")
+	}
+}
+
+// 項目の名前と順は、状態プロトコルに載せる約束なので固定する。
+func TestItemIDsAreStable(t *testing.T) {
+	var got []string
+	for _, r := range newFixture(t).Run(context.Background()) {
+		got = append(got, string(r.ID))
+		if r.Title == "" {
+			t.Errorf("%s の表示名が無い", r.ID)
+		}
+	}
+	want := []string{"filevault", "remote-login", "screen-sharing", "firewall", "data-permissions",
+		"private-key", "sudoers", "runner-version", "fork-pr-approval"}
+	if !slices.Equal(got, want) {
+		t.Errorf("項目 = %q, want %q", got, want)
+	}
+}
+
+// pochi を入れる前の Mac では、pochi が置くものを調べる項目はどれも「調べられない」になり、警告にも「問題なし」にもならない。
+func TestBeforeInit(t *testing.T) {
+	f := newFixture(t)
+	root := filepath.Join(t.TempDir(), "まだ無い")
+	f.Layout.DataDir = root
+	f.Layout.HomeDir = filepath.Join(root, "home")
+	f.Layout.RunnersDir = filepath.Join(root, "runners")
+	f.Layout.SecretsDir = filepath.Join(root, "secrets")
+	f.Layout.MachineFile = filepath.Join(root, "machine.json")
+	f.Layout.LaunchDaemonsDir = root
+	f.Layout.SudoersFile = filepath.Join(root, "sudoers")
+	f.KeyPath = filepath.Join(f.Layout.SecretsDir, "app-private-key.pem")
+	f.lookupUID = func(name string) (int, error) { return 0, user.UnknownUserError(name) }
+	f.Runners = &runner.Manager{Layout: f.Layout, ReleaseURL: "http://127.0.0.1:0/問い合わせない"}
+	for _, r := range f.Run(context.Background()) {
+		switch r.ID {
+		case DataPermissions, PrivateKey, Sudoers, RunnerVersion, ForkPRApproval:
+			if r.Status != Unknown || r.Detail == "" || r.Hint == "" {
+				t.Errorf("%s = %+v", r.ID, r)
+			}
+		default:
+			if r.Status != OK {
+				t.Errorf("%s = %+v", r.ID, r)
+			}
+		}
+	}
+}
+
+// stuckCommander は、ctx を無視して、解かれるまで返らないコマンド。
+type stuckCommander chan struct{}
+
+func (c stuckCommander) Run(context.Context, []string) ([]byte, error) {
+	<-c
+	return nil, errors.New("遅れて終わった")
+}
+
+// runBounded は Run を呼び、戻ってこなければテストを止める。
+func (f *fixture) runBounded(t *testing.T, ctx context.Context) []Result {
+	t.Helper()
+	done := make(chan []Result, 1)
+	go func() { done <- f.Run(ctx) }()
+	select {
+	case results := <-done:
+		return results
+	case <-time.After(10 * time.Second):
+		t.Fatal("固まったコマンドを待ち続けている")
+		return nil
+	}
+}
+
+// 止められないコマンドがあっても、時間で打ち切り、ほかの項目の結果は残す。
+func TestRunDoesNotWaitForStuckCommand(t *testing.T) {
+	f := newFixture(t)
+	stuck := make(stuckCommander)
+	t.Cleanup(func() { close(stuck) })
+	f.Cmd = stuck
+	f.Timeout = 200 * time.Millisecond
+
+	for _, r := range f.runBounded(t, context.Background()) {
+		switch r.ID {
+		case FileVault, RemoteLogin, ScreenSharing, Firewall:
+			if r.Status != Unknown || !strings.Contains(r.Detail, "のうちに終わらなかった") {
+				t.Errorf("%s = %+v", r.ID, r)
+			}
+		case DataPermissions, PrivateKey, Sudoers, RunnerVersion:
+			if r.Status != OK {
+				t.Errorf("%s = %+v", r.ID, r)
+			}
+		}
+	}
+}
+
+func TestRunCancelled(t *testing.T) {
+	f := newFixture(t)
+	stuck := make(stuckCommander)
+	t.Cleanup(func() { close(stuck) })
+	f.Cmd = stuck
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	results := f.runBounded(t, ctx)
+	if len(results) != len(f.items()) {
+		t.Fatalf("結果が %d 件", len(results))
+	}
+	if r := results[0]; r.Status != Unknown || r.Detail != "途中で打ち切られた" {
+		t.Errorf("%s = %+v", r.ID, r)
+	}
+}
+
+func TestExecCommander(t *testing.T) {
+	ctx := context.Background()
+	out, err := ExecCommander{}.Run(ctx, []string{"/bin/sh", "-c", `echo "$LC_ALL"; exit 3`})
+	var exitErr *service.ExitError
+	if !errors.As(err, &exitErr) || exitErr.Code != 3 || string(out) != "C\n" {
+		t.Errorf("出力 %q、誤り %v", out, err)
+	}
+	if _, err := (ExecCommander{}).Run(ctx, []string{"/nonexistent/pochi"}); err == nil || errors.As(err, &exitErr) {
+		t.Errorf("無いコマンドの誤り = %v", err)
+	}
+	if _, err := (ExecCommander{}).Run(ctx, nil); err == nil {
+		t.Error("空のコマンドが誤りにならない")
+	}
+
+	// 子プロセスが出力を握ったまま残っても戻る
+	ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := (ExecCommander{}).Run(ctx, []string{"/bin/sh", "-c", "sleep 20 & sleep 20"}); err == nil {
+		t.Error("打ち切ったコマンドが誤りにならない")
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Errorf("戻るまで %s かかった", d)
+	}
+}

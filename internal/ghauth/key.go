@@ -79,6 +79,20 @@ func LoadPrivateKey(path string) (*rsa.PrivateKey, error) {
 	return loadPrivateKey(path, os.Geteuid())
 }
 
+// CheckPrivateKeyFile は、path の秘密鍵を開かずに、LoadPrivateKey と同じ条件 (種類・権限・所有者) を確かめる。
+// wantUID は所有者であるべきユーザー。条件に合わなければ ErrInsecureKeyFile を返す。
+// 鍵を読む当人でないプロセス (`pochi doctor`) が使う。
+func CheckPrivateKeyFile(path string, wantUID int) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("ghauth: 秘密鍵を調べられない: %w", err)
+	}
+	if err := checkKeyFile(info, wantUID); err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrInsecureKeyFile, path, err)
+	}
+	return nil
+}
+
 // loadPrivateKey は LoadPrivateKey の本体。所有者の検査をテストできるよう、期待する uid を引数で受け取る。
 func loadPrivateKey(path string, wantUID int) (*rsa.PrivateKey, error) {
 	// リンクをたどらずに調べる。リンク先が誰のどんなファイルかを、置き場の権限だけでは保証できないため

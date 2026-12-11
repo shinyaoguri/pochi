@@ -54,6 +54,27 @@ func SudoersContent(l Layout, bin string) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
+// sudoersRuleRE は、SudoersContent が書く規則の行から、許しているバイナリのパスを取り出す。
+var sudoersRuleRE = regexp.MustCompile(`(?m)^\S+ ALL = \(root\) NOPASSWD: (\S+) `)
+
+// SudoersBinary は、置かれている sudoers の文面 data が許しているバイナリのパスを返す。
+// data が、そのバイナリについて SudoersContent が返す文面と同じでなければ誤り (手で変えられた・前の版の文面)。
+func SudoersBinary(l Layout, data []byte) (string, error) {
+	match := sudoersRuleRE.FindSubmatch(data)
+	if match == nil {
+		return "", errors.New("service: sudoers の文面が pochi の置くものと違う")
+	}
+	bin := string(match[1])
+	want, err := SudoersContent(l, bin)
+	if err != nil {
+		return "", err
+	}
+	if !bytes.Equal(data, want) {
+		return "", errors.New("service: sudoers の文面が pochi の置くものと違う")
+	}
+	return bin, nil
+}
+
 // CheckSudoersBinary は、sudoers で許すバイナリ bin を、隠しユーザーが書き換えられないことを確かめる。
 // bin と、根までのすべてのディレクトリが root の所有で、group と other が書けず、シンボリックリンクでないこと。
 // 満たさない場所 (Homebrew の `/opt/homebrew/bin` は管理者の所有) のバイナリを許すと、

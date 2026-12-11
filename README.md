@@ -20,7 +20,7 @@ sudo pochi init --org <org>
 - `cmd/pochi/`・`internal/` — 監視側 (CLI とエージェント) の Go のソースとテスト
 - `app/` — 表示アプリの殻 (Swift)
 - `renderer/` — 標準 renderer (描画)
-- `docs/guide/` — 使い方 (導入・更新・取り除き・表示アプリ)
+- `docs/guide/` — 使い方 (導入・更新・取り除き・表示アプリ・設定の抜けの検査)
 - `docs/design/` — 設計の叩き台 (全体像は [overview.md](docs/design/overview.md))
 - `docs/decisions/` — 設計判断の記録 (ADR)
 - `scripts/` — CI とローカルで共用するスクリプト
