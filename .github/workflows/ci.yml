@@ -1,5 +1,5 @@
 # PR CI。スタックに依存しない検査 (lint・pr-policy) と、監視側 (Go) のビルド・テスト (go-linux・go-macos)、
-# 標準 renderer のテスト (renderer) を回す。
+# 標準 renderer のテスト (renderer)、表示アプリのビルド・テスト (app) を回す。
 # ジョブ名は ruleset の required_status_checks に登録する名前なので、変えるときは ruleset も直す
 # (docs/decisions/0001 参照)。
 name: CI
@@ -95,3 +95,14 @@ jobs:
           node-version: 24
       - name: テスト
         run: node --test 'renderer/test/*.test.js'
+
+  app:
+    # 表示アプリの殻 (Swift) をビルド・テストし、.app に組み立てられることまで確かめる (docs/decisions/0029)。
+    # 画面に出す部分は CI では確かめられないので、手元で動かす (docs/guide/display-app.md)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+      - name: テスト
+        run: swift test --package-path app
+      - name: .app の組み立て
+        run: ./scripts/build-app.sh

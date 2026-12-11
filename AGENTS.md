@@ -9,7 +9,8 @@ pochi で作業する AI エージェント (Claude Code・Codex など) に共�
 - 目的と全体設計は [docs/design/overview.md](docs/design/overview.md)。pochi は監視側 (CLI とエージェント) と
   表示側 (表示アプリと renderer) に分かれ、状態プロトコルと設定リポジトリの `display/` だけでつながる
   ([0012](docs/decisions/0012-split-monitor-and-display.md))。監視側は Go で書く
-  ([0013](docs/decisions/0013-monitor-in-go.md))。表示アプリの殻は M4 で決める
+  ([0013](docs/decisions/0013-monitor-in-go.md))。表示アプリの殻は Swift
+  ([0029](docs/decisions/0029-display-app-shell.md))
 - 状態プロトコル v1 が確定している ([state-protocol.md](docs/design/state-protocol.md)・[0023](docs/decisions/0023-state-server.md))。
   `pochi agent` は、負荷 (`internal/host`) と job hooks (`internal/jobhook`) を状態モデル (`internal/state`) へ入れ、
   HTTP + SSE で配る (`internal/server`)。マシン側の設定 (`internal/machine`) があれば、設定の同期 (`internal/configsync`)・
@@ -32,7 +33,7 @@ pochi で作業する AI エージェント (Claude Code・Codex など) に共�
 
 ## 検証コマンド
 
-CI の `go-linux` / `go-macos` / `lint` / `pr-policy` / `renderer` ジョブと同じ:
+CI の `go-linux` / `go-macos` / `lint` / `pr-policy` / `renderer` / `app` ジョブと同じ (最後の 2 つは macOS でだけ動く):
 
 ```bash
 gofmt -l .
@@ -45,6 +46,8 @@ actionlint
 actionlint templates/config/.github/workflows/*.yml
 PR_TITLE="feat: 例" ./scripts/check-pr-title.sh
 node --test 'renderer/test/*.test.js'
+swift test --package-path app
+./scripts/build-app.sh
 ```
 
 `gofmt -l .` は何も出なければよい。`GOOS=linux go vet ./...` は、darwin 専用のファイルを外しても
@@ -94,9 +97,11 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
 - `renderer/` — 標準 renderer ([renderer.md](docs/design/renderer.md)・[0027](docs/decisions/0027-renderer-host-and-layer-plugins.md))。
   `runtime/` がホスト (依存ゼロ)、`plugins/` がレイヤープラグインと登録表 (`registry.js`)、`builtin/` が同梱の標準素材 (仮素材)、
   `dev/scenarios/` がモックの筋書き。`?mock=demo` で、エージェント無しで動かせる。テストは `renderer/test/` (`node --test`)
-- 表示アプリの殻は M4 でトップレベルの別ディレクトリ (`app/`) に入る
-- `docs/guide/` — 使う人向けの手順 (導入・更新・取り除き) と、実機確認の手順 (`real-machine-check.md`)
+- `app/` — 表示アプリの殻 (Swift Package。依存なし。[0029](docs/decisions/0029-display-app-shell.md))。`Sources/PochiDisplayCore` が画面なしでテストできる部分、
+  `Sources/PochiDisplay` が AppKit・WebKit に触る薄い部分。renderer のオリジン (`RendererBundle.origin`) は、`cmd/pochi/agent.go` の `displayAppOrigin` と一致させる。
+  `.app` は `scripts/build-app.sh` が `app/build/` に組み立てる。動かすと画面を覆うので、短く済ませて止める (Esc で終わる)。`.go` ファイルは置かない
+- `docs/guide/` — 使う人向けの手順 (導入・更新・取り除き、表示アプリ) と、実機確認の手順 (`real-machine-check.md`)
 - `docs/design/` — 設計の叩き台
 - `docs/decisions/` — ADR (状態 / 文脈 / 決定 / 影響)。設計判断はここへ残す
-- `scripts/` — CI とローカルで共用する検査スクリプト
+- `scripts/` — CI とローカルで共用するスクリプト (検査と、表示アプリの組み立て)
 - `.github/workflows/freshness.yml` — 週次のリンク切れ検知。検知結果は label:freshness の Issue に起票される

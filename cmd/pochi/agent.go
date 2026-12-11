@@ -31,6 +31,9 @@ const (
 	// defaultListen は状態プロトコルを待ち受ける既定のアドレス。この Mac の中からだけ読める。
 	// ポートは pochi が決めた値 (macOS の /etc/services に登録が無いことだけ確かめた)。
 	defaultListen = "127.0.0.1:27624"
+	// displayAppOrigin は表示アプリ (app/) の中のページのオリジン。いつも CORS で許可する (docs/decisions/0029)。
+	// アプリの中だけのスキームなので、Web サイトからは名乗れない。app/ の RendererBundle.origin と一致させる。
+	displayAppOrigin = "pochi://app"
 	// defaultPollInterval は、job hook の受け口を読み、負荷の最新の値を状態へ写す間隔。
 	// hook の時刻が秒単位なので、これより細かくしても見え方は変わらない。
 	defaultPollInterval = time.Second
@@ -81,7 +84,7 @@ SIGINT か SIGTERM で終わる。ふつうは pochi service install agent で L
   --hook-inbox <ディレクトリ>  job hook の受け口 (既定 %s)
   --config-dir <ディレクトリ>  手元の設定リポジトリを読み、マシンの名前と display/ に使う (開発用)。
                            渡すと、マシン側の設定があっても GitHub とは同期せず、ランナーの構成にも触れない
-  --allow-origin <オリジン>  CORS で読ませるオリジン (繰り返し指定できる。既定は無し)。例: http://localhost:5173
+  --allow-origin <オリジン>  表示アプリ (%s) のほかに CORS で読ませるオリジン (繰り返し指定できる)。例: http://localhost:5173
   --allow-host <ホスト>     待ち受けるアドレスのほかに受け付ける Host ヘッダー (繰り返し指定できる)
 `
 
@@ -118,7 +121,7 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 	var origins, hosts stringList
 	fs.Var(&origins, "allow-origin", "")
 	fs.Var(&hosts, "allow-host", "")
-	usage := fmt.Sprintf(agentUsage, defaultListen, defaultHookInbox())
+	usage := fmt.Sprintf(agentUsage, defaultListen, defaultHookInbox(), displayAppOrigin)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, usage)
@@ -183,7 +186,7 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 
 	srv, err := server.New(server.Options{
 		Source:         model,
-		AllowedOrigins: origins,
+		AllowedOrigins: append([]string{displayAppOrigin}, origins...),
 		AllowedHosts:   hosts,
 		DisplayDir:     displayDir,
 		Logf:           logger.Printf,

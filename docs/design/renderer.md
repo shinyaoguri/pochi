@@ -133,4 +133,6 @@ export default {
   pochi agent --hook-inbox ./tmp/inbox --config-dir ../pochi-config --allow-origin http://localhost:5173
   ```
 
+- 表示アプリに載せて見るなら、`./scripts/build-app.sh` で同梱し直して `open app/build/pochi.app --args -mock demo` ([表示アプリ](../guide/display-app.md))。
+  開発サーバーの renderer を殻に読み込ませるなら `--args -rendererURL 'http://localhost:5173/?mock=demo'`
 - ロジックのテストは `node --test 'renderer/test/*.test.js'` (npm の依存は無い。`renderer/package.json` は ES modules にするためだけのもの)

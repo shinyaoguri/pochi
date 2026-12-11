@@ -60,11 +60,11 @@ GitHub
 |---|---|---|
 | CLI | Go (`pochi` のサブコマンド) | GitHub App の作成、ランナーの導入・登録・削除、サービス化、`init`・`validate`・`doctor` |
 | エージェント | Go (`pochi agent`) | 設定リポジトリとの同期、ランナー構成の反映、状態の収集と配信、`display/` をそのまま配る |
-| 表示アプリ | M4 で決める (第一候補は Swift (AppKit) + WKWebView) | 全画面表示、スリープ抑止、メニューバーからの操作。renderer を同梱し、描画は renderer に任せる |
+| 表示アプリ | Swift (AppKit) + WKWebView (`app/`。[ADR-0029](../decisions/0029-display-app-shell.md)) | 全画面表示、スリープ抑止、メニューバーからの操作。renderer を同梱し、描画は renderer に任せる |
 | renderer | 静的 Web バンドル (標準はビルド不要の JS のホスト + レイヤープラグイン — [renderer.md](renderer.md)) | 状態プロトコルと `display/` を読み、背景・キャラクター・吹き出しを重ねて動かす。プラグインの描画は好きな Web 技術で書け、renderer ごと差し替えもできる |
 
 CLI とエージェントは 1 つのバイナリで、配るもの・版を合わせるものを 1 つに保ちます。
-監視側の言語は [ADR-0013](../decisions/0013-monitor-in-go.md)、表示側の言語は M4 の ADR で決めます。
+監視側の言語は [ADR-0013](../decisions/0013-monitor-in-go.md)、表示アプリの殻は [ADR-0029](../decisions/0029-display-app-shell.md) で決めました。
 
 ランナーとエージェントは `pochi service` で `_pochi` ユーザーの LaunchDaemon として登録します。ユーザーの作り方、データ・秘密情報・ログの置き場、
 管理者権限が要る操作の見せ方は [ADR-0017](../decisions/0017-launchdaemon-service-layout.md) にあります。
