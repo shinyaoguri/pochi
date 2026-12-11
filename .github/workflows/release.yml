@@ -1,0 +1,180 @@
+# リリース。人が Actions の画面 (または gh workflow run) から起こす。版の正本は git のタグで、リポジトリのファイルは変えない
+# (docs/decisions/0031。出し方は CONTRIBUTING.md)。
+# 版の計算とノートは scripts/release.mjs、配布物は scripts/build-release.sh、その確認は scripts/verify-release.sh が行う。
+name: Release
+run-name: Release (${{ inputs.bump }}${{ inputs.dry_run && '・dry_run' || '' }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 上げる桁 (最初のリリースはどちらでも v0.1.0)
+        type: choice
+        options: [minor, patch]
+        default: minor
+      dry_run:
+        description: 試すだけ (タグも Release も作らない。配布物は artifact で確かめる)
+        type: boolean
+        default: true
+
+# 権限はジョブごとに渡す。書き込みは publish だけ
+permissions: {}
+
+# 2 本が同じ版を取り合わないよう、1 本ずつ走らせる。走っているものは止めない
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+# bash と書くと pipefail が付く (書かなければ付かず、`node ... | tee` の失敗を見逃す)
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    # 出してよいコミットかを確かめ、版とリリースノートを決める
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # 前のタグと、そこからのコミットが要る
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: main の先端で、CI が通っていること
+        # dry_run ではブランチからも試せるよう、警告だけにする
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          problems=()
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            problems+=("main ではない: $GITHUB_REF")
+          fi
+          tip=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$GITHUB_SHA" != "$tip" ]; then
+            problems+=("main の先端ではない: $GITHUB_SHA (先端は $tip)")
+          fi
+          ci=$(gh run list --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" --limit 1 \
+            --json status,conclusion --jq '.[0] // {} | "\(.status)/\(.conclusion)"')
+          if [ "$ci" != completed/success ]; then
+            problems+=("このコミットの CI が通っていない (終わってから起こし直す): $ci")
+          fi
+          level=error
+          if [ "$DRY_RUN" = true ]; then level=warning; fi
+          for problem in ${problems[@]+"${problems[@]}"}; do
+            echo "::$level::$problem"
+          done
+          if [ "${#problems[@]}" -gt 0 ] && [ "$DRY_RUN" != true ]; then exit 1; fi
+      - name: 版を決める
+        id: plan
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: node scripts/release.mjs plan "$BUMP" | tee -a "$GITHUB_OUTPUT"
+      - name: リリースノートを組み立てる
+        env:
+          BUMP: ${{ inputs.bump }}
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          node scripts/release.mjs notes "$BUMP" > notes.md
+          { echo "# $TAG"; echo; cat notes.md; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: notes.md
+          if-no-files-found: error
+
+  build:
+    # cgo と Swift を使うので、macOS の上でビルドする。イメージの版は ci.yml の go-macos・app と揃える
+    needs: plan
+    runs-on: macos-26
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false # 配布物は、ほかの run が書けるキャッシュからは作らない
+      - name: 配布物を作る
+        run: ./scripts/build-release.sh "$VERSION"
+      - name: 配布物を確かめる
+        run: ./scripts/verify-release.sh "$VERSION"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    # 下書きの Release に配布物を載せ、揃ったことを確かめてから公開する。タグは公開したときに GitHub が作るので、
+    # 途中で失敗しても、タグだけ・配布物の欠けた Release だけが残ることは無い
+    if: ${{ !inputs.dry_run }}
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUMP: ${{ inputs.bump }}
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - name: 受け取った配布物のチェックサムを確かめる
+        working-directory: dist
+        run: sha256sum --check --strict SHA256SUMS
+      - name: 版がまだ空いていること
+        # 失敗したジョブだけをあとからやり直すと、その間に別のリリースが出ていることがある。計算し直して、計画と比べる
+        run: |
+          now=$(node scripts/release.mjs plan "$BUMP" | sed -n 's/^tag=//p')
+          if [ "$now" != "$TAG" ]; then
+            echo "::error::次の版は $now で、計画した $TAG と違う。はじめから起こし直す"
+            exit 1
+          fi
+          if gh release view "$TAG" --json url --jq .url; then
+            echo "::error::$TAG の Release (下書きを含む) が既にある。要らない下書きなら消してから起こし直す"
+            exit 1
+          fi
+      - name: 下書きを作る
+        id: draft
+        run: gh release create "$TAG" dist/* --draft --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md
+      - name: 載せた配布物を取り直して確かめる
+        run: |
+          gh release download "$TAG" --dir uploaded
+          diff -r dist uploaded
+      - name: 公開する
+        run: gh release edit "$TAG" --draft=false
+      - name: タグがこのコミットを指していること
+        run: |
+          sha=$(git ls-remote origin "refs/tags/$TAG" | cut -f1)
+          if [ "$sha" != "$GITHUB_SHA" ]; then
+            echo "::error::$TAG が $sha を指している (期待は $GITHUB_SHA)"
+            exit 1
+          fi
+      - name: 公開できなかった下書きを消す
+        if: ${{ (failure() || cancelled()) && steps.draft.outcome != 'skipped' }}
+        run: |
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft || true)
+          if [ "$draft" = true ]; then
+            gh release delete "$TAG" --yes
+          fi
