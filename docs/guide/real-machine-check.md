@@ -193,7 +193,28 @@ curl -sN http://127.0.0.1:27624/v1/events
 ## 7. 再起動
 
 FileVault が有効な Mac では、再起動のあと誰かがロックを解くまで LaunchDaemon は動かない ([ADR-0032](../decisions/0032-doctor.md))。
-次の項目は、FileVault が無効な Mac で確かめる。
+ロック解除の画面でパスワードを入れると、そのままログインまで進んでしまう。FileVault が有効な Mac では、次の 1 回だけロックを先に解いて再起動する
+`fdesetup authrestart` を使い、**ログイン画面のまま**待つ (FileVault が無効な Mac では、普通に再起動する)。
+
+```bash
+sudo fdesetup supportsauthrestart
+```
+
+```bash
+sudo fdesetup authrestart
+```
+
+(1 つ目が `true` のときだけ使える。起動したら、別の端末で organization のランナーの一覧を開いて待つ)
+
+オンラインに戻るまで、起動から 2〜3 分かかる。ネットワークが上がるまで同期は失敗し (`no such host`)、ランナーは前のセッションが
+GitHub 側に残っている間 `Runner connect error: Error: Conflict. Retrying until reconnected.` を出してやり直す。戻ったら、ログインして時刻を突き合わせる。
+
+```bash
+pochi service status; ps -o lstart= -p "$(pochi service status | awk '$1=="agent"{print $4}')"; last -3 "$USER"; grep -E 'Listening for Jobs|Conflict' /Library/Logs/pochi/runner.<名前>.log | tail -n 3; curl -s http://127.0.0.1:27624/v1/state | grep -o '"sync":{[^}]*}'
+```
+
+(ランナーのログの時刻は UTC。エージェントの起動時刻と `Listening for Jobs` が、`last` の `console` のログインより前であればよい。
+`sync` が `ok` に戻ったことはログに出ないので、`checkedAt` で見る)
 
 - [ ] 実機を再起動し、**誰もログインしないまま**、エージェントとランナーが動き出し、organization の一覧でオンラインに戻る `[0017]`
 - [ ] 起動直後 (ネットワークがまだ上がっていない) の失敗のあと、30 秒おきの作り直しで `sync` が `ok` に戻る `[0026]`
