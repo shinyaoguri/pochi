@@ -336,6 +336,18 @@ func TestChecks(t *testing.T) {
 
 		{"想定どおり", DataPermissions, nil, OK, "想定どおり", ""},
 		{"想定より厳しい", DataPermissions, func(t *testing.T, f *fixture) { chmod(t, f.Layout.LogDir, 0o700) }, OK, "", ""},
+		// ジョブのホームの中 (Documents・Library。#105) はジョブの持ち物で、ジョブがいつでも消したり権限を変えたりできるので見ない
+		{"ジョブのホームの中をジョブが変えた", DataPermissions, func(t *testing.T, f *fixture) {
+			// 1 つ目は消し、2 つ目は誰でも書けるようにする
+			folders := f.Layout.RunnerHomeFolders()
+			if err := os.RemoveAll(folders[0].Path); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(folders[1].Path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			chmod(t, folders[1].Path, 0o777)
+		}, OK, "想定どおり", ""},
 		{"ほかの人が読める", DataPermissions, func(t *testing.T, f *fixture) { chmod(t, f.Layout.SecretsDir, 0o750) }, Warning, "secrets の権限が 0750", "pochi init"},
 		// 設定の置き場もエージェントが作るのを待たずに見る。グループに開けると、親のグループを継いだときにジョブから読める (#98)
 		{"設定の置き場をグループに開けた", DataPermissions, func(t *testing.T, f *fixture) { chmod(t, f.Layout.ConfigDir, 0o750) }, Warning, "config の権限が 0750", "pochi init"},

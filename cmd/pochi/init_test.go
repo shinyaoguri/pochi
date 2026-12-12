@@ -105,6 +105,7 @@ func newInitFixture(t *testing.T) *initFixture {
 	root := t.TempDir()
 	layout := service.DefaultLayout()
 	layout.RunnersDir = filepath.Join(root, "runners")
+	layout.RunnerHomeDir = filepath.Join(root, "runner-home")
 	layout.SecretsDir = filepath.Join(root, "secrets")
 	layout.ConfigDir = filepath.Join(root, "config")
 	layout.HooksDir = filepath.Join(root, "hooks")
@@ -256,10 +257,16 @@ func TestInitFreshThenRerun(t *testing.T) {
 			t.Errorf("置かれていない: %v", err)
 		}
 	}
-	// 順序: ユーザー → sudoers の検査 (_pochi の段がランナーを _pochirunner として入れるのに使う) → 鍵の所有者 → エージェント → ランナー
+	// 順序: ユーザー → ジョブのホームとその中のフォルダ (ジョブのユーザーとして作る。#105) →
+	// sudoers の検査 (_pochi の段がランナーを _pochirunner として入れるのに使う) → 鍵の所有者 → エージェント → ランナー
+	documents := filepath.Join(f.layout.RunnerHomeDir, "Documents")
+	library := filepath.Join(f.layout.RunnerHomeDir, "Library")
 	order := []string{
 		"/usr/bin/dscl . -create /Groups/_pochi",
 		"/usr/sbin/dseditgroup -o edit -a _pochi -t user _pochirunner",
+		"/usr/bin/install -d -o _pochirunner -g _pochirunner -m 700 " + f.layout.RunnerHomeDir,
+		"/usr/bin/sudo -n -u _pochirunner /bin/mkdir -p -m 700 " + documents,
+		"/usr/bin/sudo -n -u _pochirunner /bin/mkdir -p -m 700 " + library,
 		"/usr/sbin/visudo -cf " + f.layout.SudoersFile + ".tmp",
 		"/usr/sbin/chown -R -h _pochi:_pochi " + f.keyPath(),
 		"/bin/launchctl bootstrap system " + agent,
@@ -288,8 +295,14 @@ func TestInitFreshThenRerun(t *testing.T) {
 		"マシン ID mac-mini は、mylab のランナー名と重なっていません", "pochi.yaml を確かめました",
 		"mac-mini-1 を登録しました", "初期設定が終わりました")
 
-	// やり直し: 何も作り直さない
+	// やり直し: 何も作り直さない。ジョブのホームのフォルダは、あれば (ジョブが権限を変えていても) 作る操作を出さない。
+	// 偽物のコマンドは作らないので、1 回目で作られたことにする
 	f.markLoaded()
+	for _, dir := range []string{f.layout.RunnerHomeDir, documents, library} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	f.cmd.calls = nil
 	code, out, errOut = f.run("--org", "mylab")
 	if code != exitOK {

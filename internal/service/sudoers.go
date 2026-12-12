@@ -126,7 +126,7 @@ func checkTrustedPath(bin, top string, wantUID int) error {
 	}
 }
 
-// sudoPath は、版を確かめる sudo。
+// sudoPath は、版を確かめ、root から RunnerUser に切り替える sudo。
 const sudoPath = "/usr/bin/sudo"
 
 // 引数の正規表現 (`^…$`) に対応する最初の sudo の版。
