@@ -26,7 +26,7 @@
 ### 配布物は GitHub Releases API から取り、asset の `digest` で確かめる
 
 - 最新版は `GET https://api.github.com/repos/actions/runner/releases/latest` で調べる。配布物は
-  `actions-runner-<osx-arm64|osx-x64>-<版>.tar.gz` で、取得元は asset の `browser_download_url`、
+  `actions-runner-<osx-arm64|osx-x64>-<版>.tar.gz` (`osx-x64` は [0037](0037-apple-silicon-only.md) で扱わなくなった) で、取得元は asset の `browser_download_url`、
   チェックサムは同じ asset の `digest` (`sha256:<16 進>`)、大きさは `size` から取る
 - **`digest` が無い・SHA-256 でない asset は使わない。** 取得した中身の大きさと SHA-256 が合わなければ `ErrChecksum` にして捨てる
 - どちらのリクエストにも**認証を付けない**。公開リポジトリの情報であり、配布物の配信元は GitHub の API ではないので、

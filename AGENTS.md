@@ -6,6 +6,7 @@ pochi で作業する AI エージェント (Claude Code・Codex など) に共�
 
 ## 現状
 
+- 対象は Apple シリコン (M1 以上) の Mac だけ。Intel の Mac は考えない ([0037](docs/decisions/0037-apple-silicon-only.md))
 - 目的と全体設計は [docs/design/overview.md](docs/design/overview.md)。pochi は監視側 (CLI とエージェント) と
   表示側 (表示アプリと renderer) に分かれ、状態プロトコルと設定リポジトリの `display/` だけでつながる
   ([0012](docs/decisions/0012-split-monitor-and-display.md))。監視側は Go で書く

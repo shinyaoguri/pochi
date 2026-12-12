@@ -7,6 +7,8 @@
 
 **GitHub の上ではまだ 1 度も動かしていない** (「まだ確かめていないこと」)
 
+配布物を universal にすることは [0037](0037-apple-silicon-only.md) で改め、arm64 だけにした (`pochi-macos-arm64.tar.gz`・`pochi-app-macos-arm64.zip`)
+
 ## 文脈
 
 [0028](0028-distribution-and-uninstall.md) で、配るのはバイナリ 1 つにし、`sudo ./pochi install` で置くと決めた。いまは手元でビルドするしかなく、
@@ -89,7 +91,7 @@ PR タイトルは CI の `pr-policy` が形を検査しているので、その
 - `GITHUB_TOKEN` で下書きの公開とタグの作成が通ること。公式の文書では、対象のコミットのワークフローが既定のブランチと違うと断られる。
   main の先端から出すので当たらないはずだが、ビルドの間に `.github/workflows/` を変える PR が main に入ると断られうる (下書きを消して終わるので、起こし直す)
 - `macos-26` のイメージ (Xcode の版が手元と違う) で、`scripts/build-release.sh` と `scripts/verify-release.sh` が通ること
-- 下限にした古い macOS (13〜) と、Intel の実機で動くこと。テストを回しているのは `macos-26` (arm64) だけ
+- 下限にした古い macOS (13〜) で動くこと (Intel の実機は [0037](0037-apple-silicon-only.md) で対象から外した)。テストを回しているのは `macos-26` (arm64) だけ
 - タグを打ったあとの `go install …@latest` が、タグの版を名乗ること
 
 ## 影響

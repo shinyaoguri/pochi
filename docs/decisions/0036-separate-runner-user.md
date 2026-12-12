@@ -97,7 +97,7 @@ v0.1.0 で入れたマシンは、`sudo pochi uninstall` のあと `sudo pochi i
 - **そのため、sudoers を init の 1 の段 (ユーザーと置き場) で置き、置けなければ init を止める。** いままでは sudoers を最後の段で置き、置けなければ
   警告して続けていた ([0025](0025-init-and-machine-settings.md))。sudoers の規則はバイナリのパスを書くので、init は root の持ち物の場所にある pochi
   (`sudo ./pochi install` で置いた `/usr/local/bin/pochi`) で動かすことが前提になった。`/usr/local/bin` を管理者の所有で使っている Mac
-  (Intel の Mac の Homebrew。[0028](0028-distribution-and-uninstall.md)) では、init が止まるので導入できない。置き場を変えるかは別に考える
+  (Intel の Mac の Homebrew。[0028](0028-distribution-and-uninstall.md)) では、init が止まるので導入できない。→ [0037](0037-apple-silicon-only.md) で Intel の Mac を対象から外し、置き場は変えないことにした
 - **古い置き方の検査は、init のほか `pochi install` と `pochi service install` でも行う。** 新しい版を置き直すとエージェントが起こし直され、
   置き場の当て直しで `runners` だけが `_pochirunner` の物になり、中の各ランナーは `_pochi` の物のまま残る (古い置き方とも見分けられなくなる)。
   そのため取り除くのは、いま入っている古い版の `sudo pochi uninstall` で行う
