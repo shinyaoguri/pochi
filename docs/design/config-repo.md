@@ -176,7 +176,7 @@ GitHub にもマシンの状態にも触れないので、設定リポジトリ�
 | 設定リポジトリを読めない (認証の失敗・権限不足・リポジトリやブランチが無い) | `error` |
 | ネットワークや GitHub の一時的な失敗 (接続できない・5xx・レート制限) | 変えない。`sync.checkedAt` が進まなくなる |
 
-どの設定リポジトリを見るか (owner/repo) は、設定リポジトリの中には書けないので、マシンの側に持ちます。`pochi init` が `/var/pochi/machine.json` に書きます ([ADR-0025](../decisions/0025-init-and-machine-settings.md))。`pochi init` は、取り込んだ `pochi.yaml` の `id` と `github.app_id` がマシン側の設定と合うことを確かめてから先へ進みます (エージェントが同じ検査をするのは、同期をつなぐ PR から)。
+どの設定リポジトリを見るか (owner/repo) は、設定リポジトリの中には書けないので、マシンの側に持ちます。`pochi init` が `/var/pochi/machine.json` に書きます ([ADR-0025](../decisions/0025-init-and-machine-settings.md))。`pochi init` は、取り込んだ `pochi.yaml` の `id` と `github.app_id` がマシン側の設定と合うことを確かめてから先へ進みます。エージェントも、同期で取り込む前に同じ検査をします。合わない設定は書式の検査に落ちた設定と同じに扱い、保存せずに直前の設定 (last-known-good) で動き続けます ([ADR-0026](../decisions/0026-agent-wiring.md)。`cmd/pochi/agent_wiring.go` の `Accept: m.CheckConfig`)。
 
 `display/` 配下は、検証で秘密情報の検査だけをかけ、エージェントが解釈せずにそのまま配ります (`GET /v1/display/...` — [state-protocol.md](state-protocol.md#接続))。
 書式は表示側が定め、`pochi validate` が PR の時点で検査します ([character-pack.md](character-pack.md#書式の検査))。

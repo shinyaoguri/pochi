@@ -4,6 +4,7 @@
 
 採用 (2026-12-03)。[0002](0002-swift-and-web-rendering.md) の「CLI とエージェントを Swift で書く」部分を置き換える。経緯は #37。
 YAML の扱い (表の「依存が 1 つ要る」と、影響の「#9 で決める」) は [0019](0019-yaml-subset-and-config-template.md) で決めた (依存は足さない)
+影響の「Homebrew で配る方針は続ける」は、[0028](0028-distribution-and-uninstall.md)・[0031](0031-release-by-tag-and-github-releases.md) で置き換えた (GitHub Releases の配布物を `/usr/local/bin` に root の所有で置く。リリースのバイナリを macOS でビルドすることは変わらない)
 
 ## 文脈
 
