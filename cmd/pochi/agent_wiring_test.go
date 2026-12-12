@@ -458,9 +458,11 @@ func newWiredFixture(t *testing.T) *wiredFixture {
 	data := filepath.Join(t.TempDir(), "pochi")
 	layout := service.Layout{
 		User: "_pochi", Group: "_pochi",
-		DataDir:     data,
-		RunnersDir:  filepath.Join(data, "runners"),
-		SecretsDir:  filepath.Join(data, "secrets"),
+		DataDir:    data,
+		RunnersDir: filepath.Join(data, "runners"),
+		SecretsDir: filepath.Join(data, "secrets"),
+		// データの根の外に置き、配線が DataDir からでなく ConfigDir から置き場を取ることを確かめられるようにする
+		ConfigDir:   filepath.Join(t.TempDir(), "config"),
 		MachineFile: filepath.Join(data, "machine.json"),
 	}
 	if err := os.MkdirAll(data, 0o700); err != nil {
@@ -607,6 +609,10 @@ func TestAgentWiredSyncsConfigAndReconciles(t *testing.T) {
 	}
 	if first.Sync.CheckedAt == nil {
 		t.Error("sync.checkedAt が null")
+	}
+	// last-known-good は、pochi init が用意した置き場 (service.Layout.ConfigDir) に書く (#98)
+	if _, err := os.Stat(filepath.Join(f.layout.ConfigDir, "current")); err != nil {
+		t.Errorf("last-known-good が設定の置き場に無い: %v", err)
 	}
 	if r := first.Runners[0]; r.Name != "mac-mini-1-1" || r.Scope != "org:mylab" || r.Status != protocol.RunnerIdle {
 		t.Errorf("runners = %+v", first.Runners)

@@ -118,6 +118,11 @@ v0.1.0 で入れたマシンは、`sudo pochi uninstall` のあと `sudo pochi i
   ほかの人には通り抜けだけを残す (`sudo` なしの `pochi install` が、ランナーの置き場を調べるため)。
   ジョブから `/var/pochi` の直下の名前 (`home`・`secrets`・`config` など) が見えるようになるが、中は `_pochi` の 0700 のままで読めない。
   既に入っている Mac は、新しい版で `init` をやり直すと、置き場の当て直しで直る
+- **`/var/pochi/config` も `pochi init` が作る (#98)。** macOS では、新しいディレクトリは作ったプロセスのグループではなく親のグループを継ぐ。
+  `/var/pochi` を `_pochirunner` のグループにしたので、エージェントが同期のときに作る `config` は `_pochi:_pochirunner` になり、上の表とずれた。
+  ほかの置き場と同じく `service.Layout.Dirs` に入れ、`_pochi:_pochi` 0700 で先に作る (`pochi doctor` の `data-permissions` も同じ値で見る)。
+  `/var/pochi` の直下に足す置き場は、同じく `Dirs` に入れる。既に入っている Mac は `init` をやり直すと `config` 自体は当て直される。
+  中 (`revisions/` など) は再帰では当て直さない。0700・0600 で `_pochi` 本人しか入れないので、グループが残っても読める相手は増えない
 
 ## 確かめていないこと
 

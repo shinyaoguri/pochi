@@ -55,6 +55,7 @@ func newRunnerFixture(t *testing.T, user string, euid int) *runnerFixture {
 	layout := service.DefaultLayout()
 	layout.RunnersDir = filepath.Join(root, "runners")
 	layout.SecretsDir = filepath.Join(root, "secrets")
+	layout.ConfigDir = filepath.Join(root, "config")
 	layout.HooksDir = filepath.Join(root, "hooks")
 	layout.HookInboxDir = filepath.Join(root, "hooks", "inbox")
 	layout.MachineFile = filepath.Join(root, "machine.json")
@@ -421,12 +422,12 @@ func TestRunnerSetupAppliesAsRoot(t *testing.T) {
 	}
 	check(t, "stdout", stdout, "完了しました")
 	got := f.cmd.mutations()
-	// ユーザー (2 つで 22 個とグループのメンバー 1 個) → ディレクトリ (8 個) → 鍵の順に実行する
-	if len(got) != 32 {
+	// ユーザー (2 つで 22 個とグループのメンバー 1 個) → ディレクトリ (9 個) → 鍵の順に実行する
+	if len(got) != 33 {
 		t.Fatalf("実行したコマンドが %d 個:\n%s", len(got), strings.Join(got, "\n"))
 	}
-	if want := "/usr/bin/install -o _pochi -g _pochi -m 600 " + key + " " + filepath.Join(f.layout.SecretsDir, "app-private-key.pem"); got[31] != want {
-		t.Errorf("最後のコマンド = %s\nwant           %s", got[31], want)
+	if want := "/usr/bin/install -o _pochi -g _pochi -m 600 " + key + " " + filepath.Join(f.layout.SecretsDir, "app-private-key.pem"); got[32] != want {
+		t.Errorf("最後のコマンド = %s\nwant           %s", got[32], want)
 	}
 
 	// --dry-run は root でも実行しない。--key を省けば鍵は写さない

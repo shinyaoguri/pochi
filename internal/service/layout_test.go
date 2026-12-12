@@ -12,7 +12,7 @@ import (
 func TestDefaultLayoutPaths(t *testing.T) {
 	l := DefaultLayout()
 	for name, path := range map[string]string{
-		"HomeDir": l.HomeDir, "RunnersDir": l.RunnersDir, "SecretsDir": l.SecretsDir,
+		"HomeDir": l.HomeDir, "RunnersDir": l.RunnersDir, "SecretsDir": l.SecretsDir, "ConfigDir": l.ConfigDir,
 		"HooksDir": l.HooksDir, "HookInboxDir": l.HookInboxDir, "MachineFile": l.MachineFile,
 	} {
 		if rel, err := filepath.Rel(l.DataDir, path); err != nil || rel == "." || strings.HasPrefix(rel, "..") {
@@ -26,7 +26,8 @@ func TestDefaultLayoutPaths(t *testing.T) {
 		}
 	}
 	// 値を固定する (エージェントの既定・ADR 0017・0025 と合わせる)
-	if l.HooksDir != "/var/pochi/hooks" || l.HookInboxDir != "/var/pochi/hooks/inbox" || l.MachineFile != "/var/pochi/machine.json" {
+	if l.HooksDir != "/var/pochi/hooks" || l.HookInboxDir != "/var/pochi/hooks/inbox" || l.MachineFile != "/var/pochi/machine.json" ||
+		l.ConfigDir != "/var/pochi/config" {
 		t.Errorf("既定の置き場が変わった: %+v", l)
 	}
 	// 秘密情報の置き場に、秘密でないものを混ぜない

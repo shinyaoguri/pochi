@@ -36,6 +36,7 @@ func newInstallFixture(t *testing.T) *installFixture {
 	layout.HomeDir = filepath.Join(layout.DataDir, "home")
 	layout.RunnersDir = filepath.Join(layout.DataDir, "runners")
 	layout.SecretsDir = filepath.Join(layout.DataDir, "secrets")
+	layout.ConfigDir = filepath.Join(layout.DataDir, "config")
 	layout.MachineFile = filepath.Join(layout.DataDir, "machine.json")
 	layout.LogDir = filepath.Join(root, "Logs", "pochi")
 	layout.LaunchDaemonsDir = filepath.Join(root, "LaunchDaemons")

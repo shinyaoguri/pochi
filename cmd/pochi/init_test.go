@@ -106,6 +106,7 @@ func newInitFixture(t *testing.T) *initFixture {
 	layout := service.DefaultLayout()
 	layout.RunnersDir = filepath.Join(root, "runners")
 	layout.SecretsDir = filepath.Join(root, "secrets")
+	layout.ConfigDir = filepath.Join(root, "config")
 	layout.HooksDir = filepath.Join(root, "hooks")
 	layout.HookInboxDir = filepath.Join(root, "hooks", "inbox")
 	layout.MachineFile = filepath.Join(root, "machine.json")
