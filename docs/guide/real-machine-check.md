@@ -54,11 +54,11 @@ sudo pochi init --org <試験用の org>
 `/var/pochi` は 751 で、管理者でも一覧できない。`*` を打った人のシェルが展開すると `no matches found` になるので、`sudo sh -c` で root に展開させる。
 
 ```bash
-sudo sh -c 'ls -ld /var/pochi /var/pochi/* /var/pochi/runners/* /var/pochi/hooks/inbox /Library/Logs/pochi; ls -l /Library/Logs/pochi /var/pochi/runners/*/.pochi-runner.json'
+sudo sh -c 'ls -ld /var/pochi /var/pochi/* /var/pochi/runner-home/* /var/pochi/runners/* /var/pochi/hooks/inbox /Library/Logs/pochi; ls -l /Library/Logs/pochi /var/pochi/runners/*/.pochi-runner.json'
 ```
 
 - [ ] 置き場の所有者と mode が [ADR-0036](../decisions/0036-separate-runner-user.md) の表のとおり: `/var/pochi` は `_pochi:_pochirunner` で 751、`home`・`secrets`・`config` は `_pochi:_pochi` で 700 (`config` のグループは #98 が直るまで `_pochirunner` になる)、
-  `runner-home` は `_pochirunner` で 700、`runners` と各ランナーは `_pochirunner:_pochirunner` で 750 (印 `.pochi-runner.json` は 640)、
+  `runner-home` とその中の `Documents`・`Library` は `_pochirunner` で 700 (#105)、`runners` と各ランナーは `_pochirunner:_pochirunner` で 750 (印 `.pochi-runner.json` は 640)、
   `hooks` は `_pochi` で 755、`hooks/inbox` は `_pochi:_pochirunner` で 770 `[0036]`
 - [ ] `/Library/Logs/pochi` が `root wheel` で 755、中のログファイルがエージェントは `_pochi`・ランナーは `_pochirunner` の所有で 644 `[0017]`・#54
 - [ ] ログファイルに追記されている (`tail /Library/Logs/pochi/agent.log`) `[0017]`

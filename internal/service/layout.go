@@ -114,7 +114,7 @@ type Placement struct {
 // 確かめる側 (internal/doctor) が同じ値を使う。並びは作る順 (親が先)。
 //
 // ジョブ (RunnerUser) が触れるのは、ランナーの置き場・ジョブのホーム・受け口だけ。ほかは User の持ち物で、
-// ジョブからは読めない (docs/decisions/0036)。
+// ジョブからは読めない (docs/decisions/0036)。ジョブのホームの中のフォルダは RunnerHomeFolders。
 func (l Layout) Dirs() []Placement {
 	place := func(desc, dir, owner, group string, perm fs.FileMode) Placement {
 		return Placement{Desc: desc, Path: dir, Owner: owner, Group: group, Mode: fs.ModeDir | perm}
@@ -140,6 +140,21 @@ func (l Layout) Dirs() []Placement {
 		// ファイルは LaunchDaemon を置くときに 1 つずつ用意する (Manager.PlanInstall)
 		{Desc: "ログの置き場を作る", Path: l.LogDir, Owner: "root", Group: "wheel", Mode: fs.ModeDir | 0o755},
 	}
+}
+
+// RunnerHomeFolders は、ジョブのホーム (RunnerHomeDir) の中に用意しておくフォルダを返す。ふつうの macOS のホームにあり、
+// ある前提で動く道具がある (Processing は ~/Documents/Processing を作れずに落ちた。#105)。
+//
+// Dirs には入れない。中はジョブの持ち物で、ジョブがいつでも消したり、権限を変えたり、シンボリックリンクに差し替えたりできる。
+// そのため、用意する側 (Manager.PlanSetup) は、無いときに RunnerUser として作るだけで、あるものには触らない
+// (root が所有者と権限を当て直すと、リンクの先にあるジョブの外のファイルまで変えてしまう。#90)。
+// 確かめる側 (internal/doctor) も見張らない (docs/decisions/0036)。
+func (l Layout) RunnerHomeFolders() []Placement {
+	place := func(name string) Placement {
+		return Placement{Desc: "ジョブのホームに " + name + " を作る", Path: filepath.Join(l.RunnerHomeDir, name),
+			Owner: l.RunnerUser, Group: l.RunnerGroup, Mode: fs.ModeDir | 0o700}
+	}
+	return []Placement{place("Documents"), place("Library")}
 }
 
 // SudoersPlacement は、sudoers の drop-in の場所と、あるべき所有者・権限を返す。

@@ -39,7 +39,7 @@
 |---|---|---|---|
 | `/var/pochi` | `_pochi:_pochirunner` | 0751 | 0700 から。`_pochirunner` が一覧して、下の `runners`・`hooks`・`runner-home` へ通り抜けられるように。ほかの人は通り抜けだけ (決定では `_pochi:_pochi` 0711。下の「実機で改めたこと」) |
 | `/var/pochi/home`・`secrets`・`config` | `_pochi:_pochi` | 0700 | 変えない。ジョブからは読めなくなる |
-| `/var/pochi/runner-home` | `_pochirunner:_pochirunner` | 0700 | 新しい。ジョブの `HOME` |
+| `/var/pochi/runner-home` | `_pochirunner:_pochirunner` | 0700 | 新しい。ジョブの `HOME`。中の `Documents`・`Library` (0700) は、無いときだけ作る (下の「実機で改めたこと」) |
 | `/var/pochi/runners` と各ランナー | `_pochirunner:_pochirunner` | 0750 | `_pochi` から。印は 0640 (エージェントがグループで読む) |
 | `/var/pochi/hooks` (スクリプト) | `_pochi:_pochi` | 0755 | ジョブから実行はできるが、書き換えはできない |
 | `/var/pochi/hooks/inbox` | `_pochi:_pochirunner` | 0770 | 0700 から。hook (ジョブのユーザー) が書き、エージェントが読んで回す |
@@ -123,6 +123,17 @@ v0.1.0 で入れたマシンは、`sudo pochi uninstall` のあと `sudo pochi i
   ほかの置き場と同じく `service.Layout.Dirs` に入れ、`_pochi:_pochi` 0700 で先に作る (`pochi doctor` の `data-permissions` も同じ値で見る)。
   `/var/pochi` の直下に足す置き場は、同じく `Dirs` に入れる。既に入っている Mac は `init` をやり直すと `config` 自体は当て直される。
   中 (`revisions/` など) は再帰では当て直さない。0700・0600 で `_pochi` 本人しか入れないので、グループが残っても読める相手は増えない
+- **ジョブのホームに `Documents`・`Library` を作る (#105)。** ふつうの macOS のホームにあるフォルダが無いと、ある前提で動く道具が落ちる
+  (Processing は `~/Documents/Processing` を作れずに止まった)。`pochi init` (と、置き場を用意する `pochi service install`・`pochi runner setup`) が、
+  ジョブのホームを作ったあとで、**無いものだけを `_pochirunner` として** (`sudo -n -u _pochirunner mkdir -p -m 700`) 作る。
+  既にあれば、権限が変わっていても、ディレクトリでなくても触らない。`Dirs` には入れず、`service.Layout.RunnerHomeFolders` に分けた
+  - 中はジョブの持ち物で、ジョブがいつでも消したり、権限を変えたり、シンボリックリンクに差し替えたりできる。ほかの置き場のように root が `install -d` で
+    所有者と権限を当て直すと、リンクの先 (ジョブの外のファイル) まで変えてしまう (#90 と同じ)。ジョブのユーザーとして作れば、
+    計画から実行までの間にリンクを置かれても、たどるのはジョブ自身の権限でできることだけになる
+  - **`pochi doctor` の `data-permissions` では見ない。** ジョブの振る舞い (消す・権限を変える) で警告が出てしまい、直す手が pochi に無い。
+    エージェント (`_pochi`) からは `runner-home` (0700) の中を覗けず、いつも「調べられない」にもなる。消えて困るのはジョブだけで、`init` をやり直せば作り直される
+  - ほかのフォルダ (`Library/Caches` など) は足さない。`Library` があれば、道具が下を作れる (Playwright は作れた)
+  - `sudo pochi uninstall` はデータの根ごと消すので、中のフォルダも消える
 
 ## 確かめていないこと
 

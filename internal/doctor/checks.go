@@ -167,6 +167,7 @@ func (c *Checker) checkCommandLineTools(ctx context.Context) finding {
 }
 
 // checkDataPermissions は、pochi の置き場の所有者・グループ・権限を、用意する側 (service.Layout.Dirs) の値と比べる。
+// ジョブのホームの中 (service.Layout.RunnerHomeFolders) は、ジョブがいつでも変えられる持ち物なので見ない (docs/decisions/0036)。
 // エージェントのユーザーが、ランナーのグループに入っていること (ランナーの印と受け口を読むのに要る) も確かめる。
 func (c *Checker) checkDataPermissions(context.Context) finding {
 	if _, err := c.lstat(c.Layout.DataDir); errors.Is(err, fs.ErrNotExist) {

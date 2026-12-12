@@ -400,6 +400,7 @@ func (c *initCmd) rootStages(ctx context.Context) int {
 	}
 
 	// 1. 隠しユーザーと置き場と sudoers。install -d は既にあるディレクトリにも所有者と権限を当て直すので、毎回行う。
+	// ジョブのホームの中のフォルダは、無いときだけジョブのユーザーとして作る (service.Layout.RunnerHomeFolders)。
 	// sudoers は 5 の段 (ランナーのユーザーへの切り替え) で使うので、ここで置く
 	steps, err := c.planSetup(ctx)
 	if err != nil {

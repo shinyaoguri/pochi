@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -214,6 +215,9 @@ func TestPlanSetup(t *testing.T) {
 		"/usr/bin/install -d -o _pochi -g _pochi -m 755 /var/pochi/hooks",
 		"/usr/bin/install -d -o _pochi -g _pochirunner -m 770 /var/pochi/hooks/inbox",
 		"/usr/bin/install -d -o root -g wheel -m 755 /Library/Logs/pochi",
+		// ジョブのホームのフォルダは、ジョブのホームを作ったあとで、ジョブのユーザーとして作る (テストを動かす Mac には無いか、root でなく調べられないので両方出る)
+		"/usr/bin/sudo -n -u _pochirunner /bin/mkdir -p -m 700 /var/pochi/runner-home/Documents",
+		"/usr/bin/sudo -n -u _pochirunner /bin/mkdir -p -m 700 /var/pochi/runner-home/Library",
 	}
 
 	t.Run("ユーザーとメンバーがあればディレクトリだけ", func(t *testing.T) {
@@ -274,6 +278,90 @@ func TestPlanSetup(t *testing.T) {
 			t.Error("一覧を読めないのに計画ができた")
 		}
 	})
+}
+
+// ジョブのホームのフォルダは、無いものだけを作る。あるもの (ジョブが権限を変えたもの・置き換えたものを含む) には触らない (#105)。
+func TestPlanSetupRunnerHomeFolders(t *testing.T) {
+	ctx := context.Background()
+	cmd := &fakeCommander{
+		users:   "_pochi 450\n_pochirunner 451\n",
+		groups:  "_pochi 450\n_pochirunner 451\n",
+		members: "_pochirunner _pochi\n",
+	}
+	m := newManager(t, cmd)
+	m.Layout.RunnerHomeDir = filepath.Join(t.TempDir(), "runner-home")
+	documents := filepath.Join(m.Layout.RunnerHomeDir, "Documents")
+	library := filepath.Join(m.Layout.RunnerHomeDir, "Library")
+	mkdir := func(path string) string {
+		return "/usr/bin/sudo -n -u _pochirunner /bin/mkdir -p -m 700 " + path
+	}
+	// folderSteps は、ジョブのホームの中を触る操作を返す
+	folderSteps := func() []string {
+		t.Helper()
+		steps, err := m.PlanSetup(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, line := range stepLines(steps) {
+			if strings.Contains(line, m.Layout.RunnerHomeDir+"/") {
+				got = append(got, line)
+			}
+		}
+		return got
+	}
+
+	// ジョブのホームがまだ無い (初めての init)
+	if got, want := folderSteps(), []string{mkdir(documents), mkdir(library)}; !reflect.DeepEqual(got, want) {
+		t.Errorf("ホームが無いとき:\n got %q\nwant %q", got, want)
+	}
+
+	if err := os.MkdirAll(m.Layout.RunnerHomeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// ジョブが権限を変えた Documents は、そのままにする
+	if err := os.Mkdir(documents, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := folderSteps(), []string{mkdir(library)}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Documents があるとき:\n got %q\nwant %q", got, want)
+	}
+
+	// ジョブが置き換えたもの (ディレクトリでないもの・リンク) にも触らない
+	if err := os.Symlink(filepath.Join(m.Layout.RunnerHomeDir, "無い先"), library); err != nil {
+		t.Fatal(err)
+	}
+	if got := folderSteps(); len(got) != 0 {
+		t.Errorf("どちらもあるのに触った: %q", got)
+	}
+	if got := cmd.mutations(); len(got) != 0 {
+		t.Errorf("計画の段階で状態を変えるコマンドを実行した: %q", got)
+	}
+}
+
+// ジョブのホームのフォルダは、確かめる側 (internal/doctor) が見張る Dirs に入れない。ジョブがいつでも変えられるため。
+// ジョブのホームの中に置き、所有者はジョブのユーザー、ほかの人からは読めない。
+func TestRunnerHomeFolders(t *testing.T) {
+	l := DefaultLayout()
+	folders := l.RunnerHomeFolders()
+	var names []string
+	for _, p := range folders {
+		names = append(names, filepath.Base(p.Path))
+		if filepath.Dir(p.Path) != l.RunnerHomeDir {
+			t.Errorf("%s がジョブのホームの直下でない", p.Path)
+		}
+		if p.Owner != l.RunnerUser || p.Group != l.RunnerGroup || p.Mode != fs.ModeDir|0o700 {
+			t.Errorf("%s は %s:%s %s (want %s:%s drwx------)", p.Path, p.Owner, p.Group, p.Mode, l.RunnerUser, l.RunnerGroup)
+		}
+		for _, d := range l.Dirs() {
+			if d.Path == p.Path {
+				t.Errorf("%s が Dirs にも入っている (doctor が見張ってしまう)", p.Path)
+			}
+		}
+	}
+	if want := []string{"Documents", "Library"}; !slices.Equal(names, want) {
+		t.Errorf("フォルダ = %q, want %q", names, want)
+	}
 }
 
 func TestSecureSteps(t *testing.T) {

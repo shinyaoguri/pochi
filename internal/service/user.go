@@ -18,6 +18,7 @@ const (
 	installPath   = "/usr/bin/install"
 	chownPath     = "/usr/sbin/chown"
 	chmodPath     = "/bin/chmod"
+	mkdirPath     = "/bin/mkdir"
 	// dseditgroupPath はグループのメンバーを足すのに使う。dscl の -append と違い、既にいるメンバーを重ねて書かない
 	dseditgroupPath = "/usr/sbin/dseditgroup"
 )
@@ -161,7 +162,7 @@ func freeID(users, groups map[string]int) (int, error) {
 }
 
 // PlanSetup は、サービスを入れる前に要るもの (隠しユーザーと、pochi のディレクトリ) をそろえる操作を返す。
-// いまあるユーザーとグループを読むだけで、マシンの状態は変えない。
+// いまあるユーザーとグループ、ジョブのホームのフォルダがあるかを読むだけで、マシンの状態は変えない。
 func (m *Manager) PlanSetup(ctx context.Context) ([]Step, error) {
 	users, err := m.listIDs(ctx, "/Users", "UniqueID")
 	if err != nil {
@@ -179,7 +180,8 @@ func (m *Manager) PlanSetup(ctx context.Context) ([]Step, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(steps, dirSteps(m.Layout)...), nil
+	steps = append(steps, dirSteps(m.Layout)...)
+	return append(steps, runnerHomeSteps(m.Layout)...), nil
 }
 
 func (m *Manager) listIDs(ctx context.Context, path, key string) (map[string]int, error) {
@@ -197,6 +199,26 @@ func dirSteps(l Layout) []Step {
 	for _, d := range l.Dirs() {
 		steps = append(steps, run(d.Desc, installPath, "-d", "-o", d.Owner, "-g", d.Group,
 			"-m", strconv.FormatUint(uint64(d.Mode.Perm()), 8), d.Path))
+	}
+	return steps
+}
+
+// runnerHomeSteps は、ジョブのホームのフォルダ (Layout.RunnerHomeFolders) のうち、まだ無いものを作る操作を返す。
+// ジョブのホームを作る操作 (dirSteps) より後に置く。
+//
+// 名前が既にあれば、ディレクトリでなくても触らない (ジョブが消したり置き換えたりしたものは、ジョブの持ち物)。
+// 作るのも root ではなく RunnerUser として行う。計画から実行までの間にジョブがシンボリックリンクを置いても、
+// ジョブ自身の権限でたどるだけになる (#90)。mkdir -p は既にあるディレクトリの権限を変えず、作ったものにだけ -m を当てる。
+// グループは、macOS では親 (ジョブのホーム。RunnerGroup) のものを継ぐ。
+// 調べられないとき (root でない計画の表示など) は、作る操作を入れておく。
+func runnerHomeSteps(l Layout) []Step {
+	var steps []Step
+	for _, p := range l.RunnerHomeFolders() {
+		if _, err := os.Lstat(p.Path); err == nil {
+			continue
+		}
+		steps = append(steps, run(p.Desc+" ("+p.Owner+" として。既にあれば触らない)",
+			sudoPath, "-n", "-u", p.Owner, mkdirPath, "-p", "-m", strconv.FormatUint(uint64(p.Mode.Perm()), 8), p.Path))
 	}
 	return steps
 }
