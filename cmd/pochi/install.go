@@ -22,8 +22,9 @@ import (
 
 // installDeps は `pochi install`・`pochi uninstall` がマシンに触るところ。テストで差し替える。
 type installDeps struct {
-	goos string
-	euid int
+	goos   string
+	goarch string
+	euid   int
 	// executable は、いま動いている pochi の場所を返す。
 	executable func() (string, error)
 	service    *service.Manager
@@ -41,6 +42,7 @@ func newInstallDeps() installDeps {
 	layout := service.DefaultLayout()
 	return installDeps{
 		goos:       runtime.GOOS,
+		goarch:     runtime.GOARCH,
 		euid:       os.Geteuid(),
 		executable: os.Executable,
 		service:    &service.Manager{Layout: layout, Cmd: service.ExecCommander{}},
@@ -51,6 +53,15 @@ func newInstallDeps() installDeps {
 		},
 		stdin: os.Stdin,
 	}
+}
+
+// checkAppleSilicon は、pochi の対象 (Apple シリコンの Mac。docs/decisions/0037) でなければ誤りを返す。
+// goarch は pochi 自身の CPU (runtime.GOARCH)。Intel の Mac では arm64 の pochi は動かないので、これで Mac の CPU も分かる。
+func checkAppleSilicon(goarch string) error {
+	if goarch != "arm64" {
+		return fmt.Errorf("Apple シリコン (M1 以上) の Mac でだけ使えます (この pochi は %s 向け)。Intel の Mac は対象にしていません", goarch)
+	}
+	return nil
 }
 
 // runInstall は `pochi install` の入口。
@@ -103,6 +114,9 @@ func installMain(ctx context.Context, deps installDeps, args []string, stdout, s
 	fail := func(err error) int {
 		fmt.Fprintf(stderr, "pochi install: %v\n", err)
 		return exitError
+	}
+	if err := checkAppleSilicon(deps.goarch); err != nil {
+		return fail(err)
 	}
 
 	m := deps.service

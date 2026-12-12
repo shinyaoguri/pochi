@@ -24,20 +24,16 @@ mkdir -p "$dist"
 # 13.0 は go.mod の Go (1.27) が対応する下限。環境変数 MACOSX_DEPLOYMENT_TARGET ではなくフラグで渡すのは、
 # Go のビルドキャッシュが環境変数の違いを見ず、別の下限で作ったものを使い回すため
 min="-mmacosx-version-min=13.0"
-for arch in arm64 amd64; do
-  CGO_ENABLED=1 GOOS=darwin GOARCH="$arch" CGO_CFLAGS="-O2 -g $min" CGO_LDFLAGS="-O2 -g $min" \
-    go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$work/pochi-$arch" ./cmd/pochi
-done
-lipo -create -output "$work/pochi" "$work/pochi-arm64" "$work/pochi-amd64"
-# リンカが ad-hoc 署名を付けるのは arm64 だけ。universal にすると x86_64 の側が「署名が無い」になるので、まとめて署名し直す
-codesign --force --sign - "$work/pochi"
+# 対象は Apple シリコンの Mac だけ (docs/decisions/0037)。arm64 にはリンカが ad-hoc 署名を付ける
+CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 CGO_CFLAGS="-O2 -g $min" CGO_LDFLAGS="-O2 -g $min" \
+  go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$work/pochi" ./cmd/pochi
 # COPYFILE_DISABLE: 拡張属性を ._pochi として混ぜない
-COPYFILE_DISABLE=1 tar -czf "$dist/pochi-macos-universal.tar.gz" -C "$work" pochi
+COPYFILE_DISABLE=1 tar -czf "$dist/pochi-macos-arm64.tar.gz" -C "$work" pochi
 
-./scripts/build-app.sh --universal --version "$version"
+./scripts/build-app.sh --version "$version"
 # --norsrc --noextattr: 拡張属性を ._ のファイルとして混ぜない (unzip で展開すると署名が壊れる)
-ditto -c -k --norsrc --noextattr --keepParent app/build/pochi.app "$dist/pochi-app-macos-universal.zip"
+ditto -c -k --norsrc --noextattr --keepParent app/build/pochi.app "$dist/pochi-app-macos-arm64.zip"
 
 cd "$dist"
-shasum -a 256 pochi-macos-universal.tar.gz pochi-app-macos-universal.zip > SHA256SUMS
+shasum -a 256 pochi-macos-arm64.tar.gz pochi-app-macos-arm64.zip > SHA256SUMS
 cat SHA256SUMS

@@ -15,24 +15,24 @@
 
 ### 配布物を取る
 
-Apple シリコンと Intel のどちらでも同じファイルです。空のディレクトリで行います。
+Apple シリコンの Mac 用です。空のディレクトリで行います。
 
 ```bash
-curl -fLO https://github.com/shinyaoguri/pochi/releases/latest/download/pochi-app-macos-universal.zip
+curl -fLO https://github.com/shinyaoguri/pochi/releases/latest/download/pochi-app-macos-arm64.zip
 ```
 
 ```bash
 curl -fLO https://github.com/shinyaoguri/pochi/releases/latest/download/SHA256SUMS
 ```
 
-チェックサムを確かめます。`pochi-app-macos-universal.zip: OK` と出なければ、使わずに取り直します。
+チェックサムを確かめます。`pochi-app-macos-arm64.zip: OK` と出なければ、使わずに取り直します。
 
 ```bash
 shasum -a 256 --ignore-missing -c SHA256SUMS
 ```
 
 ```bash
-ditto -x -k pochi-app-macos-universal.zip /Applications
+ditto -x -k pochi-app-macos-arm64.zip /Applications
 ```
 
 ### 手元でビルドする

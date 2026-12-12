@@ -19,7 +19,7 @@ const rmPath = "/bin/rm"
 //
 // 置くのは `install -S` (一時ファイルに書いてから rename する) なので、動いているエージェントが読んでいる途中の
 // バイナリを壊さない。置き場のディレクトリは、無いときだけ作る (既にあるものの所有者は変えない。
-// Intel の Mac の Homebrew は /usr/local/bin を管理者の所有で使っている)。
+// 管理者の所有だった場合は、sudoers の検査 (CheckSudoersBinary) が init で止める)。
 func (m *Manager) PlanInstallBinary(src string) ([]Step, error) {
 	dst := m.Layout.BinPath
 	if !filepath.IsAbs(src) || !filepath.IsAbs(dst) {

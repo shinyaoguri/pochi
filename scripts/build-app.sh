@@ -2,9 +2,9 @@
 # 表示アプリ (app/) をビルドし、同梱の renderer と合わせて app/build/pochi.app に組み立てる (docs/decisions/0029)。
 # 署名は ad-hoc。Developer ID の署名と公証はしない (docs/decisions/0031)。
 #
-#   ./scripts/build-app.sh [--universal] [--version X.Y.Z]
+#   ./scripts/build-app.sh [--version X.Y.Z]
 #
-# 既定はビルドした Mac の CPU 用。--universal は arm64・x86_64 の両方を入れる。
+# 対象は Apple シリコンの Mac だけなので (docs/decisions/0037)、どの Mac でビルドしても arm64 で作る。
 # --version は .app の Info.plist の版を差し替える (app/Info.plist は変えない)。
 set -euo pipefail
 
@@ -12,14 +12,9 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 package="$root/app"
 bundle="$package/build/pochi.app"
 
-universal=false
 version=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --universal)
-      universal=true
-      shift
-      ;;
     --version)
       version="${2:-}"
       if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -29,7 +24,7 @@ while [ $# -gt 0 ]; do
       shift 2
       ;;
     *)
-      echo "使い方: $0 [--universal] [--version X.Y.Z]" >&2
+      echo "使い方: $0 [--version X.Y.Z]" >&2
       exit 2
       ;;
   esac
@@ -38,22 +33,8 @@ done
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-# ビルドして、できたバイナリを $work に写す。CPU ごとの出力先が同じになる版の Swift があるので、続けてビルドする前に写す
-# build <写す名前> [swift build に足す引数...]
-build() {
-  local name="$1"
-  shift
-  swift build --package-path "$package" --configuration release --product PochiDisplay "$@"
-  cp "$(swift build --package-path "$package" --configuration release --show-bin-path "$@")/PochiDisplay" "$work/$name"
-}
-
-if [ "$universal" = true ]; then
-  build arm64 --arch arm64
-  build x86_64 --arch x86_64
-  lipo -create -output "$work/PochiDisplay" "$work/arm64" "$work/x86_64"
-else
-  build PochiDisplay
-fi
+swift build --package-path "$package" --configuration release --product PochiDisplay --arch arm64
+cp "$(swift build --package-path "$package" --configuration release --show-bin-path --arch arm64)/PochiDisplay" "$work/PochiDisplay"
 
 rm -rf "$bundle"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"

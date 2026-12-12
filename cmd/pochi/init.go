@@ -53,6 +53,7 @@ type initGitHub interface {
 // initDeps は `pochi init` がマシンと GitHub に触るところ。テストで差し替える。
 type initDeps struct {
 	goos       string
+	goarch     string
 	euid       int
 	username   func() (string, error)
 	hostname   func() (string, error)
@@ -79,8 +80,9 @@ type initDeps struct {
 func runInit(args []string, stdout, stderr io.Writer) int {
 	layout := service.DefaultLayout()
 	deps := initDeps{
-		goos: runtime.GOOS,
-		euid: os.Geteuid(),
+		goos:   runtime.GOOS,
+		goarch: runtime.GOARCH,
+		euid:   os.Geteuid(),
 		username: func() (string, error) {
 			u, err := user.Current()
 			if err != nil {
@@ -216,6 +218,10 @@ func initMain(ctx context.Context, deps initDeps, args []string, stdout, stderr 
 			}
 		}
 		fmt.Fprintln(stderr, "pochi init: macOS でだけ使えます")
+		return exitError
+	}
+	if err := checkAppleSilicon(deps.goarch); err != nil {
+		fmt.Fprintf(stderr, "pochi init: %v\n", err)
 		return exitError
 	}
 
