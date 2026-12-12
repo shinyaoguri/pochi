@@ -33,6 +33,7 @@ const (
 	ScreenSharing   ID = "screen-sharing"
 	Firewall        ID = "firewall"
 	DataPermissions ID = "data-permissions"
+	LogFiles        ID = "log-files"
 	PrivateKey      ID = "private-key"
 	Sudoers         ID = "sudoers"
 	RunnerVersion   ID = "runner-version"
@@ -178,6 +179,7 @@ func (c *Checker) items() []item {
 		{ScreenSharing, "画面共有", c.checkScreenSharing},
 		{Firewall, "ファイアウォール", c.checkFirewall},
 		{DataPermissions, "pochi の置き場の所有者と権限", c.checkDataPermissions},
+		{LogFiles, "LaunchDaemon のログファイル", c.checkLogFiles},
 		{PrivateKey, "GitHub App の秘密鍵の所有者と権限", c.checkPrivateKey},
 		{Sudoers, "エージェントに許した sudo", c.checkSudoers},
 		{RunnerVersion, "ランナーの版", c.checkRunnerVersion},

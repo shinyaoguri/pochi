@@ -244,6 +244,9 @@ func TestServiceLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd.loaded[agentLabel] = "\tstate = running\n\tpid = 42\n"
+	if err := os.WriteFile(deps.manager.Layout.LogPath(agentLabel), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	steps := []struct {
 		args       []string
@@ -278,6 +281,48 @@ func TestServiceLifecycle(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Error("uninstall しても plist が残っている")
+	}
+}
+
+// ログファイルが消えていたら、status が理由と直し方を添える (#97)。
+func TestServiceStatusReportsMissingLog(t *testing.T) {
+	deps, cmd := newServiceDeps(t, 501)
+	runnerLabel := "io.github.shinyaoguri.pochi.runner.mac-1-1"
+	for _, label := range []string{agentLabel, runnerLabel} {
+		if err := os.WriteFile(deps.manager.Layout.PlistPath(label), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd.loaded[agentLabel] = "\tstate = spawn scheduled\n\tlast exit code = 78: EX_CONFIG\n"
+	cmd.loaded[runnerLabel] = "\tstate = running\n\tpid = 42\n"
+
+	var stdout, stderr bytes.Buffer
+	if code := serviceMain(context.Background(), deps, []string{"status"}, &stdout, &stderr); code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr.String())
+	}
+	logs := deps.manager.Layout.LogDir
+	want := "agent\twaiting\t前回の終了: 78: EX_CONFIG\n" +
+		"  注意: ログファイル " + filepath.Join(logs, "agent.log") + " が無い。launchd は作り直さないので起動できない。" +
+		"sudo pochi service install agent で作り直す\n" +
+		"runner/mac-1-1\trunning\tpid 42\n" +
+		"  注意: ログファイル " + filepath.Join(logs, "runner.mac-1-1.log") + " が無い。launchd は作り直さないので次に起動し直すときに失敗する。" +
+		"sudo pochi service install runner/mac-1-1 で作り直す\n"
+	if got := stdout.String(); got != want {
+		t.Errorf("stdout:\n got %q\nwant %q", got, want)
+	}
+
+	// 作り直せば、添えない
+	for _, label := range []string{agentLabel, runnerLabel} {
+		if err := os.WriteFile(deps.manager.Layout.LogPath(label), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stdout.Reset()
+	if code := serviceMain(context.Background(), deps, []string{"status"}, &stdout, &stderr); code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr.String())
+	}
+	if strings.Contains(stdout.String(), "注意") {
+		t.Errorf("ログファイルがあるのに注意を添えた: %q", stdout.String())
 	}
 }
 

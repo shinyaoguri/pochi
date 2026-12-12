@@ -118,3 +118,22 @@ func TestRunnerUserCanListRunnersAncestors(t *testing.T) {
 		t.Errorf("確かめたディレクトリが %d 個 (データの根とランナーの置き場の 2 つのはず)", checked)
 	}
 }
+
+// ログファイルの持ち主は、launchd がログを開くユーザー (LaunchDaemon の UserName) と一致させる。
+// PlanInstall はジョブの UserName で作り、doctor は LogPlacement で確かめるので、食い違うと警告が消えない。
+func TestLogPlacementMatchesJobUser(t *testing.T) {
+	l := DefaultLayout()
+	runner, err := l.RunnerJob("mac-1-1", l.RunnerDir("mac-1-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, job := range []Job{l.AgentJob("/usr/local/bin/pochi"), runner} {
+		p := l.LogPlacement(job.Label)
+		if p.Path != job.LogPath || p.Owner != job.UserName || p.Group != job.GroupName {
+			t.Errorf("%s: LogPlacement = %s %s:%s, want %s %s:%s", job.Label, p.Path, p.Owner, p.Group, job.LogPath, job.UserName, job.GroupName)
+		}
+		if !p.Mode.IsRegular() || p.Mode.Perm() != 0o644 {
+			t.Errorf("%s: mode = %v, want 通常のファイルの 0644", job.Label, p.Mode)
+		}
+	}
+}

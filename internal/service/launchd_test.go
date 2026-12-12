@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -409,14 +410,29 @@ func TestStatus(t *testing.T) {
 		name   string
 		print  string // 空でなければ launchd に読み込まれている
 		plist  bool
+		log    func(t *testing.T, path string) // nil ならログファイルを作らない
 		want   Status
 		loaded bool
 	}{
-		{"動いている", printRunning, true, Status{State: StateRunning, PID: 366, LastExit: "(never exited)"}, true},
-		{"起こし直しを待っている", printWaiting, true, Status{State: StateWaiting, LastExit: "78: EX_CONFIG"}, true},
-		{"出力が読めなくても誤りにしない", "まったく別の形式", true, Status{State: StateWaiting}, true},
-		{"stop した", "", true, Status{State: StateStopped}, false},
-		{"登録されていない", "", false, Status{State: StateNotInstalled}, false},
+		{"動いている", printRunning, true, logFile, Status{State: StateRunning, PID: 366, LastExit: "(never exited)"}, true},
+		{"起こし直しを待っている", printWaiting, true, logFile, Status{State: StateWaiting, LastExit: "78: EX_CONFIG"}, true},
+		{"出力が読めなくても誤りにしない", "まったく別の形式", true, logFile, Status{State: StateWaiting}, true},
+		{"stop した", "", true, logFile, Status{State: StateStopped}, false},
+		{"登録されていない", "", false, nil, Status{State: StateNotInstalled}, false},
+		// #97: launchd はログを作り直さないので、起動できずに待ち続ける
+		{"ログファイルが無い", printWaiting, true, nil,
+			Status{State: StateWaiting, LastExit: "78: EX_CONFIG", Log: LogFileMissing}, true},
+		{"stop したままログファイルが無い", "", true, nil, Status{State: StateStopped, Log: LogFileMissing}, false},
+		{"ログファイルがシンボリックリンク", printRunning, true, func(t *testing.T, path string) {
+			if err := os.Symlink(filepath.Join(t.TempDir(), "先"), path); err != nil {
+				t.Fatal(err)
+			}
+		}, Status{State: StateRunning, PID: 366, LastExit: "(never exited)", Log: LogFileReplaced}, true},
+		{"ログファイルがディレクトリ", printWaiting, true, func(t *testing.T, path string) {
+			if err := os.Mkdir(path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, Status{State: StateWaiting, LastExit: "78: EX_CONFIG", Log: LogFileDirectory}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -430,6 +446,9 @@ func TestStatus(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if tt.log != nil {
+				tt.log(t, m.Layout.LogPath(runnerLabel))
+			}
 			got, err := m.Status(context.Background(), runnerLabel)
 			if err != nil {
 				t.Fatal(err)
@@ -439,6 +458,39 @@ func TestStatus(t *testing.T) {
 				t.Errorf("Status = %+v, want %+v", got, tt.want)
 			}
 		})
+	}
+}
+
+// logFile は、使えるログファイルを置く。
+func logFile(t *testing.T, path string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte("前のログ\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLogFileStateFix(t *testing.T) {
+	tests := []struct {
+		state LogFileState
+		want  string
+	}{
+		{LogFileOK, ""},
+		{LogFileMissing, "sudo pochi service install agent で作り直す"},
+		{LogFileReplaced, "sudo pochi service install agent で作り直す"},
+		{LogFileDirectory, "中を確かめて取り除いてから、sudo pochi service install agent で作り直す"},
+	}
+	for _, tt := range tests {
+		if got := tt.state.Fix("agent"); got != tt.want {
+			t.Errorf("%v.Fix = %q, want %q", tt.state, got, tt.want)
+		}
+	}
+}
+
+// ClassifyLogFile は、「無い」以外の誤りを飲み込まない。
+func TestClassifyLogFileKeepsOtherErrors(t *testing.T) {
+	denied := &fs.PathError{Op: "lstat", Path: "/x", Err: fs.ErrPermission}
+	if _, err := ClassifyLogFile(nil, denied); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("err = %v, want 権限の不足", err)
 	}
 }
 

@@ -345,6 +345,25 @@ func serviceStatus(ctx context.Context, deps serviceDeps, labels []string, stdou
 			line += "\t前回の終了: " + st.LastExit
 		}
 		fmt.Fprintln(stdout, line)
+		if note := logNote(deps.manager.Layout, st); note != "" {
+			fmt.Fprintln(stdout, "  "+note)
+		}
 	}
 	return exitOK
+}
+
+// logNote は、ログファイルが使えないサービスに添える 1 行を返す。使えれば空。
+// launchd はログを LaunchDaemon の UserName として開き、root の所有の置き場には作り直せないので、
+// ログファイルが無いとジョブは EX_CONFIG で起動しない (#97)。動いている間は開いたままのファイルに書くが、
+// 次に起動し直すときに失敗する。
+func logNote(layout service.Layout, st service.Status) string {
+	if st.Log == service.LogFileOK {
+		return ""
+	}
+	when := "起動できない"
+	if st.State == service.StateRunning {
+		when = "次に起動し直すときに失敗する"
+	}
+	return fmt.Sprintf("注意: ログファイル %s が%s。launchd は作り直さないので%s。%s",
+		layout.LogPath(st.Label), st.Log, when, st.Log.Fix(service.Target(st.Label)))
 }
