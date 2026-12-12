@@ -214,7 +214,7 @@ pochi service status; ps -o lstart= -p "$(pochi service status | awk '$1=="agent
 ```
 
 (ランナーのログの時刻は UTC。エージェントの起動時刻と `Listening for Jobs` が、`last` の `console` のログインより前であればよい。
-`sync` が `ok` に戻ったことはログに出ないので、`checkedAt` で見る)
+`sync` が `ok` になったことは、直前に同期に失敗していたときしかログに出ない (#100) ので、`checkedAt` で見る)
 
 - [ ] 実機を再起動し、**誰もログインしないまま**、エージェントとランナーが動き出し、organization の一覧でオンラインに戻る `[0017]`
 - [ ] 起動直後 (ネットワークがまだ上がっていない) の失敗のあと、30 秒おきの作り直しで `sync` が `ok` に戻る `[0026]`

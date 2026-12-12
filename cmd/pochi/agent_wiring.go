@@ -109,13 +109,13 @@ func newWiring(deps agentDeps, m machine.Machine, model *state.Model, logger *lo
 		model:          model,
 		clock:          deps.clock,
 		logger:         logger,
-		syncProblems:   &repeated{logger: logger, prefix: "設定を同期できません: "},
-		configProblems: &repeated{logger: logger, prefix: "取り込んだ設定を使えません: "},
+		syncProblems:   newRepeated(logger, "設定を同期できません: ", "設定を同期できるようになりました"),
+		configProblems: newRepeated(logger, "取り込んだ設定を使えません: ", "取り込んだ設定を使えるようになりました"),
 		jobs:           map[state.JobID]state.JobInfo{},
 	}
 
 	keyPath := filepath.Join(layout.SecretsDir, filepath.Base(ghauth.DefaultPrivateKeyPath))
-	authProblems := &repeated{logger: logger, prefix: "GitHub のトークンを取れません: "}
+	authProblems := newRepeated(logger, "GitHub のトークンを取れません: ", "GitHub のトークンを取れるようになりました")
 	w.auth = newMachineAuth(
 		func(ctx context.Context) (ghauth.TokenSource, error) {
 			tokens, _, err := machineTokens(ctx, m, keyPath, deps.apiBaseURL)

@@ -53,7 +53,7 @@ func openLAN(deps agentDeps, address, tokenFile string, opts server.Options, log
 		return nil, nil, err
 	}
 	// 動いている間にトークンを読めなくなったら、誰も通さなくなる。理由は、変わったときだけ記録する
-	tokenErrors := &repeated{logger: logger, prefix: "別の端末からの閲覧を断っています: "}
+	tokenErrors := newRepeated(logger, "別の端末からの閲覧を断っています: ", "別の端末からの閲覧を、また受け付けています")
 	opts.LAN = &server.LANOptions{
 		Token:    lantoken.Open(tokenFile, tokenErrors.report).Token,
 		Names:    deps.localNames,

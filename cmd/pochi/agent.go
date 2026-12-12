@@ -298,7 +298,7 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 	}
 
 	// 負荷。対応していない OS では値なしのまま (snapshot の host は null) 動き続ける
-	hostErrors := &repeated{logger: logger, prefix: "負荷を取れません: "}
+	hostErrors := newRepeated(logger, "負荷を取れません: ", "負荷を取れるようになりました")
 	sampler := host.NewSampler(append([]host.Option{host.WithOnError(hostErrors.report)}, deps.samplerOptions...)...)
 	run(func() {
 		if err := sampler.Run(ctx); errors.Is(err, host.ErrUnsupported) {
@@ -309,7 +309,7 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 	// job hook の受け口と負荷を定期的に見て、状態へ写す。sampler は更新を知らせないので、ここで拾う
 	run(func() {
 		reader := jobhook.NewReader(*inbox)
-		hookErrors := &repeated{logger: logger, prefix: "job hook の受け口を読めません: "}
+		hookErrors := newRepeated(logger, "job hook の受け口を読めません: ", "job hook の受け口を読めるようになりました")
 		ticker := time.NewTicker(deps.pollInterval)
 		defer ticker.Stop()
 		for {
@@ -344,15 +344,23 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 }
 
 // repeated は、同じ失敗が続く間は最初の 1 回だけ記録する (ログは回していないので、周期ごとに書くと育ち続ける)。
+// 失敗のあとに直ったら、そのことを 1 行記録する (ログだけを見る人に、壊れたままに見せない。#100)。
 type repeated struct {
-	logger *log.Logger
-	prefix string
+	logger    *log.Logger
+	prefix    string
+	recovered string
 
 	mu   sync.Mutex
 	last string
 }
 
-// report は err を記録する。直前と同じ内容なら記録しない。nil を渡すと、失敗が止んだものとして次の失敗をまた記録する。
+// newRepeated は repeated を作る。失敗は prefix に続けて記録し、失敗のあとに直ったら recovered を記録する。
+func newRepeated(logger *log.Logger, prefix, recovered string) *repeated {
+	return &repeated{logger: logger, prefix: prefix, recovered: recovered}
+}
+
+// report は err を記録する。直前と同じ内容なら記録しない。nil を渡すと、失敗が止んだものとして、
+// 直前に失敗を記録していれば recovered を記録し、次の失敗をまた記録する。
 func (r *repeated) report(err error) {
 	msg := ""
 	if err != nil {
@@ -364,9 +372,11 @@ func (r *repeated) report(err error) {
 		return
 	}
 	r.last = msg
-	if msg != "" {
-		r.logger.Print(r.prefix + msg)
+	if msg == "" {
+		r.logger.Print(r.recovered)
+		return
 	}
+	r.logger.Print(r.prefix + msg)
 }
 
 // inboxGroup は、受け口 inbox に付けるグループの gid を返す。既定の受け口で、ランナーのグループがあれば、その gid

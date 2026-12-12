@@ -59,7 +59,8 @@ func WithTicker(newTicker func(time.Duration) (ticks <-chan time.Time, stop func
 	return func(s *Sampler) { s.newTicker = newTicker }
 }
 
-// WithOnError は、取得に失敗した周期ごとに呼ばれる関数を渡す (ログ用)。Run のゴルーチンから呼ばれる。
+// WithOnError は、周期ごとに取得の結果を受け取る関数を渡す (ログ用)。失敗した周期にはその誤りが、取れた周期には nil が届く
+// (失敗から戻ったことを知れるように)。Run のゴルーチンから呼ばれる。
 // ErrUnsupported は Run の戻り値で返すので、ここには来ない。
 func WithOnError(onError func(error)) Option {
 	return func(s *Sampler) { s.onError = onError }
@@ -88,13 +89,12 @@ func (s *Sampler) Run(ctx context.Context) error {
 	ticks, stop := s.newTicker(s.interval)
 	defer stop()
 	for {
-		if err := s.sample(); err != nil {
-			if errors.Is(err, ErrUnsupported) {
-				return err
-			}
-			if s.onError != nil {
-				s.onError(err)
-			}
+		err := s.sample()
+		if errors.Is(err, ErrUnsupported) {
+			return err
+		}
+		if s.onError != nil {
+			s.onError(err)
 		}
 		select {
 		case <-ctx.Done():

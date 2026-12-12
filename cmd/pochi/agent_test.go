@@ -401,17 +401,18 @@ func TestAgentArgumentErrors(t *testing.T) {
 	}
 }
 
+// 同じ失敗が続く間は 1 回だけ記録し、失敗のあとに直ったら 1 行記録する。失敗する前の成功では何も書かない。
 func TestRepeatedLogsOnlyChanges(t *testing.T) {
 	var buf bytes.Buffer
-	r := &repeated{logger: log.New(&buf, "", 0), prefix: "失敗: "}
-	for _, msg := range []string{"a", "a", "b", "", "", "b", "b"} {
+	r := newRepeated(log.New(&buf, "", 0), "失敗: ", "戻った")
+	for _, msg := range []string{"", "a", "a", "b", "", "", "b", "b"} {
 		if msg == "" {
 			r.report(nil)
 			continue
 		}
 		r.report(fmt.Errorf("%s", msg))
 	}
-	if got, want := buf.String(), "失敗: a\n失敗: b\n失敗: b\n"; got != want {
+	if got, want := buf.String(), "失敗: a\n失敗: b\n戻った\n失敗: b\n"; got != want {
 		t.Errorf("記録 = %q, want %q", got, want)
 	}
 }
