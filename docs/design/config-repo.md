@@ -28,6 +28,11 @@ pochi-config/
 設定リポジトリを作るのは人です (GitHub App にはリポジトリを作る権限を持たせません)。`pochi init` は作り方と、そのマシンの `pochi.yaml` の雛形を表示し、
 用意されるのを待ちます。template を使わなくても、空のリポジトリに雛形を置けば始められます ([ADR-0025](../decisions/0025-init-and-machine-settings.md))。
 `pochi validate` をその CI で動かし、壊れた設定をマージ前に止めます。
+雛形の CI (`validate`) は GitHub ホストのランナー (`ubuntu-latest`) で動きます。organization が GitHub ホストのランナーの枠を使い切ったときのために、
+Actions の変数 `POCHI_VALIDATE_RUNS_ON` (`runs-on` に渡すラベルの JSON の配列) でセルフホストのランナーへ切り替えられます。
+この変数の名前は pochi が決めた約束なので変えません。切り替えは逃げ道で、既定は変えません。
+自分のランナーで検査すると、そのランナーが壊れているときに、直す設定の PR を検査できず、`validate` を必須のチェックにしていると詰むためです
+(戻すときは変数を消す。注意は雛形の README に書く)。
 template リポジトリの中身の正本は、このリポジトリの [`templates/config/`](../../templates/config/) です
 ([ADR-0019](../decisions/0019-yaml-subset-and-config-template.md))。
 `templates/config/` を直したら、マージのあとで template リポジトリ ([`shinyaoguri/pochi-config-template`](https://github.com/shinyaoguri/pochi-config-template)) へ同じ中身を写します (当面は手で。template から作ったリポジトリには、写したあとの変更は届きません)。
