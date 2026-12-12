@@ -38,7 +38,7 @@ type Layout struct {
 	// User をこのグループのメンバーにし、エージェントはランナーの印と job hooks の受け口をグループの権限で読む。
 	// RunnerUser には、User の持ち物を読む権限も sudo も与えない。
 	RunnerUser, RunnerGroup string
-	// DataDir は pochi のデータの根。User のほかは通り抜けだけができる (中の一覧は見えない)。
+	// DataDir は pochi のデータの根。RunnerUser はグループで一覧でき、ほかの人は通り抜けだけができる (#94)。
 	DataDir string
 	// HomeDir は User のホーム。
 	HomeDir string
@@ -113,8 +113,10 @@ func (l Layout) Dirs() []Placement {
 		return Placement{Desc: desc, Path: dir, Owner: owner, Group: group, Mode: fs.ModeDir | perm}
 	}
 	return []Placement{
-		// RunnerUser が下のランナーの置き場・ホーム・hook へ通り抜けられるようにする。一覧は見せない
-		place("データの根を作る ("+l.User+" のほかは通り抜けだけできる)", l.DataDir, l.User, l.Group, 0o711),
+		// RunnerUser は、グループで一覧して下のランナーの置き場・ホーム・hook へ通り抜けられる。actions/runner が、ランナーの
+		// ディレクトリから / までを一覧できることを求めるため (#94)。見えるのは直下の名前だけで、中は User だけが読める。
+		// ほかの人は通り抜けだけ (sudo なしの pochi install が、ランナーの置き場を調べられるように)
+		place("データの根を作る ("+l.RunnerUser+" はグループで一覧でき、ほかの人は通り抜けだけできる)", l.DataDir, l.User, l.RunnerGroup, 0o751),
 		place("ホームを作る", l.HomeDir, l.User, l.Group, 0o700),
 		place("秘密情報の置き場を作る", l.SecretsDir, l.User, l.Group, 0o700),
 		place("ジョブのホームを作る", l.RunnerHomeDir, l.RunnerUser, l.RunnerGroup, 0o700),

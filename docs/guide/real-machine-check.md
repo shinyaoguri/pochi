@@ -59,7 +59,7 @@ ls -ld /var/pochi /var/pochi/* /Library/Logs/pochi
 ls -l /Library/Logs/pochi
 ```
 
-- [ ] 置き場の所有者と mode が [ADR-0036](../decisions/0036-separate-runner-user.md) の表のとおり: `/var/pochi` は `_pochi` で 711、`home`・`secrets` は `_pochi` で 700、
+- [ ] 置き場の所有者と mode が [ADR-0036](../decisions/0036-separate-runner-user.md) の表のとおり: `/var/pochi` は `_pochi:_pochirunner` で 751、`home`・`secrets` は `_pochi` で 700、
   `runner-home` は `_pochirunner` で 700、`runners` と各ランナーは `_pochirunner:_pochirunner` で 750 (印 `.pochi-runner.json` は 640)、
   `hooks` は `_pochi` で 755、`hooks/inbox` は `_pochi:_pochirunner` で 770 `[0036]`
 - [ ] `/Library/Logs/pochi` が `root wheel` で 755、中のログファイルがエージェントは `_pochi`・ランナーは `_pochirunner` の所有で 644 `[0017]`・#54
@@ -144,13 +144,14 @@ curl -sN http://127.0.0.1:27624/v1/events
 
 ### ジョブから届かないこと
 
-`sleep` のジョブの代わりに次のステップを流す。**どれも失敗する (拒否される) のが正しい**ので、`continue-on-error: true` を付け、出力を記録する。
+`sleep` のジョブの代わりに次のステップを流す。`id` と `ls /var/pochi` のほかは**失敗する (拒否される) のが正しい**ので、`continue-on-error: true` を付け、出力を記録する。
 
 ```yaml
       - run: id
       - run: cat /var/pochi/secrets/app-private-key.pem
         continue-on-error: true
-      - run: ls /var/pochi /var/pochi/config
+      - run: ls /var/pochi
+      - run: ls /var/pochi/config
         continue-on-error: true
       - run: echo x >> /var/pochi/hooks/job-started.sh
         continue-on-error: true
@@ -161,7 +162,7 @@ curl -sN http://127.0.0.1:27624/v1/events
 ```
 
 - [ ] `id` が `_pochirunner` で、`_pochi` のグループを持たない `[0036]`
-- [ ] 秘密鍵・`/var/pochi` の一覧・設定を読めず、hook のスクリプトに書けない `[0036]`
+- [ ] 秘密鍵・設定を読めず、hook のスクリプトに書けない。`/var/pochi` は直下の名前だけが見える (actions/runner が親の一覧を求めるため。#94) `[0036]`
 - [ ] `sudo` が何も通らない (パスワードを求めて失敗する) `[0036]`
 - [ ] 実機で `sudo -u _pochi sudo -n -l -u _pochirunner /usr/local/bin/pochi runner-user add` が通り、
   `sudo -u _pochirunner sudo -n -l` は何も許していない `[0036]`
