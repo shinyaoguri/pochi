@@ -122,9 +122,17 @@ func (r *Reconciler) remove(ctx context.Context, name string, reason Reason) (re
 		}
 		r.opts.Logf("ランナー %s の LaunchDaemon を外しました", name)
 	}
-	if err := r.opts.Runners.Remove(ctx, name); err != nil {
+	if reason == ReasonMissing {
+		// GitHub の側に登録が無いので、解除せずに手元だけ片付ける (config.sh remove は消す相手が無くて失敗しうる)
+		err = r.opts.Runners.Forget(name)
+	} else {
+		err = r.opts.Runners.Remove(ctx, name)
+	}
+	if err != nil {
 		return false, &Failure{Step: StepUnregister, Name: name, Message: err.Error()}
 	}
+	// 同じ名前で作り直したランナーを、作り直す前の一覧で「また消えた」と数えない
+	delete(r.absentSince, name)
 	r.opts.Logf("ランナー %s を削除しました (%s)", name, reason)
 	return true, nil
 }

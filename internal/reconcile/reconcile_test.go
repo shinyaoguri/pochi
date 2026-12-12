@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -545,4 +546,146 @@ func TestRunStartsWhenConfigArrives(t *testing.T) {
 	f.r.Trigger()
 	f.nextTimer()
 	wantCalls(t, f.m.took(), "register mac-1 org:lab/Default[]", "install mac-1")
+}
+
+// GitHub の一覧から消えたランナー (docs/decisions/0035) は、続けて MissingAfter 見えなかったら、
+// 登録を解除せずに手元を片付け、同じ枠に作り直す。作り直した直後の古い一覧では、また消えたとは数えない。
+func TestMissingRunnerIsRecreatedAfterGrace(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(1)), rn("mac-1"))
+	f.setListing("mac-1")
+	wantCalls(t, f.pass())
+
+	// 見えなくなってから MissingAfter の 1 秒前までは、登録済みとして扱う
+	f.clock.advance(time.Minute)
+	f.setListing()
+	wantCalls(t, f.pass())
+	f.clock.advance(DefaultMissingAfter - time.Second)
+	f.setListing()
+	wantCalls(t, f.pass())
+	if st := wantState(t, f, StateOK); st.Runners[0].Missing {
+		t.Fatal("猶予の内なのに Missing")
+	}
+
+	// ちょうど MissingAfter で、消えたとみなす
+	f.clock.advance(time.Second)
+	f.setListing()
+	wantCalls(t, f.pass(), "uninstall mac-1", "forget mac-1", "register mac-1 org:lab/Default[]", "install mac-1")
+	wantState(t, f, StateOK)
+	if !slices.ContainsFunc(f.logs, func(l string) bool { return strings.Contains(l, "mac-1 を削除しました (missing)") }) {
+		t.Errorf("記録 = %q", f.logs)
+	}
+
+	// 一覧はまだ作り直す前のもの。同じ名前のランナーを、また消えたとは数えない
+	wantCalls(t, f.pass())
+	f.clock.advance(time.Minute)
+	f.setListing("mac-1")
+	wantCalls(t, f.pass())
+	wantState(t, f, StateOK)
+}
+
+// 一覧が無い・古い (読めない間) なら、どれだけ見えなくても作り直さない。
+func TestMissingNeedsFreshListing(t *testing.T) {
+	t.Run("一覧を渡さない", func(t *testing.T) {
+		f := newFixture(t, cfgOf(lab(1)), rn("mac-1"))
+		f.r.opts.Listing = nil
+		for range 3 {
+			f.clock.advance(DefaultMissingAfter)
+			wantCalls(t, f.pass())
+		}
+	})
+	t.Run("一度も読めていない", func(t *testing.T) {
+		f := newFixture(t, cfgOf(lab(1)), rn("mac-1"))
+		f.listing = &Listing{Org: "lab", MachineID: machine}
+		for range 3 {
+			f.clock.advance(DefaultMissingAfter)
+			wantCalls(t, f.pass())
+		}
+	})
+	for _, tt := range []struct {
+		name  string
+		age   time.Duration
+		recre bool
+	}{
+		{"ちょうど ListingFreshFor 前の一覧は使う", DefaultListingFreshFor, true},
+		{"ListingFreshFor を 1 秒過ぎた一覧は使わない", DefaultListingFreshFor + time.Second, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t, cfgOf(lab(1)), rn("mac-1"))
+			f.setListing()
+			wantCalls(t, f.pass())
+			f.clock.advance(DefaultMissingAfter)
+			f.setListing()
+			f.clock.advance(tt.age)
+			if got := f.pass(); tt.recre != (len(got) > 0) {
+				t.Errorf("呼び出し = %q", got)
+			}
+		})
+	}
+}
+
+// 途中で一覧に現れたら、見えなかった時間を数え直す。
+func TestMissingCountRestartsWhenListed(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(1)), rn("mac-1"))
+	f.setListing()
+	wantCalls(t, f.pass())
+	f.clock.advance(5 * time.Minute)
+	f.setListing("mac-1")
+	wantCalls(t, f.pass())
+	f.clock.advance(time.Minute)
+	f.setListing()
+	wantCalls(t, f.pass()) // ここから数え直す
+	f.clock.advance(DefaultMissingAfter - time.Second)
+	f.setListing()
+	wantCalls(t, f.pass())
+	f.clock.advance(time.Second)
+	f.setListing()
+	wantCalls(t, f.pass(), "uninstall mac-1", "forget mac-1", "register mac-1 org:lab/Default[]", "install mac-1")
+}
+
+// 一覧と比べるのは、一覧を読んだ organization (大文字小文字は問わない) とマシン ID のランナーだけ。
+// ジョブを実行中なら、消えたとみなしても待つ。
+func TestMissingJudgesOnlyListedOrgAndMachine(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(1), entry("org:other", "Default", 1), lab(1, "gpu")),
+		rn("mac-1", scope("org:LAB")),
+		rn("mac-2", scope("org:other")),
+		rn("mac-3", labels("gpu"), busy),
+		rn("old-1", otherMachine, busy))
+	f.setListing()
+	wantCalls(t, f.pass())
+	f.clock.advance(DefaultMissingAfter)
+	f.setListing()
+	wantCalls(t, f.pass(), "uninstall mac-1", "forget mac-1", "register mac-1 org:lab/Default[]", "install mac-1")
+	st := wantState(t, f, StateSyncing)
+	if got := describeAll(st.Pending); !reflect.DeepEqual(got, []string{
+		// 待つ枠の指定は、連番の小さい順に割り当てる (Plan の規則)
+		"wait old-1 unlisted busy -> org:lab/Default[gpu]",
+		"wait mac-3 missing busy",
+	}) {
+		t.Errorf("Pending = %q", got)
+	}
+	for _, r := range st.Runners {
+		if want := r.Name == "mac-3"; r.Missing != want {
+			t.Errorf("%s の Missing = %v", r.Name, r.Missing)
+		}
+	}
+}
+
+// 手元の片付けに失敗したら、次の周期でやり直す (見えなかった時間は数え直さない)。
+func TestMissingForgetFailureIsRetried(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(1)), rn("mac-1"))
+	f.setListing()
+	f.pass()
+	f.clock.advance(DefaultMissingAfter)
+	f.setListing()
+	f.m.set(func() { f.m.removeErr["mac-1"] = errBoom })
+	wantCalls(t, f.pass(), "uninstall mac-1", "forget-failed mac-1")
+	st := wantState(t, f, StateSyncing)
+	if len(st.Failures) != 1 || st.Failures[0].Step != StepUnregister {
+		t.Fatalf("Failures = %+v", st.Failures)
+	}
+	f.m.set(func() { delete(f.m.removeErr, "mac-1") })
+	f.clock.advance(time.Minute)
+	f.setListing()
+	wantCalls(t, f.pass(), "forget mac-1", "register mac-1 org:lab/Default[]", "install mac-1")
+	wantState(t, f, StateOK)
 }

@@ -197,6 +197,24 @@ func (f fakeRunners) Remove(ctx context.Context, name string) error {
 	return nil
 }
 
+func (f fakeRunners) Forget(name string) error {
+	f.m.mu.Lock()
+	defer f.m.mu.Unlock()
+	if f.m.installed[name] {
+		panic("LaunchDaemon が登録されたままのランナー " + name + " を消そうとした")
+	}
+	if _, ok := f.m.instances[name]; !ok {
+		return runner.ErrNotManaged
+	}
+	if err := lookup(f.m.removeErr, name); err != nil {
+		f.m.record("forget-failed %s", name)
+		return err
+	}
+	delete(f.m.instances, name)
+	f.m.record("forget %s", name)
+	return nil
+}
+
 type fakeServices struct{ m *machineState }
 
 func (f fakeServices) Installed(ctx context.Context, name string) (bool, error) {
@@ -274,6 +292,8 @@ type fixture struct {
 
 	cfgMu sync.Mutex
 	cfg   *config.Config
+	// listing は Options.Listing が返す値。nil なら Options.Listing を渡さない (newFixture のまま)。
+	listing *Listing
 }
 
 type fakeTimer struct {
@@ -299,7 +319,17 @@ func newFixture(t *testing.T, cfg *config.Config, runners ...Runner) *fixture {
 		Runners:  fakeRunners{f.m},
 		Services: fakeServices{f.m},
 		Activity: f.m.activityOf,
-		Now:      f.clock.Now,
+		Listing: func() Listing {
+			f.cfgMu.Lock()
+			defer f.cfgMu.Unlock()
+			if f.listing == nil {
+				return Listing{}
+			}
+			l := *f.listing
+			l.Names = slices.Clone(l.Names)
+			return l
+		},
+		Now: f.clock.Now,
 		NewTimer: func(at time.Time) (<-chan time.Time, func()) {
 			ft := fakeTimer{at: at, fire: make(chan time.Time, 1)}
 			f.timers <- ft
@@ -312,6 +342,13 @@ func newFixture(t *testing.T, cfg *config.Config, runners ...Runner) *fixture {
 	}
 	f.r = r
 	return f
+}
+
+// setListing は、GitHub の一覧を、いまの時刻に names で確かめたことにする。
+func (f *fixture) setListing(names ...string) {
+	f.cfgMu.Lock()
+	defer f.cfgMu.Unlock()
+	f.listing = &Listing{Org: "lab", MachineID: machine, Names: names, CheckedAt: f.clock.Now()}
 }
 
 func (f *fixture) setConfig(cfg *config.Config) {
