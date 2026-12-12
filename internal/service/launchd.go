@@ -5,8 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -123,27 +123,84 @@ func (m *Manager) PlanInstall(ctx context.Context, job Job) ([]Step, error) {
 
 // logSteps は、job のログファイルを用意する操作を返す。用意できていれば何も返さない。
 //
-// ログの置き場は root の所有なので、隠しユーザーはその中の名前を差し替えられない。launchd がログを
-// root と UserName のどちらで開いても書けるよう、ファイルは UserName の所有で先に作っておく (#54)。
+// ログの置き場は root の所有なので、隠しユーザーはその中の名前を差し替えられない。launchd はログを UserName として
+// 開く (docs/decisions/0017 の「実機で確かめたこと」) ので、ファイルは UserName の所有で先に作っておく (#54)。
 // 置き場が隠しユーザーの所有だった頃に差し替えられたもの (シンボリックリンク・ほかに名前を持つファイルなど) は、
-// 消して作り直す。ファイルの中身 (それまでのログ) は残す。
+// 消して作り直す。使えるファイルなら触らない (それまでのログを残す)。
 func (m *Manager) logSteps(job Job) ([]Step, error) {
 	path := job.LogPath
 	info, err := os.Lstat(path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-	case err != nil:
+	state, err := ClassifyLogFile(info, err)
+	if err != nil {
 		return nil, fmt.Errorf("service: ログファイルを確かめられない: %w", err)
-	case safeLogFile(info):
+	}
+	switch state {
+	case LogFileOK:
 		return nil, nil
-	default:
-		if info.IsDir() {
-			return nil, fmt.Errorf("service: ログファイルの場所 %s がディレクトリになっている", path)
-		}
+	case LogFileDirectory:
+		return nil, fmt.Errorf("service: ログファイルの場所 %s がディレクトリになっている", path)
+	case LogFileReplaced:
 		steps := []Step{{Kind: StepRemoveFile, Desc: "差し替えられたログファイルを消す", Path: path}}
 		return append(steps, m.createLogStep(job)), nil
 	}
 	return []Step{m.createLogStep(job)}, nil
+}
+
+// LogFileState は、LaunchDaemon のログファイルの様子。
+type LogFileState int
+
+const (
+	// LogFileOK はそのまま使える (通常のファイルで、ほかに名前を持たない)。
+	LogFileOK LogFileState = iota
+	// LogFileMissing は無い。launchd は作り直さず、ジョブは EX_CONFIG で起動しなくなる (#97)。
+	LogFileMissing
+	// LogFileReplaced はシンボリックリンク・ほかに名前を持つファイルなどに差し替えられている。
+	LogFileReplaced
+	// LogFileDirectory はディレクトリになっている。中身があるかもしれないので、pochi は消さない。
+	LogFileDirectory
+)
+
+// String は、「ログファイル … が」に続ける言い方を返す。
+func (s LogFileState) String() string {
+	switch s {
+	case LogFileOK:
+		return "使える"
+	case LogFileMissing:
+		return "無い"
+	case LogFileReplaced:
+		return "通常のファイルでない (シンボリックリンクか、ほかに名前を持つ)"
+	case LogFileDirectory:
+		return "ディレクトリになっている"
+	}
+	return fmt.Sprintf("LogFileState(%d)", int(s))
+}
+
+// Fix は、target (`agent`・`runner/<名前>`) のログファイルがこの様子のときの直し方を返す。使えるなら空。
+func (s LogFileState) Fix(target string) string {
+	install := "sudo pochi service install " + target
+	switch s {
+	case LogFileOK:
+		return ""
+	case LogFileDirectory:
+		return "中を確かめて取り除いてから、" + install + " で作り直す"
+	}
+	return install + " で作り直す"
+}
+
+// ClassifyLogFile は、ログファイルを os.Lstat した結果 (info・err) から様子を決める。
+// err が「無い」以外の誤りなら、それを返す。
+func ClassifyLogFile(info fs.FileInfo, err error) (LogFileState, error) {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return LogFileMissing, nil
+	case err != nil:
+		return LogFileOK, err
+	case info.IsDir():
+		return LogFileDirectory, nil
+	case !safeLogFile(info):
+		return LogFileReplaced, nil
+	}
+	return LogFileOK, nil
 }
 
 func (m *Manager) createLogStep(job Job) Step {
@@ -247,6 +304,9 @@ type Status struct {
 	PID int
 	// LastExit は launchd が覚えている、前回の終わり方 (`0`・`(never exited)` など)。分からなければ空。
 	LastExit string
+	// Log はログファイルの様子。plist が置かれているときだけ調べる。調べられなければ LogFileOK のまま
+	// (表示の補助なので、状態そのものを誤りにはしない。確かめるのは pochi doctor の log-files)。
+	Log LogFileState
 }
 
 // Status はサービスの状態を返す。読むだけで、管理者権限は要らない。
@@ -255,19 +315,24 @@ func (m *Manager) Status(ctx context.Context, label string) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	if !isLoaded {
+	st := Status{State: StateWaiting}
+	if isLoaded {
+		st = parsePrint(out)
+	} else {
 		hasPlist, err := m.installed(label)
 		if err != nil {
 			return Status{}, err
 		}
-		state := StateNotInstalled
-		if hasPlist {
-			state = StateStopped
+		if !hasPlist {
+			return Status{Label: label, State: StateNotInstalled}, nil
 		}
-		return Status{Label: label, State: state}, nil
+		st.State = StateStopped
 	}
-	st := parsePrint(out)
 	st.Label = label
+	info, err := os.Lstat(m.Layout.LogPath(label))
+	if log, err := ClassifyLogFile(info, err); err == nil {
+		st.Log = log
+	}
 	return st, nil
 }
 
@@ -301,20 +366,5 @@ func parsePrint(out []byte) Status {
 
 // Labels は plist が置かれている pochi のサービスのラベルを、名前順に返す。
 func (m *Manager) Labels() ([]string, error) {
-	entries, err := os.ReadDir(m.Layout.LaunchDaemonsDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("service: plist の置き場を読めない: %w", err)
-	}
-	var labels []string
-	for _, entry := range entries {
-		label, ok := strings.CutSuffix(entry.Name(), ".plist")
-		if ok && strings.HasPrefix(label, LabelPrefix) {
-			labels = append(labels, label)
-		}
-	}
-	sort.Strings(labels)
-	return labels, nil
+	return m.Layout.InstalledLabels()
 }

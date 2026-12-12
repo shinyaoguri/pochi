@@ -8,10 +8,13 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -169,6 +172,37 @@ func (l Layout) PlistPath(label string) string {
 // LogPath はラベルに対応するログの場所 (agent.log・runner.<名前>.log)。
 func (l Layout) LogPath(label string) string {
 	return filepath.Join(l.LogDir, strings.TrimPrefix(label, LabelPrefix)+".log")
+}
+
+// LogPlacement は、ラベルに対応するログファイルの場所と、あるべき所有者・権限 (Manager.PlanInstall が用意するもの)。
+// launchd はログを LaunchDaemon の UserName として開くので、そのジョブを動かすユーザーの持ち物にする。
+// 管理者が sudo なしで読めるよう、誰でも読める。
+func (l Layout) LogPlacement(label string) Placement {
+	owner, group := l.User, l.Group
+	if strings.HasPrefix(label, LabelPrefix+runnerPrefix) {
+		owner, group = l.RunnerUser, l.RunnerGroup
+	}
+	return Placement{Desc: "ログファイルを用意する", Path: l.LogPath(label), Owner: owner, Group: group, Mode: 0o644}
+}
+
+// InstalledLabels は、plist が置かれている pochi のサービスのラベルを、名前順に返す。置き場が無ければ空。
+func (l Layout) InstalledLabels() ([]string, error) {
+	entries, err := os.ReadDir(l.LaunchDaemonsDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("service: plist の置き場を読めない: %w", err)
+	}
+	var labels []string
+	for _, entry := range entries {
+		label, ok := strings.CutSuffix(entry.Name(), ".plist")
+		if ok && strings.HasPrefix(label, LabelPrefix) {
+			labels = append(labels, label)
+		}
+	}
+	sort.Strings(labels)
+	return labels, nil
 }
 
 // AgentLabel はエージェントの LaunchDaemon のラベル。

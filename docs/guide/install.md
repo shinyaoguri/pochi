@@ -140,6 +140,8 @@ sudo pochi uninstall
 
 ## ログと様子
 
-- エージェントとランナーの標準出力: `/Library/Logs/pochi/agent.log`・`/Library/Logs/pochi/runner.<名前>.log` (sudo なしで読める)
+- エージェントとランナーの標準出力: `/Library/Logs/pochi/agent.log`・`/Library/Logs/pochi/runner.<名前>.log` (sudo なしで読める)。
+  中身を空にしたいときも、ファイルは消さない (`: > ファイル` で空にする)。launchd はログファイルを作り直さないので、消すとエージェントやランナーが起動しなくなる。
+  消えてしまったら、`pochi service status` に注意が出る。`sudo pochi service install agent` (ランナーは `runner/<名前>`) で作り直し、起こし直す
 - LaunchDaemon の状態: `pochi service status`
 - 設定の抜け (ディスクの暗号化・共有サービス・置き場の権限など): `sudo pochi doctor` ([doctor.md](doctor.md))

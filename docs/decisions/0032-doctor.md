@@ -38,6 +38,7 @@ id は安定した名前で、表示の文面を変えても変えない (状態
 | `screen-sharing` | 画面共有が有効でないか | `launchctl print system/com.apple.screensharing` | ○ | ○ | ○ |
 | `firewall` | アプリケーションファイアウォール | `socketfilterfw --getglobalstate` | ○ | ○ | ○ |
 | `data-permissions` | `/var/pochi` と下のディレクトリ、ログの置き場の所有者・グループと権限。`_pochi` が `_pochirunner` のグループに入っているか ([0036](0036-separate-runner-user.md)) | `lstat` と `user.Lookup(...).GroupIds`。期待値は `service.Layout.Dirs` | △ (`/var/pochi` とログの置き場だけ見える) | ○ | ○ |
+| `log-files` | 登録されている LaunchDaemon ごとに、ログファイルがあり、通常のファイルで、ジョブのユーザーの持ち物か (#97)。launchd はログを `UserName` として開き、root の所有の置き場には作り直せないので、消えるとジョブは `EX_CONFIG` で起動しなくなる ([0017](0017-launchdaemon-service-layout.md)) | `lstat`。期待値は `service.Layout.LogPlacement`。無い・差し替えられているものの直し方は `sudo pochi service install <対象>` | ○ | ○ | ○ |
 | `private-key` | GitHub App の秘密鍵の所有者と権限 | `lstat`。条件は `ghauth` が読むときと同じ | × | ○ | ○ |
 | `sudoers` | `/etc/sudoers.d/pochi` の文面と、許しているバイナリを書き換えられないこと | `service.SudoersBinary`・`service.CheckSudoersBinary` | △ (文面は 0440 で読めない) | △ (同じ) | ○ |
 | `runner-version` | 導入済みのランナーが最新か | ランナーの置き場と GitHub Releases API (認証なし) | × | ○ | ○ |

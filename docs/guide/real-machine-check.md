@@ -63,7 +63,8 @@ sudo sh -c 'ls -ld /var/pochi /var/pochi/* /var/pochi/runners/* /var/pochi/hooks
 - [ ] `/Library/Logs/pochi` が `root wheel` で 755、中のログファイルがエージェントは `_pochi`・ランナーは `_pochirunner` の所有で 644 `[0017]`・#54
 - [ ] ログファイルに追記されている (`tail /Library/Logs/pochi/agent.log`) `[0017]`
 - [ ] ログファイルを消して `sudo launchctl kickstart -k system/io.github.shinyaoguri.pochi.agent` すると、ファイルは作られず、
-  `pochi service status` が `agent waiting 前回の終了: 78: EX_CONFIG` になる (launchd は `UserName` で開くので、root の所有の置き場に作り直せない。#66 で確かめた)。
+  `pochi service status` が `agent waiting 前回の終了: 78: EX_CONFIG` になり、その下に「ログファイル … が無い」と `sudo pochi service install agent` の注意が出る
+  (launchd は `UserName` で開くので、root の所有の置き場に作り直せない。#66 で確かめた)。`pochi doctor` の「LaunchDaemon のログファイル」が警告になる。
   **そのあと `sudo pochi service install agent` で、ログファイルが `_pochi` の所有で作り直され、エージェントが `running` に戻る** `[0017]`・#97
 
 ### 設定の抜けの検査

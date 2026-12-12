@@ -178,6 +178,68 @@ func (c *Checker) checkDataPermissions(context.Context) finding {
 	return ok("どれも想定どおり")
 }
 
+// checkLogFiles は、登録されている LaunchDaemon ごとに、ログファイルが用意したとき (service.Layout.LogPlacement) のままかを調べる。
+//
+// launchd はログを LaunchDaemon の UserName として開き、root の所有の置き場には作り直せない。消えたり、開けない持ち主に
+// 変わったりすると、ジョブは EX_CONFIG で起動しなくなる (#97)。エージェントが動いている間は、ランナーのログが消えたことを
+// 画面の警告で知らせられる。エージェント自身のログが消えると起動しないので、CLI でしか気付けない。
+func (c *Checker) checkLogFiles(context.Context) finding {
+	labels, err := c.Layout.InstalledLabels()
+	switch {
+	case isDenied(err):
+		return unknown(hintRoot, "%s を読む権限が無い", c.Layout.LaunchDaemonsDir)
+	case err != nil:
+		return unknown("", "%s", message(err))
+	case len(labels) == 0:
+		return unknown(hintInit, "登録されている LaunchDaemon がまだ無い")
+	}
+	var problems, hints, skipped []string
+	denied := false
+	for _, label := range labels {
+		p := c.Layout.LogPlacement(label)
+		info, err := c.lstat(p.Path)
+		state, err := service.ClassifyLogFile(info, err)
+		if err != nil {
+			reason := "調べられない"
+			if isDenied(err) {
+				denied, reason = true, "読む権限が無い"
+			}
+			skipped = append(skipped, fmt.Sprintf("%s (%s)", p.Path, reason))
+			continue
+		}
+		if state != service.LogFileOK {
+			problems = append(problems, fmt.Sprintf("%s が%s", p.Path, state))
+			hints = append(hints, state.Fix(service.Target(label)))
+			continue
+		}
+		uid, err := c.lookupUID(p.Owner)
+		if err != nil {
+			skipped = append(skipped, fmt.Sprintf("%s (ユーザー %s が分からない)", p.Path, p.Owner))
+			continue
+		}
+		gid, err := c.lookupGID(p.Group)
+		if err != nil {
+			skipped = append(skipped, fmt.Sprintf("%s (グループ %s が分からない)", p.Path, p.Group))
+			continue
+		}
+		if err := p.Check(info, uid, gid); err != nil {
+			// 作り直すと中身 (それまでのログ) が消えるので、pochi service install は持ち主を直さない。手で直す
+			problems = append(problems, message(err))
+			hints = append(hints, fmt.Sprintf("sudo chown %s:%s %s と sudo chmod %o %s で直す", p.Owner, p.Group, p.Path, p.Mode.Perm(), p.Path))
+		}
+	}
+
+	switch {
+	case len(problems) > 0:
+		return warning(strings.Join(hints, "。"), "%s", strings.Join(problems, "、"))
+	case denied:
+		return unknown(hintRoot, "調べられないログファイルがある: %s", strings.Join(skipped, "、"))
+	case len(skipped) > 0:
+		return unknown("", "調べられないログファイルがある: %s", strings.Join(skipped, "、"))
+	}
+	return ok("%d 個のログファイルがどれも想定どおり", len(labels))
+}
+
 // ownedBy は、info の持ち主が name のユーザーかを返す。分からなければ false。
 func (c *Checker) ownedBy(info fs.FileInfo, name string) bool {
 	uid, err := c.lookupUID(name)

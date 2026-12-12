@@ -122,6 +122,7 @@ func newFixture(t *testing.T) *fixture {
 	write(t, key, "鍵の代わり (doctor は中身を読まない)", 0o600)
 	write(t, l.SudoersFile, string(sudoers), 0o440)
 	write(t, l.PlistPath(service.AgentLabel()), "", 0o644)
+	write(t, l.LogPath(service.AgentLabel()), "エージェントのログ\n", 0o644)
 	if err := machine.Save(l.MachineFile, machine.Machine{
 		ID: "mac-1", Org: "mylab", AppID: 1, ConfigRepo: machine.DefaultConfigRepo("mylab", "mac-1"),
 	}); err != nil {
@@ -180,6 +181,14 @@ func newFixture(t *testing.T) *fixture {
 	c.now = func() time.Time { return testNow }
 	f.Checker = c
 	return f
+}
+
+// runnerLabel は、テストで足すランナーの LaunchDaemon のラベル。
+const runnerLabel = service.LabelPrefix + "runner.mac-1-1"
+
+// agentLog は、エージェントのログファイルの場所。
+func (f *fixture) agentLog() string {
+	return f.Layout.LogPath(service.AgentLabel())
 }
 
 func (f *fixture) deny(op, path string) error {
@@ -343,6 +352,45 @@ func TestChecks(t *testing.T) {
 		}, Unknown, "ユーザー _pochi が分からない", ""},
 		{"pochi init の前", DataPermissions, func(t *testing.T, f *fixture) { remove(t, f.Layout.DataDir) }, Unknown, "まだ無い", "pochi init"},
 
+		{"想定どおり", LogFiles, nil, OK, "1 個のログファイル", ""},
+		{"想定より厳しい", LogFiles, func(t *testing.T, f *fixture) { chmod(t, f.agentLog(), 0o600) }, OK, "", ""},
+		// #97: launchd は作り直さないので、エージェントもランナーも起動しなくなる
+		{"エージェントのログが無い", LogFiles, func(t *testing.T, f *fixture) { remove(t, f.agentLog()) }, Warning,
+			"agent.log が無い", "sudo pochi service install agent で作り直す"},
+		{"ランナーのログだけ無い", LogFiles, func(t *testing.T, f *fixture) {
+			write(t, f.Layout.PlistPath(runnerLabel), "", 0o644)
+		}, Warning, "runner.mac-1-1.log が無い", "sudo pochi service install runner/mac-1-1 で作り直す"},
+		{"シンボリックリンクに替わっている", LogFiles, func(t *testing.T, f *fixture) {
+			remove(t, f.agentLog())
+			if err := os.Symlink(f.Layout.MachineFile, f.agentLog()); err != nil {
+				t.Fatal(err)
+			}
+		}, Warning, "通常のファイルでない", "service install agent"},
+		{"ディレクトリになっている", LogFiles, func(t *testing.T, f *fixture) {
+			remove(t, f.agentLog())
+			if err := os.Mkdir(f.agentLog(), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, Warning, "ディレクトリになっている", "中を確かめて取り除いてから"},
+		{"誰でも書ける", LogFiles, func(t *testing.T, f *fixture) { chmod(t, f.agentLog(), 0o666) }, Warning,
+			"agent.log の権限が 0666", "sudo chmod 644"},
+		{"持ち主が違う", LogFiles, func(_ *testing.T, f *fixture) {
+			// ログファイルを開くのは _pochi。root の持ち物になっていると、launchd が開けない
+			f.lookupUID = func(name string) (int, error) {
+				if name == f.Layout.User {
+					return os.Getuid() + 1, nil
+				}
+				return os.Getuid(), nil
+			}
+		}, Warning, "agent.log の所有者が _pochi でない", "sudo chown _pochi:_pochi"},
+		{"読む権限が無い", LogFiles, func(_ *testing.T, f *fixture) { f.denied = []string{f.Layout.LogDir} }, Unknown,
+			"agent.log (読む権限が無い)", "sudo pochi doctor"},
+		{"ユーザーが分からない", LogFiles, func(_ *testing.T, f *fixture) {
+			f.lookupUID = func(string) (int, error) { return 0, errors.New("引けない") }
+		}, Unknown, "ユーザー _pochi が分からない", ""},
+		{"登録が無い", LogFiles, func(t *testing.T, f *fixture) { remove(t, f.Layout.PlistPath(service.AgentLabel())) }, Unknown,
+			"まだ無い", "pochi init"},
+
 		{"本人だけ", PrivateKey, nil, OK, "_pochi だけ", ""},
 		{"ほかの人が読める", PrivateKey, func(t *testing.T, f *fixture) { chmod(t, f.KeyPath, 0o640) }, Warning, "0640", "chmod 600"},
 		{"所有者が違う", PrivateKey, func(_ *testing.T, f *fixture) {
@@ -490,7 +538,7 @@ func TestItemIDsAreStable(t *testing.T) {
 			t.Errorf("%s の表示名が無い", r.ID)
 		}
 	}
-	want := []string{"filevault", "remote-login", "screen-sharing", "firewall", "data-permissions",
+	want := []string{"filevault", "remote-login", "screen-sharing", "firewall", "data-permissions", "log-files",
 		"private-key", "sudoers", "runner-version", "fork-pr-approval"}
 	if !slices.Equal(got, want) {
 		t.Errorf("項目 = %q, want %q", got, want)
@@ -516,7 +564,7 @@ func TestBeforeInit(t *testing.T) {
 	f.Runners = &runner.Manager{Layout: f.Layout, ReleaseURL: "http://127.0.0.1:0/問い合わせない"}
 	for _, r := range f.Run(context.Background()) {
 		switch r.ID {
-		case DataPermissions, PrivateKey, Sudoers, RunnerVersion, ForkPRApproval:
+		case DataPermissions, LogFiles, PrivateKey, Sudoers, RunnerVersion, ForkPRApproval:
 			if r.Status != Unknown || r.Detail == "" || r.Hint == "" {
 				t.Errorf("%s = %+v", r.ID, r)
 			}
