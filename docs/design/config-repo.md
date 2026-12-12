@@ -26,10 +26,11 @@ pochi-config/
 
 設定リポジトリは template リポジトリ (`pochi-config-template`) から作れるようにします。
 設定リポジトリを作るのは人です (GitHub App にはリポジトリを作る権限を持たせません)。`pochi init` は作り方と、そのマシンの `pochi.yaml` の雛形を表示し、
-用意されるのを待ちます。template がまだ無くても、空のリポジトリに雛形を置けば始められます ([ADR-0025](../decisions/0025-init-and-machine-settings.md))。
+用意されるのを待ちます。template を使わなくても、空のリポジトリに雛形を置けば始められます ([ADR-0025](../decisions/0025-init-and-machine-settings.md))。
 `pochi validate` をその CI で動かし、壊れた設定をマージ前に止めます。
 template リポジトリの中身の正本は、このリポジトリの [`templates/config/`](../../templates/config/) です
 ([ADR-0019](../decisions/0019-yaml-subset-and-config-template.md))。
+`templates/config/` を直したら、マージのあとで template リポジトリ ([`shinyaoguri/pochi-config-template`](https://github.com/shinyaoguri/pochi-config-template)) へ同じ中身を写します (当面は手で。template から作ったリポジトリには、写したあとの変更は届きません)。
 
 ## `pochi.yaml`
 
