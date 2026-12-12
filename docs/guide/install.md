@@ -81,6 +81,16 @@ sudo pochi init --org <org>
 `_pochi` ユーザー・ランナー・LaunchDaemon までを続けて行います。途中で止まっても、同じコマンドをやり直せば続きから進みます。
 詳しくは `pochi init --help` と [ADR-0025](../decisions/0025-init-and-machine-settings.md)。
 
+### App をインストールするリポジトリ
+
+App のインストール画面では、"All repositories" でなく **"Only select repositories"** を選び、次だけを入れます。
+
+- この Mac の設定リポジトリ (必須)
+- ジョブ名・URL・結果を画面に出したい、このランナーを使うリポジトリ (任意。入れないと、そのジョブは誰の・どのリポジトリかだけが出ます)
+
+App の権限 (Contents: read・Actions: read) は、インストールしたすべてのリポジトリに効きます。秘密鍵はこの Mac のエージェント (`_pochi`) だけが読め、
+ジョブ (`_pochirunner`) からは読めませんが ([ADR-0036](../decisions/0036-separate-runner-user.md))、鍵が漏れたときに読まれる範囲を狭めるため、要るものだけにします。
+
 終わったら、状態を確かめます。
 
 ```bash
