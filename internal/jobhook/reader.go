@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 const (
@@ -165,7 +166,8 @@ func (r *Reader) pollStream(s *stream) ([]Event, error) {
 		errs = append(errs, err)
 	}
 
-	// どちらも末尾まで読み終えたときだけ退かす。読み残しのある世代を上書きしない
+	// どちらも末尾まで読み終えたときだけ退かす。読み残しのある世代を上書きしない。
+	// rename は名前を付け替えるだけでリンクを辿らない。差し替えられたものを退かしても、次に開くときに openRegular が弾く
 	if prevDone && curDone && s.cur.info != nil && s.cur.info.Size() >= r.rotateSize {
 		if err := os.Rename(s.cur.path, s.prev.path); err != nil {
 			errs = append(errs, fmt.Errorf("jobhook: 受け口を退かせない: %w", err))
@@ -230,30 +232,15 @@ type tail struct {
 // read は offset より後の完結した行を返し、offset を進める。
 // done は末尾まで読み終えたか。末尾に書きかけの行が残っていても、それ以外を読み終えていれば true。
 func (t *tail) read() (lines [][]byte, skipped int, done bool, err error) {
-	// 先に種類を確かめる。名前付きパイプなどを開くと、書き手が現れるまで止まってしまう
-	st, err := os.Lstat(t.path)
+	f, st, err := openRegular(t.path)
 	if errors.Is(err, fs.ErrNotExist) {
 		*t = tail{path: t.path}
 		return nil, 0, true, nil
 	}
 	if err != nil {
-		return nil, 0, false, fmt.Errorf("jobhook: 受け口を調べられない: %w", err)
-	}
-	if !st.Mode().IsRegular() {
-		return nil, 0, false, fmt.Errorf("jobhook: 受け口 %s が通常のファイルでない", t.path)
-	}
-	f, err := os.Open(t.path)
-	if errors.Is(err, fs.ErrNotExist) {
-		*t = tail{path: t.path}
-		return nil, 0, true, nil
-	}
-	if err != nil {
-		return nil, 0, false, fmt.Errorf("jobhook: 受け口を開けない: %w", err)
+		return nil, 0, false, err
 	}
 	defer f.Close()
-	if st, err = f.Stat(); err != nil {
-		return nil, 0, false, fmt.Errorf("jobhook: 受け口を調べられない: %w", err)
-	}
 
 	// 別のファイルに替わった・切り詰められたときは、先頭から読み直す
 	if (t.info != nil && !os.SameFile(t.info, st)) || st.Size() < t.offset {
@@ -294,4 +281,35 @@ func (t *tail) read() (lines [][]byte, skipped int, done bool, err error) {
 		buf = nil
 	}
 	return lines, skipped, t.offset+int64(len(buf)) >= st.Size(), nil
+}
+
+// openRegular は path を読むために開き、通常のファイルであることを開いたものについて確かめる。
+//
+// 受け口はジョブのユーザーも書けるので、確かめてから開く (Lstat → Open) と、その間に差し替えられうる (#89)。
+// 名前付きパイプは書き手が現れるまで open が止まり、シンボリックリンクは、ジョブが読めずエージェントが読めるファイルを開かせる。
+// そこで、リンクを辿らず (O_NOFOLLOW)、待たずに (O_NONBLOCK) 開いてから、開いたものを fstat で確かめる。
+// 無いファイルは fs.ErrNotExist を包んで返す。
+func openRegular(path string) (*os.File, os.FileInfo, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ELOOP) {
+		// 最後の要素がシンボリックリンク
+		return nil, nil, notRegular(path)
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("jobhook: 受け口を開けない: %w", err)
+	}
+	st, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, nil, fmt.Errorf("jobhook: 受け口を調べられない: %w", err)
+	}
+	if !st.Mode().IsRegular() {
+		f.Close()
+		return nil, nil, notRegular(path)
+	}
+	return f, st, nil
+}
+
+func notRegular(path string) error {
+	return fmt.Errorf("jobhook: 受け口 %s が通常のファイルでない", path)
 }
