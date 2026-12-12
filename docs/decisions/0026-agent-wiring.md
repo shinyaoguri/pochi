@@ -6,8 +6,8 @@
 状態モデル ([0023](0023-state-server.md))・リコンサイル ([0024](0024-reconcile.md))・マシン側の設定 ([0025](0025-init-and-machine-settings.md)) が
 それぞれ「つなぎ込みは別に行う」と残していた、`pochi agent` への配線を決める。経緯は #13・#11
 
-**実機 (macOS・実際の organization) では確かめていない。** テストは、一時ディレクトリ・httptest の GitHub・偽物のランナーと LaunchDaemon で行っている
-(「実機で確かめていないこと」)。
+テストは、一時ディレクトリ・httptest の GitHub・偽物のランナーと LaunchDaemon で行っている。
+実機 (macOS・実際の organization) での確認は、この ADR を書いた時点では済んでおらず、#66 で確かめた (下の「実機で確かめたこと」)。
 
 ## 文脈
 
@@ -194,15 +194,18 @@ last-known-good の置き場は `<データの根>/config` (`/var/pochi/config` 
   ([0010](0010-org-runners-only-in-v1.md)・0025) なので、振り分けても取得元を作れない。複数の organization に対応するときに入れる
 - **合図ごとに、対応する値だけを写す**: 写す処理が合図の数だけ分かれ、合図がまとまったときの抜けを 1 つずつ考えることになる。全部を読み直しても、読むのはメモリの中の値だけで軽い
 
-## 実機で確かめていないこと
+## 実機で確かめたこと
 
-- `_pochi` として LaunchDaemon から起こされたエージェントが、`/var/pochi/machine.json`・秘密鍵・`/var/pochi/config` を読み書きできること
-- 実際の GitHub (App の JWT → インストール ID → インストールトークン) で、設定の pull・ランナーの一覧・workflow jobs が通ること
-- `os.Executable()` の値が、sudoers に書かれたパスと一致し、`sudo -n` が通ること (0024・0025 の未確認の項目と同じ)
-- 実際の organization で、設定リポジトリへのマージだけで count の増減・labels の変更が反映されること (#11 の完了条件)
-- ~~起動直後 (ネットワークがまだ上がっていない) に失敗したあと、30 秒おきの作り直しで復帰すること~~ → #66 で確かめた (`no such host` のあと、ログインなしで `ok`)
-- ~~実際の GitHub で App を外す・入れ直すと、使っていたトークンが 401 になり、取り直しが 404 (`ErrInstallationNotFound`) になること (#62 の前提)~~
-  → #66 で確かめた (入れ直すと、エージェントを起こし直さずに `ok` に戻る)
+#66 の実機確認 (v0.2.1・Apple シリコンの Mac・本番の organization) で、次を確かめた。
+
+- `_pochi` として LaunchDaemon から起こされたエージェントが、`/var/pochi/machine.json`・秘密鍵・`/var/pochi/config` を読み書きできる (`sync.status` が `ok`)
+- 実際の GitHub (App の JWT → インストール ID → インストールトークン) で、設定の pull・ランナーの一覧・workflow jobs が通る
+- `os.Executable()` の値が sudoers に書かれたパスと一致し、`sudo -n` が通る (count を増やしたときに LaunchDaemon を登録できた)
+- 設定リポジトリへのマージだけで、count の増減・labels の変更が反映される (#11 の完了条件)
+- `pochi.yaml` の `id` をこのマシンと違う値にすると、取り込まずに `error` にし、直前の設定 (`revision`) のまま動き続ける。戻すと次の同期で `ok` に戻る
+- 起動直後 (ネットワークがまだ上がっていない) に失敗したあと、30 秒おきの作り直しで復帰する (`no such host` のあと、ログインなしで `ok`)
+- 実際の GitHub で App を外すと、取り直しが 404 (`ErrInstallationNotFound`) になり `error` になる (#62 の前提)。
+  入れ直すと、エージェントを起こし直さずに `ok` に戻る
 
 ## 後続へ持ち越すこと
 

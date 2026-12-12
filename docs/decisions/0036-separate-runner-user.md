@@ -6,7 +6,8 @@
 [0020](0020-runner-install-and-registration.md)・[0024](0024-reconcile.md)・[0025](0025-init-and-machine-settings.md) の「ランナーとエージェントは同じ `_pochi`」を改める。
 [0034](0034-defer-jit-runners.md) が JIT より先に検討すべきものとして挙げた。経緯は #71
 
-コードと文書を読んで決めた。#71 で実装した。実装で変えたところは「実装で改めたこと」にまとめた。**実機では試していない** (下の「確かめていないこと」)
+コードと文書を読んで決めた。#71 で実装した。実装で変えたところは「実装で改めたこと」にまとめた。
+実機では #66 で試し、改めたところは「実機で改めたこと」、確かめたことは「実機で確かめたこと」にまとめた。残りは「確かめていないこと」
 
 ## 文脈
 
@@ -135,14 +136,22 @@ v0.1.0 で入れたマシンは、`sudo pochi uninstall` のあと `sudo pochi i
   - ほかのフォルダ (`Library/Caches` など) は足さない。`Library` があれば、道具が下を作れる (Playwright は作れた)
   - `sudo pochi uninstall` はデータの根ごと消すので、中のフォルダも消える
 
+## 実機で確かめたこと
+
+#66 の実機確認 (v0.2.1・Apple シリコンの Mac・本番の organization の非公開の試験用リポジトリ) で、次を確かめた。
+
+- launchd は `UserName=_pochi` の LaunchDaemon に補助グループ `_pochirunner` を与える。エージェントは印と受け口
+  (`_pochirunner:_pochirunner` 0660) を読め、リコンサイルとジョブの反映が動く。ACL は要らなかった
+- `sudo -u _pochi sudo -n -l -u _pochirunner <pochi> runner-user add` は通る。`_pochirunner` からの `sudo -n -l` は `a password is required` で、何も通らない
+- ジョブは `uid=451(_pochirunner)` で動き、`_pochi` のグループを持たない。試験用のワークフローで、ジョブからの次がどれも拒否された:
+  秘密鍵を読む・`/var/pochi/config` に入る・`/var/pochi/hooks/job-started.sh` へ書く・`sudo -n <pochi> service install runner/<名前>`。
+  `/var/pochi` の直下の名前は見える (上の「実機で改めたこと」の 0751)
+- hook が `_pochirunner` として受け口へ書き、ジョブの開始と終了が今までどおり snapshot に出る
+
 ## 確かめていないこと
 
 コードと文書から読み取ったもので、実機では確かめていない (#66 の範囲)。
 
-- launchd が `UserName=_pochi` の LaunchDaemon に補助グループ `_pochirunner` を与え、エージェントが印と受け口を読めること。与えられなければ ACL に替える
-- `sudo -u _pochi sudo -n -l <pochi> runner-user add …` が通り、`_pochirunner` からは sudo が何も通らないこと
-- 試験用のワークフローで、ジョブから次が拒否されること: 秘密鍵を読む・`/var/pochi/hooks/*.sh` へ書く・`sudo -n <pochi> service install runner/<名前>`
-- hook が `_pochirunner` として受け口へ書き、ジョブの開始と終了が今までどおり snapshot に出ること
 - actions/runner の自己更新 (`bin.<版>` への差し替え) が、`_pochirunner` の持ち物のディレクトリで今までどおり動くこと
 
 ## 影響

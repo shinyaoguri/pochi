@@ -5,8 +5,8 @@
 採用 (2026-12-04)。[0007](0007-job-status-from-runner-hooks.md) が「API を補助にする」とだけ決めた部分の、
 引き方・突き合わせ・間隔・諦め方を決める。経緯は #13
 
-実際の organization と GitHub App のインストールトークンでの確認は、この ADR を書いた時点では済んでいない
-(下の「確かめたこと」)。確認して食い違いがあれば、この ADR を改訂する。
+実際の organization と GitHub App のインストールトークンでの確認は、この ADR を書いた時点では済んでおらず、
+#66 で一部を確かめた (下の「確かめたこと」)。確認して食い違いがあれば、この ADR を改訂する。
 
 ## 文脈
 
@@ -203,18 +203,22 @@ hook の値と API の値をどう合わせて `runners[].status` にするか (
 - 同じ `ETag` を `If-None-Match` に載せると 304 が返り、2 回続けても `X-RateLimit-Used` が増えない
 - 無い run・無い試行は 404 (`{"message":"Not Found", …}`)
 
+2026-12-12 に、#66 の実機確認 (本番の organization・App のインストールトークン・v0.2.1) で確かめたもの。
+時刻は SSE に載らないので、同期の `checkedAt` と、その間に届いた snapshot の数から見積もった。
+
+- started の hook から、補完でジョブ名・URL が出るまで約 8 秒 (API に `runner_name` が映るまでの長さを含む)
+- completed の hook から、結果 (`conclusion`) が出るまで約 8〜15 秒。5 分の打ち切りにも、状態が結果を待つ 30 秒 ([0023](0023-state-server.md)) にも収まる
+- ランナーの一覧を App のインストールトークン (Organization の Self-hosted runners の権限) で読め、ランナーの busy / idle が状態に映る
+
 確かめていないもの (文書と一般的な挙動からの推測)。
 
 - **App が入っていないリポジトリの jobs API が 404 になること。** 読めない資源は 404 になるという GitHub の一般的な挙動からの推測。
   403 でも同じ扱いになるように作ってある
-- **completed の hook から、API に `conclusion` が出るまでの長さ。** 数秒とみているが、測っていない。5 分の打ち切りはその推測に余裕を見た値
-- **started の hook から、API に `runner_name` が映るまでの長さ。** 同上
 - **API の `started_at`・`completed_at` と hook の時刻の前後関係。** hook はジョブの区間の中で走るとみているが、
   `started_at` が何の時刻か (割り当て・最初のステップ) は文書に無い。ずれの見込み (1 分) はこのための余裕
 - ランナーの一覧の `status` の値 (`online`・`offline`)。文書は文字列としか書いていない。`online` 以外をすべて offline として扱う
 - ランナーの一覧に ETag が付くか、ランナーの busy が変わったときに ETag が変わるか。付かなければ毎回 200 になるだけで、動作は変わらない
 - インストールトークンが 1 時間ごとに替わったときに ETag が変わるかどうか ([0021](0021-config-sync-and-last-known-good.md) と同じ)
-- ランナーの一覧を、Organization の Self-hosted runners: write の権限で読めること (文書は利用者のトークンの条件しか書いていない)
 
 ## 影響
 

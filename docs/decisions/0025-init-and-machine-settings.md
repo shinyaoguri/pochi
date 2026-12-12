@@ -3,7 +3,7 @@
 ## 状態
 
 採用 (2026-12-04)。経緯は #8。エージェントが LaunchDaemon を登録・解除する経路を sudoers にするかどうかの採否は ADR-0024 (#11) にあり、
-ここにはその sudoers の置き場・文面・安全上の前提だけを書く。**実機 (macOS) で確かめていないことが残っている** (「まだ確かめていないこと」)
+ここにはその sudoers の置き場・文面・安全上の前提だけを書く。実機 (macOS) では #66 で確かめた (「実機で確かめたこと」)。**確かめていないことが残っている** (「まだ確かめていないこと」)
 決定の「template のリポジトリは、まだ無い」は当時の記述。[`shinyaoguri/pochi-config-template`](https://github.com/shinyaoguri/pochi-config-template) は 2026-12-12 に作った (#9)。A と B を並べる表示はそのまま残す。
 ランナー専用のユーザー `_pochirunner` と、`_pochi` から `_pochirunner` への sudoers の規則は [0036](0036-separate-runner-user.md) で足した。
 あわせて、sudoers は 6 の段でなく 1 の段で置き、置けなければ init を止めるように改めた (5 の段のランナーの導入が、その規則で `_pochirunner` に切り替えるため。
@@ -173,15 +173,21 @@ sudoers が通したあとも、root として動く `pochi service` が自分�
   パスワードを求める場所がコマンドの途中に散る
 - **sudoers の代わりに、root の小さな常駐プロセスや、WatchPaths を持つ root の LaunchDaemon に頼む**: 採否は ADR-0024 (#11)
 
+## 実機で確かめたこと
+
+#66 の実機確認 (v0.2.1 の配布物・Apple シリコンの Mac・本番の organization) で `sudo pochi init --org <org>` を最後まで通し、次を確かめた。
+
+- `syscall.Credential` で `_pochi` に切り替えた子プロセスが、`/usr/local/bin/pochi` を実行でき、`/var/pochi` を読み書きできる (`_pochi` の段が通った)
+- `user.Lookup("_pochi")` が、dscl で作った隠しユーザーを引ける
+- 置いた `/etc/sudoers.d/pochi` には `service` と `runner-user` の 2 行があり、ランナー名の正規表現は `RunnerNamePattern` と同じ形になっている。
+  その正規表現は、実際の `sudo -n … service install runner/<名前>` に合い、余計な引数 (`--dir /tmp`) を付けたものに合わない
+- 5 の段で止まった init (#94) を、直した版で同じコマンドからやり直すと、最後まで進む
+
 ## まだ確かめていないこと
 
-実機の状態を変えない範囲でしか確かめていない (テストは模擬の `Commander` と一時ディレクトリ)。実機で初めて分かることが残る。
+実機では、次をまだ確かめていない。
 
-- `syscall.Credential` で `_pochi` に切り替えた子プロセスが、`/usr/local/bin/pochi` を実行でき、`/var/pochi` を読み書きできること
-- `user.Lookup("_pochi")` が、dscl で作った隠しユーザーを引けること (cgo を使うビルドが前提)
 - root で起こした `open` が、ログインしている管理者のブラウザを開けること (開けなくても URL は表示される)
-- sudoers の正規表現が、実際の `sudo -n … service install runner/<名前>` に合い、余計な引数を付けたものに合わないこと。
-  `visudo -cf` が文面を受け付けることだけは、手元 (sudo 1.9.17p2) とテストで確かめた
 - macOS で、`_pochi` が他人の所有のファイルへハードリンクを張れるか (張れない設定でも、再帰的な `chown` を避ける決定は変えない)
 
 ## 影響
