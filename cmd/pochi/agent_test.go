@@ -11,7 +11,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +22,7 @@ import (
 	"github.com/shinyaoguri/pochi/internal/host"
 	"github.com/shinyaoguri/pochi/internal/protocol"
 	"github.com/shinyaoguri/pochi/internal/protocol/schematest"
+	"github.com/shinyaoguri/pochi/internal/service"
 )
 
 // lockedBuffer は、複数のゴルーチンから書ける bytes.Buffer。
@@ -410,5 +413,28 @@ func TestRepeatedLogsOnlyChanges(t *testing.T) {
 	}
 	if got, want := buf.String(), "失敗: a\n失敗: b\n失敗: b\n"; got != want {
 		t.Errorf("記録 = %q, want %q", got, want)
+	}
+}
+
+// 受け口のグループは、既定の受け口のときだけランナーのグループにする (ジョブが書けるように)。--inbox で別の場所を渡したら触らない。
+func TestInboxGroup(t *testing.T) {
+	g, err := user.LookupGroupId(strconv.Itoa(os.Getgid()))
+	if err != nil {
+		t.Skip("いまのグループの名前が分からない:", err)
+	}
+	layout := service.DefaultLayout()
+	layout.RunnerGroup = g.Name
+	if got := inboxGroup(layout, layout.HookInboxDir); got != os.Getgid() {
+		t.Errorf("既定の受け口: %d, want %d", got, os.Getgid())
+	}
+	if got := inboxGroup(layout, layout.HookInboxDir+"/"); got != os.Getgid() {
+		t.Errorf("末尾に / の付いた既定の受け口: %d", got)
+	}
+	if got := inboxGroup(layout, t.TempDir()); got != -1 {
+		t.Errorf("別の受け口: %d, want -1", got)
+	}
+	layout.RunnerGroup = "_pochi_no_such_group"
+	if got := inboxGroup(layout, layout.HookInboxDir); got != -1 {
+		t.Errorf("無いグループ: %d, want -1", got)
 	}
 }

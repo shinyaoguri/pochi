@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -121,8 +122,9 @@ func TestServiceInstallDryRun(t *testing.T) {
 		t.Errorf("終了コード = %d, want %d (stderr: %s)", code, exitOK, stderr.String())
 	}
 	for _, want := range []string{
-		"/usr/sbin/chown -R -h _pochi:_pochi /var/pochi/runners/mac-01",
-		"/bin/chmod -R go-rwx /var/pochi/runners/mac-01",
+		"/usr/sbin/chown -R -h _pochirunner:_pochirunner /var/pochi/runners/mac-01",
+		"/bin/chmod -R o-rwx /var/pochi/runners/mac-01",
+		"/bin/chmod -h 0750 /var/pochi/runners/mac-01",
 		"<string>/var/pochi/runners/mac-01/run.sh</string>",
 	} {
 		if !strings.Contains(stdout.String(), want) {
@@ -145,16 +147,16 @@ func TestServiceInstallAsRoot(t *testing.T) {
 	}
 	label := "io.github.shinyaoguri.pochi.runner.a"
 	got := cmd.mutations()
-	// ユーザー (11) → ディレクトリ (5) → 所有者と権限 (2) → ログファイル (1) → launchctl (2) の順
-	if len(got) != 21 {
-		t.Fatalf("実行したコマンドの数 = %d, want 21: %q", len(got), got)
+	// ユーザー (2 つで 22 とメンバー 1) → ディレクトリ (8) → 所有者と権限 (3) → ログファイル (1) → launchctl (2) の順
+	if len(got) != 37 {
+		t.Fatalf("実行したコマンドの数 = %d, want 37: %q", len(got), got)
 	}
 	for i, want := range map[int]string{
 		0:  "/usr/bin/dscl . -create /Groups/_pochi",
-		11: "/usr/bin/install -d -o _pochi -g _pochi -m 700 /var/pochi",
-		16: "/usr/sbin/chown -R -h _pochi:_pochi /opt/runners/a",
-		18: service.Quote([]string{"/usr/bin/install", "-o", "_pochi", "-g", "_pochi", "-m", "644", "/dev/null", deps.manager.Layout.LogPath(label)}),
-		20: "/bin/launchctl bootstrap system " + deps.manager.Layout.PlistPath(label),
+		23: "/usr/bin/install -d -o _pochi -g _pochi -m 711 /var/pochi",
+		31: "/usr/sbin/chown -R -h _pochirunner:_pochirunner /opt/runners/a",
+		34: service.Quote([]string{"/usr/bin/install", "-o", "_pochirunner", "-g", "_pochirunner", "-m", "644", "/dev/null", deps.manager.Layout.LogPath(label)}),
+		36: "/bin/launchctl bootstrap system " + deps.manager.Layout.PlistPath(label),
 	} {
 		if got[i] != want {
 			t.Errorf("got[%d] = %q, want %q", i, got[i], want)
@@ -277,5 +279,27 @@ func TestServiceHelp(t *testing.T) {
 		}
 		check(t, "stdout", stdout.String(), "pochi service install")
 		check(t, "stderr", stderr.String(), "")
+	}
+}
+
+// ランナーの置き場がエージェントのユーザーの持ち物 (ユーザーを分ける前の置き方) なら、置き場を当て直さずに止まる。
+// 実機の _pochi の代わりに、いまのユーザーと、その持ち物のディレクトリを使う
+func TestServiceInstallStopsOnLegacyLayout(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Skip("いまのユーザーが分からない:", err)
+	}
+	for _, target := range []string{"agent", "runner/mac-01"} {
+		deps, cmd := newServiceDeps(t, 0)
+		deps.manager.Layout.User = me.Username
+		deps.manager.Layout.RunnersDir = t.TempDir()
+		var stdout, stderr bytes.Buffer
+		code := serviceMain(context.Background(), deps, []string{"install", target}, &stdout, &stderr)
+		if code == exitOK || !strings.Contains(stderr.String(), "sudo pochi uninstall") {
+			t.Errorf("%s: 終了コード = %d (stderr: %s)", target, code, stderr.String())
+		}
+		if got := cmd.mutations(); len(got) != 0 {
+			t.Errorf("%s: 止まる前に実行した: %q", target, got)
+		}
 	}
 }

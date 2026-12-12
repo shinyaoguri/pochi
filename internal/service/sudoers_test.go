@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -26,10 +27,19 @@ func TestSudoersContent(t *testing.T) {
 			rules = append(rules, line)
 		}
 	}
-	// 規則は 1 行だけ。足すときは ADR を書く
-	want := `_pochi ALL = (root) NOPASSWD: /usr/local/bin/pochi ^service (install|uninstall) runner/[a-z0-9]([a-z0-9-]{0,22}[a-z0-9])?-[1-9][0-9]{0,2}$`
-	if len(rules) != 1 || rules[0] != want {
+	// 規則は 2 行だけ。足すときは ADR を書く (docs/decisions/0024・0036)
+	want := []string{
+		`_pochi ALL = (root) NOPASSWD: /usr/local/bin/pochi ^service (install|uninstall) runner/[a-z0-9]([a-z0-9-]{0,22}[a-z0-9])?-[1-9][0-9]{0,2}$`,
+		`_pochi ALL = (_pochirunner) NOPASSWD: /usr/local/bin/pochi ^runner-user (add|(remove|forget) [a-z0-9]([a-z0-9-]{0,22}[a-z0-9])?-[1-9][0-9]{0,2})$`,
+	}
+	if !slices.Equal(rules, want) {
 		t.Fatalf("規則が変わった:\n%s", data)
+	}
+	// ランナーのユーザー (= ジョブ) には何も許さない
+	for _, rule := range rules {
+		if strings.HasPrefix(rule, "_pochirunner") || strings.Contains(rule, "SETENV") {
+			t.Errorf("許しすぎている: %q", rule)
+		}
 	}
 	// 引数はワイルドカードではなく正規表現で縛る (`*` は空白をまたぎ、余計な引数を足せる)
 	args := strings.TrimPrefix(rules[0], "_pochi ALL = (root) NOPASSWD: /usr/local/bin/pochi ")
@@ -78,6 +88,41 @@ func TestSudoersContent(t *testing.T) {
 			t.Errorf("%q を通す", ng)
 		}
 	}
+
+	// ランナーのユーザーとしての規則
+	args = strings.TrimPrefix(rules[1], "_pochi ALL = (_pochirunner) NOPASSWD: /usr/local/bin/pochi ")
+	if !strings.HasPrefix(args, "^") || !strings.HasSuffix(args, "$") || strings.Contains(args, ".") {
+		t.Errorf("引数が正規表現で縛られていない: %q", args)
+	}
+	re = regexp.MustCompile(args)
+	for _, ok := range []string{
+		"runner-user add",
+		"runner-user remove mac-mini-1-1",
+		"runner-user forget mac-mini-1-999",
+	} {
+		if !re.MatchString(ok) {
+			t.Errorf("%q を通さない", ok)
+		}
+	}
+	for _, ng := range []string{
+		"runner-user add mac-mini-1-1",
+		"runner-user add --token x",
+		"runner-user remove",
+		"runner-user remove mac-mini-1-1 mac-mini-1-2",
+		"runner-user remove ../x-1",
+		"runner-user forget Mac-1",
+		"runner-user list",
+		"runner add",
+		"service install runner/mac-mini-1-1",
+		"agent",
+		"runner-user add ",
+		"runner-user  add",
+		"",
+	} {
+		if re.MatchString(ng) {
+			t.Errorf("%q を通す", ng)
+		}
+	}
 }
 
 // 生成した文面を、この環境の visudo で検査する (読むだけ。visudo が無い環境では飛ばす)。
@@ -117,6 +162,11 @@ func TestSudoersContentRejects(t *testing.T) {
 		l.User = user
 		if _, err := SudoersContent(l, testBin); err == nil {
 			t.Errorf("ユーザー名 %q を受け付けた", user)
+		}
+		l = DefaultLayout()
+		l.RunnerUser = user
+		if _, err := SudoersContent(l, testBin); err == nil {
+			t.Errorf("ランナーのユーザー名 %q を受け付けた", user)
 		}
 	}
 }

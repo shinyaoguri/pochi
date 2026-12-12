@@ -26,6 +26,9 @@ type Job struct {
 	UserName string
 	// GroupName は実行するグループ。空なら出さない。
 	GroupName string
+	// InitGroups は、UserName の補助グループを与えるか (initgroups(3))。launchd の既定も true だが、
+	// グループの権限に頼る (docs/decisions/0036) ので、明示して出す。false なら出さない。
+	InitGroups bool
 	// WorkingDirectory は作業ディレクトリ。空なら出さない。
 	WorkingDirectory string
 	// Environment は環境変数。キーの順に出す。
@@ -116,6 +119,10 @@ func (j Job) Plist() ([]byte, error) {
 	w.str(1, "UserName", j.UserName)
 	if j.GroupName != "" {
 		w.str(1, "GroupName", j.GroupName)
+	}
+	if j.InitGroups {
+		w.key(1, "InitGroups")
+		w.line(1, "<true/>")
 	}
 	if j.WorkingDirectory != "" {
 		w.str(1, "WorkingDirectory", j.WorkingDirectory)

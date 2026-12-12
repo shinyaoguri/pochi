@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -85,11 +86,16 @@ func (m *Manager) PlanTeardown(ctx context.Context) ([]Step, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, ok := users[l.User]; ok {
-		steps = append(steps, run("隠しユーザー "+l.User+" を消す", dsclPath, ".", "-delete", "/Users/"+l.User))
-	}
-	if _, ok := groups[l.Group]; ok {
-		steps = append(steps, run("グループ "+l.Group+" を消す", dsclPath, ".", "-delete", "/Groups/"+l.Group))
+	// ランナーのユーザーから消す (エージェントのユーザーは、ランナーのグループのメンバー)。作った順の逆
+	accounts := l.accounts()
+	slices.Reverse(accounts)
+	for _, a := range accounts {
+		if _, ok := users[a.user]; ok {
+			steps = append(steps, run("隠しユーザー "+a.user+" を消す", dsclPath, ".", "-delete", "/Users/"+a.user))
+		}
+		if _, ok := groups[a.group]; ok {
+			steps = append(steps, run("グループ "+a.group+" を消す", dsclPath, ".", "-delete", "/Groups/"+a.group))
+		}
 	}
 
 	if info, err := os.Lstat(l.BinPath); err == nil {

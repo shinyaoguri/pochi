@@ -1,5 +1,5 @@
-// Package service は、ランナーとエージェントを隠しユーザー `_pochi` の LaunchDaemon として動かす
-// (docs/decisions/0005・0017)。
+// Package service は、エージェントを隠しユーザー `_pochi`、ランナー (= ジョブ) を隠しユーザー `_pochirunner` の
+// LaunchDaemon として動かす (docs/decisions/0005・0017・0036)。
 //
 // このパッケージは「何を実行するか」を Step の列として組み立てる部分と、それを実行する部分 (Manager.Apply) を
 // 分けてある。管理者権限が要る操作を、実行する前にそのまま見せられるようにするため。
@@ -32,13 +32,19 @@ const daemonPath = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin
 // Layout は pochi がマシンに置くものの場所と、それを持つユーザー。
 // テストでは LaunchDaemonsDir を一時ディレクトリに向ける。
 type Layout struct {
-	// User と Group はランナーとエージェントを動かす隠しユーザーとそのグループ。
+	// User と Group はエージェントを動かす隠しユーザーとそのグループ。App の秘密鍵と設定を持つ。
 	User, Group string
-	// DataDir は pochi のデータの根。User だけが入れる。
+	// RunnerUser と RunnerGroup はランナー (= ジョブ) を動かす隠しユーザーとそのグループ (docs/decisions/0036)。
+	// User をこのグループのメンバーにし、エージェントはランナーの印と job hooks の受け口をグループの権限で読む。
+	// RunnerUser には、User の持ち物を読む権限も sudo も与えない。
+	RunnerUser, RunnerGroup string
+	// DataDir は pochi のデータの根。User のほかは通り抜けだけができる (中の一覧は見えない)。
 	DataDir string
-	// HomeDir は User のホーム。ジョブが ~ に書くものを DataDir の直下に散らさないよう分ける。
+	// HomeDir は User のホーム。
 	HomeDir string
-	// RunnersDir の下に、ランナー 1 つにつき 1 ディレクトリを置く。
+	// RunnerHomeDir は RunnerUser のホーム (ジョブの HOME)。ジョブが ~ に書くものを、エージェントのホームと混ぜない。
+	RunnerHomeDir string
+	// RunnersDir の下に、ランナー 1 つにつき 1 ディレクトリを置く。RunnerUser の持ち物。
 	RunnersDir string
 	// SecretsDir は秘密鍵・トークンの置き場。この値が正本で、ghauth.DefaultPrivateKeyPath はこの下を指す
 	// (import ではつながず、値をそろえる。docs/decisions/0015・0017)。
@@ -68,8 +74,11 @@ func DefaultLayout() Layout {
 	return Layout{
 		User:             "_pochi",
 		Group:            "_pochi",
+		RunnerUser:       "_pochirunner",
+		RunnerGroup:      "_pochirunner",
 		DataDir:          "/var/pochi",
 		HomeDir:          "/var/pochi/home",
+		RunnerHomeDir:    "/var/pochi/runner-home",
 		RunnersDir:       "/var/pochi/runners",
 		SecretsDir:       "/var/pochi/secrets",
 		HooksDir:         "/var/pochi/hooks",
@@ -95,16 +104,25 @@ type Placement struct {
 }
 
 // Dirs は、pochi のディレクトリと、その所有者・権限を返す。用意する側 (Manager.PlanSetup) と
-// 確かめる側 (internal/doctor) が同じ値を使う。
+// 確かめる側 (internal/doctor) が同じ値を使う。並びは作る順 (親が先)。
+//
+// ジョブ (RunnerUser) が触れるのは、ランナーの置き場・ジョブのホーム・受け口だけ。ほかは User の持ち物で、
+// ジョブからは読めない (docs/decisions/0036)。
 func (l Layout) Dirs() []Placement {
-	private := func(desc, dir string) Placement {
-		return Placement{Desc: desc, Path: dir, Owner: l.User, Group: l.Group, Mode: fs.ModeDir | 0o700}
+	place := func(desc, dir, owner, group string, perm fs.FileMode) Placement {
+		return Placement{Desc: desc, Path: dir, Owner: owner, Group: group, Mode: fs.ModeDir | perm}
 	}
 	return []Placement{
-		private("データの根を "+l.User+" だけが入れるようにする", l.DataDir),
-		private("ホームを作る", l.HomeDir),
-		private("ランナーの置き場を作る", l.RunnersDir),
-		private("秘密情報の置き場を作る", l.SecretsDir),
+		// RunnerUser が下のランナーの置き場・ホーム・hook へ通り抜けられるようにする。一覧は見せない
+		place("データの根を作る ("+l.User+" のほかは通り抜けだけできる)", l.DataDir, l.User, l.Group, 0o711),
+		place("ホームを作る", l.HomeDir, l.User, l.Group, 0o700),
+		place("秘密情報の置き場を作る", l.SecretsDir, l.User, l.Group, 0o700),
+		place("ジョブのホームを作る", l.RunnerHomeDir, l.RunnerUser, l.RunnerGroup, 0o700),
+		place("ランナーの置き場を作る ("+l.User+" はグループで読む)", l.RunnersDir, l.RunnerUser, l.RunnerGroup, 0o750),
+		// スクリプトは User が書き、ジョブは実行だけできる (ジョブから書き換えさせない)
+		place("job hooks のスクリプトの置き場を作る", l.HooksDir, l.User, l.Group, 0o755),
+		// hook (ジョブ) が書き、エージェントが読んで回す。ファイルのグループはディレクトリのものを継ぐ
+		place("job hooks の受け口を作る (ジョブが書き、"+l.User+" が読む)", l.HookInboxDir, l.User, l.RunnerGroup, 0o770),
 		// ログは管理者が sudo なしで読めるよう、誰でも読めるようにする。置き場は root の所有にして、
 		// 隠しユーザー (ジョブ) がログの名前をシンボリックリンクなどへ差し替えられないようにする (#54)。
 		// ファイルは LaunchDaemon を置くときに 1 つずつ用意する (Manager.PlanInstall)
@@ -117,14 +135,18 @@ func (l Layout) SudoersPlacement() Placement {
 	return Placement{Path: l.SudoersFile, Owner: "root", Group: "wheel", Mode: sudoersMode}
 }
 
-// Check は、p.Path を (リンクをたどらずに) 調べた info が、p のとおりかを確かめる。uid は p.Owner の番号。
-// 種類と所有者が同じで、権限が p.Mode より緩くなければよい (厳しい分は誤りにしない)。
-func (p Placement) Check(info fs.FileInfo, uid int) error {
+// Check は、p.Path を (リンクをたどらずに) 調べた info が、p のとおりかを確かめる。uid は p.Owner の番号、
+// gid は p.Group の番号。種類と所有者とグループが同じで、権限が p.Mode より緩くなければよい (厳しい分は誤りにしない)。
+func (p Placement) Check(info fs.FileInfo, uid, gid int) error {
 	if info.Mode().Type() != p.Mode.Type() {
 		return fmt.Errorf("service: %s の種類が想定と違う (%s)", p.Path, info.Mode())
 	}
 	if got, ok := ownerUID(info); !ok || got != uid {
 		return fmt.Errorf("service: %s の所有者が %s でない", p.Path, p.Owner)
+	}
+	// グループの権限を与えている場所は、グループが違うと、読めるはずの相手が読めないか、読めないはずの相手が読める
+	if got, ok := ownerGID(info); !ok || got != gid {
+		return fmt.Errorf("service: %s のグループが %s でない", p.Path, p.Group)
 	}
 	if perm := info.Mode().Perm(); perm&^p.Mode.Perm() != 0 {
 		return fmt.Errorf("service: %s の権限が %04o (想定の %04o より緩い)", p.Path, perm, p.Mode.Perm())
@@ -195,8 +217,10 @@ func (l Layout) AgentJob(bin string) Job {
 		ProgramArguments: []string{bin, agentName},
 		UserName:         l.User,
 		GroupName:        l.Group,
+		// 補助グループ (RunnerGroup) を与える。ランナーの印と job hooks の受け口を、グループの権限で読む
+		InitGroups:       true,
 		WorkingDirectory: l.HomeDir,
-		Environment:      l.environment(nil),
+		Environment:      l.environment(l.User, l.HomeDir, nil),
 		LogPath:          l.LogPath(label),
 		Umask:            0o077,
 	}
@@ -217,12 +241,13 @@ func (l Layout) RunnerJob(name, dir string) (Job, error) {
 		// 入口は公式に文書化されている run.sh。svc.sh が使う runsvc.sh は `svc.sh install` が
 		// 複製して初めてできるファイルなので当てにしない
 		ProgramArguments: []string{filepath.Join(dir, "run.sh")},
-		UserName:         l.User,
-		GroupName:        l.Group,
+		// ジョブはエージェントと別のユーザーで動かし、App の秘密鍵や設定を読ませない (docs/decisions/0036)
+		UserName:         l.RunnerUser,
+		GroupName:        l.RunnerGroup,
 		WorkingDirectory: dir,
 		// run.sh は RUNNER_MANUALLY_TRAP_SIG があるときだけ SIGTERM を受けてリスナーへ SIGINT を送る。
 		// 無いと、launchd が止めるときに実行中のジョブを畳む間が無い
-		Environment: l.environment(map[string]string{"RUNNER_MANUALLY_TRAP_SIG": "1"}),
+		Environment: l.environment(l.RunnerUser, l.RunnerHomeDir, map[string]string{"RUNNER_MANUALLY_TRAP_SIG": "1"}),
 		LogPath:     l.LogPath(label),
 		// run.sh は「再試行しない」終わり方でも 0 を返す。登録が消えたランナーを launchd が
 		// 起こし続けても空回りが軽くて済むよう、間隔を既定の 10 秒より広げる
@@ -235,11 +260,11 @@ func (l Layout) RunnerJob(name, dir string) (Job, error) {
 
 // environment は LaunchDaemon に渡す環境変数。UserName を指定したときに launchd が何を入れるかに
 // 頼らず、ランナーとジョブが当てにする値を明示する。
-func (l Layout) environment(extra map[string]string) map[string]string {
+func (l Layout) environment(user, home string, extra map[string]string) map[string]string {
 	env := map[string]string{
-		"HOME":    l.HomeDir,
-		"USER":    l.User,
-		"LOGNAME": l.User,
+		"HOME":    home,
+		"USER":    user,
+		"LOGNAME": user,
 		"PATH":    daemonPath,
 	}
 	for k, v := range extra {

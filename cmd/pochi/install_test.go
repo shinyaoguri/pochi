@@ -70,7 +70,8 @@ func newInstallFixture(t *testing.T) *installFixture {
 			f.ranAs = append(f.ranAs, append([]string{username}, argv...))
 			return f.runErr
 		},
-		stdin: strings.NewReader(""),
+		stdin:         strings.NewReader(""),
+		legacyRunners: func() (bool, error) { return false, nil },
 	}
 	return f
 }
@@ -121,6 +122,23 @@ func TestInstallPlacesBinary(t *testing.T) {
 		t.Errorf("実行したコマンドが違う:\n got %q\nwant %q", got, want)
 	}
 	check(t, "stdout", stdout, "sudo pochi init --org <org>")
+}
+
+// ランナーのユーザーを分ける前の置き方のマシンでは、バイナリを置かずに止まり、いまの pochi で取り除くよう案内する。
+func TestInstallStopsOnLegacyLayout(t *testing.T) {
+	f := newInstallFixture(t)
+	f.deps.legacyRunners = func() (bool, error) { return true, nil }
+	code, _, stderr := f.install()
+	if code != exitError {
+		t.Fatalf("終了コード = %d", code)
+	}
+	check(t, "stderr", stderr, "sudo pochi uninstall")
+	if got := f.cmd.mutations(); len(got) != 0 {
+		t.Errorf("止まる前に実行した: %q", got)
+	}
+	if _, err := os.Lstat(f.layout.BinPath); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("バイナリを置いた: %v", err)
+	}
 }
 
 func TestInstallWithoutRootOnlyShowsPlan(t *testing.T) {
@@ -251,6 +269,14 @@ func TestUninstallRemovesEverything(t *testing.T) {
 	f := newInstallFixture(t)
 	f.initialized(t)
 	f.deps.stdin = strings.NewReader("y\n")
+	// 登録の解除は、sudoers の規則でランナーのユーザーに切り替えて行う。sudoers はそのあとで外す
+	runAs := f.deps.runAs
+	f.deps.runAs = func(ctx context.Context, username string, argv []string, stdout, stderr io.Writer) error {
+		if _, err := os.Lstat(f.layout.SudoersFile); err != nil {
+			t.Errorf("登録を解除する時点で sudoers が無い: %v", err)
+		}
+		return runAs(ctx, username, argv, stdout, stderr)
+	}
 	code, stdout, stderr := f.uninstall()
 	if code != exitOK {
 		t.Fatalf("終了コード = %d (stderr: %s)\n%s", code, stderr, stdout)
@@ -319,6 +345,10 @@ func TestUninstallStopsWhenDeregistrationFails(t *testing.T) {
 	}
 	if _, err := os.Stat(f.layout.MachineFile); err != nil {
 		t.Errorf("マシン側の設定が無くなった: %v", err)
+	}
+	// やり直しの解除に、sudoers の規則が要る
+	if _, err := os.Lstat(f.layout.SudoersFile); err != nil {
+		t.Errorf("解除に失敗したのに sudoers を外した: %v", err)
 	}
 }
 

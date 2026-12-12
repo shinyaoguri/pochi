@@ -395,7 +395,7 @@ func TestRunnerSetupShowsPlanWithoutRoot(t *testing.T) {
 	}
 	for _, want := range []string{
 		"/usr/bin/dscl . -create /Users/_pochi UniqueID 450",
-		"/usr/bin/install -d -o _pochi -g _pochi -m 700 " + f.layout.RunnersDir,
+		"/usr/bin/install -d -o _pochirunner -g _pochirunner -m 750 " + f.layout.RunnersDir,
 		"/usr/bin/install -o _pochi -g _pochi -m 600 " + key + " " + filepath.Join(f.layout.SecretsDir, "app-private-key.pem"),
 		"元の秘密鍵",
 	} {
@@ -421,12 +421,12 @@ func TestRunnerSetupAppliesAsRoot(t *testing.T) {
 	}
 	check(t, "stdout", stdout, "完了しました")
 	got := f.cmd.mutations()
-	// ユーザー (11 個) → ディレクトリ (5 個) → 鍵の順に実行する
-	if len(got) != 17 {
+	// ユーザー (2 つで 22 個とグループのメンバー 1 個) → ディレクトリ (8 個) → 鍵の順に実行する
+	if len(got) != 32 {
 		t.Fatalf("実行したコマンドが %d 個:\n%s", len(got), strings.Join(got, "\n"))
 	}
-	if want := "/usr/bin/install -o _pochi -g _pochi -m 600 " + key + " " + filepath.Join(f.layout.SecretsDir, "app-private-key.pem"); got[16] != want {
-		t.Errorf("最後のコマンド = %s\nwant           %s", got[16], want)
+	if want := "/usr/bin/install -o _pochi -g _pochi -m 600 " + key + " " + filepath.Join(f.layout.SecretsDir, "app-private-key.pem"); got[31] != want {
+		t.Errorf("最後のコマンド = %s\nwant           %s", got[31], want)
 	}
 
 	// --dry-run は root でも実行しない。--key を省けば鍵は写さない

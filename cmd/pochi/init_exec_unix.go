@@ -20,7 +20,8 @@ import (
 //
 // sudo は呼ばず、子プロセスの uid・gid を直接決める (docs/decisions/0025)。作業ディレクトリと環境変数は、
 // LaunchDaemon のエージェントに渡すもの (service.Layout.AgentJob) にそろえ、呼んだ管理者のシェルの環境は引き継がない。
-// 補助グループは持たせない (LaunchDaemon として動くときと同じにする)。
+// 補助グループは、LaunchDaemon (InitGroups) と同じくユーザーのものを与える。エージェントのユーザーは、ランナーのグループの
+// 権限でランナーの印を読む (docs/decisions/0036)。
 func execAs(layout service.Layout) func(ctx context.Context, username string, argv []string, stdout, stderr io.Writer) error {
 	return func(ctx context.Context, username string, argv []string, stdout, stderr io.Writer) error {
 		u, err := user.Lookup(username)
@@ -39,12 +40,33 @@ func execAs(layout service.Layout) func(ctx context.Context, username string, ar
 			return fmt.Errorf("ユーザー %s が root になっている", username)
 		}
 		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
+		groups, err := supplementaryGroups(u)
+		if err != nil {
+			return err
+		}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: groups}}
 		cmd.Dir = layout.HomeDir
 		cmd.Env = jobEnv(layout, argv[0])
 		cmd.Stdout, cmd.Stderr = stdout, stderr
 		return cmd.Run()
 	}
+}
+
+// supplementaryGroups は、u が属するグループの gid を返す (initgroups(3) と同じく、ディレクトリサービスに問い合わせる)。
+func supplementaryGroups(u *user.User) ([]uint32, error) {
+	ids, err := u.GroupIds()
+	if err != nil {
+		return nil, fmt.Errorf("ユーザー %s のグループを引けない: %w", u.Username, err)
+	}
+	groups := make([]uint32, 0, len(ids))
+	for _, id := range ids {
+		gid, err := strconv.ParseUint(id, 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("ユーザー %s のグループ %q を読めない", u.Username, id)
+		}
+		groups = append(groups, uint32(gid))
+	}
+	return groups, nil
 }
 
 // rootOwnedFile は、path が root の所有で、ほかに名前 (ハードリンク) を持たない通常のファイルかを返す。

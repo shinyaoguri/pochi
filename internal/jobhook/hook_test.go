@@ -53,7 +53,7 @@ func setup(t *testing.T) (inboxDir string, scripts Scripts) {
 	t.Helper()
 	root := t.TempDir()
 	inboxDir = filepath.Join(root, "inbox")
-	if err := EnsureInbox(inboxDir); err != nil {
+	if err := EnsureInbox(inboxDir, -1); err != nil {
 		t.Fatal(err)
 	}
 	scripts, err := Install(filepath.Join(root, "hooks"), inboxDir)
@@ -113,13 +113,13 @@ func TestHookToReader(t *testing.T) {
 				t.Errorf("Skipped = %d、want 0", r.Skipped())
 			}
 
-			// 受け口のファイルは、持ち主だけが読み書きできる
+			// 受け口のファイルは、持ち主とグループ (エージェントの _pochi が属する) だけが読み書きできる
 			st, err := os.Stat(inboxPath(inboxDir, "mac-mini-1-1"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if st.Mode().Perm() != 0o600 {
-				t.Errorf("受け口の権限 = %o、want 600", st.Mode().Perm())
+			if st.Mode().Perm() != 0o660 {
+				t.Errorf("受け口の権限 = %o、want 660", st.Mode().Perm())
 			}
 		})
 	}
@@ -343,7 +343,7 @@ func TestHookOddRunnerNames(t *testing.T) {
 		t.Run(shell[0], func(t *testing.T) {
 			root := t.TempDir()
 			inboxDir := filepath.Join(root, "sub", "inbox")
-			if err := EnsureInbox(inboxDir); err != nil {
+			if err := EnsureInbox(inboxDir, -1); err != nil {
 				t.Fatal(err)
 			}
 			scripts, err := Install(filepath.Join(root, "hooks"), inboxDir)

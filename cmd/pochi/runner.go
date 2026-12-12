@@ -16,6 +16,7 @@ import (
 
 	"github.com/shinyaoguri/pochi/internal/config"
 	"github.com/shinyaoguri/pochi/internal/ghauth"
+	"github.com/shinyaoguri/pochi/internal/reconcile"
 	"github.com/shinyaoguri/pochi/internal/runner"
 	"github.com/shinyaoguri/pochi/internal/service"
 )
@@ -85,7 +86,17 @@ func openRunnerManager(layout service.Layout) func(context.Context, runnerAuth) 
 		if err != nil {
 			return nil, err
 		}
-		return &runner.Manager{Layout: layout, Tokens: tokens, Cmd: runner.ExecCommander{}}, nil
+		// ランナーのユーザーを分ける前の置き方 (ランナーが自分の持ち物) なら、切り替えずに自分で行う。
+		// その置き方から入れ直すための pochi uninstall が、登録を解除できるように (docs/decisions/0036)
+		if legacy, err := legacyRunnersDir(layout); err == nil && legacy {
+			return &runner.Manager{Layout: layout, Tokens: tokens, Cmd: runner.ExecCommander{}}, nil
+		}
+		// ランナーのディレクトリを触る操作は、ランナーのユーザーとして sudo で行う (docs/decisions/0036)。
+		// sudoers の規則が許すのは pochi install が置いたバイナリなので、そのパスで呼ぶ
+		return &runner.Manager{
+			Layout: layout, Tokens: tokens,
+			AsRunner: &reconcile.SudoRunnerUser{RunnerUser: layout.RunnerUser, Pochi: layout.BinPath},
+		}, nil
 	}
 }
 
@@ -102,6 +113,8 @@ setup は _pochi ユーザーと置き場 (/var/pochi) を用意する。--key �
 秘密鍵を _pochi だけが読める置き場へ写す。管理者権限が要るので、操作を表示してから実行する (sudo を付ける)。
 
 add・remove・list は _pochi として実行する (sudo -u _pochi pochi runner ...)。管理者権限は使わない。
+add・remove のうちランナーのディレクトリを触る部分は、sudoers の規則 (pochi init が置く) で _pochirunner に切り替えて行う
+(ジョブは _pochirunner で動き、_pochi の秘密鍵を読めない)。
 add は最新の actions/runner を取得して SHA-256 を確かめ、/var/pochi/runners/<マシン ID>-<連番>/ に展開して登録する。
 同じマシンに何度でも足せる (連番は空いている最小の番号)。起動は pochi service install runner/<名前> で行う。
 remove は GitHub の登録を解除してディレクトリを消す。先に pochi service uninstall runner/<名前> で止めておく。

@@ -10,6 +10,8 @@ import (
 	"os"
 	"runtime/debug"
 	"strings"
+
+	"github.com/shinyaoguri/pochi/internal/service"
 )
 
 // unknownVersion は、版が分からないビルド (git の外でのビルド・go run・go test) が名乗る版。
@@ -87,6 +89,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runService(fs.Args()[1:], stdout, stderr)
 	case "runner":
 		return runRunner(fs.Args()[1:], stdout, stderr)
+	case service.RunnerUserCommand:
+		// 隠しサブコマンド。エージェントが sudo でランナーのユーザーとして呼ぶ (docs/decisions/0036)。使い方には載せない
+		return runRunnerUser(fs.Args()[1:], os.Stdin, stdout, stderr)
 	case "init":
 		return runInit(fs.Args()[1:], stdout, stderr)
 	case "install":

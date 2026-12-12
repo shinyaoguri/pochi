@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -14,6 +16,8 @@ const (
 	installPath   = "/usr/bin/install"
 	chownPath     = "/usr/sbin/chown"
 	chmodPath     = "/bin/chmod"
+	// dseditgroupPath はグループのメンバーを足すのに使う。dscl の -append と違い、既にいるメンバーを重ねて書かない
+	dseditgroupPath = "/usr/sbin/dseditgroup"
 )
 
 // 隠しユーザーの UID・GID を探す範囲。500 未満はログイン画面に出ない。
@@ -44,17 +48,66 @@ func ParseIDs(out []byte) (map[string]int, error) {
 	return ids, nil
 }
 
-// PlanUser は隠しユーザーとそのグループを作る操作を返す。どちらも既にあれば何も返さない。
-// users と groups は、いまあるユーザー・グループの名前から番号への対応 (ParseIDs の結果)。
-func PlanUser(l Layout, users, groups map[string]int) ([]Step, error) {
-	_, hasUser := users[l.User]
-	gid, hasGroup := groups[l.Group]
+// ParseMembers は `dscl . -list /Groups GroupMembership` の出力を、グループ名からメンバーの名前への対応に直す。
+// メンバーのいないグループは、名前だけの行になる。
+func ParseMembers(out []byte) map[string][]string {
+	members := map[string][]string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		members[fields[0]] = append(members[fields[0]], fields[1:]...)
+	}
+	return members
+}
+
+// account は、pochi が作る隠しユーザー 1 つ。
+type account struct {
+	user, group, home, realName string
+}
+
+// accounts は、エージェントとランナー (= ジョブ) の隠しユーザーを、作る順に返す (docs/decisions/0036)。
+func (l Layout) accounts() []account {
+	return []account{
+		{user: l.User, group: l.Group, home: l.HomeDir, realName: "pochi agent"},
+		{user: l.RunnerUser, group: l.RunnerGroup, home: l.RunnerHomeDir, realName: "pochi runner"},
+	}
+}
+
+// PlanUser は、隠しユーザー 2 つ (エージェントの User とランナーの RunnerUser) とそのグループを作り、
+// User を RunnerGroup のメンバーにする操作を返す。そろっていれば何も返さない。
+// users と groups は、いまあるユーザー・グループの名前から番号への対応 (ParseIDs の結果)、
+// members はグループのメンバー (ParseMembers の結果)。
+func PlanUser(l Layout, users, groups map[string]int, members map[string][]string) ([]Step, error) {
+	// 同じ計画の中で 2 つ目のユーザーに同じ番号を渡さないよう、決めた番号を足しながら探す
+	usedUsers, usedGroups := maps.Clone(users), maps.Clone(groups)
+	var steps []Step
+	for _, a := range l.accounts() {
+		more, err := planAccount(a, usedUsers, usedGroups)
+		if err != nil {
+			return nil, err
+		}
+		steps = append(steps, more...)
+	}
+	if !slices.Contains(members[l.RunnerGroup], l.User) {
+		steps = append(steps, run(l.User+" を "+l.RunnerGroup+" のグループに入れる (ランナーの印と job hooks の受け口を読む)",
+			dseditgroupPath, "-o", "edit", "-a", l.User, "-t", "user", l.RunnerGroup))
+	}
+	return steps, nil
+}
+
+// planAccount は隠しユーザー a とそのグループを作る操作を返し、使った番号を users・groups に足す。
+// どちらも既にあれば何も返さない。
+func planAccount(a account, users, groups map[string]int) ([]Step, error) {
+	_, hasUser := users[a.user]
+	gid, hasGroup := groups[a.group]
 	if hasUser && hasGroup {
 		return nil, nil
 	}
 	if hasUser {
 		// 作りかけか、手で触られた状態。ユーザーの PrimaryGroupID を知らないままグループを足すと食い違う
-		return nil, fmt.Errorf("service: ユーザー %s はあるのにグループ %s が無い。どちらかを手で直してから実行し直す", l.User, l.Group)
+		return nil, fmt.Errorf("service: ユーザー %s はあるのにグループ %s が無い。どちらかを手で直してから実行し直す", a.user, a.group)
 	}
 
 	id, err := freeID(users, groups)
@@ -64,21 +117,23 @@ func PlanUser(l Layout, users, groups map[string]int) ([]Step, error) {
 	var steps []Step
 	if !hasGroup {
 		gid = id
-		group := "/Groups/" + l.Group
+		groups[a.group] = gid
+		group := "/Groups/" + a.group
 		steps = append(steps,
-			run("グループ "+l.Group+" を作る", dsclPath, ".", "-create", group),
+			run("グループ "+a.group+" を作る", dsclPath, ".", "-create", group),
 			run("グループの GID を決める", dsclPath, ".", "-create", group, "PrimaryGroupID", strconv.Itoa(gid)),
 			run("グループをパスワードで使えなくする", dsclPath, ".", "-create", group, "Password", "*"),
 		)
 	}
-	user := "/Users/" + l.User
+	users[a.user] = id
+	user := "/Users/" + a.user
 	steps = append(steps,
-		run("隠しユーザー "+l.User+" を作る", dsclPath, ".", "-create", user),
+		run("隠しユーザー "+a.user+" を作る", dsclPath, ".", "-create", user),
 		run("ユーザーの UID を決める (500 未満はログイン画面に出ない)", dsclPath, ".", "-create", user, "UniqueID", strconv.Itoa(id)),
 		run("ユーザーのグループを決める", dsclPath, ".", "-create", user, "PrimaryGroupID", strconv.Itoa(gid)),
-		run("ユーザーのホームを決める", dsclPath, ".", "-create", user, "NFSHomeDirectory", l.HomeDir),
+		run("ユーザーのホームを決める", dsclPath, ".", "-create", user, "NFSHomeDirectory", a.home),
 		run("ログインシェルを無効にする", dsclPath, ".", "-create", user, "UserShell", "/usr/bin/false"),
-		run("表示名を付ける", dsclPath, ".", "-create", user, "RealName", "pochi runner"),
+		run("表示名を付ける", dsclPath, ".", "-create", user, "RealName", a.realName),
 		run("パスワードでログインできなくする", dsclPath, ".", "-create", user, "Password", "*"),
 		run("ユーザーを一覧から隠す", dsclPath, ".", "-create", user, "IsHidden", "1"),
 	)
@@ -114,7 +169,11 @@ func (m *Manager) PlanSetup(ctx context.Context) ([]Step, error) {
 	if err != nil {
 		return nil, err
 	}
-	steps, err := PlanUser(m.Layout, users, groups)
+	out, err := m.Cmd.Run(ctx, []string{dsclPath, ".", "-list", "/Groups", "GroupMembership"})
+	if err != nil {
+		return nil, fmt.Errorf("service: グループのメンバーの一覧を取れない: %w", err)
+	}
+	steps, err := PlanUser(m.Layout, users, groups, ParseMembers(out))
 	if err != nil {
 		return nil, err
 	}
@@ -150,5 +209,22 @@ func SecureSteps(l Layout, path string) ([]Step, error) {
 		// -h: シンボリックリンクは先ではなくリンク自体を変える
 		run(path+" を "+l.User+" の所有にする", chownPath, "-R", "-h", l.User+":"+l.Group, path),
 		run(path+" を本人だけが読めるようにする", chmodPath, "-R", "go-rwx", path),
+	}, nil
+}
+
+// RunnerSecureSteps は、ランナーのディレクトリ dir 以下をランナーのユーザー (RunnerUser) の所有にし、
+// ほかの人が読めないようにする操作を返す。管理者が `pochi service install runner/<名前>` を手で実行したときに使う。
+//
+// グループ (RunnerGroup。メンバーはエージェントの User だけ) の権限は残し、dir 自体はグループが入れるようにする。
+// エージェントはランナーの印をグループの権限で読む (docs/decisions/0036)。
+func RunnerSecureSteps(l Layout, dir string) ([]Step, error) {
+	if err := checkTreePath(dir); err != nil {
+		return nil, err
+	}
+	return []Step{
+		// -h: シンボリックリンクは先ではなくリンク自体を変える
+		run(dir+" を "+l.RunnerUser+" の所有にする", chownPath, "-R", "-h", l.RunnerUser+":"+l.RunnerGroup, dir),
+		run(dir+" をほかの人が読めないようにする", chmodPath, "-R", "o-rwx", dir),
+		run(dir+" に "+l.RunnerGroup+" のグループが入れるようにする", chmodPath, "-h", "0750", dir),
 	}, nil
 }

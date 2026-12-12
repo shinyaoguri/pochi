@@ -5,7 +5,9 @@
 採用 (2026-12-04)。経緯は #8。エージェントが LaunchDaemon を登録・解除する経路を sudoers にするかどうかの採否は ADR-0024 (#11) にあり、
 ここにはその sudoers の置き場・文面・安全上の前提だけを書く。**実機 (macOS) で確かめていないことが残っている** (「まだ確かめていないこと」)
 決定の「template のリポジトリは、まだ無い」は当時の記述。[`shinyaoguri/pochi-config-template`](https://github.com/shinyaoguri/pochi-config-template) は 2026-12-12 に作った (#9)。A と B を並べる表示はそのまま残す。
-ランナー専用のユーザー `_pochirunner` と、`_pochi` から `_pochirunner` への sudoers の規則は [0036](0036-separate-runner-user.md) で足した
+ランナー専用のユーザー `_pochirunner` と、`_pochi` から `_pochirunner` への sudoers の規則は [0036](0036-separate-runner-user.md) で足した。
+あわせて、sudoers は 6 の段でなく 1 の段で置き、置けなければ init を止めるように改めた (5 の段のランナーの導入が、その規則で `_pochirunner` に切り替えるため。
+下の表と「置けなければ警告して先へ進む」は当時の記述)
 
 ## 文脈
 

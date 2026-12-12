@@ -41,17 +41,22 @@ func TestPlacementCheck(t *testing.T) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	p := Placement{Path: dir, Owner: "_pochi", Mode: fs.ModeDir | 0o700}
+	p := Placement{Path: dir, Owner: "_pochi", Group: "_pochirunner", Mode: fs.ModeDir | 0o700}
+	gid := os.Getgid()
+	if info, err := os.Lstat(dir); err == nil {
+		gid, _ = ownerGID(info) // 作ったディレクトリのグループは、親のものを継ぐ
+	}
 	for _, tt := range []struct {
-		name string
-		mode fs.FileMode
-		uid  int
-		want string // 空なら通る
+		name     string
+		mode     fs.FileMode
+		uid, gid int
+		want     string // 空なら通る
 	}{
-		{"想定どおり", 0o700, os.Getuid(), ""},
-		{"想定より厳しい", 0o500, os.Getuid(), ""},
-		{"ほかの人が入れる", 0o701, os.Getuid(), "0701"},
-		{"所有者が違う", 0o700, os.Getuid() + 1, "所有者が _pochi でない"},
+		{"想定どおり", 0o700, os.Getuid(), gid, ""},
+		{"想定より厳しい", 0o500, os.Getuid(), gid, ""},
+		{"ほかの人が入れる", 0o701, os.Getuid(), gid, "0701"},
+		{"所有者が違う", 0o700, os.Getuid() + 1, gid, "所有者が _pochi でない"},
+		{"グループが違う", 0o700, os.Getuid(), gid + 1, "グループが _pochirunner でない"},
 	} {
 		if err := os.Chmod(dir, tt.mode); err != nil {
 			t.Fatal(err)
@@ -60,7 +65,7 @@ func TestPlacementCheck(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = p.Check(info, tt.uid)
+		err = p.Check(info, tt.uid, tt.gid)
 		if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
 			t.Errorf("%s: Check = %v, want %q", tt.name, err, tt.want)
 		}
@@ -74,7 +79,7 @@ func TestPlacementCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Check(info, os.Getuid()); err == nil {
+	if err := p.Check(info, os.Getuid(), gid); err == nil {
 		t.Error("ディレクトリのはずの場所にあるファイルを通した")
 	}
 }

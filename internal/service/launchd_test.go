@@ -16,10 +16,11 @@ import (
 // fakeCommander は実行されたコマンドを記録し、マシンには触らない。
 // launchctl print には loaded にあるラベルだけ成功を返し、bootout はそのラベルを loaded から外す。
 type fakeCommander struct {
-	calls  []string
-	loaded map[string]string // ラベル → launchctl print の出力
-	users  string            // dscl . -list /Users UniqueID の出力
-	groups string            // dscl . -list /Groups PrimaryGroupID の出力
+	calls   []string
+	loaded  map[string]string // ラベル → launchctl print の出力
+	users   string            // dscl . -list /Users UniqueID の出力
+	groups  string            // dscl . -list /Groups PrimaryGroupID の出力
+	members string            // dscl . -list /Groups GroupMembership の出力
 	// fail に一致する (前方一致) コマンドは失敗させる。
 	fail string
 	// stuck なら、bootout しても loaded から外れない。
@@ -52,6 +53,8 @@ func (f *fakeCommander) Run(_ context.Context, argv []string) ([]byte, error) {
 		return []byte(f.users), nil
 	case line == dsclPath+" . -list /Groups PrimaryGroupID":
 		return []byte(f.groups), nil
+	case line == dsclPath+" . -list /Groups GroupMembership":
+		return []byte(f.members), nil
 	}
 	return nil, nil
 }
@@ -103,8 +106,9 @@ func readyLog(t *testing.T, job Job) {
 	}
 }
 
+// テストの job はランナーなので、ログはジョブを動かす _pochirunner の物にする。
 func createLogLine(job Job) string {
-	return Quote([]string{"/usr/bin/install", "-o", "_pochi", "-g", "_pochi", "-m", "644", "/dev/null", job.LogPath})
+	return Quote([]string{"/usr/bin/install", "-o", "_pochirunner", "-g", "_pochirunner", "-m", "644", "/dev/null", job.LogPath})
 }
 
 func TestPlanInstallFresh(t *testing.T) {

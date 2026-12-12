@@ -10,8 +10,10 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"os/user"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -225,7 +227,7 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 		fmt.Fprintf(stderr, "pochi agent: %v\n", err)
 		return exitUsage
 	}
-	if err := jobhook.EnsureInbox(*inbox); err != nil {
+	if err := jobhook.EnsureInbox(*inbox, inboxGroup(deps.layout, *inbox)); err != nil {
 		fmt.Fprintf(stderr, "pochi agent: %v\n", err)
 		return exitError
 	}
@@ -365,4 +367,21 @@ func (r *repeated) report(err error) {
 	if msg != "" {
 		r.logger.Print(r.prefix + msg)
 	}
+}
+
+// inboxGroup は、受け口 inbox に付けるグループの gid を返す。既定の受け口で、ランナーのグループがあれば、その gid
+// (hook はランナーのユーザーとして書く。docs/decisions/0036)。それ以外 (手元で試すときの受け口など) は -1 で、グループを変えない。
+func inboxGroup(l service.Layout, inbox string) int {
+	if l.RunnerGroup == "" || filepath.Clean(inbox) != l.HookInboxDir {
+		return -1
+	}
+	g, err := user.LookupGroup(l.RunnerGroup)
+	if err != nil {
+		return -1
+	}
+	gid, err := strconv.Atoi(g.Gid)
+	if err != nil {
+		return -1
+	}
+	return gid
 }

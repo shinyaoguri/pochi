@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"os/user"
+	"slices"
 	"strconv"
 	"time"
 
@@ -86,10 +87,13 @@ type Checker struct {
 	Timeout time.Duration
 
 	// 以下は時計と、ファイルとユーザーの読み取りの境界。テストで差し替える。
-	now         func() time.Time
-	lstat       func(path string) (fs.FileInfo, error)
-	readFile    func(path string) ([]byte, error)
-	lookupUID   func(name string) (int, error)
+	now       func() time.Time
+	lstat     func(path string) (fs.FileInfo, error)
+	readFile  func(path string) ([]byte, error)
+	lookupUID func(name string) (int, error)
+	lookupGID func(name string) (int, error)
+	// inGroup は、ユーザー name が gid のグループに (補助グループとして) 入っているかを返す。
+	inGroup     func(name string, gid int) (bool, error)
 	checkKey    func(path string, uid int) error
 	checkBinary func(bin string) error
 }
@@ -106,6 +110,8 @@ func New(layout service.Layout) *Checker {
 		lstat:       os.Lstat,
 		readFile:    os.ReadFile,
 		lookupUID:   lookupUID,
+		lookupGID:   lookupGID,
+		inGroup:     inGroup,
 		checkKey:    ghauth.CheckPrivateKeyFile,
 		checkBinary: service.CheckSudoersBinary,
 	}
@@ -117,6 +123,26 @@ func lookupUID(name string) (int, error) {
 		return 0, err
 	}
 	return strconv.Atoi(u.Uid)
+}
+
+func lookupGID(name string) (int, error) {
+	g, err := user.LookupGroup(name)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(g.Gid)
+}
+
+func inGroup(name string, gid int) (bool, error) {
+	u, err := user.Lookup(name)
+	if err != nil {
+		return false, err
+	}
+	ids, err := u.GroupIds()
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(ids, strconv.Itoa(gid)), nil
 }
 
 // finding は、項目の名前を除いた結果。

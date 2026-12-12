@@ -6,7 +6,7 @@
 [0020](0020-runner-install-and-registration.md)・[0024](0024-reconcile.md)・[0025](0025-init-and-machine-settings.md) の「ランナーとエージェントは同じ `_pochi`」を改める。
 [0034](0034-defer-jit-runners.md) が JIT より先に検討すべきものとして挙げた。経緯は #71
 
-コードと文書を読んで決めた。実装はこの ADR のあとに #71 で行う。**実機では試していない** (下の「確かめていないこと」)
+コードと文書を読んで決めた。#71 で実装した。実装で変えたところは「実装で改めたこと」にまとめた。**実機では試していない** (下の「確かめていないこと」)
 
 ## 文脈
 
@@ -30,7 +30,8 @@
 - **すべてのランナーで 1 つのユーザーを共有する。** ランナーの LaunchDaemon は `UserName=_pochirunner`・`GroupName=_pochirunner`。エージェントは `_pochi` のまま
 - **`_pochi` を `_pochirunner` グループのメンバーにする** (`GroupMembership`)。エージェントは、ランナーの印 (`.pochi-runner.json`) と受け口を、グループの権限で読み書きする。
   逆向き (`_pochirunner` が `_pochi` の物を読む) は与えない
-  - LaunchDaemon は launchd が補助グループを与える (`initgroups`) 前提。`sudo pochi init` が `_pochi` へ下げる段 (`syscall.Credential`) には、補助グループを明示して渡す
+  - LaunchDaemon は launchd が補助グループを与える (`initgroups`) 前提。エージェントの plist には `InitGroups` を明示する。
+    `sudo pochi init` が `_pochi` へ下げる段 (`syscall.Credential`) には、補助グループを明示して渡す
 
 ### 置き場
 
@@ -52,16 +53,17 @@
 ランナーのディレクトリは `_pochirunner` の持ち物なので、展開・`config.sh`・`config.sh remove`・ディレクトリの削除は `_pochirunner` として動かす。
 鍵は `_pochi` にしか読めないので、トークンの取得は `_pochi` に残す。
 
-- ランナーの操作を、トークンを取る側 (`_pochi`) と、ディレクトリを触る側 (`_pochirunner`) に分ける。後者は隠しサブコマンド `pochi runner-user add|remove` にし、
+- ランナーの操作を、トークンを取る側 (`_pochi`) と、ディレクトリを触る側 (`_pochirunner`) に分ける。後者は隠しサブコマンド `pochi runner-user add|remove|forget` にし、
   **登録トークン・削除トークンは標準入力で渡す** (argv に載せないので、同じマシンのほかのユーザーから見える時間が、いままで ([0020](0020-runner-install-and-registration.md)) より短い。
   `config.sh` の argv には、いままでどおり載る)
-- `_pochi` から `_pochirunner` への切り替えは、呼ぶ側で違う
-  - `sudo pochi init` (root): `_pochi` の段と同じく `syscall.Credential` で下げる
-  - エージェント・`pochi runner` (`_pochi`): `sudo -n -u _pochirunner <pochi> runner-user …`。sudoers に次の規則を足す (引数は正規表現で縛る。`SETENV` は付けない)
+- `_pochi` から `_pochirunner` への切り替えは、どの呼び手 (`sudo pochi init` の `_pochi` の段・エージェント・`pochi runner`) も
+  `sudo -n -u _pochirunner <pochi> runner-user …` で行う。sudoers に次の規則を足す (引数は正規表現で縛る。`SETENV` は付けない。`forget` は登録を解除せずに消す)
 
     ```
-    _pochi ALL = (_pochirunner) NOPASSWD: <pochi> ^runner-user (add|remove) …$
+    _pochi ALL = (_pochirunner) NOPASSWD: <pochi> ^runner-user (add|(remove|forget) <ランナー名>)$
     ```
+
+  切り替える前に `sudo -n -l` で規則があるかを確かめ、無ければ LaunchDaemon の操作と同じく `ErrNeedsAdmin` にする ([0024](0024-reconcile.md))
 
 - **`_pochirunner` には sudo を一切許さない。** ジョブから sudoers の経路 ([0024](0024-reconcile.md) の `service install|uninstall runner/<名前>`) が消える。
   `_pochi` に許す規則 (root として `service install|uninstall runner/<名前>`) は変えない
@@ -73,6 +75,7 @@ v0.1.0 で入れたマシンは、`sudo pochi uninstall` のあと `sudo pochi i
 
 - `sudo pochi init` は、ランナーのディレクトリが `_pochi` の所有 (古い置き方) なら、何も変えずに止まって手順を示す
 - `pochi doctor` も古い置き方を警告する
+- `pochi runner` は、古い置き方の置き場なら切り替えずに `_pochi` のまま操作する。古い置き方のマシンの `sudo pochi uninstall` が、登録を解除できるように
 - 入れているのが試験機だけの段階で決めた。本番の導入が増えてから置き方を変えるときは、自動の移行を改めて考える
 
 | 案 | 評価 |
@@ -83,6 +86,25 @@ v0.1.0 で入れたマシンは、`sudo pochi uninstall` のあと `sudo pochi i
 | ランナーの置き場を `/var/pochi` の外 (たとえば `/var/pochi-runners`) に分ける | 不採用。`/var/pochi` を 0711 にすれば足り、パス・sudoers の正規表現・手順書を動かさずに済む。hook のスクリプトを `_pochi` の持ち物のまま置ける |
 | ランナーの操作を root に頼む | 不採用。root が鍵を読めるよう所有者の検査を緩めることになる ([0020](0020-runner-install-and-registration.md) と同じ理由) |
 | 分けないまま、文書で注意する | 不採用。鍵が読めるのは、ランナーの認証情報よりはるかに強い (上の「文脈」) |
+
+## 実装で改めたこと
+
+#71 の実装で、上の決定のうち次を改めた。
+
+- **`sudo pochi init` も sudo で切り替える。** 決定では root から `syscall.Credential` で `_pochirunner` へ下げるとしたが、init のランナーの導入は
+  `_pochi` の段 (鍵を読む側) の中で行うので、root の資格は使えない。エージェントと同じ経路 (`sudo -n -u _pochirunner`) にそろえた
+- **そのため、sudoers を init の 1 の段 (ユーザーと置き場) で置き、置けなければ init を止める。** いままでは sudoers を最後の段で置き、置けなければ
+  警告して続けていた ([0025](0025-init-and-machine-settings.md))。sudoers の規則はバイナリのパスを書くので、init は root の持ち物の場所にある pochi
+  (`sudo ./pochi install` で置いた `/usr/local/bin/pochi`) で動かすことが前提になった。`/usr/local/bin` を管理者の所有で使っている Mac
+  (Intel の Mac の Homebrew。[0028](0028-distribution-and-uninstall.md)) では、init が止まるので導入できない。置き場を変えるかは別に考える
+- **古い置き方の検査は、init のほか `pochi install` と `pochi service install` でも行う。** 新しい版を置き直すとエージェントが起こし直され、
+  置き場の当て直しで `runners` だけが `_pochirunner` の物になり、中の各ランナーは `_pochi` の物のまま残る (古い置き方とも見分けられなくなる)。
+  そのため取り除くのは、いま入っている古い版の `sudo pochi uninstall` で行う
+- `pochi runner list` などエージェントの側の一覧は、`.` で始まる名前を飛ばす。配布物の置き場 (`runners/.cache`) は `_pochirunner` の 0700 で、`_pochi` からは中を覗けないため
+- **`sudo pochi uninstall` は、登録を解除したあとで sudoers を外す。** 解除 (`pochi runner remove`) が sudoers の規則で `_pochirunner` に切り替えるため。
+  解除に失敗して止まったときも sudoers は残り、やり直せる
+- ジョブのログファイル (`/Library/Logs/pochi/runner.<名前>.log`) も `_pochirunner` の持ち物にする。`pochi service install runner/<名前>` を root で
+  直接使う場合 (`--dir` で置き場の外を指す) は、ディレクトリを `_pochirunner:_pochirunner` にし、ほかの人の権限を外して 0750 にする
 
 ## 確かめていないこと
 
@@ -99,6 +121,10 @@ v0.1.0 で入れたマシンは、`sudo pochi uninstall` のあと `sudo pochi i
 - ジョブから、App の秘密鍵・設定リポジトリの中身・hook のスクリプト・sudoers の経路が離れる。[0005](0005-security-baseline.md) の「影響」(悪意のあるジョブが読めるのはランナーの認証情報) が、実際に成り立つ
 - **残るもの**: ジョブは、ほかのランナーのディレクトリ (認証情報を含む) を読み書きでき、受け口に偽のイベントを書ける (表示が狂うだけ)。プロセスやファイルを残して次のジョブを覗ける。
   これらは JIT・ジョブごとの掃除・VM の範囲 ([0034](0034-defer-jit-runners.md))
+  - **登録トークン・削除トークンも、ジョブから取りうる。** `config.sh` はジョブと同じ `_pochirunner` で動き、トークンを argv に載せる (同じユーザーのプロセスからは見える)。
+    ジョブは、作ったばかりのランナーのディレクトリの `config.sh` を差し替えることもできる。登録トークンは 1 時間、organization にランナーを登録できる
+    (runner group は登録する側が選ぶ)。秘密鍵 (いつでも何度でもトークンを作れ、公開範囲も変えられる) よりは狭いが、
+    「ランナーの認証情報」より広い。ジョブが動いている間にランナーを足す・消すときだけ起きる
 - ユーザーとグループが 1 つずつ増える。`pochi uninstall` は両方を消す。450〜499 の空きを 2 つ使う
 - ジョブの `HOME` が `/var/pochi/home` から `/var/pochi/runner-home` に替わる。ジョブが `~` に残すキャッシュは、エージェントのホームと混ざらなくなる
 - エージェントがランナーを足す・消すたびに `sudo -n -u _pochirunner` を 1 回呼ぶ。規則が無い構成 (Homebrew の配下に置いた pochi など) では、
