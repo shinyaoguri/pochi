@@ -44,7 +44,8 @@ Go の標準ライブラリに YAML は無く、監視側は標準ライブラ�
   監視側にも表示側にも属さない、設定リポジトリの側の成果物なので `internal/` の外に置く (0014 が JSON Schema を外に置くのと同じ理由)
 - 雛形のワークフローは `templates/config/.github/workflows/` にあり、リポジトリ直下の `.github/workflows/` ではないので、
   このリポジトリの CI としては動かない。静的検査 (actionlint) はパスを指定してかける
-- template リポジトリへの反映は、当面は手で写す。雛形が変わる頻度を見てから自動化を考える
+- template リポジトリへの反映は、当面は手で写す。雛形が変わる頻度を見てから自動化を考える。
+  写し忘れは、週次の `freshness.yml` が `scripts/check-template-drift.sh` で template リポジトリと比べて拾い、label:freshness の Issue に起票する (#84)
 
 ### `pochi validate` が見る範囲
 

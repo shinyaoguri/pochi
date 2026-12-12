@@ -124,4 +124,5 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
   配布物の名前を変えるときは、`docs/guide/` の手順と一緒に直す
 - `.github/workflows/release.yml` — 人が起こすリリース (既定は `dry_run`)。版の正本は git のタグで、リリースはリポジトリのファイルを変えない。
   タグを手で打たない。**人に頼まれずに起こさない**。`CHANGELOG.md` には書き足さない (変更履歴はリリースノート)
-- `.github/workflows/freshness.yml` — 週次のリンク切れ検知。検知結果は label:freshness の Issue に起票される
+- `.github/workflows/freshness.yml` — 週次のリンク切れ検知と、`templates/config/` と template リポジトリのずれの検知 (`scripts/check-template-drift.sh`)。
+  検知結果は label:freshness の Issue に起票される。`templates/config/` を変えたら template リポジトリへ写す
