@@ -83,3 +83,38 @@ func TestPlacementCheck(t *testing.T) {
 		t.Error("ディレクトリのはずの場所にあるファイルを通した")
 	}
 }
+
+// actions/runner は、ランナーのディレクトリから / までの各ディレクトリを一覧できることを求める
+// (IOUtil.ValidateExecutePermission。config.sh・起動時・ジョブごとに確かめる)。pochi が作るディレクトリのうち、
+// ランナーの置き場とその親は、ランナーのユーザーが (所有者かグループとして) 読めて通り抜けられる。ほかの人には一覧させない (#94)。
+func TestRunnerUserCanListRunnersAncestors(t *testing.T) {
+	l := DefaultLayout()
+	checked := 0
+	for _, p := range l.Dirs() {
+		rel, err := filepath.Rel(p.Path, l.RunnersDir)
+		if err != nil || strings.HasPrefix(rel, "..") {
+			continue
+		}
+		checked++
+		perm := p.Mode.Perm()
+		var bits fs.FileMode
+		switch {
+		case p.Owner == l.RunnerUser:
+			bits = perm >> 6 & 0o7
+		case p.Group == l.RunnerGroup:
+			bits = perm >> 3 & 0o7
+		default:
+			bits = perm & 0o7
+		}
+		if bits&0o5 != 0o5 {
+			t.Errorf("%s (%s:%s %04o) を %s が一覧できない", p.Path, p.Owner, p.Group, perm, l.RunnerUser)
+		}
+		if perm&0o4 != 0 {
+			t.Errorf("%s (%04o) をほかの人が一覧できる", p.Path, perm)
+		}
+	}
+	// データの根とランナーの置き場の 2 つ
+	if checked != 2 {
+		t.Errorf("確かめたディレクトリが %d 個 (データの根とランナーの置き場の 2 つのはず)", checked)
+	}
+}

@@ -207,7 +207,7 @@ func TestServiceInstallAsRoot(t *testing.T) {
 	}
 	for i, want := range map[int]string{
 		0:  "/usr/bin/dscl . -create /Groups/_pochi",
-		23: "/usr/bin/install -d -o _pochi -g _pochi -m 711 /var/pochi",
+		23: "/usr/bin/install -d -o _pochi -g _pochirunner -m 751 /var/pochi",
 		31: service.Quote([]string{"/usr/bin/install", "-o", "_pochirunner", "-g", "_pochirunner", "-m", "644", "/dev/null", deps.manager.Layout.LogPath(label)}),
 		33: "/bin/launchctl bootstrap system " + deps.manager.Layout.PlistPath(label),
 	} {

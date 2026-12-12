@@ -37,7 +37,7 @@
 
 | パス | 所有者 | mode | 変わる点 |
 |---|---|---|---|
-| `/var/pochi` | `_pochi:_pochi` | 0711 | 0700 から。`_pochirunner` が下の `runners`・`hooks`・`runner-home` へ通り抜けられるように。一覧は見せない |
+| `/var/pochi` | `_pochi:_pochirunner` | 0751 | 0700 から。`_pochirunner` が一覧して、下の `runners`・`hooks`・`runner-home` へ通り抜けられるように。ほかの人は通り抜けだけ (決定では `_pochi:_pochi` 0711。下の「実機で改めたこと」) |
 | `/var/pochi/home`・`secrets`・`config` | `_pochi:_pochi` | 0700 | 変えない。ジョブからは読めなくなる |
 | `/var/pochi/runner-home` | `_pochirunner:_pochirunner` | 0700 | 新しい。ジョブの `HOME` |
 | `/var/pochi/runners` と各ランナー | `_pochirunner:_pochirunner` | 0750 | `_pochi` から。印は 0640 (エージェントがグループで読む) |
@@ -83,7 +83,7 @@ v0.1.0 で入れたマシンは、`sudo pochi uninstall` のあと `sudo pochi i
 | ランナー用のユーザー 1 つ (全ランナーで共有) | 採用。App の秘密鍵・設定・hook のスクリプト・sudoers を、ジョブから離せる |
 | ランナーごとにユーザーを分ける | 不採用。ジョブ同士 (ほかのランナーの認証情報) も分けられるが、`count` (最大 32) に合わせてユーザーを作り消すことになり、root に頼む操作がリコンサイルの中に増える。JIT と合わせて考える ([0034](0034-defer-jit-runners.md)) |
 | グループの代わりに ACL で `_pochi` に読ませる | 不採用。`ls -l` で見えず、`pochi doctor` と人の確認が難しい。グループで足りる。グループが launchd から与えられないと分かったときの代案として残す |
-| ランナーの置き場を `/var/pochi` の外 (たとえば `/var/pochi-runners`) に分ける | 不採用。`/var/pochi` を 0711 にすれば足り、パス・sudoers の正規表現・手順書を動かさずに済む。hook のスクリプトを `_pochi` の持ち物のまま置ける |
+| ランナーの置き場を `/var/pochi` の外 (たとえば `/var/pochi-runners`) に分ける | 不採用。`/var/pochi` を `_pochirunner` に一覧させれば足り、パス・sudoers の正規表現・手順書を動かさずに済む。hook のスクリプトを `_pochi` の持ち物のまま置ける |
 | ランナーの操作を root に頼む | 不採用。root が鍵を読めるよう所有者の検査を緩めることになる ([0020](0020-runner-install-and-registration.md) と同じ理由) |
 | 分けないまま、文書で注意する | 不採用。鍵が読めるのは、ランナーの認証情報よりはるかに強い (上の「文脈」) |
 
@@ -107,6 +107,17 @@ v0.1.0 で入れたマシンは、`sudo pochi uninstall` のあと `sudo pochi i
   直接使う場合 (`--dir` で置き場の外を指す場合も) は、ディレクトリを当て直さず、`_pochirunner:_pochirunner` の持ち物で、グループが書けず、
   ほかの人が入れないことを確かめるだけにする。合わなければ止まる。ディレクトリはジョブが書けるので、root が中を辿って `chown -R` すると、
   ジョブが置いたハードリンクの先 (同じボリュームの root のファイル) まで変えてしまう (#90)
+
+## 実機で改めたこと
+
+#66 の実機確認で、上の決定のうち次を改めた (#94)。
+
+- **`/var/pochi` を `_pochi:_pochirunner` 0751 にする。** 決定の 0711 (`_pochirunner` は通り抜けだけ) では、ランナーを登録できなかった。
+  actions/runner は、ランナーのディレクトリから `/` までの各ディレクトリを一覧できることを確かめ (`IOUtil.ValidateExecutePermission`)、
+  一覧できなければ止まる。`config.sh` のほか、ランナーの起動時とジョブごとにも確かめる。グループ (`_pochirunner`) に一覧を許し、
+  ほかの人には通り抜けだけを残す (`sudo` なしの `pochi install` が、ランナーの置き場を調べるため)。
+  ジョブから `/var/pochi` の直下の名前 (`home`・`secrets`・`config` など) が見えるようになるが、中は `_pochi` の 0700 のままで読めない。
+  既に入っている Mac は、新しい版で `init` をやり直すと、置き場の当て直しで直る
 
 ## 確かめていないこと
 

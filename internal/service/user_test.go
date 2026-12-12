@@ -205,7 +205,7 @@ func setupManager(t *testing.T, cmd *fakeCommander) *Manager {
 func TestPlanSetup(t *testing.T) {
 	ctx := context.Background()
 	dirs := []string{
-		"/usr/bin/install -d -o _pochi -g _pochi -m 711 /var/pochi",
+		"/usr/bin/install -d -o _pochi -g _pochirunner -m 751 /var/pochi",
 		"/usr/bin/install -d -o _pochi -g _pochi -m 700 /var/pochi/home",
 		"/usr/bin/install -d -o _pochi -g _pochi -m 700 /var/pochi/secrets",
 		"/usr/bin/install -d -o _pochirunner -g _pochirunner -m 700 /var/pochi/runner-home",
