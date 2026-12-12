@@ -76,3 +76,4 @@ Go の標準ライブラリに YAML は無く、監視側は標準ライブラ�
   リリースの仕組みが入ったら、版を固定したバイナリの取得に替える
   → 替えない。配布物は macOS 用で、CI は `ubuntu-latest` で動く ([0031](0031-release-by-tag-and-github-releases.md))
 - template リポジトリを作る作業 (GitHub 上のリポジトリの作成と、`templates/config/` の中身の反映) が残る
+  → 2026-12-12 に [`shinyaoguri/pochi-config-template`](https://github.com/shinyaoguri/pochi-config-template) を作り、中身を写した (#9)
