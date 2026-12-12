@@ -25,6 +25,9 @@ type Manager struct {
 	// CheckBinary は、sudoers で許すバイナリを隠しユーザーが書き換えられないことを確かめる。
 	// nil なら CheckSudoersBinary (テストでは、root の所有のバイナリを用意できないので差し替える)。
 	CheckBinary func(bin string) error
+	// RunnerDirCheck は、CheckRunnerDir の中身。nil なら本物 (ランナーのディレクトリの持ち主と権限を見る)。
+	// テストでは、_pochirunner の持ち物のディレクトリを用意できないので差し替える。
+	RunnerDirCheck func(ctx context.Context, dir string) error
 }
 
 // ErrNotInstalled は、plist が置かれていないサービスを操作しようとしたときに返す。

@@ -104,7 +104,9 @@ v0.1.0 で入れたマシンは、`sudo pochi uninstall` のあと `sudo pochi i
 - **`sudo pochi uninstall` は、登録を解除したあとで sudoers を外す。** 解除 (`pochi runner remove`) が sudoers の規則で `_pochirunner` に切り替えるため。
   解除に失敗して止まったときも sudoers は残り、やり直せる
 - ジョブのログファイル (`/Library/Logs/pochi/runner.<名前>.log`) も `_pochirunner` の持ち物にする。`pochi service install runner/<名前>` を root で
-  直接使う場合 (`--dir` で置き場の外を指す) は、ディレクトリを `_pochirunner:_pochirunner` にし、ほかの人の権限を外して 0750 にする
+  直接使う場合 (`--dir` で置き場の外を指す場合も) は、ディレクトリを当て直さず、`_pochirunner:_pochirunner` の持ち物で、グループが書けず、
+  ほかの人が入れないことを確かめるだけにする。合わなければ止まる。ディレクトリはジョブが書けるので、root が中を辿って `chown -R` すると、
+  ジョブが置いたハードリンクの先 (同じボリュームの root のファイル) まで変えてしまう (#90)
 
 ## 確かめていないこと
 

@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -200,7 +202,7 @@ func dirSteps(l Layout) []Step {
 }
 
 // SecureSteps は path 以下を隠しユーザーの所有にし、本人だけが読めるようにする操作を返す。
-// ランナーのディレクトリと、秘密情報のファイルに使う。
+// 秘密情報のファイル (ジョブの書けない /var/pochi/secrets の中) に使う。ジョブの書ける木には使わない (#90)。
 func SecureSteps(l Layout, path string) ([]Step, error) {
 	if err := checkTreePath(path); err != nil {
 		return nil, err
@@ -212,19 +214,72 @@ func SecureSteps(l Layout, path string) ([]Step, error) {
 	}, nil
 }
 
-// RunnerSecureSteps は、ランナーのディレクトリ dir 以下をランナーのユーザー (RunnerUser) の所有にし、
-// ほかの人が読めないようにする操作を返す。管理者が `pochi service install runner/<名前>` を手で実行したときに使う。
+// runnerDirPermMask は、ランナーのディレクトリに立っていてはいけない権限。グループ (エージェント) は読めてよいが書けず、ほかの人は入れない。
+// `pochi runner-user add` が作るディレクトリ (internal/runner の DirMode = 0750) は通る。
+const runnerDirPermMask = 0o027
+
+// CheckRunnerDir は、ランナーのディレクトリ dir が、ランナーのユーザー (RunnerUser) とグループ (RunnerGroup) の持ち物で、
+// グループが書けず、ほかの人が入れないことを確かめる。管理者が `pochi service install runner/<名前>` を root で直接打つときに使う。
 //
-// グループ (RunnerGroup。メンバーはエージェントの User だけ) の権限は残し、dir 自体はグループが入れるようにする。
-// エージェントはランナーの印をグループの権限で読む (docs/decisions/0036)。
-func RunnerSecureSteps(l Layout, dir string) ([]Step, error) {
-	if err := checkTreePath(dir); err != nil {
-		return nil, err
+// 揃っていなくても当て直さない。dir はジョブが書けるので、root が中身を再帰的に chown・chmod すると、ジョブが置いた
+// ハードリンクを通して、木の外の (同じボリュームの) ファイルの所有者や権限まで変えてしまう (#90)。root は dir 自体を見るだけで、中を辿らない。
+func (m *Manager) CheckRunnerDir(ctx context.Context, dir string) error {
+	if m.RunnerDirCheck != nil {
+		return m.RunnerDirCheck(ctx, dir)
 	}
-	return []Step{
-		// -h: シンボリックリンクは先ではなくリンク自体を変える
-		run(dir+" を "+l.RunnerUser+" の所有にする", chownPath, "-R", "-h", l.RunnerUser+":"+l.RunnerGroup, dir),
-		run(dir+" をほかの人が読めないようにする", chmodPath, "-R", "o-rwx", dir),
-		run(dir+" に "+l.RunnerGroup+" のグループが入れるようにする", chmodPath, "-h", "0750", dir),
-	}, nil
+	return m.checkRunnerDir(ctx, dir)
+}
+
+func (m *Manager) checkRunnerDir(ctx context.Context, dir string) error {
+	if err := checkTreePath(dir); err != nil {
+		return err
+	}
+	l := m.Layout
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("service: ランナーのディレクトリ %s を確かめられない: %w", dir, err)
+	}
+	users, err := m.listIDs(ctx, "/Users", "UniqueID")
+	if err != nil {
+		return err
+	}
+	groups, err := m.listIDs(ctx, "/Groups", "PrimaryGroupID")
+	if err != nil {
+		return err
+	}
+	wantUID, ok := users[l.RunnerUser]
+	if !ok {
+		return fmt.Errorf("service: ランナーのユーザー %s がまだいない (sudo pochi init で作る)", l.RunnerUser)
+	}
+	wantGID, ok := groups[l.RunnerGroup]
+	if !ok {
+		return fmt.Errorf("service: ランナーのグループ %s がまだいない (sudo pochi init で作る)", l.RunnerGroup)
+	}
+	if err := checkRunnerDirInfo(dir, info, wantUID, wantGID); err != nil {
+		return fmt.Errorf(`%w
+  pochi runner add で作ったディレクトリを使う。--dir で自分で用意したなら、ジョブを一度も動かす前に、次で揃える:
+    sudo chown -R -h %s:%s %s
+    sudo chmod -R o-rwx %s
+    sudo chmod 0750 %s`, err, l.RunnerUser, l.RunnerGroup, dir, dir, dir)
+	}
+	return nil
+}
+
+// checkRunnerDirInfo は CheckRunnerDir の、ディレクトリ自体を見る部分。
+func checkRunnerDirInfo(dir string, info fs.FileInfo, wantUID, wantGID int) error {
+	switch {
+	case info.Mode()&fs.ModeSymlink != 0:
+		return fmt.Errorf("service: ランナーのディレクトリ %s がシンボリックリンク", dir)
+	case !info.IsDir():
+		return fmt.Errorf("service: ランナーのディレクトリ %s がディレクトリでない", dir)
+	case info.Mode().Perm()&runnerDirPermMask != 0:
+		return fmt.Errorf("service: ランナーのディレクトリ %s の権限 %04o が広すぎる (グループが書ける・ほかの人が入れる)", dir, info.Mode().Perm())
+	}
+	if uid, ok := ownerUID(info); !ok || uid != wantUID {
+		return fmt.Errorf("service: ランナーのディレクトリ %s の所有者が uid %d でない", dir, wantUID)
+	}
+	if gid, ok := ownerGID(info); !ok || gid != wantGID {
+		return fmt.Errorf("service: ランナーのディレクトリ %s のグループが gid %d でない", dir, wantGID)
+	}
+	return nil
 }

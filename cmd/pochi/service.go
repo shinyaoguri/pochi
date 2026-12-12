@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -52,6 +53,9 @@ const serviceUsage = `pochi service — ランナーとエージェントを _po
 install・uninstall・start・stop は管理者権限が要る。実行する操作を先に表示するので、
 --dry-run で確かめてから sudo を付けて実行する。stop は再起動しても止まったままにし、start で戻す。
 uninstall は登録を外すだけで、_pochi ユーザーとデータ・ログは残す。
+
+install runner/<名前> は、ランナーのディレクトリ (既定は pochi runner add が作ったもの) が _pochirunner の持ち物で、
+ほかの人が入れないことを確かめる。揃っていなくても当て直さずに止まる (ジョブの置いたものを root が辿らないため)。
 
 install agent は、エージェント (_pochi) が設定の変更に合わせてランナーの LaunchDaemon を登録・解除できるよう、
 /etc/sudoers.d/pochi も置く。_pochi に許すのは pochi service install|uninstall runner/<マシン ID>-<連番> だけで、
@@ -209,7 +213,8 @@ func checkRestricted(verb string, targets []string, bin, dir *string) error {
 	return nil
 }
 
-// planInstall は install の操作を組み立てる: 隠しユーザーとディレクトリ → (ランナーなら) 所有者と権限 → LaunchDaemon。
+// planInstall は install の操作を組み立てる: 隠しユーザーとディレクトリ → LaunchDaemon。
+// ランナーなら、ディレクトリがランナーのユーザーの持ち物であることを先に確かめる (当て直しはしない)。
 // エージェントでは、エージェントがランナーの LaunchDaemon を登録・解除するための sudoers も置く。
 //
 // restricted (隠しユーザーが sudo で呼んだ) のときは、LaunchDaemon の登録だけを行う。ランナーのディレクトリは
@@ -232,7 +237,7 @@ func planInstall(ctx context.Context, deps serviceDeps, target, bin, dir string,
 		return nil, legacyLayoutError(m.Layout)
 	}
 	var job service.Job
-	var secure, sudoers []service.Step
+	var sudoers []service.Step
 	if name, ok := strings.CutPrefix(target, "runner/"); ok {
 		if bin != "" {
 			return nil, usageErr{errors.New("--bin は agent にだけ使える")}
@@ -244,8 +249,14 @@ func planInstall(ctx context.Context, deps serviceDeps, target, bin, dir string,
 		if job, err = m.Layout.RunnerJob(name, dir); err != nil {
 			return nil, usageErr{err}
 		}
-		if secure, err = service.RunnerSecureSteps(m.Layout, dir); err != nil {
-			return nil, usageErr{err}
+		// 揃えるのではなく確かめるだけ。root がジョブの書ける木を辿ると、ハードリンクの先まで変えてしまう (#90)
+		if err = m.CheckRunnerDir(ctx, dir); err != nil {
+			if deps.euid != 0 && errors.Is(err, fs.ErrPermission) {
+				// ランナーの置き場は _pochirunner の 0750 で、管理者からは覗けない。計画は見せ、確かめるのは sudo で実行したときにする
+				fmt.Fprintf(stderr, "注意: %s の持ち主と権限は、sudo を付けて実行したときに確かめます\n", dir)
+			} else {
+				return nil, err
+			}
 		}
 	} else {
 		if dir != "" {
@@ -269,13 +280,12 @@ func planInstall(ctx context.Context, deps serviceDeps, target, bin, dir string,
 	if err != nil {
 		return nil, err
 	}
-	steps = append(steps, secure...)
 	install, err := m.PlanInstall(ctx, job)
 	if err != nil {
 		return nil, err
 	}
 	if len(install) == 0 {
-		// サービスが入っていて変わりが無ければ、ディレクトリの権限の当て直しだけのために sudo を求めない
+		// サービスが入っていて変わりが無ければ、置き場の当て直しだけのために sudo を求めない
 		return sudoers, nil
 	}
 	return append(append(steps, sudoers...), install...), nil

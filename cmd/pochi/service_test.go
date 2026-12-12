@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -80,6 +82,8 @@ func newServiceDeps(t *testing.T, euid int) (serviceDeps, *recordingCommander) {
 			Layout: layout, Cmd: cmd, Sleep: func(time.Duration) {},
 			// 実機の /opt/homebrew/bin は管理者の所有で、本物の検査は通らない。ここでは通るものとして扱う
 			CheckBinary: func(string) error { return nil },
+			// ランナーのディレクトリ (_pochirunner の持ち物) も用意できない。本物の検査は internal/service で確かめる
+			RunnerDirCheck: func(context.Context, string) error { return nil },
 		},
 	}, cmd
 }
@@ -113,6 +117,43 @@ func TestServiceInstallWithoutRootOnlyShowsPlan(t *testing.T) {
 	}
 }
 
+// ランナーのディレクトリが揃っていなければ、何も実行せずに止まる。当て直しはしない (#90)。
+func TestServiceInstallRunnerRejectsUnownedDir(t *testing.T) {
+	deps, cmd := newServiceDeps(t, 0)
+	deps.manager.RunnerDirCheck = func(context.Context, string) error {
+		return errors.New("所有者が違う")
+	}
+	code, stdout, stderr := svcRun(deps, "install", "runner/mac-01")
+	if code != exitError {
+		t.Errorf("終了コード = %d, want %d", code, exitError)
+	}
+	check(t, "stderr", stderr, "所有者が違う")
+	if got := cmd.mutations(); len(got) != 0 {
+		t.Errorf("揃っていないのに実行した: %q (stdout: %s)", got, stdout)
+	}
+}
+
+// root でなければ置き場を覗けないことがある。そのときは計画を見せ、確かめるのは sudo で実行したときにする。
+func TestServiceInstallRunnerWithoutRootDefersDirCheck(t *testing.T) {
+	deps, _ := newServiceDeps(t, 501)
+	deps.manager.RunnerDirCheck = func(_ context.Context, dir string) error {
+		return &fs.PathError{Op: "lstat", Path: dir, Err: fs.ErrPermission}
+	}
+	code, stdout, stderr := svcRun(deps, "install", "--dry-run", "runner/mac-01")
+	if code != exitOK {
+		t.Errorf("終了コード = %d, want %d (stderr: %s)", code, exitOK, stderr)
+	}
+	check(t, "stderr", stderr, "sudo を付けて実行したときに確かめます")
+	if !strings.Contains(stdout, "runner.mac-01") {
+		t.Errorf("計画を見せていない:\n%s", stdout)
+	}
+	// root なら、確かめられないのは誤り
+	deps.euid = 0
+	if code, _, _ := svcRun(deps, "install", "--dry-run", "runner/mac-01"); code != exitError {
+		t.Errorf("root で確かめられないのに続けた: 終了コード %d", code)
+	}
+}
+
 // --dry-run は root でも実行しない。
 func TestServiceInstallDryRun(t *testing.T) {
 	deps, cmd := newServiceDeps(t, 0)
@@ -121,14 +162,13 @@ func TestServiceInstallDryRun(t *testing.T) {
 	if code != exitOK {
 		t.Errorf("終了コード = %d, want %d (stderr: %s)", code, exitOK, stderr.String())
 	}
-	for _, want := range []string{
-		"/usr/sbin/chown -R -h _pochirunner:_pochirunner /var/pochi/runners/mac-01",
-		"/bin/chmod -R o-rwx /var/pochi/runners/mac-01",
-		"/bin/chmod -h 0750 /var/pochi/runners/mac-01",
-		"<string>/var/pochi/runners/mac-01/run.sh</string>",
-	} {
-		if !strings.Contains(stdout.String(), want) {
-			t.Errorf("表示した操作に %q が無い:\n%s", want, stdout.String())
+	if want := "<string>/var/pochi/runners/mac-01/run.sh</string>"; !strings.Contains(stdout.String(), want) {
+		t.Errorf("表示した操作に %q が無い:\n%s", want, stdout.String())
+	}
+	// ランナーのディレクトリの中身は当て直さない (#90)
+	for _, unwanted := range []string{"chown", "chmod"} {
+		if strings.Contains(stdout.String(), unwanted) {
+			t.Errorf("表示した操作に %s がある:\n%s", unwanted, stdout.String())
 		}
 	}
 	check(t, "stderr", stderr.String(), "")
@@ -139,6 +179,11 @@ func TestServiceInstallDryRun(t *testing.T) {
 
 func TestServiceInstallAsRoot(t *testing.T) {
 	deps, cmd := newServiceDeps(t, 0)
+	var checked []string
+	deps.manager.RunnerDirCheck = func(_ context.Context, dir string) error {
+		checked = append(checked, dir)
+		return nil
+	}
 	var stdout, stderr bytes.Buffer
 	args := []string{"install", "--dir", "/opt/runners/a", "runner/a"}
 	code := serviceMain(context.Background(), deps, args, &stdout, &stderr)
@@ -147,16 +192,24 @@ func TestServiceInstallAsRoot(t *testing.T) {
 	}
 	label := "io.github.shinyaoguri.pochi.runner.a"
 	got := cmd.mutations()
-	// ユーザー (2 つで 22 とメンバー 1) → ディレクトリ (8) → 所有者と権限 (3) → ログファイル (1) → launchctl (2) の順
-	if len(got) != 37 {
-		t.Fatalf("実行したコマンドの数 = %d, want 37: %q", len(got), got)
+	// ユーザー (2 つで 22 とメンバー 1) → ディレクトリ (8) → ログファイル (1) → launchctl (2) の順。
+	// ランナーのディレクトリには触らない (#90)
+	if len(got) != 34 {
+		t.Fatalf("実行したコマンドの数 = %d, want 34: %q", len(got), got)
+	}
+	for _, call := range got {
+		if strings.Contains(call, "/opt/runners/a") && !strings.Contains(call, "launchctl") {
+			t.Errorf("ランナーのディレクトリに触った: %q", call)
+		}
+	}
+	if !slices.Equal(checked, []string{"/opt/runners/a"}) {
+		t.Errorf("確かめたディレクトリ = %q, want /opt/runners/a", checked)
 	}
 	for i, want := range map[int]string{
 		0:  "/usr/bin/dscl . -create /Groups/_pochi",
 		23: "/usr/bin/install -d -o _pochi -g _pochi -m 711 /var/pochi",
-		31: "/usr/sbin/chown -R -h _pochirunner:_pochirunner /opt/runners/a",
-		34: service.Quote([]string{"/usr/bin/install", "-o", "_pochirunner", "-g", "_pochirunner", "-m", "644", "/dev/null", deps.manager.Layout.LogPath(label)}),
-		36: "/bin/launchctl bootstrap system " + deps.manager.Layout.PlistPath(label),
+		31: service.Quote([]string{"/usr/bin/install", "-o", "_pochirunner", "-g", "_pochirunner", "-m", "644", "/dev/null", deps.manager.Layout.LogPath(label)}),
+		33: "/bin/launchctl bootstrap system " + deps.manager.Layout.PlistPath(label),
 	} {
 		if got[i] != want {
 			t.Errorf("got[%d] = %q, want %q", i, got[i], want)
