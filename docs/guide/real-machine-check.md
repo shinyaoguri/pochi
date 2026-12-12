@@ -51,21 +51,20 @@ sudo pochi init --org <試験用の org>
 
 ## 3. 置き場とログ
 
-```bash
-ls -ld /var/pochi /var/pochi/* /Library/Logs/pochi
-```
+`/var/pochi` は 751 で、管理者でも一覧できない。`*` を打った人のシェルが展開すると `no matches found` になるので、`sudo sh -c` で root に展開させる。
 
 ```bash
-ls -l /Library/Logs/pochi
+sudo sh -c 'ls -ld /var/pochi /var/pochi/* /var/pochi/runners/* /var/pochi/hooks/inbox /Library/Logs/pochi; ls -l /Library/Logs/pochi /var/pochi/runners/*/.pochi-runner.json'
 ```
 
-- [ ] 置き場の所有者と mode が [ADR-0036](../decisions/0036-separate-runner-user.md) の表のとおり: `/var/pochi` は `_pochi:_pochirunner` で 751、`home`・`secrets` は `_pochi` で 700、
+- [ ] 置き場の所有者と mode が [ADR-0036](../decisions/0036-separate-runner-user.md) の表のとおり: `/var/pochi` は `_pochi:_pochirunner` で 751、`home`・`secrets`・`config` は `_pochi:_pochi` で 700 (`config` のグループは #98 が直るまで `_pochirunner` になる)、
   `runner-home` は `_pochirunner` で 700、`runners` と各ランナーは `_pochirunner:_pochirunner` で 750 (印 `.pochi-runner.json` は 640)、
   `hooks` は `_pochi` で 755、`hooks/inbox` は `_pochi:_pochirunner` で 770 `[0036]`
 - [ ] `/Library/Logs/pochi` が `root wheel` で 755、中のログファイルがエージェントは `_pochi`・ランナーは `_pochirunner` の所有で 644 `[0017]`・#54
-- [ ] ログファイルに追記されている (`tail /Library/Logs/pochi/agent.log`)。**launchd がログを root と `UserName` のどちらで開くか**を、
-  ログファイルを消して `sudo launchctl kickstart -k system/io.github.shinyaoguri.pochi.agent` したあとに作られるファイルの所有者で確かめる
-  (root の所有で作られれば root で開いている) `[0017]`・#54
+- [ ] ログファイルに追記されている (`tail /Library/Logs/pochi/agent.log`) `[0017]`
+- [ ] ログファイルを消して `sudo launchctl kickstart -k system/io.github.shinyaoguri.pochi.agent` すると、ファイルは作られず、
+  `pochi service status` が `agent waiting 前回の終了: 78: EX_CONFIG` になる (launchd は `UserName` で開くので、root の所有の置き場に作り直せない。#66 で確かめた)。
+  **そのあと `sudo pochi service install agent` で、ログファイルが `_pochi` の所有で作り直され、エージェントが `running` に戻る** `[0017]`・#97
 
 ### 設定の抜けの検査
 
