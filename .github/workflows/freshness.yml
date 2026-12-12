@@ -1,4 +1,5 @@
-# 週次の陳腐化検知: 全 Markdown のリンク切れをチェックし、
+# 週次の陳腐化検知: 全 Markdown のリンク切れと、設定リポジトリの雛形 (templates/config/) と
+# template リポジトリ pochi-config-template のずれ (#84) をチェックし、
 # 検知したら label:freshness の Issue へ起票する (open が既にあればコメント追記)。
 name: Freshness
 
@@ -27,19 +28,50 @@ jobs:
           output: lychee-report.md
           fail: false
 
+      # lychee の後に取る (クローンの Markdown をリンクチェックに混ぜない)。
+      - name: template リポジトリを取る
+        uses: actions/checkout@v7
+        with:
+          repository: shinyaoguri/pochi-config-template
+          path: template-repo
+          persist-credentials: false
+
+      - name: 雛形と template リポジトリのずれ
+        id: template
+        run: |
+          set +e
+          ./scripts/check-template-drift.sh template-repo templates/config > template-drift.txt
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          cat template-drift.txt
+
       - name: ドリフトを Issue へ起票
-        if: steps.lychee.outputs.exit_code != '0'
+        if: steps.lychee.outputs.exit_code != '0' || steps.template.outputs.exit_code != '0'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           TITLE: "freshness: 週次チェックがドリフトを検知"
+          LYCHEE_EXIT: ${{ steps.lychee.outputs.exit_code }}
+          TEMPLATE_EXIT: ${{ steps.template.outputs.exit_code }}
         run: |
           {
             echo "週次 freshness チェックがドリフトを検知した。"
             echo
-            echo "## リンクチェック (lychee)"
-            cat lychee-report.md
-            echo
+            if [ "$LYCHEE_EXIT" != "0" ]; then
+              echo "## リンクチェック (lychee)"
+              cat lychee-report.md
+              echo
+            fi
+            if [ "$TEMPLATE_EXIT" != "0" ]; then
+              echo "## 雛形と template リポジトリ"
+              echo
+              echo "\`templates/config/\` と [pochi-config-template](https://github.com/shinyaoguri/pochi-config-template) がずれている (終了コード $TEMPLATE_EXIT。1 はずれ、2 は比べられなかった)。"
+              echo "\`templates/config/\` が正本なので、template リポジトリへ写す (ADR-0019)。"
+              echo
+              echo '```diff'
+              cat template-drift.txt
+              echo '```'
+              echo
+            fi
             echo "workflow run: $RUN_URL"
           } > issue-body.md
           gh label create freshness --description "陳腐化・ドリフトの検知/報告" --color C2E0C6 --force
