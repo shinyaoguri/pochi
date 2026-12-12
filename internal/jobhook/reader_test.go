@@ -446,6 +446,56 @@ func TestPollReportsUnreadableInbox(t *testing.T) {
 	}
 }
 
+// 受け口はジョブのユーザーも書けるので、名前付きパイプやシンボリックリンクに差し替えられうる (#89)。
+// パイプで止まらず、リンクの先を読まず、ほかのランナーのイベントは読み続ける。
+func TestPollRejectsSwappedInbox(t *testing.T) {
+	dir := t.TempDir()
+	r := NewReader(dir)
+	appendInbox(t, inboxPath(dir, "ok"), line("ok/1"))
+
+	// 書き手の現れない名前付きパイプ
+	if err := syscall.Mkfifo(inboxPath(dir, "fifo"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// エージェントだけが読める (ジョブは読めない) ファイルを指すリンク。読めてしまえばイベントとして出てくる
+	secret := filepath.Join(t.TempDir(), "secret.jsonl")
+	appendInbox(t, secret, line("secret/1"))
+	if err := os.Symlink(secret, inboxPath(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	// 退かした世代の名前も同じ
+	if err := os.Symlink(secret, inboxPath(dir, "old")+rotatedSuffix); err != nil {
+		t.Fatal(err)
+	}
+
+	type result struct {
+		events []Event
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		events, err := r.Poll()
+		done <- result{events, err}
+	}()
+	var got result
+	select {
+	case got = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Poll が名前付きパイプを開いて止まった")
+	}
+	if got.err == nil {
+		t.Error("通常でないファイルがあるのにエラーが無い")
+	}
+	for _, name := range []string{"fifo", "link", "old"} {
+		if got.err != nil && !strings.Contains(got.err.Error(), name+inboxSuffix) {
+			t.Errorf("エラー %q に %s が無い", got.err, name)
+		}
+	}
+	if len(got.events) != 1 || got.events[0].Repo != "ok/1" {
+		t.Errorf("events = %+v、want ok/1 の 1 件 (リンクの先を読まない)", got.events)
+	}
+}
+
 func TestEnsureInbox(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "a", "inbox")
 	// すでにあって権限が緩いときも直す
