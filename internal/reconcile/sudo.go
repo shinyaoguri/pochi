@@ -1,10 +1,15 @@
 package reconcile
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/shinyaoguri/pochi/internal/service"
 )
@@ -96,4 +101,95 @@ func (s *SudoServices) sudo(ctx context.Context, verb, name string) error {
 		return fmt.Errorf("reconcile: `%s` に失敗: %w", service.Quote(command), err)
 	}
 	return nil
+}
+
+// RunnerUserExec は、argv を実行し、stdin を標準入力に渡して、標準出力と標準エラーを分けて返す。
+// 0 以外で終わったときは誤りを返す。実物は ExecRunnerUser。
+type RunnerUserExec func(ctx context.Context, argv []string, stdin []byte) (stdout, stderr []byte, err error)
+
+// ExecRunnerUser は os/exec で実行する RunnerUserExec。呼んだプロセスの環境は引き継がない
+// (sudo は env_reset で、ランナーのユーザーの環境を作り直す)。
+func ExecRunnerUser(ctx context.Context, argv []string, stdin []byte) (stdout, stderr []byte, err error) {
+	if len(argv) == 0 {
+		return nil, nil, errors.New("reconcile: 実行するコマンドが空")
+	}
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Env = []string{}
+	cmd.Stdin = bytes.NewReader(stdin)
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	err = cmd.Run()
+	return out.Bytes(), errOut.Bytes(), err
+}
+
+// SudoRunnerUser は runner.Switcher の実装。`pochi runner-user …` を、sudoers がエージェントのユーザーに許した規則で、
+// ランナーのユーザーとして実行する (docs/decisions/0036)。
+//
+//	sudo -n -u <RunnerUser> <Pochi> runner-user add
+//	sudo -n -u <RunnerUser> <Pochi> runner-user remove|forget <名前>
+//
+// SudoServices と同じく、許されているかを `sudo -n -l` で先に確かめ、許されていなければ ErrNeedsAdmin を包んだ誤りを返す。
+// トークンは標準入力で渡すので、sudo のログにも argv にも残らない。
+type SudoRunnerUser struct {
+	// RunnerUser はランナーのユーザー。
+	RunnerUser string
+	// Pochi は pochi のバイナリの絶対パス。sudoers の規則に書いたパスと、文字どおり同じにする。
+	Pochi string
+	// Sudo は sudo の場所。空なら DefaultSudoPath。
+	Sudo string
+	// Exec はコマンドの実行先。nil なら ExecRunnerUser。
+	Exec RunnerUserExec
+}
+
+// Run は runner.Switcher の実装。
+func (s *SudoRunnerUser) Run(ctx context.Context, args []string, stdin []byte) ([]byte, error) {
+	if !filepath.IsAbs(s.Pochi) || filepath.Clean(s.Pochi) != s.Pochi {
+		return nil, fmt.Errorf("reconcile: pochi のパス %q が正規化済みの絶対パスでない", s.Pochi)
+	}
+	if s.RunnerUser == "" || s.RunnerUser == "root" {
+		return nil, fmt.Errorf("reconcile: ランナーのユーザー %q には切り替えない", s.RunnerUser)
+	}
+	if err := checkRunnerUserArgs(args); err != nil {
+		return nil, err
+	}
+	sudo := s.Sudo
+	if sudo == "" {
+		sudo = DefaultSudoPath
+	}
+	run := s.Exec
+	if run == nil {
+		run = ExecRunnerUser
+	}
+	command := append([]string{s.Pochi}, args...)
+	prefix := []string{sudo, "-n", "-u", s.RunnerUser}
+
+	if _, stderr, err := run(ctx, append(append(slices.Clone(prefix), "-l"), command...), nil); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		return nil, fmt.Errorf("%w: sudo が %s として `%s` を許していない (sudoers の規則を確かめるか、管理者が sudo pochi init をやり直す): %v %s",
+			ErrNeedsAdmin, s.RunnerUser, service.Quote(command), err, strings.TrimSpace(string(stderr)))
+	}
+	stdout, stderr, err := run(ctx, append(slices.Clone(prefix), command...), stdin)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		// 子の標準エラーには、トークンを伏せた誤りだけが出る (runner の commandError)
+		return nil, fmt.Errorf("`%s` に失敗: %w: %s", service.Quote(command), err, strings.TrimSpace(string(stderr)))
+	}
+	return stdout, nil
+}
+
+// checkRunnerUserArgs は、sudoers の規則が許す形 (`runner-user add`・`runner-user remove|forget <名前>`) かを確かめる。
+// 合わない引数は sudo に渡す前に弾く (sudo に断られて「管理者権限が要る」と見分けが付かなくなるのを避ける)。
+func checkRunnerUserArgs(args []string) error {
+	switch {
+	case len(args) == 2 && args[0] == service.RunnerUserCommand && args[1] == "add":
+		return nil
+	case len(args) == 3 && args[0] == service.RunnerUserCommand && (args[1] == "remove" || args[1] == "forget") &&
+		sudoRunnerNameRE.MatchString(args[2]):
+		return nil
+	}
+	return fmt.Errorf("reconcile: `%s` は、sudo でランナーのユーザーとして実行する形でない", strings.Join(args, " "))
 }

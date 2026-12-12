@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -448,18 +450,34 @@ func TestEnsureInbox(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "a", "inbox")
 	// すでにあって権限が緩いときも直す
 	for range 2 {
-		if err := EnsureInbox(dir); err != nil {
+		if err := EnsureInbox(dir, -1); err != nil {
 			t.Fatal(err)
 		}
 		st, err := os.Stat(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if st.Mode().Perm() != 0o700 {
-			t.Errorf("権限 = %o、want 700", st.Mode().Perm())
+		if st.Mode().Perm() != InboxMode {
+			t.Errorf("権限 = %o、want %o", st.Mode().Perm(), InboxMode)
 		}
 		if err := os.Chmod(dir, 0o755); err != nil {
 			t.Fatal(err)
+		}
+	}
+
+	// グループを渡すと付け替える。自分の属するグループ (いまの gid) なら、root でなくても付けられる
+	if err := EnsureInbox(dir, os.Getgid()); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Lstat(dir); err != nil {
+		t.Fatal(err)
+	} else if gid := st.Sys().(*syscall.Stat_t).Gid; int(gid) != os.Getgid() {
+		t.Errorf("グループ = %d、want %d", gid, os.Getgid())
+	}
+	// 付けられないグループなら誤り (黙って hook が書けない受け口にしない)
+	if groups, err := os.Getgroups(); err == nil && os.Geteuid() != 0 && !slices.Contains(groups, 0) && os.Getgid() != 0 {
+		if err := EnsureInbox(dir, 0); err == nil {
+			t.Error("属していないグループを付けられたことになっている")
 		}
 	}
 
@@ -468,7 +486,7 @@ func TestEnsureInbox(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := EnsureInbox(filepath.Join(file, "inbox")); err == nil {
+	if err := EnsureInbox(filepath.Join(file, "inbox"), -1); err == nil {
 		t.Error("作れないはずの場所でエラーにならない")
 	}
 }

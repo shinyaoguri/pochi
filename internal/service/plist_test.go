@@ -115,15 +115,16 @@ func TestRunnerJobPlist(t *testing.T) {
 	want := [][2]any{
 		{"Label", "io.github.shinyaoguri.pochi.runner.mac-01"},
 		{"ProgramArguments", []string{"/var/pochi/runners/mac-01/run.sh"}},
-		{"UserName", "_pochi"},
-		{"GroupName", "_pochi"},
+		// ジョブはエージェントと別のユーザーで動かす (docs/decisions/0036)
+		{"UserName", "_pochirunner"},
+		{"GroupName", "_pochirunner"},
 		{"WorkingDirectory", "/var/pochi/runners/mac-01"},
 		{"EnvironmentVariables", [][2]string{
-			{"HOME", "/var/pochi/home"},
-			{"LOGNAME", "_pochi"},
+			{"HOME", "/var/pochi/runner-home"},
+			{"LOGNAME", "_pochirunner"},
 			{"PATH", "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"},
 			{"RUNNER_MANUALLY_TRAP_SIG", "1"},
-			{"USER", "_pochi"},
+			{"USER", "_pochirunner"},
 		}},
 		{"RunAtLoad", true},
 		{"KeepAlive", true},
@@ -152,6 +153,8 @@ func TestAgentJobPlist(t *testing.T) {
 		{"ProgramArguments", []string{"/opt/homebrew/bin/pochi", "agent"}},
 		{"UserName", "_pochi"},
 		{"GroupName", "_pochi"},
+		// 補助グループ (_pochirunner) で、ランナーの印と受け口を読む
+		{"InitGroups", true},
 		{"WorkingDirectory", "/var/pochi/home"},
 		{"EnvironmentVariables", [][2]string{
 			{"HOME", "/var/pochi/home"},

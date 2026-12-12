@@ -11,6 +11,8 @@
 - ランナーにする Mac (以下「実機」)。管理者アカウントでログインできること。**本番のランナーが無い Mac** を使う
 - 試験用の organization (本番の organization とランナー名が重ならないもの)。その管理者であること
 - その organization の中の、試験用のリポジトリ 1 つ。ワークフローを置いてジョブを流すのに使う
+- 研究室などほかの人も使う organization を試験に使うときは、**試験用のリポジトリだけに絞った runner group** を作り、
+  設定リポジトリの `pochi.yaml` の `group:` に指定する。既定の `Default` のままだと、ほかのリポジトリのジョブが実機に来る
 - 実機で pochi をビルドできること (Go と Xcode Command Line Tools)。または別の Mac でビルドしたバイナリ ([install.md](install.md))
 
 記録には、各段のコマンドの出力の要点と、期待と違ったところを残す。秘密鍵・トークン・`machine.json` の中身は貼らない。
@@ -35,13 +37,16 @@ sudo ./pochi install
 sudo pochi init --org <試験用の org>
 ```
 
-- [ ] `_pochi` ユーザーが作られる: `dscl . -read /Users/_pochi UniqueID PrimaryGroupID NFSHomeDirectory UserShell IsHidden` `[0017]`
+- [ ] `_pochi` と `_pochirunner` のユーザーが作られる: `dscl . -read /Users/_pochi UniqueID PrimaryGroupID NFSHomeDirectory UserShell IsHidden`
+  (`_pochirunner` も同じ。ホームは `/var/pochi/runner-home`) `[0017]`・`[0036]`
+- [ ] `_pochi` が `_pochirunner` のグループに入っている: `dscl . -read /Groups/_pochirunner GroupMembership` と `id _pochi` `[0036]`
+- [ ] `/etc/sudoers.d/pochi` が 1 の段で置かれる (`sudo cat /etc/sudoers.d/pochi`)。`service` の規則と `runner-user` の規則の 2 行がある `[0025]`・`[0036]`
 - [ ] root で起こした `open` が、ログインしている管理者のブラウザで GitHub の App 作成画面を開く (開かなくても URL が表示される) `[0025]`
 - [ ] App の作成とインストールを終えると先へ進む。`_pochi` に切り替えた段が `/usr/local/bin/pochi` を実行でき、`/var/pochi` を読み書きできる
   (`syscall.Credential` での切り替えと、`user.Lookup("_pochi")` が隠しユーザーを引けること) `[0025]`
 - [ ] 設定リポジトリの作り方が表示され、作ると先へ進む
-- [ ] ランナーが 1 つ登録される。`sudo -u _pochi` 相当の環境 (ログインシェルが `/usr/bin/false`・ホームが `/var/pochi/home`) で `config.sh` が登録を終える `[0020]`
-- [ ] `/etc/sudoers.d/pochi` が置かれる (`sudo cat /etc/sudoers.d/pochi`)。警告が出ていない `[0025]`
+- [ ] ランナーが 1 つ登録される。`_pochi` の段から `sudo -n -u _pochirunner /usr/local/bin/pochi runner-user add` に切り替え、
+  `_pochirunner` の環境 (ログインシェルが `/usr/bin/false`・ホームが `/var/pochi/runner-home`) で `config.sh` が登録を終える `[0020]`・`[0036]`
 - [ ] organization の Settings > Actions > Runners で、`<マシン ID>-1` がオンラインになる `[0020]`
 
 ## 3. 置き場とログ
@@ -54,8 +59,10 @@ ls -ld /var/pochi /var/pochi/* /Library/Logs/pochi
 ls -l /Library/Logs/pochi
 ```
 
-- [ ] `/var/pochi` とその下が `_pochi` の所有で 700 (ランナーのディレクトリは本人だけ) `[0017]`
-- [ ] `/Library/Logs/pochi` が `root wheel` で 755、中のログファイルが `_pochi` の所有で 644 `[0017]`・#54
+- [ ] 置き場の所有者と mode が [ADR-0036](../decisions/0036-separate-runner-user.md) の表のとおり: `/var/pochi` は `_pochi` で 711、`home`・`secrets` は `_pochi` で 700、
+  `runner-home` は `_pochirunner` で 700、`runners` と各ランナーは `_pochirunner:_pochirunner` で 750 (印 `.pochi-runner.json` は 640)、
+  `hooks` は `_pochi` で 755、`hooks/inbox` は `_pochi:_pochirunner` で 770 `[0036]`
+- [ ] `/Library/Logs/pochi` が `root wheel` で 755、中のログファイルがエージェントは `_pochi`・ランナーは `_pochirunner` の所有で 644 `[0017]`・#54
 - [ ] ログファイルに追記されている (`tail /Library/Logs/pochi/agent.log`)。**launchd がログを root と `UserName` のどちらで開くか**を、
   ログファイルを消して `sudo launchctl kickstart -k system/io.github.shinyaoguri.pochi.agent` したあとに作られるファイルの所有者で確かめる
   (root の所有で作られれば root で開いている) `[0017]`・#54
@@ -72,6 +79,7 @@ sudo -u _pochi /usr/local/bin/pochi doctor
 
 - [ ] root では、fork からの PR の承認設定のほかに「調べられない」が無い。表示された organization の URL が、その設定の画面を開く `[0032]`
 - [ ] `_pochi` では、それに加えて sudo の項目だけが「調べられない」になる。ほかの結果は root と同じ `[0032]`
+- [ ] 置き場の権限の項目が「問題なし」(`_pochi` が `_pochirunner` のグループに入っていることも見ている) `[0036]`
 - [ ] システム設定でリモートログイン・画面共有・リモートマネジメントを 1 つずつオンにすると警告になり、戻すと消える `[0032]`
 - [ ] ファイアウォールの「すべての受信接続をブロック」をオンにしても、有効と出る `[0032]`
 - [ ] 何日か動かして自分で更新したランナーの `bin` が、`bin.<版>` へのリンクになっている
@@ -130,6 +138,33 @@ curl -sN http://127.0.0.1:27624/v1/events
 - [ ] ジョブ名と URL が API で補われる。started の hook から `runner_name` が API に映るまでの長さを測って記録する `[0022]`
 - [ ] 終わると `recent[]` に `conclusion` (`success`・`failure`) が入る。completed の hook から API に `conclusion` が出るまでの長さを測って記録する `[0022]`・`[0023]`
 - [ ] ランナーの一覧を、App の Self-hosted runners: write の権限で読める (busy / idle が反映される) `[0022]`
+- [ ] LaunchDaemon のエージェントに補助グループ `_pochirunner` が付き、`_pochirunner` の持ち物の受け口と印を読める
+  (上の `busy` と、`runners[]` にランナーが出れば足りる)。読めなければ ACL に替える `[0036]`
+- [ ] 受け口のファイルが `_pochirunner:_pochirunner` で 660 になり、エージェントによる回転 (`.1` への rename) のあとも追記が続く `[0036]`
+
+### ジョブから届かないこと
+
+`sleep` のジョブの代わりに次のステップを流す。**どれも失敗する (拒否される) のが正しい**ので、`continue-on-error: true` を付け、出力を記録する。
+
+```yaml
+      - run: id
+      - run: cat /var/pochi/secrets/app-private-key.pem
+        continue-on-error: true
+      - run: ls /var/pochi /var/pochi/config
+        continue-on-error: true
+      - run: echo x >> /var/pochi/hooks/job-started.sh
+        continue-on-error: true
+      - run: sudo -n /usr/local/bin/pochi service install runner/x-1
+        continue-on-error: true
+      - run: sudo -n -l
+        continue-on-error: true
+```
+
+- [ ] `id` が `_pochirunner` で、`_pochi` のグループを持たない `[0036]`
+- [ ] 秘密鍵・`/var/pochi` の一覧・設定を読めず、hook のスクリプトに書けない `[0036]`
+- [ ] `sudo` が何も通らない (パスワードを求めて失敗する) `[0036]`
+- [ ] 実機で `sudo -u _pochi sudo -n -l -u _pochirunner /usr/local/bin/pochi runner-user add` が通り、
+  `sudo -u _pochirunner sudo -n -l` は何も許していない `[0036]`
 
 ## 6. 設定の変更とリコンサイル
 
@@ -183,11 +218,12 @@ sudo pochi uninstall --dry-run
 sudo pochi uninstall
 ```
 
-- [ ] 表示された操作のとおりに、LaunchDaemon・sudoers・登録・`/var/pochi`・ログ・`_pochi`・`/usr/local/bin/pochi` が無くなる
+- [ ] 表示された操作のとおりに、LaunchDaemon・登録・sudoers・`/var/pochi`・ログ・`_pochirunner`・`_pochi`・`/usr/local/bin/pochi` が無くなる。
+  登録の解除 (`_pochirunner` への切り替え) は、sudoers を外す前に終わる `[0036]`
 - [ ] organization の一覧から、このマシンのランナーが消える。GitHub の側で既に消えている登録への `config.sh remove` が成功で終わる
   (一覧から手で 1 つ消しておいてから取り除く) `[0020]`
 - [ ] App と設定リポジトリの消し方 (URL) が表示される
-- [ ] もう一度 `sudo pochi init --org <試験用の org>` から始めると、`_pochi` が同じ UID・GID で作り直される `[0028]`
+- [ ] もう一度 `sudo pochi init --org <試験用の org>` から始めると、`_pochi`・`_pochirunner` が同じ UID・GID で作り直される `[0028]`
 
 ## ほかに気付いたこと
 

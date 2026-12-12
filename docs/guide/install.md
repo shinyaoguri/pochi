@@ -67,9 +67,10 @@ sudo ./pochi install
 
 `/usr/local/bin/pochi` に root の所有で置きます。sudo を付けずに実行すると、行う操作を表示するだけです。
 
-エージェントがランナーの LaunchDaemon を自分で増減するための sudo の許可 (`/etc/sudoers.d/pochi`) は、
-pochi が root の所有で、途中のディレクトリも管理者以外が書けない場所にあるときにだけ置かれます。
-Homebrew (`/opt/homebrew/bin`) や `go install` で入れた pochi では置かれません。
+初期設定は、ここに置いた pochi で行います。ランナーの導入とエージェントによる増減に使う sudo の許可 (`/etc/sudoers.d/pochi`) は、
+pochi が root の所有で、途中のディレクトリも管理者以外が書けない場所にあるときにだけ置けるためです。
+Homebrew (`/opt/homebrew/bin`) や `go install` で入れた pochi では、`sudo pochi init` が何も変えずに止まります。
+Intel の Mac で Homebrew が `/usr/local/bin` を管理者の所有で使っているときも同じで、いまは導入できません。
 
 ## 3. 初期設定する
 
@@ -78,7 +79,7 @@ sudo pochi init --org <org>
 ```
 
 この Mac 専用の GitHub App の作成 (ブラウザで 2 画面)、設定リポジトリの用意 (作り方が表示される)、
-`_pochi` ユーザー・ランナー・LaunchDaemon までを続けて行います。途中で止まっても、同じコマンドをやり直せば続きから進みます。
+`_pochi` (エージェント) と `_pochirunner` (ジョブ) のユーザー・ランナー・LaunchDaemon までを続けて行います。途中で止まっても、同じコマンドをやり直せば続きから進みます。
 詳しくは `pochi init --help` と [ADR-0025](../decisions/0025-init-and-machine-settings.md)。
 
 ### App をインストールするリポジトリ
@@ -113,14 +114,19 @@ curl -s http://127.0.0.1:27624/v1/state
 sudo ./pochi install
 ```
 
+v0.1.0 で入れた Mac は、ジョブを `_pochi` で動かしていました。新しい版はジョブを `_pochirunner` で動かすので
+([ADR-0036](../decisions/0036-separate-runner-user.md))、置き直すだけでは移れません (新しい版の `sudo ./pochi install` は何も変えずに止まります)。
+**いま入っている v0.1.0 の** `sudo pochi uninstall` で取り除いてから、新しい版で「2. 置く」と「3. 初期設定する」をやり直します。GitHub App と設定リポジトリはそのまま使えます
+(`sudo pochi init --org <org> --app-id <App ID> --key <秘密鍵>`。秘密鍵は App の設定画面で発行し直せます)。
+
 ## 取り除く
 
 ```bash
 sudo pochi uninstall
 ```
 
-エージェントとランナーの LaunchDaemon・sudo の許可を外し、ランナーの GitHub への登録を解除してから、
-`/var/pochi` (ランナー・秘密鍵・設定の写し)・`/Library/Logs/pochi`・`_pochi` ユーザー・`/usr/local/bin/pochi` を消します。
+エージェントとランナーの LaunchDaemon を外し、ランナーの GitHub への登録を解除してから、sudo の許可・
+`/var/pochi` (ランナー・秘密鍵・設定の写し)・`/Library/Logs/pochi`・`_pochirunner` と `_pochi` のユーザー・`/usr/local/bin/pochi` を消します。
 行う操作を表示して `[y/N]` で確かめます (`--dry-run` で表示だけ)。
 
 - GitHub に届かないなどで登録を解除できないときは、何も消さずに止まります。登録を残して進むなら `--keep-registrations` を付け、

@@ -187,7 +187,7 @@ func TestServiceRestrictedForRunnerUser(t *testing.T) {
 		t.Fatalf("install: %d (%s)", code, stderr)
 	}
 	label := "io.github.shinyaoguri.pochi.runner.mac-mini-1-1"
-	logLine := service.Quote([]string{"/usr/bin/install", "-o", "_pochi", "-g", "_pochi", "-m", "644", "/dev/null", deps.manager.Layout.LogPath(label)})
+	logLine := service.Quote([]string{"/usr/bin/install", "-o", "_pochirunner", "-g", "_pochirunner", "-m", "644", "/dev/null", deps.manager.Layout.LogPath(label)})
 	for _, call := range cmd.mutations() {
 		if !strings.HasPrefix(call, "/bin/launchctl ") && call != logLine {
 			t.Errorf("launchctl とログファイルの用意以外を実行した: %s", call)
@@ -195,8 +195,8 @@ func TestServiceRestrictedForRunnerUser(t *testing.T) {
 	}
 	data, err := os.ReadFile(deps.manager.Layout.PlistPath(label))
 	if err != nil || !strings.Contains(string(data), "<string>/var/pochi/runners/mac-mini-1-1/run.sh</string>") ||
-		!strings.Contains(string(data), "<key>UserName</key>\n\t<string>_pochi</string>") {
-		t.Errorf("plist が既定の置き場のランナーを _pochi として動かす形でない: %v\n%s", err, data)
+		!strings.Contains(string(data), "<key>UserName</key>\n\t<string>_pochirunner</string>") {
+		t.Errorf("plist が既定の置き場のランナーを _pochirunner として動かす形でない: %v\n%s", err, data)
 	}
 	// 解除
 	cmd.loaded[label] = ""

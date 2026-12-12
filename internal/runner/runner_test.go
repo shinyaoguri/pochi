@@ -103,10 +103,10 @@ func TestAddRegistersRunner(t *testing.T) {
 	}
 	// 環境は LaunchDaemon に渡すものにそろえる (config.sh が PATH を写し取るため)
 	wantEnv := []string{
-		"HOME=/var/pochi/home",
-		"LOGNAME=_pochi",
+		"HOME=/var/pochi/runner-home",
+		"LOGNAME=_pochirunner",
 		"PATH=/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-		"USER=_pochi",
+		"USER=_pochirunner",
 	}
 	if !slices.Equal(call.Env, wantEnv) {
 		t.Errorf("env = %q\nwant  %q", call.Env, wantEnv)
@@ -343,7 +343,7 @@ func TestAddRequiresRunnersDir(t *testing.T) {
 	m, gh, _ := newTestManager(t)
 	m.Layout.RunnersDir = filepath.Join(m.Layout.RunnersDir, "missing")
 	_, err := m.Add(context.Background(), testSpec())
-	mustContain(t, err, "置き場", "_pochi")
+	mustContain(t, err, "置き場", "pochi init")
 	if gh.hit(regTokenPath) != 0 {
 		t.Errorf("置き場が無いのに GitHub へ問い合わせた")
 	}
@@ -514,6 +514,12 @@ func TestListIgnoresCacheAndFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(m.Layout.RunnersDir, "stray-file"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// 実機の .cache はランナーのユーザーの 0700 で、エージェントのユーザーからは中を覗けない
+	cache := filepath.Join(m.Layout.RunnersDir, ".cache")
+	if err := os.Chmod(cache, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(cache, 0o700) })
 	if got := names(mustList(t, m)); !slices.Equal(got, []string{"mac-mini-1-1"}) {
 		t.Errorf("List = %v", got)
 	}

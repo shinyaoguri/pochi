@@ -225,6 +225,12 @@ func planInstall(ctx context.Context, deps serviceDeps, target, bin, dir string,
 		}
 		return m.PlanInstall(ctx, job)
 	}
+	// 置き場を当て直す前に、古い置き方のマシンでないことを確かめる (install・init と同じ)
+	if legacy, err := legacyRunnersDir(m.Layout); err != nil {
+		return nil, err
+	} else if legacy {
+		return nil, legacyLayoutError(m.Layout)
+	}
 	var job service.Job
 	var secure, sudoers []service.Step
 	if name, ok := strings.CutPrefix(target, "runner/"); ok {
@@ -238,7 +244,7 @@ func planInstall(ctx context.Context, deps serviceDeps, target, bin, dir string,
 		if job, err = m.Layout.RunnerJob(name, dir); err != nil {
 			return nil, usageErr{err}
 		}
-		if secure, err = service.SecureSteps(m.Layout, dir); err != nil {
+		if secure, err = service.RunnerSecureSteps(m.Layout, dir); err != nil {
 			return nil, usageErr{err}
 		}
 	} else {

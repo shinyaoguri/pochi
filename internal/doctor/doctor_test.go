@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -95,8 +96,11 @@ func newFixture(t *testing.T) *fixture {
 	l := service.DefaultLayout()
 	l.DataDir = filepath.Join(root, "pochi")
 	l.HomeDir = filepath.Join(l.DataDir, "home")
+	l.RunnerHomeDir = filepath.Join(l.DataDir, "runner-home")
 	l.RunnersDir = filepath.Join(l.DataDir, "runners")
 	l.SecretsDir = filepath.Join(l.DataDir, "secrets")
+	l.HooksDir = filepath.Join(l.DataDir, "hooks")
+	l.HookInboxDir = filepath.Join(l.HooksDir, "inbox")
 	l.MachineFile = filepath.Join(l.DataDir, "machine.json")
 	l.LogDir = filepath.Join(root, "logs")
 	l.LaunchDaemonsDir = filepath.Join(root, "LaunchDaemons")
@@ -165,6 +169,13 @@ func newFixture(t *testing.T) *fixture {
 		return ghauth.CheckPrivateKeyFile(path, uid)
 	}
 	c.lookupUID = func(string) (int, error) { return os.Getuid(), nil }
+	// 作ったディレクトリのグループは、作る OS によって親のものかプロセスのものになる。作ったものに合わせる
+	gid := os.Getgid()
+	if info, err := os.Lstat(l.DataDir); err == nil {
+		gid = int(info.Sys().(*syscall.Stat_t).Gid)
+	}
+	c.lookupGID = func(string) (int, error) { return gid, nil }
+	c.inGroup = func(string, int) (bool, error) { return true, nil }
 	c.checkBinary = func(string) error { return nil }
 	c.now = func() time.Time { return testNow }
 	f.Checker = c
@@ -272,7 +283,7 @@ func TestChecks(t *testing.T) {
 
 		{"想定どおり", DataPermissions, nil, OK, "想定どおり", ""},
 		{"想定より厳しい", DataPermissions, func(t *testing.T, f *fixture) { chmod(t, f.Layout.LogDir, 0o700) }, OK, "", ""},
-		{"ほかの人が読める", DataPermissions, func(t *testing.T, f *fixture) { chmod(t, f.Layout.SecretsDir, 0o750) }, Warning, "secrets の権限が 0750", "runner setup"},
+		{"ほかの人が読める", DataPermissions, func(t *testing.T, f *fixture) { chmod(t, f.Layout.SecretsDir, 0o750) }, Warning, "secrets の権限が 0750", "pochi init"},
 		{"ログの置き場を誰でも書ける", DataPermissions, func(t *testing.T, f *fixture) { chmod(t, f.Layout.LogDir, 0o777) }, Warning, "logs の権限が 0777", ""},
 		{"所有者が違う", DataPermissions, func(_ *testing.T, f *fixture) {
 			f.lookupUID = func(name string) (int, error) {
@@ -293,7 +304,40 @@ func TestChecks(t *testing.T) {
 			f.denied = []string{f.Layout.SecretsDir}
 		}, Warning, "pochi の権限が 0755", ""},
 		{"読む権限が無い", DataPermissions, func(_ *testing.T, f *fixture) { f.denied = []string{f.Layout.SecretsDir} }, Unknown, "secrets (読む権限が無い)", "sudo pochi doctor"},
-		{"一部が無い", DataPermissions, func(t *testing.T, f *fixture) { remove(t, f.Layout.HomeDir) }, Unknown, "home (無い)", "runner setup"},
+		{"一部が無い", DataPermissions, func(t *testing.T, f *fixture) { remove(t, f.Layout.HomeDir) }, Unknown, "home (無い)", "pochi init"},
+		{"グループが違う", DataPermissions, func(_ *testing.T, f *fixture) {
+			prev := f.lookupGID
+			f.lookupGID = func(name string) (int, error) {
+				if name == f.Layout.RunnerGroup {
+					return os.Getgid() + 1000, nil
+				}
+				return prev(name)
+			}
+		}, Warning, "inbox のグループが _pochirunner でない", "pochi init"},
+		{"エージェントがランナーのグループに入っていない", DataPermissions, func(_ *testing.T, f *fixture) {
+			f.inGroup = func(string, int) (bool, error) { return false, nil }
+		}, Warning, "_pochi が _pochirunner のグループに入っていない", "pochi init"},
+		{"グループのメンバーを調べられない", DataPermissions, func(_ *testing.T, f *fixture) {
+			f.inGroup = func(string, int) (bool, error) { return false, errors.New("引けない") }
+		}, Unknown, "_pochi のグループを調べられない", ""},
+		{"ランナーのユーザーを分ける前の置き方", DataPermissions, func(_ *testing.T, f *fixture) {
+			// ディレクトリはどれも _pochi (= このテストのユーザー) の持ち物で、_pochirunner は別のユーザー
+			f.lookupUID = func(name string) (int, error) {
+				if name == f.Layout.RunnerUser {
+					return os.Getuid() + 1, nil
+				}
+				return os.Getuid(), nil
+			}
+		}, Warning, "runners の所有者が _pochirunner でない", "sudo pochi uninstall"},
+		{"ランナーの置き場だけ持ち主が違う", DataPermissions, func(_ *testing.T, f *fixture) {
+			// 置き場の持ち主が、_pochi でも _pochirunner でもない。入れ直しは勧めない
+			f.lookupUID = func(name string) (int, error) {
+				if name == f.Layout.RunnerUser || name == f.Layout.User {
+					return os.Getuid() + 1, nil
+				}
+				return os.Getuid(), nil
+			}
+		}, Warning, "runners の所有者が _pochirunner でない", "sudo pochi init をやり直して"},
 		{"ユーザーが分からない", DataPermissions, func(_ *testing.T, f *fixture) {
 			f.lookupUID = func(string) (int, error) { return 0, errors.New("引けない") }
 		}, Unknown, "ユーザー _pochi が分からない", ""},
@@ -459,7 +503,10 @@ func TestBeforeInit(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "まだ無い")
 	f.Layout.DataDir = root
 	f.Layout.HomeDir = filepath.Join(root, "home")
+	f.Layout.RunnerHomeDir = filepath.Join(root, "runner-home")
 	f.Layout.RunnersDir = filepath.Join(root, "runners")
+	f.Layout.HooksDir = filepath.Join(root, "hooks")
+	f.Layout.HookInboxDir = filepath.Join(root, "hooks", "inbox")
 	f.Layout.SecretsDir = filepath.Join(root, "secrets")
 	f.Layout.MachineFile = filepath.Join(root, "machine.json")
 	f.Layout.LaunchDaemonsDir = root

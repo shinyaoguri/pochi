@@ -118,13 +118,14 @@ func (c *Checker) checkFirewall(ctx context.Context) finding {
 	return unexpected(settings+" で確かめる", "socketfilterfw --getglobalstate", out, code)
 }
 
-// checkDataPermissions は、pochi の置き場の所有者と権限を、用意する側 (service.Layout.Dirs) の値と比べる。
+// checkDataPermissions は、pochi の置き場の所有者・グループ・権限を、用意する側 (service.Layout.Dirs) の値と比べる。
+// エージェントのユーザーが、ランナーのグループに入っていること (ランナーの印と受け口を読むのに要る) も確かめる。
 func (c *Checker) checkDataPermissions(context.Context) finding {
 	if _, err := c.lstat(c.Layout.DataDir); errors.Is(err, fs.ErrNotExist) {
 		return unknown(hintInit, "%s がまだ無い", c.Layout.DataDir)
 	}
 	var problems, skipped []string
-	denied := false
+	denied, legacy := false, false
 	for _, dir := range c.Layout.Dirs() {
 		info, err := c.lstat(dir.Path)
 		if err != nil {
@@ -143,12 +144,30 @@ func (c *Checker) checkDataPermissions(context.Context) finding {
 			skipped = append(skipped, fmt.Sprintf("%s (ユーザー %s が分からない)", dir.Path, dir.Owner))
 			continue
 		}
-		if err := dir.Check(info, uid); err != nil {
+		gid, err := c.lookupGID(dir.Group)
+		if err != nil {
+			skipped = append(skipped, fmt.Sprintf("%s (グループ %s が分からない)", dir.Path, dir.Group))
+			continue
+		}
+		if err := dir.Check(info, uid, gid); err != nil {
 			problems = append(problems, message(err))
+			if dir.Path == c.Layout.RunnersDir && c.ownedBy(info, c.Layout.User) {
+				legacy = true
+			}
 		}
 	}
-	hint := "sudo pochi runner setup で用意し直す"
+	if problem, ok := c.checkMembership(); !ok {
+		skipped = append(skipped, problem)
+	} else if problem != "" {
+		problems = append(problems, problem)
+	}
+
+	hint := "sudo pochi init をやり直して用意し直す"
 	switch {
+	case legacy:
+		// ランナーのユーザーを分ける前 (docs/decisions/0036) の置き方。ランナーのディレクトリの中まで持ち主が違うので、入れ直す
+		return warning("ランナーのユーザーを分ける前の置き方。sudo pochi uninstall のあと sudo pochi init で入れ直す",
+			"%s", strings.Join(problems, "、"))
 	case len(problems) > 0:
 		return warning(hint, "%s", strings.Join(problems, "、"))
 	case denied:
@@ -157,6 +176,33 @@ func (c *Checker) checkDataPermissions(context.Context) finding {
 		return unknown(hint, "調べられない場所がある: %s", strings.Join(skipped, "、"))
 	}
 	return ok("どれも想定どおり")
+}
+
+// ownedBy は、info の持ち主が name のユーザーかを返す。分からなければ false。
+func (c *Checker) ownedBy(info fs.FileInfo, name string) bool {
+	uid, err := c.lookupUID(name)
+	if err != nil {
+		return false
+	}
+	return service.OwnerUID(info) == uid
+}
+
+// checkMembership は、エージェントのユーザーがランナーのグループに入っているかを調べる。入っていなければ problem を返す。
+// 調べられなければ ok が false で、problem に理由を返す。
+func (c *Checker) checkMembership() (problem string, ok bool) {
+	l := c.Layout
+	gid, err := c.lookupGID(l.RunnerGroup)
+	if err != nil {
+		return fmt.Sprintf("グループ %s が分からない", l.RunnerGroup), false
+	}
+	member, err := c.inGroup(l.User, gid)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("%s のグループを調べられない", l.User), false
+	case !member:
+		return fmt.Sprintf("%s が %s のグループに入っていない (ランナーの印と job hooks の受け口を読めない)", l.User, l.RunnerGroup), true
+	}
+	return "", true
 }
 
 // checkPrivateKey は、秘密鍵のファイルを開かずに、読むときと同じ条件 (ghauth) を満たすかを調べる。
@@ -211,7 +257,11 @@ func (c *Checker) checkSudoers(context.Context) finding {
 	if err != nil {
 		return unknown("", "ユーザー %s を調べられない: %v", place.Owner, err)
 	}
-	if err := place.Check(info, uid); err != nil {
+	gid, err := c.lookupGID(place.Group)
+	if err != nil {
+		return unknown("", "グループ %s を調べられない: %v", place.Group, err)
+	}
+	if err := place.Check(info, uid, gid); err != nil {
 		return warning(fix, "%s", message(err))
 	}
 
@@ -238,7 +288,7 @@ func (c *Checker) checkSudoers(context.Context) finding {
 	case !readable:
 		return unknown(hintRoot, "%s に問題は無いが、%s の文面を読む権限が無い", bin, place.Path)
 	}
-	return ok("%s のランナーの登録と解除だけを許している", bin)
+	return ok("%s のランナーの登録・解除と、%s としての導入・削除だけを許している", bin, c.Layout.RunnerUser)
 }
 
 // RunnerUpdateGrace は、新しい版が公開されてから、古いランナーを警告にするまでの猶予。

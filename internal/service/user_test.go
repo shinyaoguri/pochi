@@ -2,7 +2,10 @@ package service
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -26,63 +29,107 @@ func TestParseIDs(t *testing.T) {
 	}
 }
 
+func TestParseMembers(t *testing.T) {
+	got := ParseMembers([]byte("_pochirunner        _pochi\nadmin   root so\n\nstaff\n"))
+	want := map[string][]string{"_pochirunner": {"_pochi"}, "admin": {"root", "so"}, "staff": nil}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ParseMembers = %v, want %v", got, want)
+	}
+}
+
+// groupSteps と userSteps は、PlanUser が 1 つの隠しユーザーに出す操作。
+func groupSteps(name string, gid int) []string {
+	g := "/Groups/" + name
+	return []string{
+		"/usr/bin/dscl . -create " + g,
+		fmt.Sprintf("/usr/bin/dscl . -create %s PrimaryGroupID %d", g, gid),
+		"/usr/bin/dscl . -create " + g + " Password '*'",
+	}
+}
+
+func userSteps(name string, uid, gid int, home, realName string) []string {
+	u := "/Users/" + name
+	return []string{
+		"/usr/bin/dscl . -create " + u,
+		fmt.Sprintf("/usr/bin/dscl . -create %s UniqueID %d", u, uid),
+		fmt.Sprintf("/usr/bin/dscl . -create %s PrimaryGroupID %d", u, gid),
+		"/usr/bin/dscl . -create " + u + " NFSHomeDirectory " + home,
+		"/usr/bin/dscl . -create " + u + " UserShell /usr/bin/false",
+		"/usr/bin/dscl . -create " + u + " RealName '" + realName + "'",
+		"/usr/bin/dscl . -create " + u + " Password '*'",
+		"/usr/bin/dscl . -create " + u + " IsHidden 1",
+	}
+}
+
+const addMember = "/usr/sbin/dseditgroup -o edit -a _pochi -t user _pochirunner"
+
 func TestPlanUser(t *testing.T) {
 	l := DefaultLayout()
+	agent := func(uid, gid int) []string {
+		return append(groupSteps("_pochi", gid), userSteps("_pochi", uid, gid, "/var/pochi/home", "pochi agent")...)
+	}
+	runnerUser := func(uid, gid int) []string {
+		return append(groupSteps("_pochirunner", gid), userSteps("_pochirunner", uid, gid, "/var/pochi/runner-home", "pochi runner")...)
+	}
+	member := map[string][]string{"_pochirunner": {"_pochi"}}
 	tests := []struct {
 		name    string
 		users   map[string]int
 		groups  map[string]int
+		members map[string][]string
 		want    []string // 空なら何もしない
 		wantErr string
 	}{
 		{
-			name:   "どちらも無ければ、同じ番号でグループとユーザーを作る",
+			name:   "どちらも無ければ、ユーザーごとに同じ番号でグループとユーザーを作り、エージェントをランナーのグループに入れる",
 			users:  map[string]int{"root": 0, "_oahd": 441},
 			groups: map[string]int{"wheel": 0},
-			want: []string{
-				"/usr/bin/dscl . -create /Groups/_pochi",
-				"/usr/bin/dscl . -create /Groups/_pochi PrimaryGroupID 450",
-				"/usr/bin/dscl . -create /Groups/_pochi Password '*'",
-				"/usr/bin/dscl . -create /Users/_pochi",
-				"/usr/bin/dscl . -create /Users/_pochi UniqueID 450",
-				"/usr/bin/dscl . -create /Users/_pochi PrimaryGroupID 450",
-				"/usr/bin/dscl . -create /Users/_pochi NFSHomeDirectory /var/pochi/home",
-				"/usr/bin/dscl . -create /Users/_pochi UserShell /usr/bin/false",
-				"/usr/bin/dscl . -create /Users/_pochi RealName 'pochi runner'",
-				"/usr/bin/dscl . -create /Users/_pochi Password '*'",
-				"/usr/bin/dscl . -create /Users/_pochi IsHidden 1",
-			},
+			want:   slices.Concat(agent(450, 450), runnerUser(451, 451), []string{addMember}),
 		},
 		{
-			name:   "既にあれば何もしない",
+			name:    "そろっていれば何もしない",
+			users:   map[string]int{"_pochi": 450, "_pochirunner": 451},
+			groups:  map[string]int{"_pochi": 450, "_pochirunner": 451},
+			members: member,
+		},
+		{
+			name:   "グループのメンバーだけ足りない",
+			users:  map[string]int{"_pochi": 450, "_pochirunner": 451},
+			groups: map[string]int{"_pochi": 450, "_pochirunner": 451},
+			// 別のグループのメンバーでは足りない
+			members: map[string][]string{"_pochi": {"_pochi"}, "_pochirunner": {"someone"}},
+			want:    []string{addMember},
+		},
+		{
+			name:   "ランナーのユーザーを分ける前のマシンには、ランナーのユーザーを足す",
 			users:  map[string]int{"_pochi": 450},
 			groups: map[string]int{"_pochi": 450},
+			want:   slices.Concat(runnerUser(451, 451), []string{addMember}),
+		},
+		{
+			name:   "2 つ目のユーザーは、1 つ目に決めた番号とほかの番号を避ける",
+			users:  map[string]int{"x": 450},
+			groups: map[string]int{"y": 452},
+			want:   slices.Concat(agent(451, 451), runnerUser(453, 453), []string{addMember}),
 		},
 		{
 			name:   "グループだけあれば、その GID でユーザーだけ作る",
 			users:  map[string]int{},
 			groups: map[string]int{"_pochi": 460},
-			want: []string{
-				"/usr/bin/dscl . -create /Users/_pochi",
-				"/usr/bin/dscl . -create /Users/_pochi UniqueID 450",
-				"/usr/bin/dscl . -create /Users/_pochi PrimaryGroupID 460",
-				"/usr/bin/dscl . -create /Users/_pochi NFSHomeDirectory /var/pochi/home",
-				"/usr/bin/dscl . -create /Users/_pochi UserShell /usr/bin/false",
-				"/usr/bin/dscl . -create /Users/_pochi RealName 'pochi runner'",
-				"/usr/bin/dscl . -create /Users/_pochi Password '*'",
-				"/usr/bin/dscl . -create /Users/_pochi IsHidden 1",
-			},
+			want: slices.Concat(userSteps("_pochi", 450, 460, "/var/pochi/home", "pochi agent"),
+				runnerUser(451, 451), []string{addMember}),
 		},
 		{
 			name:    "ユーザーだけあるのは直せない",
-			users:   map[string]int{"_pochi": 450},
-			groups:  map[string]int{},
-			wantErr: "グループ _pochi が無い",
+			users:   map[string]int{"_pochi": 450, "_pochirunner": 451},
+			groups:  map[string]int{"_pochi": 450},
+			wantErr: "グループ _pochirunner が無い",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			steps, err := PlanUser(l, tt.users, tt.groups)
+			users, groups := maps.Clone(tt.users), maps.Clone(tt.groups)
+			steps, err := PlanUser(l, tt.users, tt.groups, tt.members)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("err = %v, want %q を含む誤り", err, tt.wantErr)
@@ -91,6 +138,10 @@ func TestPlanUser(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatal(err)
+			}
+			// 渡した対応を書き換えない (呼んだ側が、あとでいまの状態として使う)
+			if !maps.Equal(users, tt.users) || !maps.Equal(groups, tt.groups) {
+				t.Errorf("渡した対応が書き換わった: %v %v", tt.users, tt.groups)
 			}
 			got := stepLines(steps)
 			if len(got) == 0 && len(tt.want) == 0 {
@@ -152,15 +203,22 @@ func setupManager(t *testing.T, cmd *fakeCommander) *Manager {
 func TestPlanSetup(t *testing.T) {
 	ctx := context.Background()
 	dirs := []string{
-		"/usr/bin/install -d -o _pochi -g _pochi -m 700 /var/pochi",
+		"/usr/bin/install -d -o _pochi -g _pochi -m 711 /var/pochi",
 		"/usr/bin/install -d -o _pochi -g _pochi -m 700 /var/pochi/home",
-		"/usr/bin/install -d -o _pochi -g _pochi -m 700 /var/pochi/runners",
 		"/usr/bin/install -d -o _pochi -g _pochi -m 700 /var/pochi/secrets",
+		"/usr/bin/install -d -o _pochirunner -g _pochirunner -m 700 /var/pochi/runner-home",
+		"/usr/bin/install -d -o _pochirunner -g _pochirunner -m 750 /var/pochi/runners",
+		"/usr/bin/install -d -o _pochi -g _pochi -m 755 /var/pochi/hooks",
+		"/usr/bin/install -d -o _pochi -g _pochirunner -m 770 /var/pochi/hooks/inbox",
 		"/usr/bin/install -d -o root -g wheel -m 755 /Library/Logs/pochi",
 	}
 
-	t.Run("ユーザーがあればディレクトリだけ", func(t *testing.T) {
-		cmd := &fakeCommander{users: "_pochi 450\n", groups: "_pochi 450\n"}
+	t.Run("ユーザーとメンバーがあればディレクトリだけ", func(t *testing.T) {
+		cmd := &fakeCommander{
+			users:   "_pochi 450\n_pochirunner 451\n",
+			groups:  "_pochi 450\n_pochirunner 451\n",
+			members: "_pochirunner _pochi\n",
+		}
 		steps, err := setupManager(t, cmd).PlanSetup(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -180,16 +238,23 @@ func TestPlanSetup(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := stepLines(steps)
-		if len(got) != 11+len(dirs) {
-			t.Fatalf("操作の数 = %d, want %d: %q", len(got), 11+len(dirs), got)
+		const users = 11 + 11 + 1 // 2 つのアカウントと、グループのメンバー
+		if len(got) != users+len(dirs) {
+			t.Fatalf("操作の数 = %d, want %d: %q", len(got), users+len(dirs), got)
 		}
-		// 450 は使われているので 451
+		// 450 は使われているので 451、次のアカウントは 452
 		if want := "/usr/bin/dscl . -create /Users/_pochi UniqueID 451"; got[4] != want {
 			t.Errorf("got[4] = %q, want %q", got[4], want)
 		}
+		if want := "/usr/bin/dscl . -create /Users/_pochirunner UniqueID 452"; got[15] != want {
+			t.Errorf("got[15] = %q, want %q", got[15], want)
+		}
+		if got[22] != addMember {
+			t.Errorf("got[22] = %q, want %q", got[22], addMember)
+		}
 		// 所有者を指定するので、ディレクトリはユーザーを作ったあと
-		if !reflect.DeepEqual(got[11:], dirs) {
-			t.Errorf("ディレクトリの操作が最後に無い: %q", got[11:])
+		if !reflect.DeepEqual(got[users:], dirs) {
+			t.Errorf("ディレクトリの操作が最後に無い: %q", got[users:])
 		}
 	})
 

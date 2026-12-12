@@ -93,7 +93,7 @@ func TestInstallRejectsBadPaths(t *testing.T) {
 func TestInstallQuotesInboxPath(t *testing.T) {
 	root := t.TempDir()
 	inboxDir := filepath.Join(root, `it's "my" $(touch pwned) inbox; \`)
-	if err := EnsureInbox(inboxDir); err != nil {
+	if err := EnsureInbox(inboxDir, -1); err != nil {
 		t.Fatal(err)
 	}
 	scripts, err := Install(filepath.Join(root, "hooks dir"), inboxDir)

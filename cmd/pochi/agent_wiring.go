@@ -147,24 +147,30 @@ func newWiring(deps agentDeps, m machine.Machine, model *state.Model, logger *lo
 		return nil, err
 	}
 
-	var runners reconcile.Runners
-	if deps.runners != nil {
-		runners = deps.runners(w.auth)
-	} else {
-		runners = &runner.Manager{Layout: layout, Tokens: w.auth, Cmd: runner.ExecCommander{}, APIBaseURL: deps.apiBaseURL}
-	}
-	services := deps.services
-	if services == nil {
-		// sudoers の規則に書いたパス (pochi init・pochi service install agent が os.Executable で決めたもの) と、同じ決め方にする
+	// sudoers の規則に書いたパス (pochi init・pochi service install agent が os.Executable で決めたもの) と、同じ決め方にする。
+	// パスが空のままだと、sudo を使う操作 (ランナーの導入と削除・LaunchDaemon) を断り、リコンサイルの失敗として状態に出る
+	var bin string
+	if deps.runners == nil || deps.services == nil {
 		executable := deps.executable
 		if executable == nil {
 			executable = os.Executable
 		}
-		bin, err := executable()
-		if err != nil {
-			// パスが空のままだと SudoServices が操作を断り、リコンサイルの失敗として状態に出る
-			logger.Printf("自分の場所が分からないので、LaunchDaemon を操作できません: %v", err)
+		if bin, err = executable(); err != nil {
+			logger.Printf("自分の場所が分からないので、ランナーと LaunchDaemon を操作できません: %v", err)
 		}
+	}
+	var runners reconcile.Runners
+	if deps.runners != nil {
+		runners = deps.runners(w.auth)
+	} else {
+		// ランナーのディレクトリを触る操作は、ランナーのユーザーとして sudo で行う (docs/decisions/0036)
+		runners = &runner.Manager{
+			Layout: layout, Tokens: w.auth, APIBaseURL: deps.apiBaseURL,
+			AsRunner: &reconcile.SudoRunnerUser{RunnerUser: layout.RunnerUser, Pochi: bin},
+		}
+	}
+	services := deps.services
+	if services == nil {
 		services = &reconcile.SudoServices{
 			Manager: &service.Manager{Layout: layout, Cmd: service.ExecCommander{}},
 			Pochi:   bin,

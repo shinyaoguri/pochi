@@ -100,15 +100,20 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
 - `internal/configsync/` — 設定リポジトリの取得 (ETag で確かめ、tarball を展開して検査) と last-known-good の保存
   ([0021](docs/decisions/0021-config-sync-and-last-known-good.md))。有効な設定・同期の状態・切り替えの通知を後続へ見せる
 - `internal/reconcile/` — ランナーの構成を設定 (`runners[]`) どおりに揃える: 操作を決める `Plan` (純粋な関数)・境界の向こうで実行する部分・
-  周期ときっかけで回す `Reconciler`・LaunchDaemon を sudoers が許したコマンドで操作する `SudoServices` ([0024](docs/decisions/0024-reconcile.md))。
+  周期ときっかけで回す `Reconciler`・LaunchDaemon を sudoers が許したコマンドで操作する `SudoServices` ([0024](docs/decisions/0024-reconcile.md))・
+  `pochi runner-user` を `_pochirunner` として呼ぶ `SudoRunnerUser` ([0036](docs/decisions/0036-separate-runner-user.md))。
   `RunnerNamePattern` を変えるときは、ADR の sudoers の規則と一緒に直す
 - `templates/config/` — 設定リポジトリの雛形 (template リポジトリ `pochi-config-template` の中身の正本)。
   中のワークフローはこのリポジトリの CI としては動かない。`go test` が、雛形が `pochi validate` を通ることを確かめる
 - `internal/ghapp/` — GitHub App を manifest フローで作る (`pochi app create`。[0016](docs/decisions/0016-app-manifest-flow.md))。秘密鍵は `KeySaver` に渡すだけで、保管は持たない
-- `internal/service/` — `_pochi` ユーザーと LaunchDaemon ([0017](docs/decisions/0017-launchdaemon-service-layout.md))。操作の組み立てと実行を分け、マシンに触るのは `Commander` の向こうだけ。
+- `internal/service/` — `_pochi`・`_pochirunner` ユーザーと置き場、LaunchDaemon ([0017](docs/decisions/0017-launchdaemon-service-layout.md)・[0036](docs/decisions/0036-separate-runner-user.md))。操作の組み立てと実行を分け、マシンに触るのは `Commander` の向こうだけ。
   sudoers の文面 (`sudoers.go`) のランナー名の正規表現は、`internal/reconcile` の `RunnerNamePattern` と一致させる ([0025](docs/decisions/0025-init-and-machine-settings.md))
 - `internal/machine/` — マシン側の設定 (`/var/pochi/machine.json`: マシン ID・organization・App ID・設定リポジトリ・別の端末に見せるポート) の読み書き。秘密は入れない
-- `internal/runner/` — actions/runner の取得・検証・展開と、organization への登録・削除 (`pochi runner`。[0020](docs/decisions/0020-runner-install-and-registration.md))。`_pochi` として動かし、pochi が作ったディレクトリには印を置く
+- `internal/runner/` — actions/runner の取得・検証・展開と、organization への登録・削除 (`pochi runner`。[0020](docs/decisions/0020-runner-install-and-registration.md))。
+  トークンは `_pochi` が取り、ディレクトリを触る部分 (`AddLocal`・`RemoveLocal`) は `Switcher` 越しに `_pochirunner` として動かす (`switch.go`。[0036](docs/decisions/0036-separate-runner-user.md))。
+  pochi が作ったディレクトリには印を置く
+- `cmd/pochi/runner_user.go` — 隠しサブコマンド `pochi runner-user add|remove|forget`。`_pochirunner` としてだけ動き、トークンは標準入力で受け取る。
+  引数の形を変えるときは、sudoers の規則 (`internal/service/sudoers.go`) と `SudoRunnerUser` の検査を一緒に直す
 - テストは対象と同じディレクトリの `_test.go`
 - `renderer/` — 標準 renderer ([renderer.md](docs/design/renderer.md)・[0027](docs/decisions/0027-renderer-host-and-layer-plugins.md))。
   `runtime/` がホスト (依存ゼロ)、`plugins/` がレイヤープラグインと登録表 (`registry.js`)、`builtin/` が同梱の標準素材 (仮素材)、

@@ -26,13 +26,23 @@ const (
 	maxReadSize = 4 << 20
 )
 
-// EnsureInbox は受け口のディレクトリを、持ち主だけが読み書きできる形 (0700) で用意する。
-// すでにあるときも権限を 0700 に直す。エージェントが起動時に呼ぶ。
-func EnsureInbox(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+// InboxMode は受け口のディレクトリの権限。hook (ジョブのユーザー) が書き、エージェントが読んで回すので、
+// 持ち主 (エージェント) とグループ (ランナーのグループ) が読み書きでき、ほかのユーザーは入れない (docs/decisions/0036)。
+const InboxMode = 0o770
+
+// EnsureInbox は受け口のディレクトリを InboxMode で用意し、gid が 0 以上ならグループを gid にする。
+// すでにあるときも権限とグループを直す。エージェントが起動時に呼ぶ。
+// gid には、hook を動かすユーザー (ランナーのユーザー) のグループを渡す。-1 なら変えない (同じユーザーで動かす手元の試し)。
+func EnsureInbox(dir string, gid int) error {
+	if err := os.MkdirAll(dir, InboxMode); err != nil {
 		return fmt.Errorf("jobhook: 受け口を作れない: %w", err)
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
+	if gid >= 0 {
+		if err := os.Lchown(dir, -1, gid); err != nil {
+			return fmt.Errorf("jobhook: 受け口のグループを直せない: %w", err)
+		}
+	}
+	if err := os.Chmod(dir, InboxMode); err != nil {
 		return fmt.Errorf("jobhook: 受け口の権限を直せない: %w", err)
 	}
 	return nil

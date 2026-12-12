@@ -37,7 +37,7 @@ id は安定した名前で、表示の文面を変えても変えない (状態
 | `remote-login` | SSH が有効でないか | `launchctl print system/com.openssh.sshd` | ○ | ○ | ○ |
 | `screen-sharing` | 画面共有が有効でないか | `launchctl print system/com.apple.screensharing` | ○ | ○ | ○ |
 | `firewall` | アプリケーションファイアウォール | `socketfilterfw --getglobalstate` | ○ | ○ | ○ |
-| `data-permissions` | `/var/pochi` と下のディレクトリ、ログの置き場の所有者と権限 | `lstat`。期待値は `service.Layout.Dirs` | △ (`/var/pochi` とログの置き場だけ見える) | ○ | ○ |
+| `data-permissions` | `/var/pochi` と下のディレクトリ、ログの置き場の所有者・グループと権限。`_pochi` が `_pochirunner` のグループに入っているか ([0036](0036-separate-runner-user.md)) | `lstat` と `user.Lookup(...).GroupIds`。期待値は `service.Layout.Dirs` | △ (`/var/pochi` とログの置き場だけ見える) | ○ | ○ |
 | `private-key` | GitHub App の秘密鍵の所有者と権限 | `lstat`。条件は `ghauth` が読むときと同じ | × | ○ | ○ |
 | `sudoers` | `/etc/sudoers.d/pochi` の文面と、許しているバイナリを書き換えられないこと | `service.SudoersBinary`・`service.CheckSudoersBinary` | △ (文面は 0440 で読めない) | △ (同じ) | ○ |
 | `runner-version` | 導入済みのランナーが最新か | ランナーの置き場と GitHub Releases API (認証なし) | × | ○ | ○ |
@@ -63,7 +63,7 @@ id は安定した名前で、表示の文面を変えても変えない (状態
 - **ランナーの版**: 印 ([0020](0020-runner-install-and-registration.md)) の版は導入したときのもので、ランナーは自分で更新する。
   更新すると `bin` が `bin.<版>` へのリンクに替わる (actions/runner の `update.sh.template`) ので、リンクならその名前、
   展開したままのディレクトリなら印の版を使う。文書化されていない作りなので、知らない形なら「調べられない」にする。
-  **`Runner.Listener --version` は実行しない。** ランナーのディレクトリは `_pochi` (ジョブ) が書き換えられ、`sudo pochi doctor` が root として動かすことになる
+  **`Runner.Listener --version` は実行しない。** ランナーのディレクトリはジョブ (いまは `_pochirunner`。[0036](0036-separate-runner-user.md)) が書き換えられ、`sudo pochi doctor` が root として動かすことになる
 
 ### ランナーの版は、公開から 10 日の猶予を置いてから警告する
 

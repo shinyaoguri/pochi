@@ -139,7 +139,8 @@ func newInitFixture(t *testing.T) *initFixture {
 			t.Error("テストでブラウザを開こうとした")
 			return nil
 		},
-		rootOwned: func(string) bool { return true },
+		rootOwned:     func(string) bool { return true },
+		legacyRunners: func() (bool, error) { return false, nil },
 		github: func(context.Context, machine.Machine) (initGitHub, error) {
 			if f.openErr != nil {
 				return nil, f.openErr
@@ -254,11 +255,12 @@ func TestInitFreshThenRerun(t *testing.T) {
 			t.Errorf("置かれていない: %v", err)
 		}
 	}
-	// 順序: ユーザー → 鍵の所有者 → sudoers の検査 → エージェント → ランナー
+	// 順序: ユーザー → sudoers の検査 (_pochi の段がランナーを _pochirunner として入れるのに使う) → 鍵の所有者 → エージェント → ランナー
 	order := []string{
 		"/usr/bin/dscl . -create /Groups/_pochi",
-		"/usr/sbin/chown -R -h _pochi:_pochi " + f.keyPath(),
+		"/usr/sbin/dseditgroup -o edit -a _pochi -t user _pochirunner",
 		"/usr/sbin/visudo -cf " + f.layout.SudoersFile + ".tmp",
+		"/usr/sbin/chown -R -h _pochi:_pochi " + f.keyPath(),
 		"/bin/launchctl bootstrap system " + agent,
 		"/bin/launchctl bootstrap system " + run,
 	}
@@ -296,9 +298,10 @@ func TestInitFreshThenRerun(t *testing.T) {
 		t.Errorf("やり直しで作り直した: createApp %d 回、AddRunner %d 回", len(f.created), len(f.gh.added))
 	}
 	for _, call := range f.cmd.mutations() {
-		// 置き場の install -d と、鍵の所有者の当て直しだけは毎回行う (何度行っても同じ)
+		// 置き場の install -d と、鍵の所有者の当て直しだけは毎回行う (何度行っても同じ)。
+		// 偽物の dscl はユーザーを覚えないので、ユーザーとメンバーの作成も毎回出る
 		if !strings.HasPrefix(call, "/usr/bin/install -d ") && !strings.Contains(call, f.keyPath()) &&
-			!strings.Contains(call, "dscl") {
+			!strings.Contains(call, "dscl") && !strings.Contains(call, "dseditgroup") {
 			t.Errorf("やり直しで実行した: %q", call)
 		}
 	}
@@ -880,20 +883,45 @@ func TestInitRunAsFailure(t *testing.T) {
 	checkAll(t, "stderr", errOut, "permission denied", "_pochi が実行できる場所")
 }
 
-// sudoers を置けない場所のバイナリでも、初期設定は進める (警告を出す)。
-func TestInitContinuesWithoutSudoers(t *testing.T) {
+// sudoers を置けない場所のバイナリでは、何も変えずに止まる。_pochi の段がランナーを _pochirunner として入れるのに、この許可が要るため。
+func TestInitStopsWithoutSudoers(t *testing.T) {
 	f := newInitFixture(t)
 	f.deps.service.CheckBinary = func(string) error { return errors.New("所有者が uid 0 でない") }
 	code, _, errOut := f.run("--org", "mylab")
-	if code != exitOK {
+	if code != exitError {
 		t.Fatalf("終了コード = %d (stderr: %s)", code, errOut)
 	}
-	checkAll(t, "stderr", errOut, "所有者が uid 0 でない")
-	if _, err := os.Lstat(f.layout.SudoersFile); err == nil {
-		t.Error("検査を通らないのに sudoers を置いた")
+	checkAll(t, "stderr", errOut, "所有者が uid 0 でない", "sudo ./pochi install")
+	if got := f.cmd.mutations(); len(got) != 0 {
+		t.Errorf("止まる前に状態を変えた: %q", got)
 	}
-	if !f.hasCall("launchctl bootstrap system " + f.layout.PlistPath(agentLabel)) {
-		t.Error("エージェントを登録していない")
+	if len(f.created) != 0 {
+		t.Error("止まる前に App を作った")
+	}
+}
+
+// ランナーの置き場が _pochi の物 (ユーザーを分ける前の置き方) なら、何も変えずに止まり、入れ直しを案内する。
+func TestInitStopsOnLegacyLayout(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		legacy func() (bool, error)
+		want   string
+	}{
+		{"古い置き方", func() (bool, error) { return true, nil }, "sudo pochi uninstall"},
+		{"確かめられない", func() (bool, error) { return false, errors.New("読めない") }, "読めない"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newInitFixture(t)
+			f.deps.legacyRunners = tt.legacy
+			code, _, errOut := f.run("--org", "mylab")
+			if code != exitError {
+				t.Fatalf("終了コード = %d (stderr: %s)", code, errOut)
+			}
+			checkAll(t, "stderr", errOut, tt.want)
+			if got := f.cmd.mutations(); len(got) != 0 {
+				t.Errorf("止まる前に状態を変えた: %q", got)
+			}
+		})
 	}
 }
 
@@ -942,7 +970,7 @@ func TestOpenInitGitHub(t *testing.T) {
 	}
 	m := machine.Machine{ID: "mac-mini", Org: "mylab", AppID: testApp.ID,
 		ConfigRepo: machine.Repo{Owner: "mylab", Name: "pochi-config-mac-mini", Branch: "main"}}
-	gh, err := openInitGitHub(f.layout, srv.URL)(context.Background(), m)
+	gh, err := openInitGitHub(f.layout, srv.URL, func() (string, error) { return "/usr/local/bin/pochi", nil })(context.Background(), m)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -973,14 +1001,14 @@ func TestOpenInitGitHub(t *testing.T) {
 
 	// App が organization に入っていなければ、ghauth.ErrNotInstalled で分かる
 	m.Org = "elsewhere"
-	if _, err := openInitGitHub(f.layout, srv.URL)(context.Background(), m); !errors.Is(err, ghauth.ErrNotInstalled) {
+	if _, err := openInitGitHub(f.layout, srv.URL, func() (string, error) { return "/usr/local/bin/pochi", nil })(context.Background(), m); !errors.Is(err, ghauth.ErrNotInstalled) {
 		t.Errorf("インストールされていないときのエラー = %v", err)
 	}
 	// 鍵が無ければ、GitHub へ行かずに止まる
 	if err := os.Remove(f.keyPath()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := openInitGitHub(f.layout, srv.URL)(context.Background(), m); err == nil {
+	if _, err := openInitGitHub(f.layout, srv.URL, func() (string, error) { return "/usr/local/bin/pochi", nil })(context.Background(), m); err == nil {
 		t.Error("鍵が無いのに開けた")
 	}
 }

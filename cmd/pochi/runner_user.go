@@ -1,0 +1,111 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"os/user"
+	"strconv"
+
+	"github.com/shinyaoguri/pochi/internal/runner"
+	"github.com/shinyaoguri/pochi/internal/service"
+)
+
+// runnerLocalOps は、ランナーのユーザーとして行うランナーの操作。*runner.Manager が満たす。テストで差し替える。
+type runnerLocalOps interface {
+	AddLocal(ctx context.Context, spec runner.Spec, token string) (runner.Instance, error)
+	RemoveLocal(ctx context.Context, name string, unregister bool, token func(context.Context) (string, error)) error
+}
+
+// runnerUserDeps は `pochi runner-user` がマシンに触るところ。テストで差し替える。
+type runnerUserDeps struct {
+	euid int
+	// lookupUID は、ユーザーの uid を返す。
+	lookupUID func(name string) (int, error)
+	layout    service.Layout
+	ops       runnerLocalOps
+}
+
+// runRunnerUser は隠しサブコマンド `pochi runner-user` の入口 (docs/decisions/0036)。
+//
+// エージェントのユーザーが、sudoers の規則で、ランナーのユーザーとして呼ぶ。ランナーのディレクトリを触る操作だけを行い、
+// トークンは標準入力で受け取る (App の秘密鍵は読まない。読めない)。人が直接使うものではないので、使い方は表示しない。
+func runRunnerUser(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	layout := service.DefaultLayout()
+	deps := runnerUserDeps{
+		euid: os.Geteuid(),
+		lookupUID: func(name string) (int, error) {
+			u, err := user.Lookup(name)
+			if err != nil {
+				return 0, err
+			}
+			return strconv.Atoi(u.Uid)
+		},
+		layout: layout,
+		ops:    &runner.Manager{Layout: layout, Cmd: runner.ExecCommander{}},
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return runnerUserMain(ctx, deps, args, stdin, stdout, stderr)
+}
+
+func runnerUserMain(ctx context.Context, deps runnerUserDeps, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fail := func(format string, a ...any) int {
+		fmt.Fprintf(stderr, "pochi %s: %s\n", service.RunnerUserCommand, fmt.Sprintf(format, a...))
+		return exitError
+	}
+	var verb, name string
+	switch {
+	case len(args) == 1 && args[0] == runner.SwitchAdd:
+		verb = args[0]
+	case len(args) == 2 && (args[0] == runner.SwitchRemove || args[0] == runner.SwitchForget):
+		verb, name = args[0], args[1]
+		if !service.ManagedRunnerName(name) {
+			fmt.Fprintf(stderr, "pochi %s: %q は pochi が付ける名前のランナーでない\n", service.RunnerUserCommand, name)
+			return exitUsage
+		}
+	default:
+		fmt.Fprintf(stderr, "pochi %s: 引数 %q が分からない (エージェントが内部で使うコマンド)\n", service.RunnerUserCommand, args)
+		return exitUsage
+	}
+
+	// ランナーのユーザーのほか (root やエージェントのユーザー) で動かすと、ランナーのディレクトリの持ち主が変わる
+	uid, err := deps.lookupUID(deps.layout.RunnerUser)
+	if err != nil {
+		return fail("ユーザー %s が見つからない: %v", deps.layout.RunnerUser, err)
+	}
+	if deps.euid != uid {
+		return fail("%s として実行する (sudo -u %s)。いまの uid は %d", deps.layout.RunnerUser, deps.layout.RunnerUser, deps.euid)
+	}
+
+	switch verb {
+	case runner.SwitchAdd:
+		req, err := runner.ReadAddRequest(stdin)
+		if err != nil {
+			return fail("%v", err)
+		}
+		inst, err := deps.ops.AddLocal(ctx, req.Spec(), req.Token)
+		if err != nil {
+			return fail("%v", err)
+		}
+		// 呼んだ側は、名前から印を読み直す
+		fmt.Fprintln(stdout, inst.Name)
+	case runner.SwitchRemove:
+		token, err := runner.ReadToken(stdin)
+		if err != nil {
+			return fail("%v", err)
+		}
+		if err := deps.ops.RemoveLocal(ctx, name, true, func(context.Context) (string, error) { return token, nil }); err != nil {
+			return fail("%v", err)
+		}
+	case runner.SwitchForget:
+		if err := deps.ops.RemoveLocal(ctx, name, false, func(context.Context) (string, error) {
+			return "", fmt.Errorf("runner: %s の登録は解除しない", name)
+		}); err != nil {
+			return fail("%v", err)
+		}
+	}
+	return exitOK
+}

@@ -16,6 +16,13 @@ import (
 // これがあるディレクトリだけを pochi のランナーとして扱い、無いものには触れない (docs/decisions/0020)。
 const MarkerName = ".pochi-runner.json"
 
+// DirMode と MarkerMode は、ランナーのディレクトリと印の権限。持ち主はランナーのユーザーで、グループ (メンバーは
+// エージェントのユーザー) が印を読める。ほかの中身は展開したときの権限 (グループには与えない) のまま (docs/decisions/0036)。
+const (
+	DirMode    = 0o750
+	MarkerMode = 0o640
+)
+
 // markerVersion は印の書式の版。読めない版の印は誤りにする (知らない書式のランナーを勝手に消さない)。
 const markerVersion = 1
 
@@ -38,18 +45,15 @@ type marker struct {
 // ここに集める: 印と、job hooks のスクリプトを指す `.env` の 2 行 (docs/decisions/0018)。
 // config.sh は既にある `.env` に足りない行を足すだけなので、先に置いてよい。
 //
-// hook のスクリプトそのものは、ランナーのディレクトリの外 (Layout.HooksDir) に置く。全ランナーで共有し、
-// 中身は受け口の場所だけで決まるので、何度書いても同じになる (pochi を更新したあとの Add で新しい版に替わる)。
-// 受け口のディレクトリはエージェントが作る。無い間、hook は何も書かずに終わる。
+// hook のスクリプトそのものは、ランナーのディレクトリの外 (Layout.HooksDir) に、エージェントのユーザーの持ち物として置く
+// (Add。全ランナーで共有する)。受け口のディレクトリは init とエージェントが作る。無い間、hook は何も書かずに終わる。
 func (m *Manager) provision(inst Instance) error {
 	// 印を最初に置く。このあとで止まっても、pochi が作ったディレクトリだと分かり、Remove で片付けられる
 	if err := writeMarker(inst); err != nil {
 		return err
 	}
-	scripts, err := jobhook.Install(m.Layout.HooksDir, m.Layout.HookInboxDir)
-	if err != nil {
-		return fmt.Errorf("runner: job hooks を置けない: %w", err)
-	}
+	// スクリプトそのものは Add が先に置いてある (ランナーのユーザーはスクリプトの置き場に書けない)
+	scripts := jobhook.ScriptPaths(m.Layout.HooksDir)
 	if _, err := jobhook.WriteEnv(filepath.Join(inst.Dir, envFileName), scripts); err != nil {
 		return fmt.Errorf("runner: job hooks を置けない: %w", err)
 	}
@@ -100,7 +104,11 @@ func writeMarker(inst Instance) error {
 		return fmt.Errorf("runner: 印を書けない: %w", err)
 	}
 	defer os.Remove(tmp.Name()) // rename が済んでいれば何も消さない
-	_, err = tmp.Write(append(data, '\n'))
+	// エージェントのユーザーが、グループの権限で読む (docs/decisions/0036)
+	err = tmp.Chmod(MarkerMode)
+	if err == nil {
+		_, err = tmp.Write(append(data, '\n'))
+	}
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}

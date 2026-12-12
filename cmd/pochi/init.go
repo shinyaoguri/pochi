@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -68,6 +69,8 @@ type initDeps struct {
 	github func(ctx context.Context, m machine.Machine) (initGitHub, error)
 	// rootOwned は、path が root の所有で、ほかに名前 (ハードリンク) を持たない通常のファイルかを返す。
 	rootOwned func(path string) bool
+	// legacyRunners は、ランナーの置き場が、ランナーのユーザーを分ける前の置き方 (エージェントのユーザーの持ち物) かを返す。
+	legacyRunners func() (bool, error)
 	// after は d だけ待つためのチャネルを返す。
 	after func(d time.Duration) <-chan time.Time
 }
@@ -93,8 +96,11 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 		openBrowser: appOpenBrowser,
 		runAs:       execAs(layout),
 		rootOwned:   rootOwnedFile,
-		github:      openInitGitHub(layout, ""),
-		after:       time.After,
+		legacyRunners: func() (bool, error) {
+			return legacyRunnersDir(layout)
+		},
+		github: openInitGitHub(layout, "", os.Executable),
+		after:  time.After,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -106,13 +112,16 @@ const initUsage = `pochi init — この Mac を organization のセルフホス
 使い方:
   sudo pochi init --org <org> [--id <マシン ID>] [フラグ]
 
-この Mac 専用の GitHub App と設定リポジトリを用意し、_pochi ユーザー・ランナー・LaunchDaemon までを続けて設定する。
+この Mac 専用の GitHub App と設定リポジトリを用意し、隠しユーザー (エージェントの _pochi・ジョブの _pochirunner)・
+ランナー・LaunchDaemon までを続けて設定する。
 どの段も「済んでいるか」を確かめてから進むので、途中で止まっても同じコマンドをやり直せば続きから進む。
 sudo を付けずに実行するか --dry-run を付けると、行う操作を表示するだけで何も変えない。
 
 GitHub App の作成とインストールは、この Mac のブラウザで行う (GitHub の画面を 2 回進める)。
 設定リポジトリは pochi からは作れないので、作り方を表示して、用意されるのを待つ。
 管理者権限の要らない段 (GitHub への問い合わせ・ランナーの導入と登録) は、_pochi に切り替えて行う。
+ランナーのディレクトリを触る部分は、さらに sudoers の規則で _pochirunner に切り替える。そのため pochi は、
+root の所有で管理者以外が書き換えられない場所 (sudo ./pochi install で置く /usr/local/bin/pochi) から実行する。
 
 フラグ:
   --org <org>             ランナーを登録する organization (必須)
@@ -349,18 +358,18 @@ func (c *initCmd) printPlan(ctx context.Context) error {
 	fmt.Fprintf(c.stdout, `この Mac を %s のセルフホストランナーにします (マシン ID: %s)。
 %s
 次の段を順に行います。済んでいる段は飛ばします:
-  1. [root]    %s ユーザーと置き場 (%s) を用意する
+  1. [root]    %s・%s ユーザーと置き場 (%s) を用意し、%s を置く
   2. [root]    %s
                秘密鍵は %s、マシン側の設定は %s に置く
   3. [%s]  マシン ID が、%s に登録済みのランナー名 (%s-<連番>) と重ならないことを確かめる
   4. [%s]  設定リポジトリ %s の pochi.yaml を確かめる。無ければ作り方を表示して待つ
-  5. [%s]  pochi.yaml の runners どおりに、足りないランナーを導入して登録する
-  6. [root]    エージェントとランナーを LaunchDaemon として登録し、%s を置く
+  5. [%s]  pochi.yaml の runners どおりに、足りないランナーを導入して登録する (ディレクトリは %s の持ち物)
+  6. [root]    エージェントとランナーを LaunchDaemon として登録する
 
-`, m.Org, m.ID, note, l.User, l.DataDir, app, c.keyPath(), l.MachineFile,
-		l.User, m.Org, m.ID, l.User, repoString(m.ConfigRepo), l.User, l.SudoersFile)
+`, m.Org, m.ID, note, l.User, l.RunnerUser, l.DataDir, l.SudoersFile, app, c.keyPath(), l.MachineFile,
+		l.User, m.Org, m.ID, l.User, repoString(m.ConfigRepo), l.User, l.RunnerUser)
 
-	steps, err := c.deps.service.PlanSetup(ctx)
+	steps, err := c.planSetup(ctx)
 	if err != nil {
 		return err
 	}
@@ -390,12 +399,13 @@ func (c *initCmd) rootStages(ctx context.Context) int {
 		return m.Apply(ctx, steps, c.stdout)
 	}
 
-	// 1. 隠しユーザーと置き場。install -d は既にあるディレクトリにも所有者と権限を当て直すので、毎回行う
-	steps, err := m.PlanSetup(ctx)
+	// 1. 隠しユーザーと置き場と sudoers。install -d は既にあるディレクトリにも所有者と権限を当て直すので、毎回行う。
+	// sudoers は 5 の段 (ランナーのユーザーへの切り替え) で使うので、ここで置く
+	steps, err := c.planSetup(ctx)
 	if err != nil {
 		return c.fail(err)
 	}
-	if err := apply("1. "+c.layout.User+" ユーザーと置き場を用意する", steps); err != nil {
+	if err := apply("1. "+c.layout.User+"・"+c.layout.RunnerUser+" ユーザーと置き場、sudo の許可を用意する", steps); err != nil {
 		return c.fail(err)
 	}
 
@@ -607,8 +617,40 @@ func appInstallURL(m machine.Machine) string {
 	return "https://github.com/apps/" + m.AppSlug + "/installations/new"
 }
 
-// planServices は、エージェントと、登録の済んだ pochi のランナーを LaunchDaemon にする操作と、
-// エージェントのための sudoers を置く操作を返す。変わりが無ければ何も返さない。警告は warn へ出す。
+// planSetup は 1 の段の操作 (隠しユーザーと置き場・sudoers) を返す。読むだけで、マシンの状態は変えない。
+//
+// ランナーのユーザーを分ける前 (docs/decisions/0036) の置き方のマシンでは、何も返さずに止める。ランナーのディレクトリの
+// 中まで持ち主が違うので、置き場の当て直しでは直らない。sudoers を置けない (pochi のバイナリが書き換えられる場所にある) ときも止める。
+// ランナーの導入 (5 の段) が、sudoers の規則でランナーのユーザーに切り替えるため。
+func (c *initCmd) planSetup(ctx context.Context) ([]service.Step, error) {
+	m := c.deps.service
+	legacy, err := c.deps.legacyRunners()
+	if err != nil {
+		return nil, err
+	}
+	if legacy {
+		return nil, legacyLayoutError(m.Layout)
+	}
+	steps, err := m.PlanSetup(ctx)
+	if err != nil {
+		return nil, err
+	}
+	bin, err := c.deps.executable()
+	if err != nil {
+		return nil, fmt.Errorf("pochi 自身の場所が分からない: %w", err)
+	}
+	sudoers, err := m.PlanSudoers(ctx, bin)
+	if err != nil {
+		return nil, fmt.Errorf(`%s に sudo の許可 (%s) を置けません: %w
+  ランナーの導入と削除は、この許可で %s に切り替えて行います。
+  sudo ./pochi install で %s に置いた pochi で実行してください (sudo は 1.9.10 以降が要ります)`,
+			m.Layout.User, m.Layout.SudoersFile, err, m.Layout.RunnerUser, m.Layout.BinPath)
+	}
+	return append(steps, sudoers...), nil
+}
+
+// planServices は、エージェントと、登録の済んだ pochi のランナーを LaunchDaemon にする操作を返す。
+// 変わりが無ければ何も返さない。警告は warn へ出す。
 func (c *initCmd) planServices(ctx context.Context, warn io.Writer) ([]service.Step, error) {
 	m := c.deps.service
 	bin, err := c.deps.executable()
@@ -618,13 +660,11 @@ func (c *initCmd) planServices(ctx context.Context, warn io.Writer) ([]service.S
 	if !filepath.IsAbs(bin) {
 		return nil, fmt.Errorf("pochi 自身の場所 %q が絶対パスでない", bin)
 	}
-	steps := planSudoers(ctx, m, bin, warn)
-	// エージェントを先に起こす (job hook の受け口を作るのはエージェント)
-	agent, err := m.PlanInstall(ctx, m.Layout.AgentJob(bin))
+	// sudoers は 1 の段で置いてある。エージェントを先に起こす
+	steps, err := m.PlanInstall(ctx, m.Layout.AgentJob(bin))
 	if err != nil {
 		return nil, err
 	}
-	steps = append(steps, agent...)
 
 	list, err := c.deps.local.List()
 	if err != nil {
@@ -639,8 +679,8 @@ func (c *initCmd) planServices(ctx context.Context, warn io.Writer) ([]service.S
 		if err != nil {
 			return nil, err
 		}
-		// ランナーのディレクトリは隠しユーザーが自分で作ったもので、所有者も権限もそろっている。
-		// 隠しユーザーが中身を置ける木を、root として再帰的に chown しない (docs/decisions/0025)
+		// ランナーのディレクトリはランナーのユーザーが自分で作ったもので、所有者も権限もそろっている。
+		// ジョブが中身を置ける木を、root として再帰的に chown しない (docs/decisions/0025)
 		install, err := m.PlanInstall(ctx, job)
 		if err != nil {
 			return nil, err
@@ -946,8 +986,13 @@ type liveGitHub struct {
 }
 
 // openInitGitHub は、実機で GitHub に触る口を開く関数を返す。apiBaseURL は空なら GitHub。
-func openInitGitHub(layout service.Layout, apiBaseURL string) func(context.Context, machine.Machine) (initGitHub, error) {
+// bin は pochi 自身のパス (sudoers の規則に書いたもの。ランナーのユーザーへの切り替えに使う)。
+func openInitGitHub(layout service.Layout, apiBaseURL string, bin func() (string, error)) func(context.Context, machine.Machine) (initGitHub, error) {
 	return func(ctx context.Context, m machine.Machine) (initGitHub, error) {
+		bin, err := bin()
+		if err != nil {
+			return nil, fmt.Errorf("pochi 自身の場所が分からない: %w", err)
+		}
 		keyPath := filepath.Join(layout.SecretsDir, filepath.Base(ghauth.DefaultPrivateKeyPath))
 		tokens, installationID, err := machineTokens(ctx, m, keyPath, apiBaseURL)
 		if err != nil {
@@ -970,9 +1015,14 @@ func openInitGitHub(layout service.Layout, apiBaseURL string) func(context.Conte
 		return &liveGitHub{
 			m:              m,
 			installationID: installationID,
-			runners:        &runner.Manager{Layout: layout, Tokens: tokens, Cmd: runner.ExecCommander{}, APIBaseURL: apiBaseURL},
-			syncer:         syncer,
-			tmp:            tmp,
+			// ランナーのディレクトリを触る操作は、1 の段で置いた sudoers の規則で、ランナーのユーザーに切り替えて行う
+			// (docs/decisions/0036)。規則に書いたのは、この pochi 自身のパス
+			runners: &runner.Manager{
+				Layout: layout, Tokens: tokens, APIBaseURL: apiBaseURL,
+				AsRunner: &reconcile.SudoRunnerUser{RunnerUser: layout.RunnerUser, Pochi: bin},
+			},
+			syncer: syncer,
+			tmp:    tmp,
 		}, nil
 	}
 }
@@ -999,3 +1049,34 @@ func (g *liveGitHub) AddRunner(ctx context.Context, spec runner.Spec) (runner.In
 }
 
 func (g *liveGitHub) Close() { os.RemoveAll(g.tmp) }
+
+// legacyLayoutError は、ランナーのユーザーを分ける前 (docs/decisions/0036) の置き方のマシンで、入れ直しを案内する誤り。
+// 新しい版の init・install は、置き場を当て直すと古い置き方の各ランナーのディレクトリだけが取り残されるので、その手前で止める。
+// 取り除くのは、いま入っている (古い版の) pochi で行う。古い置き方のまま登録を解除できる
+func legacyLayoutError(l service.Layout) error {
+	return fmt.Errorf(`%s は、ジョブを %s で動かす前の置き方 (ランナーが %s の持ち物) です。置き直しでは移れません。
+  いま入っている pochi (%s) で sudo pochi uninstall を実行して取り除いてから、新しい pochi で sudo ./pochi install と
+  sudo pochi init をやり直してください (GitHub App と設定リポジトリはそのまま使えます。--app-id <App ID> --key <秘密鍵> を付けるか、
+  App の設定画面で秘密鍵を発行し直して渡します)`, l.RunnersDir, l.RunnerUser, l.User, l.BinPath)
+}
+
+// legacyRunnersDir は、ランナーの置き場が、エージェントのユーザーの持ち物 (ランナーのユーザーを分ける前の置き方。
+// docs/decisions/0036) かを返す。置き場もエージェントのユーザーもまだ無ければ false。
+func legacyRunnersDir(l service.Layout) (bool, error) {
+	info, err := os.Lstat(l.RunnersDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("%s を調べられない: %w", l.RunnersDir, err)
+	}
+	u, err := user.Lookup(l.User)
+	var unknown user.UnknownUserError
+	if errors.As(err, &unknown) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("ユーザー %s を調べられない: %w", l.User, err)
+	}
+	return strconv.Itoa(service.OwnerUID(info)) == u.Uid, nil
+}

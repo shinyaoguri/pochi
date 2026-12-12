@@ -39,6 +39,15 @@ func (s Scripts) Env() []string {
 	}
 }
 
+// ScriptPaths は、Install が dir に置く hook スクリプトのパスを返す。書き出しはしない。
+// スクリプトを書けないユーザー (ジョブのユーザー) が、ランナーの .env に書くパスを知るのに使う。
+func ScriptPaths(dir string) Scripts {
+	return Scripts{
+		Started:   filepath.Join(dir, startedScript),
+		Completed: filepath.Join(dir, completedScript),
+	}
+}
+
 // Install は dir に hook スクリプト (開始用と終了用) を書き出し、そのパスを返す。
 // スクリプトは受け口のディレクトリ inbox (EnsureInbox・NewReader に渡すのと同じもの) の中の、
 // ランナーのインスタンスごとのファイルへ追記する。同じ引数で何度呼んでも同じ結果になる。
@@ -55,10 +64,7 @@ func Install(dir, inbox string) (Scripts, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Scripts{}, fmt.Errorf("jobhook: スクリプトの置き場を作れない: %w", err)
 	}
-	scripts := Scripts{
-		Started:   filepath.Join(dir, startedScript),
-		Completed: filepath.Join(dir, completedScript),
-	}
+	scripts := ScriptPaths(dir)
 	for _, s := range []struct {
 		path string
 		kind Kind

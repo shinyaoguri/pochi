@@ -33,6 +33,8 @@ type installDeps struct {
 	runAs func(ctx context.Context, username string, argv []string, stdout, stderr io.Writer) error
 	// stdin は、消す前の確かめの答えを読む。
 	stdin io.Reader
+	// legacyRunners は、ランナーの置き場がユーザーを分ける前の置き方かを返す (init の同名のものと同じ)。
+	legacyRunners func() (bool, error)
 }
 
 func newInstallDeps() installDeps {
@@ -44,7 +46,10 @@ func newInstallDeps() installDeps {
 		service:    &service.Manager{Layout: layout, Cmd: service.ExecCommander{}},
 		local:      &runner.Manager{Layout: layout},
 		runAs:      execAs(layout),
-		stdin:      os.Stdin,
+		legacyRunners: func() (bool, error) {
+			return legacyRunnersDir(layout)
+		},
+		stdin: os.Stdin,
 	}
 }
 
@@ -101,6 +106,12 @@ func installMain(ctx context.Context, deps installDeps, args []string, stdout, s
 	}
 
 	m := deps.service
+	// 古い置き方のマシンでは、バイナリを置く前に止める (置いて起こし直すと、置き場を半分だけ新しい置き方にしてしまう)
+	if legacy, err := deps.legacyRunners(); err != nil {
+		return fail(err)
+	} else if legacy {
+		return fail(legacyLayoutError(m.Layout))
+	}
 	dst := m.Layout.BinPath
 	src, err := deps.executable()
 	if err == nil {
@@ -183,10 +194,12 @@ const uninstallUsage = `pochi uninstall — pochi init と pochi install の逆�
   sudo pochi uninstall [--dry-run] [--yes] [--keep-registrations]
 
 次の順に行う:
-  1. エージェントの LaunchDaemon と sudoers を外す (これ以降、ランナーを増やさない)
+  1. エージェントの LaunchDaemon を外す (これ以降、ランナーを増やさない)
   2. ランナーの LaunchDaemon を外す
-  3. ランナーの GitHub への登録を解除する (_pochi として pochi runner remove を実行する)
-  4. /var/pochi (ランナー・秘密鍵・設定の写し)・/Library/Logs/pochi・_pochi ユーザーとグループ・/usr/local/bin/pochi を消す
+  3. ランナーの GitHub への登録を解除する (_pochi として pochi runner remove を実行する。ディレクトリは sudoers の規則で
+     _pochirunner に切り替えて消す)
+  4. sudoers・/var/pochi (ランナー・秘密鍵・設定の写し)・/Library/Logs/pochi・_pochi と _pochirunner のユーザーとグループ・
+     /usr/local/bin/pochi を消す
 
 GitHub App と設定リポジトリは消さない (消し方を最後に表示する)。消したものは戻せないので、
 行う操作を表示してから確かめる。--yes を付けると確かめずに進む。--dry-run は表示するだけで何も変えない。
@@ -232,7 +245,7 @@ func uninstallMain(ctx context.Context, deps installDeps, args []string, stdout,
 		fmt.Fprintf(stderr, "警告: マシン側の設定 %s を読めません: %v\n", l.MachineFile, err)
 	}
 
-	// 1・2. LaunchDaemon と sudoers。エージェントを先に外す (外している間に、リコンサイルがランナーを戻さないように)
+	// 1・2. LaunchDaemon。エージェントを先に外す (外している間に、リコンサイルがランナーを戻さないように)
 	labels, err := m.Labels()
 	if err != nil {
 		return fail(err)
@@ -241,7 +254,6 @@ func uninstallMain(ctx context.Context, deps installDeps, args []string, stdout,
 	if err != nil {
 		return fail(err)
 	}
-	services = append(services, m.PlanRemoveSudoers()...)
 	for _, label := range labels {
 		if label == service.AgentLabel() {
 			continue
@@ -270,18 +282,19 @@ func uninstallMain(ctx context.Context, deps installDeps, args []string, stdout,
 			"GitHub の登録を残して進むなら --keep-registrations を付けてください", strings.Join(registered, "・"), l.MachineFile))
 	}
 
-	// 4. 置き場・ユーザー・バイナリ
+	// 4. sudoers・置き場・ユーザー・バイナリ。sudoers は 3 (ランナーのユーザーへの切り替え) のあとで外す
 	teardown, err := m.PlanTeardown(ctx)
 	if err != nil {
 		return fail(err)
 	}
+	teardown = append(m.PlanRemoveSudoers(), teardown...)
 
 	if len(services) == 0 && !deregister && len(teardown) == 0 {
 		fmt.Fprintln(stdout, "pochi はこの Mac に入っていません。変更はありません")
 		return exitOK
 	}
 	if len(services) > 0 {
-		fmt.Fprintln(stdout, "== 1・2. LaunchDaemon と sudoers を外す")
+		fmt.Fprintln(stdout, "== 1・2. LaunchDaemon を外す")
 		printPlan(stdout, services)
 	}
 	if deregister {
@@ -289,7 +302,7 @@ func uninstallMain(ctx context.Context, deps installDeps, args []string, stdout,
 			l.User, mach.AppID, strings.Join(registered, " "))
 	}
 	if len(teardown) > 0 {
-		fmt.Fprintln(stdout, "\n== 4. 置き場・ユーザー・バイナリを消す")
+		fmt.Fprintln(stdout, "\n== 4. sudoers・置き場・ユーザー・バイナリを消す")
 		printPlan(stdout, teardown)
 	}
 	if *dryRun {
