@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -299,5 +301,93 @@ func TestSecureSteps(t *testing.T) {
 	// 境界: ちょうど 2 階層は通す
 	if _, err := SecureSteps(l, "/opt/runner"); err != nil {
 		t.Errorf("2 階層のパスが弾かれた: %v", err)
+	}
+}
+
+// root がランナーのディレクトリを確かめるだけで、中身に触らないこと (#90)。
+func TestCheckRunnerDir(t *testing.T) {
+	uid, gid := os.Getuid(), os.Getgid()
+	ids := func(user, group int) *fakeCommander {
+		return &fakeCommander{
+			users:  fmt.Sprintf("root 0\n_pochirunner %d\n", user),
+			groups: fmt.Sprintf("wheel 0\n_pochirunner %d\n", group),
+		}
+	}
+	// runner-user add が作るのと同じ 0750 のディレクトリ (今のユーザーの物。偽の dscl で _pochirunner を今のユーザーにする)
+	newDir := func(t *testing.T, mode os.FileMode) string {
+		dir := filepath.Join(t.TempDir(), "runner")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	t.Run("揃っていれば通り、何も実行しない", func(t *testing.T) {
+		cmd := ids(uid, gid)
+		m := &Manager{Layout: DefaultLayout(), Cmd: cmd}
+		dir := newDir(t, 0o750)
+		// 中にジョブが置いたもの (ほかの人が読めるファイル) があっても、中は見ない
+		if err := os.WriteFile(filepath.Join(dir, "planted"), nil, 0o666); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.CheckRunnerDir(context.Background(), dir); err != nil {
+			t.Fatal(err)
+		}
+		for _, call := range cmd.calls {
+			if !strings.Contains(call, " -list ") {
+				t.Errorf("読む以外のコマンドを実行した: %q", call)
+			}
+		}
+	})
+
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(newDir(t, 0o750), link); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		dir      string
+		cmd      *fakeCommander
+		contains string
+	}{
+		{"ほかの人が読める", newDir(t, 0o755), ids(uid, gid), "広すぎる"},
+		{"グループが書ける", newDir(t, 0o770), ids(uid, gid), "広すぎる"},
+		{"シンボリックリンク", link, ids(uid, gid), "シンボリックリンク"},
+		{"ディレクトリでない", file, ids(uid, gid), "ディレクトリでない"},
+		{"無い", filepath.Join(t.TempDir(), "missing"), ids(uid, gid), "確かめられない"},
+		{"所有者が違う", newDir(t, 0o750), ids(uid+1, gid), "所有者"},
+		{"グループが違う", newDir(t, 0o750), ids(uid, gid+1), "グループ"},
+		{"ユーザーがまだいない", newDir(t, 0o750), &fakeCommander{users: "root 0\n", groups: fmt.Sprintf("_pochirunner %d\n", gid)}, "まだいない"},
+		{"浅すぎる", "/var", ids(uid, gid), "浅すぎる"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &Manager{Layout: DefaultLayout(), Cmd: tc.cmd}
+			err := m.CheckRunnerDir(context.Background(), tc.dir)
+			if err == nil || !strings.Contains(err.Error(), tc.contains) {
+				t.Errorf("err = %v, want %q を含む誤り", err, tc.contains)
+			}
+		})
+	}
+
+	// 合わないときは、当て直す手順を人に示す (ジョブを動かす前に限る)
+	m := &Manager{Layout: DefaultLayout(), Cmd: ids(uid, gid)}
+	dir := newDir(t, 0o755)
+	err := m.CheckRunnerDir(context.Background(), dir)
+	if err == nil || !strings.Contains(err.Error(), "sudo chown -R -h _pochirunner:_pochirunner "+dir) {
+		t.Errorf("揃える手順が無い: %v", err)
+	}
+
+	// 差し替え口があれば、そちらを使う
+	called := ""
+	m.RunnerDirCheck = func(_ context.Context, dir string) error { called = dir; return nil }
+	if err := m.CheckRunnerDir(context.Background(), "/x/y"); err != nil || called != "/x/y" {
+		t.Errorf("差し替え口を使っていない: %v, %q", err, called)
 	}
 }
