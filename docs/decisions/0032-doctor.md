@@ -4,7 +4,8 @@
 
 採用 (2026-12-12)。[0005](0005-security-baseline.md) が決めた「`pochi doctor` で環境を検査する。警告だけで作業は止めない」の、
 項目・調べ方・結果の形 (#20 の前半) と、結果を画面に出すところ (#20 の後半) を決める。
-後半で「ランナーの版は、公開から 10 日の猶予を置いてから警告する」と「結果は警告の id だけを状態プロトコルに載せる」の節を足した
+後半で「ランナーの版は、公開から 10 日の猶予を置いてから警告する」と「結果は警告の id だけを状態プロトコルに載せる」の節を足した。
+あとから `command-line-tools` の項目を足した (#103)
 
 ## 文脈
 
@@ -37,6 +38,7 @@ id は安定した名前で、表示の文面を変えても変えない (状態
 | `remote-login` | SSH が有効でないか | `launchctl print system/com.openssh.sshd` | ○ | ○ | ○ |
 | `screen-sharing` | 画面共有が有効でないか | `launchctl print system/com.apple.screensharing` | ○ | ○ | ○ |
 | `firewall` | アプリケーションファイアウォール | `socketfilterfw --getglobalstate` | ○ | ○ | ○ |
+| `command-line-tools` | Xcode Command Line Tools (か Xcode) が入っているか。無いとジョブ (`_pochirunner`) から git・python3・clang を使えず、`actions/checkout` は REST API で取るので `.git` が無い (#103) | `env -u DEVELOPER_DIR xcode-select -p` と、示す場所の `lstat` | ○ | ○ | ○ |
 | `data-permissions` | `/var/pochi` と下のディレクトリ、ログの置き場の所有者・グループと権限。`_pochi` が `_pochirunner` のグループに入っているか ([0036](0036-separate-runner-user.md)) | `lstat` と `user.Lookup(...).GroupIds`。期待値は `service.Layout.Dirs` | △ (`/var/pochi` とログの置き場だけ見える) | ○ | ○ |
 | `log-files` | 登録されている LaunchDaemon ごとに、ログファイルがあり、通常のファイルで、ジョブのユーザーの持ち物か (#97)。launchd はログを `UserName` として開き、root の所有の置き場には作り直せないので、消えるとジョブは `EX_CONFIG` で起動しなくなる ([0017](0017-launchdaemon-service-layout.md)) | `lstat`。期待値は `service.Layout.LogPlacement`。無い・差し替えられているものの直し方は `sudo pochi service install <対象>` | ○ | ○ | ○ |
 | `private-key` | GitHub App の秘密鍵の所有者と権限 | `lstat`。条件は `ghauth` が読むときと同じ | × | ○ | ○ |
@@ -44,7 +46,7 @@ id は安定した名前で、表示の文面を変えても変えない (状態
 | `runner-version` | 導入済みのランナーが最新か | ランナーの置き場と GitHub Releases API (認証なし) | × | ○ | ○ |
 | `fork-pr-approval` | fork からの PR の承認設定 | 確かめる画面の URL を案内するだけ | × | × | × |
 
-- `管理者 (sudo なし)` の列のうち、上の 4 つのコマンドが root なしで読めることは macOS 27.2 で確かめた。`_pochi` と root の列は、
+- `管理者 (sudo なし)` の列のうち、上の 5 つのコマンドが root なしで読めることは macOS 27.2 で確かめた。`_pochi` と root の列は、
   ファイルの権限と man page からの見込み (「まだ確かめていないこと」)
 - `_pochi` で確かめられないのは `sudoers` の「問題なし」と `fork-pr-approval` だけ。どちらも警告を見落とすのではなく「調べられない」になるので、
   警告を数えるエージェントからも、そのまま使える
@@ -57,6 +59,12 @@ id は安定した名前で、表示の文面を変えても変えない (状態
   (`launchctl error 113` = Could not find specified service) で終わる。この macOS に無いラベルでも 113 になるので、
   先に `/System/Library/LaunchDaemons/` に定義があることを確かめ、無ければ「調べられない」にする
 - **ファイアウォール**: 出力の言葉 (`enabled`・`disabled`) と番号 (`State = 0`・`1`・`2`) の両方が、知っている組み合わせのときだけ判断する
+- **Command Line Tools**: 入っていないと、`/usr/bin/git` などは呼ぶとインストールを促すだけの代わりのもので、GUI の無いジョブからは
+  `No developer tools were found` で失敗する。`xcode-select -p` は、開発者ツールが見つからなければ
+  `Unable to get active developer directory` (古い版は小文字の `unable`) と 2 で終わる (macOS 27.2 で、Xcode と `/Library/Developer` を
+  読めなくして確かめた)。この組み合わせだけを警告にする。成功しても示す場所があるとは限らない (`DEVELOPER_DIR` を無い場所にしても成功する) ので、
+  示す場所が無ければ警告、ディレクトリでなければ「調べられない」にする。呼んだ人の `DEVELOPER_DIR` に左右されず、ジョブが使うマシンの既定を見るよう、
+  外してから呼ぶ。Xcode を選んでいて、その使用許諾に同意していないとき (git が同意を求めて止まる) は見ない
 - **所有者と権限**: 期待値を doctor に写さず、用意する側と同じ値を使う。想定より緩いものだけを警告にし、厳しいものは警告にしない
 - **sudoers**: root なら文面を読み、pochi が置く文面と同じかを確かめてから、許しているバイナリを `CheckSudoersBinary` に通す。
   読めないときは既定の置き場 (`/usr/local/bin/pochi`) を調べる。エージェントが入っているのに sudoers が無いのも警告にする
@@ -161,7 +169,8 @@ GitHub App だけになり、pochi に PAT を渡す道が無い。いつも「�
 
 ## まだ確かめていないこと
 
-- `_pochi` の LaunchDaemon から、上の 4 つのコマンドが同じ結果を返すこと
+- `_pochi` の LaunchDaemon から、上の 5 つのコマンドが同じ結果を返すこと
+- Command Line Tools の入っていない実機で、`xcode-select -p` が上の文言と 2 で終わること (読めなくして確かめただけ)
 - SSH と画面共有を有効にした Mac で、`launchctl print` が 0 で終わること。「リモートマネジメント」で画面共有が動いているときに、どう見えるか
 - ファイアウォールが「すべての受信接続をブロック」のときの出力 (`State = 2`)。違っていれば「調べられない」になる
 - 自分で更新したランナーの `bin` が、実機でも `bin.<版>` へのリンクになっていること

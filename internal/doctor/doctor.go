@@ -28,16 +28,17 @@ type ID string
 
 // 検査項目。
 const (
-	FileVault       ID = "filevault"
-	RemoteLogin     ID = "remote-login"
-	ScreenSharing   ID = "screen-sharing"
-	Firewall        ID = "firewall"
-	DataPermissions ID = "data-permissions"
-	LogFiles        ID = "log-files"
-	PrivateKey      ID = "private-key"
-	Sudoers         ID = "sudoers"
-	RunnerVersion   ID = "runner-version"
-	ForkPRApproval  ID = "fork-pr-approval"
+	FileVault        ID = "filevault"
+	RemoteLogin      ID = "remote-login"
+	ScreenSharing    ID = "screen-sharing"
+	Firewall         ID = "firewall"
+	CommandLineTools ID = "command-line-tools"
+	DataPermissions  ID = "data-permissions"
+	LogFiles         ID = "log-files"
+	PrivateKey       ID = "private-key"
+	Sudoers          ID = "sudoers"
+	RunnerVersion    ID = "runner-version"
+	ForkPRApproval   ID = "fork-pr-approval"
 )
 
 // Status は 1 項目の結果。ゼロ値は Unknown (結果を入れ忘れても「問題なし」にならない)。
@@ -178,6 +179,7 @@ func (c *Checker) items() []item {
 		{RemoteLogin, "リモートログイン (SSH)", c.checkRemoteLogin},
 		{ScreenSharing, "画面共有", c.checkScreenSharing},
 		{Firewall, "ファイアウォール", c.checkFirewall},
+		{CommandLineTools, "Xcode Command Line Tools (ジョブの git)", c.checkCommandLineTools},
 		{DataPermissions, "pochi の置き場の所有者と権限", c.checkDataPermissions},
 		{LogFiles, "LaunchDaemon のログファイル", c.checkLogFiles},
 		{PrivateKey, "GitHub App の秘密鍵の所有者と権限", c.checkPrivateKey},

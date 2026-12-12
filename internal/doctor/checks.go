@@ -22,6 +22,8 @@ const (
 	fdesetupPath  = "/usr/bin/fdesetup"
 	launchctlPath = "/bin/launchctl"
 	firewallPath  = "/usr/libexec/ApplicationFirewall/socketfilterfw"
+	envPath       = "/usr/bin/env"
+	xcodeSelPath  = "/usr/bin/xcode-select"
 )
 
 // 調べられなかったときの、次の手。
@@ -116,6 +118,52 @@ func (c *Checker) checkFirewall(ctx context.Context) finding {
 		}
 	}
 	return unexpected(settings+" で確かめる", "socketfilterfw --getglobalstate", out, code)
+}
+
+// noDeveloperDir は、`xcode-select -p` が、開発者ツールが見つからないときに出す文言 (macOS の版で大文字・小文字が違う)。
+// そのときの終了コードは 2。
+const (
+	noDeveloperDir     = "unable to get active developer directory"
+	noDeveloperDirCode = 2
+)
+
+// checkCommandLineTools は、Xcode Command Line Tools (か Xcode) が入っているかを、`xcode-select -p` で調べる。
+//
+// 入っていないと、/usr/bin の git・python3・clang は呼ぶとインストールを促すだけの代わりのもので、ジョブからは使えない。
+// actions/checkout は git が無いとみなして REST API で取り、作業ツリーに .git が無くなる (#103)。
+//
+// 呼んだ人の DEVELOPER_DIR に左右されず、ジョブが使うマシンの既定を見るよう、外してから呼ぶ。
+// `xcode-select -p` は示す場所が無くても成功するので、その場所があることも確かめる。
+func (c *Checker) checkCommandLineTools(ctx context.Context) finding {
+	const (
+		command = "xcode-select -p"
+		check   = "xcode-select -p で確かめる"
+	)
+	install := fmt.Sprintf("GUI のあるセッションで、管理者が xcode-select --install を実行する。入れたあと、ランナーを起こし直さなくても %s のジョブから使える",
+		c.Layout.RunnerUser)
+	broken := fmt.Sprintf("ジョブ (%s) から git・python3・clang を使えない。actions/checkout は REST API で取るので、作業ツリーに .git が無い",
+		c.Layout.RunnerUser)
+
+	out, code, err := c.run(ctx, envPath, "-u", "DEVELOPER_DIR", xcodeSelPath, "-p")
+	switch {
+	case err != nil:
+		return unknown(check, "xcode-select を実行できない: %v", err)
+	case code == noDeveloperDirCode && strings.Contains(strings.ToLower(out), noDeveloperDir):
+		return warning(install, "入っていない。%s", broken)
+	case code != 0 || !strings.HasPrefix(out, "/") || strings.Contains(out, "\n"):
+		return unexpected(check, command, out, code)
+	}
+	info, err := c.lstat(out)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return warning(install+" (Xcode を消したのなら、sudo xcode-select --reset で選び直す)",
+			"xcode-select が示す %s が無い。%s", out, broken)
+	case err != nil:
+		return unknown(check, "%s を調べられない: %s", out, message(err))
+	case !info.IsDir():
+		return unknown(check, "xcode-select が示す %s がディレクトリでない", out)
+	}
+	return ok("入っている (%s)", out)
 }
 
 // checkDataPermissions は、pochi の置き場の所有者・グループ・権限を、用意する側 (service.Layout.Dirs) の値と比べる。
