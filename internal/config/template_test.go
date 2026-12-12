@@ -29,6 +29,13 @@ func TestTemplateIsValid(t *testing.T) {
 	if !strings.Contains(string(workflow), `--org "${{ github.repository_owner }}"`) {
 		t.Errorf("雛形のワークフローが --org にリポジトリの owner を渡していない")
 	}
+	// 検査するランナーは変数で切り替えられ、既定は GitHub ホストのランナー (#104)。
+	// 変数の名前は利用者が organization に設定する約束なので変えない。既定を自分のランナーにすると、
+	// ランナーが壊れたときに直す設定の PR を検査できなくなる。
+	const runsOn = `runs-on: ${{ vars.POCHI_VALIDATE_RUNS_ON && fromJSON(vars.POCHI_VALIDATE_RUNS_ON) || 'ubuntu-latest' }}`
+	if !strings.Contains(string(workflow), runsOn+"\n") {
+		t.Errorf("雛形のワークフローの runs-on が %s ではない", runsOn)
+	}
 }
 
 // 雛形の pochi.yaml にコメントで載せたランナーの例も、コメントを外せばそのまま読める。

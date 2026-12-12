@@ -16,7 +16,9 @@ concurrency:
 
 jobs:
   validate:
-    runs-on: ubuntu-latest
+    # 既定は GitHub ホストのランナー。枠が無いときだけ、変数 POCHI_VALIDATE_RUNS_ON (JSON の配列。
+    # 例: ["self-hosted","macOS","ARM64"]) で切り替える。自分のランナーに向ける注意は README.md を参照
+    runs-on: ${{ vars.POCHI_VALIDATE_RUNS_ON && fromJSON(vars.POCHI_VALIDATE_RUNS_ON) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
