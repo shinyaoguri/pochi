@@ -62,6 +62,7 @@ func newInstallFixture(t *testing.T) *installFixture {
 	}
 	f.deps = installDeps{
 		goos:       "darwin",
+		goarch:     "arm64",
 		euid:       0,
 		executable: func() (string, error) { return f.src, nil },
 		service: &service.Manager{Layout: layout, Cmd: f.cmd, Sleep: func(time.Duration) {},
@@ -221,6 +222,19 @@ func TestInstallUsageErrors(t *testing.T) {
 	f.deps.goos = "linux"
 	if code, _, stderr := f.install(); code != exitError || !strings.Contains(stderr, "macOS でだけ") {
 		t.Errorf("macOS 以外: %d %s", code, stderr)
+	}
+}
+
+// Intel の Mac (amd64 の pochi) では、何も置かずに止める (docs/decisions/0037)。
+func TestInstallRefusesIntel(t *testing.T) {
+	f := newInstallFixture(t)
+	f.deps.goarch = "amd64"
+	code, _, stderr := f.install()
+	if code != exitError || !strings.Contains(stderr, "Apple シリコン") || !strings.Contains(stderr, "amd64") {
+		t.Errorf("終了コード = %d、stderr:\n%s", code, stderr)
+	}
+	if len(f.cmd.calls) != 0 {
+		t.Errorf("マシンに触った: %v", f.cmd.calls)
 	}
 }
 

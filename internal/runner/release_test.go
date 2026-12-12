@@ -13,7 +13,7 @@ import (
 func TestPlatformFor(t *testing.T) {
 	for _, tt := range []struct{ goos, goarch, want string }{
 		{"darwin", "arm64", "osx-arm64"},
-		{"darwin", "amd64", "osx-x64"},
+		{"darwin", "amd64", ""},
 		{"linux", "amd64", ""},
 		{"darwin", "riscv64", ""},
 	} {

@@ -45,22 +45,17 @@ var (
 	sha256RE  = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
-// DefaultPlatform は、このマシン向けの配布物の名前に入るプラットフォーム (osx-arm64・osx-x64) を返す。
-// pochi の対象は macOS だけなので、それ以外では誤りにする。
+// DefaultPlatform は、このマシン向けの配布物の名前に入るプラットフォーム (osx-arm64) を返す。
+// pochi の対象は Apple シリコンの Mac だけ (docs/decisions/0037) なので、それ以外では誤りにする。
 func DefaultPlatform() (string, error) {
 	return platformFor(runtime.GOOS, runtime.GOARCH)
 }
 
 func platformFor(goos, goarch string) (string, error) {
-	if goos == "darwin" {
-		switch goarch {
-		case "arm64":
-			return "osx-arm64", nil
-		case "amd64":
-			return "osx-x64", nil
-		}
+	if goos == "darwin" && goarch == "arm64" {
+		return "osx-arm64", nil
 	}
-	return "", fmt.Errorf("runner: %s/%s 向けのランナーは扱わない (macOS の arm64 と x64 だけ)", goos, goarch)
+	return "", fmt.Errorf("runner: %s/%s 向けのランナーは扱わない (Apple シリコンの Mac の osx-arm64 だけ)", goos, goarch)
 }
 
 // LatestRelease は actions/runner の最新版の、このマシン向けの配布物を調べる。

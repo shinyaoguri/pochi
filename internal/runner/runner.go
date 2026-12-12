@@ -60,7 +60,7 @@ type Manager struct {
 	WebURL string
 	// ReleaseURL は actions/runner の最新リリースの情報の取得元。空なら DefaultReleaseURL。
 	ReleaseURL string
-	// Platform は配布物のプラットフォーム (osx-arm64・osx-x64)。空なら DefaultPlatform。
+	// Platform は配布物のプラットフォーム (osx-arm64)。空なら DefaultPlatform。
 	Platform string
 }
 

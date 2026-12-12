@@ -123,6 +123,7 @@ func newInitFixture(t *testing.T) *initFixture {
 	f.gh = &fakeInitGitHub{layout: layout, sync: []func() (*config.Config, error){goodConfig}}
 	f.deps = initDeps{
 		goos:       "darwin",
+		goarch:     "arm64",
 		euid:       0,
 		username:   func() (string, error) { return "root", nil },
 		hostname:   func() (string, error) { return "Mac-mini.local", nil },
@@ -481,6 +482,16 @@ func TestInitRefusesOtherOS(t *testing.T) {
 	}
 	if code, _, _ := f.run("--org", "mylab", "--id", "Bad"); code != exitUsage {
 		t.Errorf("誤った --id の終了コード = %d", code)
+	}
+}
+
+// Intel の Mac (amd64 の pochi) では、何も変えずに止める (docs/decisions/0037)。
+func TestInitRefusesIntel(t *testing.T) {
+	f := newInitFixture(t)
+	f.deps.goarch = "amd64"
+	code, _, errOut := f.run("--org", "mylab")
+	if code != exitError || !strings.Contains(errOut, "Apple シリコン") || len(f.cmd.calls) != 0 {
+		t.Errorf("終了コード = %d、stderr:\n%s", code, errOut)
 	}
 }
 
