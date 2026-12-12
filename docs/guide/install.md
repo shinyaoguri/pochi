@@ -86,8 +86,13 @@ sudo pochi init --org <org>
 
 App のインストール画面では、"All repositories" でなく **"Only select repositories"** を選び、次だけを入れます。
 
-- この Mac の設定リポジトリ (必須)
+- この Mac の設定リポジトリ (必須。既定の名前は `pochi-config-<マシン ID>`)
 - ジョブ名・URL・結果を画面に出したい、このランナーを使うリポジトリ (任意。入れないと、そのジョブは誰の・どのリポジトリかだけが出ます)
+
+初めての初期設定では、App をインストールする時点で設定リポジトリはまだありません (作るのはそのあとの段です)。
+インストール画面では選べるリポジトリだけを入れておき、設定リポジトリを作ったら、init が表示するインストールの設定画面
+(`https://github.com/organizations/<org>/settings/installations/<番号>`) で、インストール先に足してください。
+足すまで、init は設定リポジトリを読めずに待ち続けます。足せば、そのまま続きから進みます。
 
 App の権限 (Contents: read・Actions: read) は、インストールしたすべてのリポジトリに効きます。秘密鍵はこの Mac のエージェント (`_pochi`) だけが読め、
 ジョブ (`_pochirunner`) からは読めませんが ([ADR-0036](../decisions/0036-separate-runner-user.md))、鍵が漏れたときに読まれる範囲を狭めるため、要るものだけにします。
