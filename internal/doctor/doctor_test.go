@@ -49,8 +49,12 @@ const (
 	cmdSSH       = "/bin/launchctl print system/com.openssh.sshd"
 	cmdScreen    = "/bin/launchctl print system/com.apple.screensharing"
 	cmdFirewall  = "/usr/libexec/ApplicationFirewall/socketfilterfw --getglobalstate"
+	cmdCLT       = "/usr/bin/env -u DEVELOPER_DIR /usr/bin/xcode-select -p"
 
 	notLoaded = "Bad request.\nCould not find service \"x\" in domain for system\n"
+	// noCLT は、開発者ツールが無い Mac で `xcode-select -p` が出す文言 (終了コードは 2)。
+	// macOS 27.2 で、Xcode と /Library/Developer を読めなくして確かめた
+	noCLT = "xcode-select: error: Unable to get active developer directory. Use `sudo xcode-select --switch path/to/Xcode.app` to set one (or see `man xcode-select`)\n"
 )
 
 // fakeRunners は Runners の代わり。
@@ -88,6 +92,13 @@ type fixture struct {
 	runners *fakeRunners
 	// denied は、調べると権限の不足になる場所 (とその下)。
 	denied []string
+	// cltDir は、`xcode-select -p` が示す、Command Line Tools の場所の代わり。
+	cltDir string
+}
+
+// cltDir は、root の下に置く Command Line Tools の場所の代わり。
+func cltDir(root string) string {
+	return filepath.Join(root, "CommandLineTools")
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -115,6 +126,9 @@ func newFixture(t *testing.T) *fixture {
 	if err := os.Mkdir(l.LaunchDaemonsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Mkdir(cltDir(root), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	sudoers, err := service.SudoersContent(l, l.BinPath)
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +150,9 @@ func newFixture(t *testing.T) *fixture {
 			cmdSSH:       {out: notLoaded, code: 113},
 			cmdScreen:    {out: notLoaded, code: 113},
 			cmdFirewall:  {out: "Firewall is enabled. (State = 1) \n"},
+			cmdCLT:       {out: cltDir(root) + "\n"},
 		},
+		cltDir: cltDir(root),
 		runners: &fakeRunners{
 			list:     []runner.Instance{{Name: "mac-1-1", Registered: true}, {Name: "mac-1-2", Registered: true}},
 			versions: map[string]string{"mac-1-1": "2.340.0", "mac-1-2": "2.340.0"},
@@ -290,6 +306,33 @@ func TestChecks(t *testing.T) {
 		{"失敗した", Firewall, func(_ *testing.T, f *fixture) {
 			f.cmd[cmdFirewall] = reply{out: "Firewall is enabled. (State = 1)", code: 1}
 		}, Unknown, "終了コード 1", ""},
+
+		{"入っている", CommandLineTools, nil, OK, "CommandLineTools", ""},
+		// #103: ジョブから git を使えず、actions/checkout の作業ツリーに .git が無くなる
+		{"入っていない", CommandLineTools, func(_ *testing.T, f *fixture) { f.cmd[cmdCLT] = reply{out: noCLT, code: 2} }, Warning,
+			".git が無い", "xcode-select --install"},
+		{"古い macOS の文言", CommandLineTools, func(_ *testing.T, f *fixture) {
+			f.cmd[cmdCLT] = reply{out: "xcode-select: error: unable to get active developer directory, use `sudo xcode-select --switch path/to/Xcode.app` to set it (or see `man xcode-select`)", code: 2}
+		}, Warning, "入っていない", "xcode-select --install"},
+		{"示す場所が無い", CommandLineTools, func(t *testing.T, f *fixture) { remove(t, f.cltDir) }, Warning,
+			"CommandLineTools が無い", "xcode-select --reset"},
+		{"示す場所を読む権限が無い", CommandLineTools, func(_ *testing.T, f *fixture) { f.denied = []string{f.cltDir} }, Unknown,
+			"調べられない", "xcode-select -p"},
+		{"示す場所がファイル", CommandLineTools, func(t *testing.T, f *fixture) {
+			remove(t, f.cltDir)
+			write(t, f.cltDir, "", 0o644)
+		}, Unknown, "ディレクトリでない", ""},
+		{"知らない終了コード", CommandLineTools, func(_ *testing.T, f *fixture) {
+			f.cmd[cmdCLT] = reply{out: "env: /usr/bin/xcode-select: No such file or directory", code: 127}
+		}, Unknown,
+			"終了コード 127", ""},
+		{"終了コード 2 で知らない文言", CommandLineTools, func(_ *testing.T, f *fixture) {
+			f.cmd[cmdCLT] = reply{out: "xcode-select: error: invalid argument", code: 2}
+		}, Unknown,
+			"終了コード 2", ""},
+		{"成功したがパスでない", CommandLineTools, func(_ *testing.T, f *fixture) { f.cmd[cmdCLT] = reply{out: "Developer"} }, Unknown, "読めない", ""},
+		{"成功したが出力が空", CommandLineTools, func(_ *testing.T, f *fixture) { f.cmd[cmdCLT] = reply{} }, Unknown, "読めない", ""},
+		{"コマンドが無い", CommandLineTools, func(_ *testing.T, f *fixture) { f.cmd[cmdCLT] = boom }, Unknown, "起動できない", ""},
 
 		{"想定どおり", DataPermissions, nil, OK, "想定どおり", ""},
 		{"想定より厳しい", DataPermissions, func(t *testing.T, f *fixture) { chmod(t, f.Layout.LogDir, 0o700) }, OK, "", ""},
@@ -541,7 +584,7 @@ func TestItemIDsAreStable(t *testing.T) {
 			t.Errorf("%s の表示名が無い", r.ID)
 		}
 	}
-	want := []string{"filevault", "remote-login", "screen-sharing", "firewall", "data-permissions", "log-files",
+	want := []string{"filevault", "remote-login", "screen-sharing", "firewall", "command-line-tools", "data-permissions", "log-files",
 		"private-key", "sudoers", "runner-version", "fork-pr-approval"}
 	if !slices.Equal(got, want) {
 		t.Errorf("項目 = %q, want %q", got, want)
@@ -612,7 +655,7 @@ func TestRunDoesNotWaitForStuckCommand(t *testing.T) {
 
 	for _, r := range f.runBounded(t, context.Background()) {
 		switch r.ID {
-		case FileVault, RemoteLogin, ScreenSharing, Firewall:
+		case FileVault, RemoteLogin, ScreenSharing, Firewall, CommandLineTools:
 			if r.Status != Unknown || !strings.Contains(r.Detail, "のうちに終わらなかった") {
 				t.Errorf("%s = %+v", r.ID, r)
 			}

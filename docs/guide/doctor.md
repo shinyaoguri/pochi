@@ -41,6 +41,7 @@ sudo pochi doctor
 | FileVault | 無効だと、GitHub App の秘密鍵が暗号化されずにディスクに載る。**有効にすると、再起動のあと誰かがロックを解くまでランナーは動かない**。無人で再起動させたい Mac では、承知のうえで無効のままにしてもよい。計画した再起動なら、有効のまま `sudo fdesetup authrestart` で、ログインなしの復帰を保てる |
 | リモートログイン (SSH)・画面共有 | 手入れに使っているなら、警告のままでよい |
 | ファイアウォール | pochi は既定では外からの接続を受けないので、有効にしても困らない。[別の端末に見せる](lan-view.md)ときは、pochi への接続を許す必要がある |
+| Xcode Command Line Tools | 入っていないと、ジョブから git・python3・clang を使えない。`actions/checkout` は git の代わりに REST API で取るので、作業ツリーに `.git` が無く、`git diff` などを使うワークフローが動かない。GitHub Releases の配布物で pochi を入れた Mac には入っていないことがある。管理者が `xcode-select --install` を実行する (インストーラーの画面が出るので、画面にログインしている必要がある)。入れたあと、ランナーを起こし直す必要は無い |
 | pochi の置き場・秘密鍵・エージェントに許した sudo | `pochi init` が用意したときのままかを調べる |
 | LaunchDaemon のログファイル | `/Library/Logs/pochi/` のログファイルが消えると、launchd は作り直さず、エージェントやランナーが起動しなくなる。表示された `sudo pochi service install agent` (ランナーは `runner/<名前>`) で作り直す。エージェント自身のログが消えたときはエージェントが動かないので、画面の印には出ない (`pochi service status` でも分かる) |
 | ランナーの版 | ランナーは自分で更新するので、新しい版が出てから 10 日は警告にせず「調べられない」にする。警告になったら、更新が止まっている |
