@@ -52,6 +52,9 @@ type Layout struct {
 	// SecretsDir は秘密鍵・トークンの置き場。この値が正本で、ghauth.DefaultPrivateKeyPath はこの下を指す
 	// (import ではつながず、値をそろえる。docs/decisions/0015・0017)。
 	SecretsDir string
+	// ConfigDir は設定リポジトリの last-known-good の置き場 (docs/decisions/0021)。エージェントが読み書きし、ジョブからは読めない。
+	// internal/configsync の DefaultDir と値をそろえる (import ではつながない)。
+	ConfigDir string
 	// HooksDir は job hooks のスクリプト (internal/jobhook の Install が書く 2 本) の置き場。ランナーのディレクトリの
 	// 外に置く (actions/runner の文書が、中に置かないよう求めている)。全ランナーで共有する。
 	HooksDir string
@@ -84,6 +87,7 @@ func DefaultLayout() Layout {
 		RunnerHomeDir:    "/var/pochi/runner-home",
 		RunnersDir:       "/var/pochi/runners",
 		SecretsDir:       "/var/pochi/secrets",
+		ConfigDir:        "/var/pochi/config",
 		HooksDir:         "/var/pochi/hooks",
 		HookInboxDir:     "/var/pochi/hooks/inbox",
 		MachineFile:      "/var/pochi/machine.json",
@@ -122,6 +126,9 @@ func (l Layout) Dirs() []Placement {
 		place("データの根を作る ("+l.RunnerUser+" はグループで一覧でき、ほかの人は通り抜けだけできる)", l.DataDir, l.User, l.RunnerGroup, 0o751),
 		place("ホームを作る", l.HomeDir, l.User, l.Group, 0o700),
 		place("秘密情報の置き場を作る", l.SecretsDir, l.User, l.Group, 0o700),
+		// エージェントが使うときに作らせない。macOS では新しいディレクトリが親 (DataDir) のグループ (RunnerGroup) を継ぐので、
+		// 先に User のグループで作っておく (#98)
+		place("設定の置き場を作る", l.ConfigDir, l.User, l.Group, 0o700),
 		place("ジョブのホームを作る", l.RunnerHomeDir, l.RunnerUser, l.RunnerGroup, 0o700),
 		place("ランナーの置き場を作る ("+l.User+" はグループで読む)", l.RunnersDir, l.RunnerUser, l.RunnerGroup, 0o750),
 		// スクリプトは User が書き、ジョブは実行だけできる (ジョブから書き換えさせない)

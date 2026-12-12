@@ -24,9 +24,6 @@ import (
 	"github.com/shinyaoguri/pochi/internal/state"
 )
 
-// configDirName は、last-known-good の置き場 (configsync.DefaultDir) の、データの根からの名前。
-const configDirName = "config"
-
 // activityFreshFor は、API で見たランナーの一覧を「ジョブを実行していない」根拠に使ってよい長さ。
 // 一覧は 60 秒ごとに確かめ直される (docs/decisions/0022) ので、その 2 回ぶん。これより古ければ、様子は分からないものとする
 // (状態モデルが表示に使う 10 分より短い。こちらはランナーを止める根拠なので、厳しくする)。
@@ -131,7 +128,7 @@ func newWiring(deps agentDeps, m machine.Machine, model *state.Model, logger *lo
 	var err error
 	w.syncer, err = configsync.New(configsync.Options{
 		Owner: m.ConfigRepo.Owner, Repo: m.ConfigRepo.Name, Branch: m.ConfigRepo.Branch,
-		Tokens: w.auth, Dir: filepath.Join(layout.DataDir, configDirName), BaseURL: deps.apiBaseURL,
+		Tokens: w.auth, Dir: layout.ConfigDir, BaseURL: deps.apiBaseURL,
 		Now: deps.clock.Now, After: deps.clock.After,
 		// 別のマシンの設定は取り込まない。取り込むと last-known-good に戻れなくなる (#55)
 		Accept: m.CheckConfig,

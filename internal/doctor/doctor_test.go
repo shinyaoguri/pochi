@@ -99,6 +99,7 @@ func newFixture(t *testing.T) *fixture {
 	l.RunnerHomeDir = filepath.Join(l.DataDir, "runner-home")
 	l.RunnersDir = filepath.Join(l.DataDir, "runners")
 	l.SecretsDir = filepath.Join(l.DataDir, "secrets")
+	l.ConfigDir = filepath.Join(l.DataDir, "config")
 	l.HooksDir = filepath.Join(l.DataDir, "hooks")
 	l.HookInboxDir = filepath.Join(l.HooksDir, "inbox")
 	l.MachineFile = filepath.Join(l.DataDir, "machine.json")
@@ -293,6 +294,8 @@ func TestChecks(t *testing.T) {
 		{"想定どおり", DataPermissions, nil, OK, "想定どおり", ""},
 		{"想定より厳しい", DataPermissions, func(t *testing.T, f *fixture) { chmod(t, f.Layout.LogDir, 0o700) }, OK, "", ""},
 		{"ほかの人が読める", DataPermissions, func(t *testing.T, f *fixture) { chmod(t, f.Layout.SecretsDir, 0o750) }, Warning, "secrets の権限が 0750", "pochi init"},
+		// 設定の置き場もエージェントが作るのを待たずに見る。グループに開けると、親のグループを継いだときにジョブから読める (#98)
+		{"設定の置き場をグループに開けた", DataPermissions, func(t *testing.T, f *fixture) { chmod(t, f.Layout.ConfigDir, 0o750) }, Warning, "config の権限が 0750", "pochi init"},
 		{"ログの置き場を誰でも書ける", DataPermissions, func(t *testing.T, f *fixture) { chmod(t, f.Layout.LogDir, 0o777) }, Warning, "logs の権限が 0777", ""},
 		{"所有者が違う", DataPermissions, func(_ *testing.T, f *fixture) {
 			f.lookupUID = func(name string) (int, error) {
@@ -556,6 +559,7 @@ func TestBeforeInit(t *testing.T) {
 	f.Layout.HooksDir = filepath.Join(root, "hooks")
 	f.Layout.HookInboxDir = filepath.Join(root, "hooks", "inbox")
 	f.Layout.SecretsDir = filepath.Join(root, "secrets")
+	f.Layout.ConfigDir = filepath.Join(root, "config")
 	f.Layout.MachineFile = filepath.Join(root, "machine.json")
 	f.Layout.LaunchDaemonsDir = root
 	f.Layout.SudoersFile = filepath.Join(root, "sudoers")
