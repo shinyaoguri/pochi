@@ -6,8 +6,8 @@
 [0017](0017-launchdaemon-service-layout.md) が「中身は #6」としたランナーのディレクトリの中身・作り方を決める。経緯は #6。
 「すべて `_pochi` として行う」は [0036](0036-separate-runner-user.md) で改めた (ディレクトリを触る操作は `_pochirunner`、トークンの取得は `_pochi`)
 
-実機での確認 (実際の organization への登録と削除、2 インスタンス) は、この ADR を書いた時点では済んでいない。
-確認して食い違いがあれば、この ADR を改訂する。「実機で確かめていないこと」の節に、推測のまま置いているものを並べる。
+実機での確認 (実際の organization への登録と削除、2 インスタンス) は、この ADR を書いた時点では済んでおらず、
+#66 で確かめた (下の「実機で確かめたこと」)。推測のまま残っているものは「実機で確かめていないこと」に並べる。
 
 ## 文脈
 
@@ -140,16 +140,25 @@ pochi が作ったランナーのディレクトリには、印のファイル�
   公式に文書化されたものだけに依存する ([overview.md](../design/overview.md#設計の方針))
 - **`pochi runner add` に `--count` を付ける**: 1 回で 1 インスタンスにし、数を揃えるのはリコンサイル (#11) に任せる。手では必要な回数だけ実行する
 
+## 実機で確かめたこと
+
+#66 の実機確認 (v0.2.1・Apple シリコンの Mac・本番の organization) で、次を確かめた。
+ディレクトリを触る操作は、[0036](0036-separate-runner-user.md) のとおり `_pochirunner` として動かしている。
+
+- `sudo -u _pochi` で、ログインシェルが `/usr/bin/false` のユーザーとして pochi を実行できる (`sudo -u _pochi pochi doctor`)
+- 上の環境変数だけを渡した `config.sh` が、ジョブのユーザーのホーム (`/var/pochi/runner-home`。0036 で `_pochi` のホームから移した) で登録を終える。
+  ただし 0036 で決めた `/var/pochi` の mode では、actions/runner がランナーのディレクトリから `/` までを一覧できずに止まった
+  (#94。0036 の「実機で改めたこと」)
+- GitHub の側に同じ名前の登録が無いとき、`--replace` を付けた登録は新規に登録する (`pochi init` の 1 つ目と、count を 1 → 2 にしたときの 2 つ目)
+- `pochi runner add` の直後の `pochi service install runner/<名前>` で、ランナーが organization の一覧で Idle になる。同じ Mac に 2 つのインスタンスを並べて動かせる
+- count を 2 → 1 にすると、`-2` の LaunchDaemon を外してから登録を削除した (エージェントのログに両方が出た)
+
 ## 実機で確かめていないこと
 
-次は、公式の文書・ランナーのソース・公開のリリース情報から読み取ったもので、実機では確かめていない。
+次は、公式の文書・ランナーのソースから読み取ったもので、実機では確かめていない。
 
-- `sudo -u _pochi` で、ログインシェルが `/usr/bin/false` のユーザーとして pochi を実行できること (sudo はシェルを介さずコマンドを直接実行する)
-- 上の環境変数だけを渡した `config.sh` が、`_pochi` のホーム (`/var/pochi/home`) で問題なく登録を終えること
-- GitHub の側に同じ名前の登録が無いときの `--replace` が、何もせず新規に登録すること
 - GitHub の側の登録が既に消えているランナーに対する `config.sh remove` が、成功で終わること
   (ランナーのソースには「Does not exist. Skipping」と表示して先へ進む分岐がある)。失敗で終わるなら、`Remove` に登録解除を飛ばす経路が要る
-- `pochi runner add` の直後の `pochi service install runner/<名前>` で、ランナーが organization の一覧でオンラインになること
 
 ## 影響
 
