@@ -1,5 +1,6 @@
 // 湯気・汗などの粒を Canvas 2D で描く。DOM で描くほかの標準プラグインと重ねて使える実例でもある。
 // with: { kind: "steam" | "sweat", when: 表示条件, offset: { x, y } (キャラクターの足元からのずれ), rate: 1 秒あたりの粒の数 }
+// when はホストに任せず自分で判定する (handlesWhen)。条件が外れても、出した粒は消え切るまで描く。
 
 const KINDS = {
   steam: { color: [220, 228, 240], rate: 6, life: 2.2, vx: [-4, 4], vy: [-16, -10], size: [1, 3], gravity: 0, offset: { x: 0, y: -44 } },
@@ -8,9 +9,9 @@ const KINDS = {
 
 export default {
   id: "particles",
+  handlesWhen: true,
   async mount(el, ctx) {
-    const kind = KINDS[ctx.params.kind];
-    if (!kind) throw new Error(`知らない kind: ${ctx.params.kind}`);
+    const { kind, offset: off, rate } = readParams(ctx.params);
     const box = ctx.stageBox();
     const canvas = document.createElement("canvas");
     canvas.width = ctx.stage.width;
@@ -21,9 +22,7 @@ export default {
     const g = canvas.getContext("2d");
 
     const foot = ctx.scene?.json.character ?? { x: ctx.stage.width / 2, y: ctx.stage.height - 20 };
-    const off = ctx.params.offset ?? kind.offset;
     const origin = { x: foot.x + off.x, y: foot.y + off.y };
-    const rate = typeof ctx.params.rate === "number" ? ctx.params.rate : kind.rate;
     let parts = [];
     let carry = 0;
     const rnd = ([a, b]) => a + Math.random() * (b - a);
@@ -56,3 +55,18 @@ export default {
     };
   },
 };
+
+// readParams は with を読み、読めなければ例外にする (ホストがレイヤーを止めてコンソールに出す)。
+export function readParams(p) {
+  const kind = Object.hasOwn(KINDS, p.kind) ? KINDS[p.kind] : null;
+  if (!kind) throw new Error(`with.kind は ${Object.keys(KINDS).join(" / ")} のどれかです (${JSON.stringify(p.kind)})`);
+  const offset = "offset" in p ? p.offset : kind.offset;
+  if (!isPoint(offset)) throw new Error(`with.offset は { "x": 数, "y": 数 } で書きます (${JSON.stringify(p.offset)})`);
+  const rate = "rate" in p ? p.rate : kind.rate;
+  if (!(Number.isFinite(rate) && rate >= 0)) throw new Error(`with.rate は 0 以上の数で書きます (${JSON.stringify(p.rate)})`);
+  return { kind, offset, rate };
+}
+
+function isPoint(v) {
+  return v !== null && typeof v === "object" && Number.isFinite(v.x) && Number.isFinite(v.y);
+}

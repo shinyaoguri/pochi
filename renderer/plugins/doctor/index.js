@@ -1,6 +1,6 @@
 // 設定の抜け (pochi doctor の警告) を知らせる、隅の小さな印 (docs/decisions/0032)。
 // 出すのは件数と「pochi doctor を打てば分かる」ことだけ。警告が無い・まだ調べていない・つながらないときは何も出さない。
-// with: { when: 表示条件 }
+// with: { when: 表示条件 (ホストが判定する) }
 
 // 「!」の札のドット絵。# は縁、o は印、. は地、空白は透明
 const ICON = [
@@ -19,7 +19,7 @@ const BASE = { width: 320, height: 180 };
 
 export default {
   id: "doctor",
-  async mount(el, ctx) {
+  async mount(el) {
     let shown = null;
     let icon = null;
     let size = { width: el.clientWidth || 0, height: el.clientHeight || 0 };
@@ -32,7 +32,7 @@ export default {
     };
     return {
       update(view) {
-        const text = ctx.when(ctx.params.when, view) ? markText(view) : null;
+        const text = markText(view);
         if (text === shown) return;
         shown = text;
         icon = null;

@@ -1,5 +1,7 @@
 // レイヤーの組み立てと、壊れたレイヤーの隔離 (docs/design/renderer.md)。
 // プラグインは registry にあるものだけを読み込む。1 枚が例外を出しても、ほかのレイヤーは描き続ける。
+// レイヤーの with.when はホストが判定し、外れている間はレイヤーを隠す (書き方の検査は packs.js の normalizeDisplay が済ませている)。
+// 隠れ方を自分で決めたいプラグインは handlesWhen: true を宣言し、ctx.when で判定する。
 
 import { evaluate } from "./conditions.js";
 import { pickState } from "./vocab.js";
@@ -29,7 +31,7 @@ export class Host {
     this.stage = computeStage(this.stageSpec, this.viewport.width, this.viewport.height);
 
     const layers = display.layers.map((spec, i) => ({
-      index: i, spec, el: null, inst: null, failed: false, boxes: [],
+      index: i, spec, el: null, inst: null, failed: false, boxes: [], hostWhen: false, shown: true,
     }));
     this.layers = layers;
     for (const layer of layers) {
@@ -67,10 +69,18 @@ export class Host {
     try {
       const mod = await loader();
       const plugin = mod.default;
+      layer.hostWhen = spec.with.when !== undefined && plugin.handlesWhen !== true;
       layer.inst = (await plugin.mount(el, ctx)) ?? {};
     } catch (err) {
       this.fail(layer, "mount", err);
     }
+  }
+
+  // show はレイヤーを出す・隠す。隠れている間も update は呼び続ける (アニメーションの時計を飛ばさない)。
+  show(layer, visible) {
+    if (layer.shown === visible) return;
+    layer.shown = visible;
+    layer.el.style.display = visible ? "" : "none";
   }
 
   // makeStageBox は、stage の座標で描ける要素を作る (画面への拡大と位置はホストが合わせ続ける)。
@@ -93,7 +103,9 @@ export class Host {
 
   update(view, dt) {
     for (const layer of this.layers) {
-      if (layer.failed || !layer.inst?.update) continue;
+      if (layer.failed) continue;
+      if (layer.hostWhen) this.show(layer, evaluate(layer.spec.with.when, view));
+      if (!layer.inst?.update) continue;
       try {
         layer.inst.update(view, dt);
       } catch (err) {

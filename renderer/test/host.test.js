@@ -99,3 +99,48 @@ test("resize で stage の拡大を合わせ直す", async () => {
   const box = root.children[0].children[0];
   assert.equal(box.style.transform, "translate(30px, 20px) scale(2)");
 });
+
+function plain(id, { handlesWhen } = {}) {
+  return async () => ({ default: { id, handlesWhen, async mount() { return { update() {} }; } } });
+}
+
+test("with.when はホストが判定し、外れている間はレイヤーを隠す", async () => {
+  const root = new FakeElement("div");
+  const host = new Host({ root, registry: { a: plain("a") }, doc: fakeDoc, log: silentLog });
+  await host.apply(config([{ use: "a", with: { when: { state: ["working"] } } }, { use: "a", with: {} }]));
+  const [gated, always] = root.children;
+  host.update(view, 0.016);
+  assert.equal(gated.style.display, "none");
+  assert.notEqual(always.style.display, "none", "when の無いレイヤーは出したまま");
+  host.update({ ...view, state: "working" }, 0.016);
+  assert.equal(gated.style.display, "");
+  host.update(view, 0.016);
+  assert.equal(gated.style.display, "none");
+});
+
+test("隠れている間も update は呼び続ける", async () => {
+  const calls = [];
+  const root = new FakeElement("div");
+  const host = new Host({ root, registry: { a: counter(calls, "a") }, doc: fakeDoc, log: silentLog });
+  await host.apply(config([{ use: "a", with: { when: { state: ["working"] } } }]));
+  host.update(view, 0.016);
+  assert.equal(root.children[0].style.display, "none");
+  assert.equal(calls.filter((c) => c[0] === "update").length, 1);
+});
+
+test("handlesWhen を宣言したプラグインのレイヤーは、ホストが隠さない", async () => {
+  const root = new FakeElement("div");
+  const host = new Host({ root, registry: { p: plain("p", { handlesWhen: true }) }, doc: fakeDoc, log: silentLog });
+  await host.apply(config([{ use: "p", with: { when: { state: ["working"] } } }]));
+  host.update(view, 0.016);
+  assert.notEqual(root.children[0].style.display, "none");
+});
+
+test("標準のプラグインのどれに with.when を書いても効く", async () => {
+  const { registry } = await import("../plugins/registry.js");
+  for (const [id, loader] of Object.entries(registry)) {
+    const plugin = (await loader()).default;
+    // particles だけは自分で判定し、条件が外れても出した粒を消え切るまで描く
+    assert.equal(plugin.handlesWhen === true, id === "particles", id);
+  }
+});

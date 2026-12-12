@@ -7,6 +7,7 @@ import { normalizeDisplay, validateCharacter, validateScene, DEFAULT_CHARACTER, 
 //   fetchJSON(url): JSON を返す。無ければ (404) null、ほかの失敗は例外
 //   displayBase: display/ の URL (末尾 /)。null ならエージェントの display/ を読まず、同梱の素材だけを使う
 //   builtinBase: 同梱の素材の URL (末尾 /)
+// 結果の fallbacks は、名前のパックがどこにも無く、標準のパックで代えたもの ({ dir, name, used })。呼ぶ側が知らせる。
 export async function loadConfig({ fetchJSON, displayBase, builtinBase }) {
   let raw = displayBase ? await fetchJSON(displayBase + "display.json") : null;
   const fromDisplay = raw !== null;
@@ -23,13 +24,17 @@ export async function loadConfig({ fetchJSON, displayBase, builtinBase }) {
   const bases = fromDisplay ? [displayBase, builtinBase] : [builtinBase];
   const scenes = new Map();
   const characters = new Map();
-  for (const name of sceneNames) {
-    scenes.set(name, await loadPack({ fetchJSON, bases, builtinBase, dir: "scenes", file: "scene.json", name, fallback: DEFAULT_SCENE, validate: validateScene }));
-  }
-  for (const name of characterNames) {
-    characters.set(name, await loadPack({ fetchJSON, bases, builtinBase, dir: "characters", file: "character.json", name, fallback: DEFAULT_CHARACTER, validate: validateCharacter }));
-  }
-  return { display, scenes, characters, fromDisplay };
+  const fallbacks = [];
+  const load = async (map, names, opts) => {
+    for (const name of names) {
+      const pack = await loadPack({ fetchJSON, bases, builtinBase, name, ...opts });
+      if (pack.name !== name) fallbacks.push({ dir: opts.dir, name, used: pack.name });
+      map.set(name, pack);
+    }
+  };
+  await load(scenes, sceneNames, { dir: "scenes", file: "scene.json", fallback: DEFAULT_SCENE, validate: validateScene });
+  await load(characters, characterNames, { dir: "characters", file: "character.json", fallback: DEFAULT_CHARACTER, validate: validateCharacter });
+  return { display, scenes, characters, fromDisplay, fallbacks };
 }
 
 async function loadPack({ fetchJSON, bases, builtinBase, dir, file, name, fallback, validate }) {
@@ -56,6 +61,11 @@ export class ConfigError extends Error {
     super(errors.join("\n"));
     this.errors = errors;
   }
+}
+
+// describeFallbacks は fallbacks を 1 行の説明にする。無ければ空文字。
+export function describeFallbacks(fallbacks) {
+  return fallbacks.map((f) => `${f.dir}/${f.name}→${f.used}`).join(" ");
 }
 
 // httpFetchJSON は fetch で JSON を読む fetchJSON。404 は null、ほかの失敗は例外。
