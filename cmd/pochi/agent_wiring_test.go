@@ -843,6 +843,8 @@ func TestAgentWiredReportsUnusableConfig(t *testing.T) {
 		s.until("ok", func(snap protocol.Snapshot) bool {
 			return snap.Sync.Status == protocol.SyncOK && snap.Machine.DisplayName == "ぽち 1 号"
 		})
+		// ログだけを見る人にも、戻ったことが分かる (#100)
+		check(t, "stderr", a.stderr.String(), "設定を同期できるようになりました")
 		a.stopped()
 	})
 
@@ -1054,6 +1056,7 @@ func TestAgentWiredWithoutKey(t *testing.T) {
 
 	f.saveKey()
 	s.until("ok", synced(commitSHA("a"), 1))
+	check(t, "stderr", a.stderr.String(), "GitHub のトークンを取れるようになりました")
 	a.stopped()
 }
 

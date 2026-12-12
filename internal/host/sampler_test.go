@@ -327,8 +327,9 @@ func TestSamplerRunSamplesOnEachTickUntilCancelled(t *testing.T) {
 		t.Errorf("読み取りが %d 回, want 3 (開始時 + tick 2 回)", got)
 	}
 	assertHost(t, s.Latest(), protocol.Host{CPU: 0.75, Mem: 0.4, Thermal: protocol.ThermalFair})
-	if len(reported) != 1 || !errors.Is(reported[0], errRead) {
-		t.Errorf("WithOnError に届いたエラー = %v, want [%v]", reported, errRead)
+	// 取れた周期には nil が届く (失敗から戻ったことを、呼び出し側が知れるように)
+	if len(reported) != 3 || reported[0] != nil || !errors.Is(reported[1], errRead) || reported[2] != nil {
+		t.Errorf("WithOnError に届いたもの = %v, want [<nil> %v <nil>]", reported, errRead)
 	}
 	if ft.interval != DefaultInterval {
 		t.Errorf("時計に渡した間隔 = %v, want %v", ft.interval, DefaultInterval)
