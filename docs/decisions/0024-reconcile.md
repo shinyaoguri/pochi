@@ -170,6 +170,7 @@ _pochi ALL = (root) NOPASSWD: /usr/local/bin/pochi ^service (install|uninstall) 
 - **規則に書く pochi のバイナリは、root の所有で、`_pochi` にも管理者以外にも書き換えられない場所に置く。** 途中のディレクトリもすべて同じ。
   sudo は所有者を確かめないので、書き換えられるパスを許すと、そのまま root で任意のコードを動かせる。Homebrew の配下 (`/opt/homebrew`) は
   導入した利用者の所有なので、規則に書くパスには向かない。root の所有のディレクトリへ写したものを指す
+- → [0036](0036-separate-runner-user.md) でジョブを `_pochirunner` に移し、`_pochirunner` には sudo を許さないので、ジョブからは実行できなくなった。以下は、そう決める前の記述
 - **`_pochi` はジョブを動かすユーザーなので、この 2 つのコマンドは、どのジョブからでも実行できる。** できることは「このマシンの pochi のランナーの
   LaunchDaemon を登録・解除する」までで、[0005](0005-security-baseline.md) の性善説の範囲で受け入れる。ただしそれは、root で動く側の
   `pochi service install|uninstall runner/<名前>` が、`_pochi` の書ける場所の中身を信用しない場合に限る

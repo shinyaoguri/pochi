@@ -1,0 +1,105 @@
+# 0036. ジョブはランナー専用のユーザー `_pochirunner` で動かし、エージェントの `_pochi` から離す
+
+## 状態
+
+採用 (2026-12-12)。[0005](0005-security-baseline.md)・[0017](0017-launchdaemon-service-layout.md)・[0018](0018-job-hook-inbox.md)・
+[0020](0020-runner-install-and-registration.md)・[0024](0024-reconcile.md)・[0025](0025-init-and-machine-settings.md) の「ランナーとエージェントは同じ `_pochi`」を改める。
+[0034](0034-defer-jit-runners.md) が JIT より先に検討すべきものとして挙げた。経緯は #71
+
+コードと文書を読んで決めた。実装はこの ADR のあとに #71 で行う。**実機では試していない** (下の「確かめていないこと」)
+
+## 文脈
+
+いまはエージェントもランナー (= ジョブ) も `_pochi` の LaunchDaemon で動く。`/var/pochi` を 0700 にしても、同じユーザーのジョブには効かない。ジョブからは次のことができる。
+
+- **App の秘密鍵 (`/var/pochi/secrets/app-private-key.pem`) を読める。** 鍵の権限 (Organization の Self-hosted runners: write) があれば、マシンの外から
+  ランナーを登録でき、runner group の公開範囲も変えられる。[0005](0005-security-baseline.md) が抑えとする「runner group で信頼できるリポジトリに絞る」を、ジョブの側から外せる。
+  App を入れたすべてのリポジトリの中身も読める (Contents: read は設定リポジトリだけに限られない)
+- hook のスクリプト・受け口・`machine.json`・設定 (`/var/pochi/config`) を読み書きできる
+- sudoers が `_pochi` に許した `pochi service install runner/<名前>` ([0024](0024-reconcile.md)) で、自分で作った `/var/pochi/runners/<それらしい名前>/run.sh` を
+  LaunchDaemon にでき、再起動しても動き続ける (root にはならない)
+
+これらの効果は、ランナーを常駐させたまま、ジョブを別のユーザーで動かすだけで得られる ([0034](0034-defer-jit-runners.md) の「どこまで分ければ効くか」の 1)。
+
+## 決定
+
+### ランナー用のユーザーを 1 つ足す
+
+- **`_pochirunner`** (グループも同名) を足す。作り方は `_pochi` と同じ ([0017](0017-launchdaemon-service-layout.md)):
+  UID・GID は 450〜499 の空きから同じ値を取り、ログインシェルは `/usr/bin/false`、パスワードは `*`、隠しユーザーにする。ホームは `/var/pochi/runner-home`
+- **すべてのランナーで 1 つのユーザーを共有する。** ランナーの LaunchDaemon は `UserName=_pochirunner`・`GroupName=_pochirunner`。エージェントは `_pochi` のまま
+- **`_pochi` を `_pochirunner` グループのメンバーにする** (`GroupMembership`)。エージェントは、ランナーの印 (`.pochi-runner.json`) と受け口を、グループの権限で読み書きする。
+  逆向き (`_pochirunner` が `_pochi` の物を読む) は与えない
+  - LaunchDaemon は launchd が補助グループを与える (`initgroups`) 前提。`sudo pochi init` が `_pochi` へ下げる段 (`syscall.Credential`) には、補助グループを明示して渡す
+
+### 置き場
+
+| パス | 所有者 | mode | 変わる点 |
+|---|---|---|---|
+| `/var/pochi` | `_pochi:_pochi` | 0711 | 0700 から。`_pochirunner` が下の `runners`・`hooks`・`runner-home` へ通り抜けられるように。一覧は見せない |
+| `/var/pochi/home`・`secrets`・`config` | `_pochi:_pochi` | 0700 | 変えない。ジョブからは読めなくなる |
+| `/var/pochi/runner-home` | `_pochirunner:_pochirunner` | 0700 | 新しい。ジョブの `HOME` |
+| `/var/pochi/runners` と各ランナー | `_pochirunner:_pochirunner` | 0750 | `_pochi` から。印は 0640 (エージェントがグループで読む) |
+| `/var/pochi/hooks` (スクリプト) | `_pochi:_pochi` | 0755 | ジョブから実行はできるが、書き換えはできない |
+| `/var/pochi/hooks/inbox` | `_pochi:_pochirunner` | 0770 | 0700 から。hook (ジョブのユーザー) が書き、エージェントが読んで回す |
+
+- hook のスクリプトの umask を 077 から 007 にし、受け口のファイルを 0660 で作る。ファイルのグループはディレクトリのもの (`_pochirunner`) を継ぐので、
+  エージェントがグループで読み、いまの回転 (`.1` への rename) もそのまま動く
+- `machine.json` (0644) は通り抜けでジョブからも読める。秘密を入れない約束 ([0025](0025-init-and-machine-settings.md)) のままなので、そのままにする
+
+### ランナーの導入・登録・削除は `_pochirunner` として行う
+
+ランナーのディレクトリは `_pochirunner` の持ち物なので、展開・`config.sh`・`config.sh remove`・ディレクトリの削除は `_pochirunner` として動かす。
+鍵は `_pochi` にしか読めないので、トークンの取得は `_pochi` に残す。
+
+- ランナーの操作を、トークンを取る側 (`_pochi`) と、ディレクトリを触る側 (`_pochirunner`) に分ける。後者は隠しサブコマンド `pochi runner-user add|remove` にし、
+  **登録トークン・削除トークンは標準入力で渡す** (argv に載せないので、同じマシンのほかのユーザーから見える時間が、いままで ([0020](0020-runner-install-and-registration.md)) より短い。
+  `config.sh` の argv には、いままでどおり載る)
+- `_pochi` から `_pochirunner` への切り替えは、呼ぶ側で違う
+  - `sudo pochi init` (root): `_pochi` の段と同じく `syscall.Credential` で下げる
+  - エージェント・`pochi runner` (`_pochi`): `sudo -n -u _pochirunner <pochi> runner-user …`。sudoers に次の規則を足す (引数は正規表現で縛る。`SETENV` は付けない)
+
+    ```
+    _pochi ALL = (_pochirunner) NOPASSWD: <pochi> ^runner-user (add|remove) …$
+    ```
+
+- **`_pochirunner` には sudo を一切許さない。** ジョブから sudoers の経路 ([0024](0024-reconcile.md) の `service install|uninstall runner/<名前>`) が消える。
+  `_pochi` に許す規則 (root として `service install|uninstall runner/<名前>`) は変えない
+- 印 (`.pochi-runner.json`) の中身は、いままでどおりジョブが書き換えうる。root と `_pochi` は、印の値を特権操作の材料にしない ([0025](0025-init-and-machine-settings.md) と同じ)
+
+### 移行は自動化しない
+
+v0.1.0 で入れたマシンは、`sudo pochi uninstall` のあと `sudo pochi init` し直す。
+
+- `sudo pochi init` は、ランナーのディレクトリが `_pochi` の所有 (古い置き方) なら、何も変えずに止まって手順を示す
+- `pochi doctor` も古い置き方を警告する
+- 入れているのが試験機だけの段階で決めた。本番の導入が増えてから置き方を変えるときは、自動の移行を改めて考える
+
+| 案 | 評価 |
+|---|---|
+| ランナー用のユーザー 1 つ (全ランナーで共有) | 採用。App の秘密鍵・設定・hook のスクリプト・sudoers を、ジョブから離せる |
+| ランナーごとにユーザーを分ける | 不採用。ジョブ同士 (ほかのランナーの認証情報) も分けられるが、`count` (最大 32) に合わせてユーザーを作り消すことになり、root に頼む操作がリコンサイルの中に増える。JIT と合わせて考える ([0034](0034-defer-jit-runners.md)) |
+| グループの代わりに ACL で `_pochi` に読ませる | 不採用。`ls -l` で見えず、`pochi doctor` と人の確認が難しい。グループで足りる。グループが launchd から与えられないと分かったときの代案として残す |
+| ランナーの置き場を `/var/pochi` の外 (たとえば `/var/pochi-runners`) に分ける | 不採用。`/var/pochi` を 0711 にすれば足り、パス・sudoers の正規表現・手順書を動かさずに済む。hook のスクリプトを `_pochi` の持ち物のまま置ける |
+| ランナーの操作を root に頼む | 不採用。root が鍵を読めるよう所有者の検査を緩めることになる ([0020](0020-runner-install-and-registration.md) と同じ理由) |
+| 分けないまま、文書で注意する | 不採用。鍵が読めるのは、ランナーの認証情報よりはるかに強い (上の「文脈」) |
+
+## 確かめていないこと
+
+コードと文書から読み取ったもので、実機では確かめていない (#66 の範囲)。
+
+- launchd が `UserName=_pochi` の LaunchDaemon に補助グループ `_pochirunner` を与え、エージェントが印と受け口を読めること。与えられなければ ACL に替える
+- `sudo -u _pochi sudo -n -l <pochi> runner-user add …` が通り、`_pochirunner` からは sudo が何も通らないこと
+- 試験用のワークフローで、ジョブから次が拒否されること: 秘密鍵を読む・`/var/pochi/hooks/*.sh` へ書く・`sudo -n <pochi> service install runner/<名前>`
+- hook が `_pochirunner` として受け口へ書き、ジョブの開始と終了が今までどおり snapshot に出ること
+- actions/runner の自己更新 (`bin.<版>` への差し替え) が、`_pochirunner` の持ち物のディレクトリで今までどおり動くこと
+
+## 影響
+
+- ジョブから、App の秘密鍵・設定リポジトリの中身・hook のスクリプト・sudoers の経路が離れる。[0005](0005-security-baseline.md) の「影響」(悪意のあるジョブが読めるのはランナーの認証情報) が、実際に成り立つ
+- **残るもの**: ジョブは、ほかのランナーのディレクトリ (認証情報を含む) を読み書きでき、受け口に偽のイベントを書ける (表示が狂うだけ)。プロセスやファイルを残して次のジョブを覗ける。
+  これらは JIT・ジョブごとの掃除・VM の範囲 ([0034](0034-defer-jit-runners.md))
+- ユーザーとグループが 1 つずつ増える。`pochi uninstall` は両方を消す。450〜499 の空きを 2 つ使う
+- ジョブの `HOME` が `/var/pochi/home` から `/var/pochi/runner-home` に替わる。ジョブが `~` に残すキャッシュは、エージェントのホームと混ざらなくなる
+- エージェントがランナーを足す・消すたびに `sudo -n -u _pochirunner` を 1 回呼ぶ。規則が無い構成 (Homebrew の配下に置いた pochi など) では、
+  LaunchDaemon の操作と同じく、ランナーの操作も人の操作待ちになる ([0024](0024-reconcile.md) の `ErrNeedsAdmin`)

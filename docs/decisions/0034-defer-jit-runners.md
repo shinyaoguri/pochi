@@ -2,7 +2,8 @@
 
 ## 状態
 
-採用 (2026-12-12)。[0005](0005-security-baseline.md) が「Backlog の選択肢として残す」とした JIT / ephemeral ランナーの扱いを決める。経緯は #22
+採用 (2026-12-12)。[0005](0005-security-baseline.md) が「Backlog の選択肢として残す」とした JIT / ephemeral ランナーの扱いを決める。経緯は #22。
+先に要るとした「ジョブとエージェントのユーザーを分ける」は [0036](0036-separate-runner-user.md) で決めた
 
 公式の文書と actions/runner v2.339.0 のソース、pochi の実装を読んで決めた。**実際の organization では試していない** (「確かめていないこと」)
 
