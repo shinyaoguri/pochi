@@ -65,8 +65,18 @@ func TestAddHookFailureCleansUp(t *testing.T) {
 	mustNotExist(t, filepath.Join(m.Layout.RunnersDir, "mac-mini-1-1"))
 }
 
-// Remove は、消したランナーの受け口のファイル (本体と 1 世代) を片付け、ほかのランナーのものには触れない。
+// Remove と Forget は、消したランナーの受け口のファイル (本体と 1 世代) を片付け、ほかのランナーのものには触れない。
 func TestRemoveCleansInbox(t *testing.T) {
+	removers := map[string]func(m *Manager, name string) error{
+		"Remove": func(m *Manager, name string) error { return m.Remove(context.Background(), name) },
+		"Forget": func(m *Manager, name string) error { return m.Forget(name) },
+	}
+	for label, remove := range removers {
+		t.Run(label, func(t *testing.T) { testRemoveCleansInbox(t, remove) })
+	}
+}
+
+func testRemoveCleansInbox(t *testing.T, remove func(m *Manager, name string) error) {
 	m, _, _ := newTestManager(t)
 	inst := mustAdd(t, m, testSpec())
 	keep := mustAdd(t, m, testSpec())
@@ -79,8 +89,8 @@ func TestRemoveCleansInbox(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := m.Remove(context.Background(), inst.Name); err != nil {
-		t.Fatalf("Remove: %v", err)
+	if err := remove(m, inst.Name); err != nil {
+		t.Fatalf("消せない: %v", err)
 	}
 	mustNotExist(t, inbox(inst.Name+".jsonl"))
 	mustNotExist(t, inbox(inst.Name+".jsonl.1"))

@@ -200,6 +200,10 @@ type Tracker struct {
 	runners          []Runner
 	runnersCheckedAt time.Time
 	runnersDue       time.Time
+	// listed は、最後まで読めた一覧にあったこのマシンのランナーの名前。listedAt はそれを確かめた時刻。
+	// ページの上限で打ち切った一覧では、どちらも進めない (Listed)。
+	listed   []string
+	listedAt time.Time
 
 	// pauseUntil より前には、どの問い合わせもしない (レート制限・401)。
 	pauseUntil time.Time
@@ -482,6 +486,15 @@ func (t *Tracker) Runners() (runners []Runner, checkedAt time.Time) {
 	return slices.Clone(t.runners), t.runnersCheckedAt
 }
 
+// Listed は、organization に登録されているこのマシンのランナーの名前 (名前の順) と、その一覧を確かめた時刻を返す。
+// Runners と違い、最後まで読めた一覧 (ページの上限で打ち切らなかったもの) だけを使う。一覧に無いことを
+// 「登録が無い」根拠にする側 (docs/decisions/0035) のため。最後まで読めた一覧が 1 度も無ければ checkedAt はゼロ値。
+func (t *Tracker) Listed() (names []string, checkedAt time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Clone(t.listed), t.listedAt
+}
+
 // Subscribe は、Jobs か Runners が返す値 (一覧を確かめた時刻を含む) が変わるたびに 1 つ値が届くチャネルを返す。
 // 何が変わったかは載せないので、受けた側は読み直す。受け取りが遅れた分の通知は 1 つにまとまる。
 // cancel を呼ぶと通知を止める (チャネルは閉じない)。
@@ -632,9 +645,19 @@ func (t *Tracker) pollRunners(ctx context.Context) {
 			return 0
 		})
 		t.runners = runners
+		if !res.truncated {
+			t.listed = make([]string, len(runners))
+			for i, r := range runners {
+				t.listed[i] = r.Name
+			}
+		}
 	}
 	// 一覧の中身が同じでも、確かめた時刻が進んだことを知らせる (受けた側は、一覧がまだ新しいと分かる)
 	t.runnersCheckedAt = now
+	// 304 は ETag を付けて尋ねたときだけ返る。ETag は 1 ページに収まった (最後まで読めた) 一覧にしか付けない
+	if !res.truncated {
+		t.listedAt = now
+	}
 	t.notify()
 	t.runnersDue = now.Add(t.runnersDelay())
 }

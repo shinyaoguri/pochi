@@ -54,6 +54,7 @@ func unknown(r *Runner)      { r.Activity = ActivityUnknown }
 func noService(r *Runner)    { r.ServiceInstalled = false }
 func incomplete(r *Runner)   { r.Registered = false; r.ServiceInstalled = false }
 func otherMachine(r *Runner) { r.MachineID = "old" }
+func missing(r *Runner)      { r.Missing = true }
 
 func labels(ls ...string) func(*Runner) { return func(r *Runner) { r.Labels = ls } }
 func scope(s string) func(*Runner)      { return func(r *Runner) { r.Scope = config.Scope(s) } }
@@ -293,6 +294,49 @@ func TestPlan(t *testing.T) {
 				"wait mac-3 unlisted busy",
 			},
 		},
+		// GitHub の側で登録が消えたランナー (docs/decisions/0035)
+		{
+			name:   "登録が消えたランナーは枠に数えず、消して同じ形で作り直す",
+			cfg:    cfgOf(lab(2)),
+			actual: []Runner{rn("mac-1"), rn("mac-2", missing)},
+			want:   []string{"replace mac-2 missing -> org:lab/Default[]"},
+		},
+		{
+			name:   "登録が消えていても、ジョブを実行中なら待つ",
+			cfg:    cfgOf(lab(1)),
+			actual: []Runner{rn("mac-1", missing, busy)},
+			want:   []string{"wait mac-1 missing busy -> org:lab/Default[]"},
+		},
+		{
+			name:   "登録が消えていても、様子が分からなければ待つ",
+			cfg:    cfgOf(lab(1)),
+			actual: []Runner{rn("mac-1", missing, unknown)},
+			want:   []string{"wait mac-1 missing unknown -> org:lab/Default[]"},
+		},
+		{
+			name:   "LaunchDaemon の無い、登録が消えたランナーは、様子を見ずに作り直す",
+			cfg:    cfgOf(lab(1)),
+			actual: []Runner{rn("mac-1", missing, unknown, noService)},
+			want:   []string{"replace mac-1 missing -> org:lab/Default[]"},
+		},
+		{
+			name:   "ほかのランナーで枠が埋まっていれば、登録が消えたランナーは消すだけ",
+			cfg:    cfgOf(lab(2)),
+			actual: []Runner{rn("mac-1", missing), rn("mac-2"), rn("mac-3")},
+			want:   []string{"remove mac-1 missing"},
+		},
+		{
+			name:   "形が合わなくても、登録が消えたことを理由に出す",
+			cfg:    cfgOf(lab(1)),
+			actual: []Runner{rn("mac-1", missing, labels("gpu"))},
+			want:   []string{"replace mac-1 missing -> org:lab/Default[]"},
+		},
+		{
+			name:   "作りかけは、登録が消えたことより作りかけとして扱う",
+			cfg:    cfgOf(lab(1)),
+			actual: []Runner{rn("mac-1", incomplete, missing)},
+			want:   []string{"replace mac-1 incomplete -> org:lab/Default[]"},
+		},
 		{
 			name:   "連番を読めない名前のランナーも、形で対応付ける",
 			cfg:    cfgOf(lab(1)),
@@ -417,7 +461,8 @@ func TestPlanConverges(t *testing.T) {
 			rn("mac-1", busy), rn("mac-2", labels("gpu")), rn("mac-3", incomplete),
 			rn("mac-4", noService), rn("mac-5", unknown, labels("gpu")), rn("old-1", otherMachine, busy),
 		},
-		"多すぎる": {rn("mac-1"), rn("mac-2", busy), rn("mac-3"), rn("mac-4", busy), rn("mac-7")},
+		"多すぎる":     {rn("mac-1"), rn("mac-2", busy), rn("mac-3"), rn("mac-4", busy), rn("mac-7")},
+		"登録が消えたもの": {rn("mac-1", missing), rn("mac-2", missing, busy), rn("mac-3"), rn("mac-4", missing, noService)},
 	}
 	for cfgName, cfg := range configs {
 		for startName, start := range starts {

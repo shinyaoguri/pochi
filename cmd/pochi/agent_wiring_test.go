@@ -83,7 +83,9 @@ type fakeAgentGitHub struct {
 	// head は設定リポジトリの先頭のコミット。空なら、リポジトリが無いもの (404) として返す。
 	head     string
 	tarballs map[string][]byte
-	runners  []map[string]any
+	// runners は organization のランナーの一覧。fakeMachineRunners が登録・解除のたびに足し引きする (実物と同じく、
+	// 登録したランナーはすぐ一覧に載る)。テストが set で書き換えてもよい。
+	runners []map[string]any
 	// jobs は "owner/repo/runID/attempt" → その試行のジョブ。
 	jobs     map[string][]map[string]any
 	requests []string
@@ -298,14 +300,34 @@ func mylabRunners(count int) string {
 	return fmt.Sprintf("\n  - scope: org:mylab\n    count: %d\n    labels: [latex]", count)
 }
 
+// register は、name のランナーを organization の一覧に (idle で) 載せる。既に載っていれば、テストが置いたものをそのまま使う。
+func (g *fakeAgentGitHub) register(name string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if slices.ContainsFunc(g.runners, func(r map[string]any) bool { return r["name"] == name }) {
+		return
+	}
+	g.runners = append(g.runners, map[string]any{"id": len(g.runners) + 100, "name": name, "os": "macOS", "status": "online", "busy": false})
+}
+
+// unregister は、name のランナーを organization の一覧から外す。
+func (g *fakeAgentGitHub) unregister(name string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.runners = slices.DeleteFunc(g.runners, func(r map[string]any) bool { return r["name"] == name })
+}
+
 // fakeMachineRunners は reconcile.Runners の代わり。メモリの中にランナーを持ち、呼ばれた操作を覚える。
+// gh があれば、登録・解除を organization の一覧にも映す。
 type fakeMachineRunners struct {
 	layout service.Layout
+	gh     *fakeAgentGitHub
 
-	mu      sync.Mutex
-	list    []runner.Instance
-	added   []runner.Spec
-	removed []string
+	mu        sync.Mutex
+	list      []runner.Instance
+	added     []runner.Spec
+	removed   []string
+	forgotten []string
 }
 
 func (f *fakeMachineRunners) List() ([]runner.Instance, error) {
@@ -332,6 +354,9 @@ func (f *fakeMachineRunners) Add(_ context.Context, spec runner.Spec) (runner.In
 	}
 	f.list = append(f.list, inst)
 	slices.SortFunc(f.list, func(a, b runner.Instance) int { return strings.Compare(a.Name, b.Name) })
+	if f.gh != nil {
+		f.gh.register(name)
+	}
 	return inst, nil
 }
 
@@ -339,6 +364,17 @@ func (f *fakeMachineRunners) Remove(_ context.Context, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.removed = append(f.removed, name)
+	f.list = slices.DeleteFunc(f.list, func(inst runner.Instance) bool { return inst.Name == name })
+	if f.gh != nil {
+		f.gh.unregister(name)
+	}
+	return nil
+}
+
+func (f *fakeMachineRunners) Forget(name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.forgotten = append(f.forgotten, name)
 	f.list = slices.DeleteFunc(f.list, func(inst runner.Instance) bool { return inst.Name == name })
 	return nil
 }
@@ -430,6 +466,7 @@ func newWiredFixture(t *testing.T) *wiredFixture {
 	if err := os.MkdirAll(data, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	gh := newFakeAgentGitHub(t)
 	f := &wiredFixture{
 		t:      t,
 		layout: layout,
@@ -437,10 +474,10 @@ func newWiredFixture(t *testing.T) *wiredFixture {
 			ID: "mac-mini-1", Org: "mylab", AppID: testApp.ID, AppSlug: testApp.Slug,
 			ConfigRepo: machine.DefaultConfigRepo("mylab", "mac-mini-1"),
 		},
-		gh:           newFakeAgentGitHub(t),
+		gh:           gh,
 		clock:        newScaledClock(),
 		pollInterval: 5 * time.Millisecond,
-		runners:      &fakeMachineRunners{layout: layout},
+		runners:      &fakeMachineRunners{layout: layout, gh: gh},
 		services:     &fakeAgentServices{installed: map[string]bool{}},
 	}
 	if err := machine.Save(layout.MachineFile, f.machine); err != nil {
@@ -641,11 +678,60 @@ func TestAgentWiredFollowsSignals(t *testing.T) {
 	f.gh.push(t, commitSHA("b"), wiredConfig(mylabRunners(2)))
 	s.until("新しい設定で構成が揃う", synced(commitSHA("b"), 2))
 	f.gh.set(func() {
-		f.gh.runners = []map[string]any{{"id": 2, "name": "mac-mini-1-2", "os": "macOS", "status": "offline", "busy": false}}
+		f.gh.runners = []map[string]any{
+			{"id": 1, "name": "mac-mini-1-1", "os": "macOS", "status": "online", "busy": false},
+			{"id": 2, "name": "mac-mini-1-2", "os": "macOS", "status": "offline", "busy": false},
+		}
 	})
 	s.until("offline", func(snap protocol.Snapshot) bool {
-		return len(snap.Runners) == 2 && snap.Runners[1].Status == protocol.RunnerOffline
+		return len(snap.Runners) == 2 && snap.Runners[0].Status == protocol.RunnerIdle && snap.Runners[1].Status == protocol.RunnerOffline
 	})
+	a.stopped()
+}
+
+// GitHub の一覧から消えたランナー (14 日つながらなかった、など) は、猶予のあと、登録を解除せずに片付けて
+// 同じ名前で登録し直す (docs/decisions/0035)。
+func TestAgentWiredRecreatesRunnerMissingFromGitHub(t *testing.T) {
+	f := newWiredFixture(t)
+	f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
+	a := f.start()
+	s := a.events()
+	s.until("同期して構成が揃う", synced(commitSHA("a"), 1))
+
+	f.gh.set(func() { f.gh.runners = nil })
+	s.until("作り直して一覧に戻る", func(snap protocol.Snapshot) bool {
+		return synced(commitSHA("a"), 1)(snap) && len(f.runners.addedSpecs()) == 2 && snap.Runners[0].Status == protocol.RunnerIdle
+	})
+	f.runners.mu.Lock()
+	forgotten, removed := slices.Clone(f.runners.forgotten), slices.Clone(f.runners.removed)
+	f.runners.mu.Unlock()
+	if !slices.Equal(forgotten, []string{"mac-mini-1-1"}) || len(removed) != 0 {
+		t.Errorf("手元だけ片付けたランナー = %q、登録を解除したランナー = %q", forgotten, removed)
+	}
+	check(t, "stderr", a.stderr.String(), "ランナー mac-mini-1-1 を削除しました (missing)")
+	a.stopped()
+}
+
+// 作り直せない間 (ここでは LaunchDaemon を外すのに管理者が要る)、消えたランナーは offline に見せ、
+// ジョブ待ち (idle) には見せない。
+func TestAgentWiredShowsMissingRunnerOffline(t *testing.T) {
+	f := newWiredFixture(t)
+	f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
+	a := f.start()
+	s := a.events()
+	s.until("同期して構成が揃う", synced(commitSHA("a"), 1))
+
+	f.services.setErr(fmt.Errorf("sudo が許していない: %w", reconcile.ErrNeedsAdmin))
+	f.gh.set(func() { f.gh.runners = nil })
+	snap := s.until("消えたランナーが offline になる", func(snap protocol.Snapshot) bool {
+		return len(snap.Runners) == 1 && snap.Runners[0].Status == protocol.RunnerOffline
+	})
+	if snap.Sync.Status != protocol.SyncError {
+		t.Errorf("sync.status = %q", snap.Sync.Status)
+	}
+	if got := len(f.runners.addedSpecs()); got != 1 {
+		t.Errorf("登録した回数 = %d", got)
+	}
 	a.stopped()
 }
 

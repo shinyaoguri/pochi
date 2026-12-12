@@ -378,6 +378,38 @@ func TestRemoveUnregistersAndDeletes(t *testing.T) {
 	}
 }
 
+// Forget は GitHub に触れずに、ディレクトリだけを消す (登録が GitHub の側で既に消えたランナー)。
+func TestForgetDeletesWithoutUnregistering(t *testing.T) {
+	m, gh, cmd := newTestManager(t)
+	inst := mustAdd(t, m, testSpec())
+	keep := mustAdd(t, m, testSpec())
+	cmd.calls = nil
+	before := gh.hit(removeTokenPath)
+
+	if err := m.Forget(inst.Name); err != nil {
+		t.Fatalf("Forget: %v", err)
+	}
+	if len(cmd.calls) != 0 || gh.hit(removeTokenPath) != before {
+		t.Errorf("登録を解除しようとした (コマンド %d 回)", len(cmd.calls))
+	}
+	mustNotExist(t, inst.Dir)
+	if got := names(mustList(t, m)); !slices.Equal(got, []string{keep.Name}) {
+		t.Errorf("List = %v", got)
+	}
+
+	// 印の無いディレクトリには触れない
+	dir := filepath.Join(m.Layout.RunnersDir, "mac-mini-1-9")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Forget("mac-mini-1-9"); !errors.Is(err, ErrNotManaged) {
+		t.Errorf("印の無いディレクトリ: %v", err)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Errorf("印の無いディレクトリが消えた: %v", err)
+	}
+}
+
 // 登録の解除に失敗したら、ディレクトリを残す (やり直せるように)。
 func TestRemoveKeepsDirectoryWhenUnregisterFails(t *testing.T) {
 	t.Run("config.sh が失敗", func(t *testing.T) {

@@ -44,6 +44,10 @@ type Runner struct {
 	ServiceInstalled bool
 	// Activity はジョブを実行しているかどうか。
 	Activity Activity
+	// Missing は、印では登録済みなのに、GitHub の organization のランナーの一覧から消えたと確かめられた
+	// (14 日つながらなかったランナーの登録を GitHub が消した、など。docs/decisions/0035)。
+	// 決めるのは Reconciler (一覧を続けて見えなかった時間で決める)。Plan はこの値を受けるだけ。
+	Missing bool
 }
 
 // removable は、いま止めて消してよいかを返す。
@@ -79,6 +83,9 @@ const (
 	ReasonSurplus Reason = "surplus"
 	// ReasonIncomplete は、登録の途中で止まった作りかけ (印の registered が false)。
 	ReasonIncomplete Reason = "incomplete"
+	// ReasonMissing は、GitHub の側で登録が消えた (Runner.Missing)。ジョブを受けられないので、消して同じ枠に作り直す。
+	// GitHub には解除する登録が無いので、実行する側は登録の解除を飛ばして手元だけを片付ける (Runners.Forget)。
+	ReasonMissing Reason = "missing"
 )
 
 // Action は、設定どおりに揃えるための操作 1 つ。
@@ -106,8 +113,11 @@ type Action struct {
 // 同じ形の項目が複数あれば、count を足した 1 つの項目として扱う。ランナーは名前に項目の番号を持たないので、
 // 同じ形の項目同士を区別する手段も、区別する意味も無い。
 //
-// 形が合い、count に収まるランナーはそのまま残す。それ以外 (形がどの項目とも合わない・count を超えた・作りかけ) は消す。
-// scope・group・labels の変更は「前の形のランナーを消して、新しい形の枠を埋める」ことになるので、作り直しになる。
+// 形が合い、count に収まるランナーはそのまま残す。それ以外 (形がどの項目とも合わない・count を超えた・作りかけ・
+// GitHub の側で登録が消えた) は消す。scope・group・labels の変更は「前の形のランナーを消して、新しい形の枠を埋める」
+// ことになるので、作り直しになる。登録が消えたランナー (Runner.Missing) は枠に数えないので、空いた枠を同じ形で
+// 作り直す (名前は空いている最小の連番なので、多くは同じ名前に戻る)。消してよいかは、ほかの消す理由と同じく
+// Activity で決める (ジョブを実行中か、様子が分からなければ待つ)。
 //
 // # 数を増やさない
 //
@@ -150,6 +160,10 @@ func Plan(cfg *config.Config, actual []Runner) []Action {
 	for _, r := range sorted {
 		if !r.Registered {
 			stale = append(stale, leaving{r, ReasonIncomplete})
+			continue
+		}
+		if r.Missing {
+			stale = append(stale, leaving{r, ReasonMissing})
 			continue
 		}
 		s := byKey[shapeKey(r.MachineID, r.Scope, r.Group, r.Labels)]

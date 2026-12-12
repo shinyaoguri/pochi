@@ -440,6 +440,46 @@ func TestPagingIsBounded(t *testing.T) {
 	}
 }
 
+// 最後まで読めた一覧だけが Listed に載る。打ち切った一覧は、表示 (Runners) には使うが、
+// 「一覧に無い」根拠 (Listed) にはしない (docs/decisions/0035)。
+func TestListedUsesOnlyCompleteLists(t *testing.T) {
+	h := newHarness(t)
+	if names, checkedAt := h.tr.Listed(); names != nil || !checkedAt.IsZero() {
+		t.Fatalf("確かめる前 = %v、%v", names, checkedAt)
+	}
+	h.gh.setRunners(
+		fakeRunner{ID: 2, Name: "mac-mini-1-2", Status: "offline"},
+		fakeRunner{ID: 1, Name: "mac-mini-1-1", Status: "online"},
+		fakeRunner{ID: 7, Name: "other-1", Status: "online"},
+	)
+	h.step()
+	names, checkedAt := h.tr.Listed()
+	if want := []string{"mac-mini-1-1", "mac-mini-1-2"}; !slices.Equal(names, want) || !checkedAt.Equal(t0) {
+		t.Fatalf("Listed = %v、%v (want %v、%v)", names, checkedAt, want, t0)
+	}
+	// 変わっていなければ 304。前の一覧は最後まで読めたものなので、時刻を進める (step が時計を進めてある)
+	h.step()
+	if names, checkedAt := h.tr.Listed(); len(names) != 2 || !checkedAt.Equal(t0.Add(runnersInterval)) {
+		t.Fatalf("304 のあとの Listed = %v、%v", names, checkedAt)
+	}
+
+	// ページの上限で打ち切った一覧 (mac-mini-1-2 は読めなかった先にいるかもしれない)
+	h.gh.setRunnersReply(func(w http.ResponseWriter, r *http.Request) {
+		name := "other"
+		if r.URL.Query().Get("page") == "1" {
+			name = "mac-mini-1-1"
+		}
+		_, _ = fmt.Fprintf(w, `{"total_count":1000000,"runners":[{"id":1,"name":%q,"status":"online","busy":false}]}`, name)
+	})
+	h.step()
+	if runners, at := h.tr.Runners(); len(runners) != 1 || !at.Equal(t0.Add(2*runnersInterval)) {
+		t.Errorf("打ち切った一覧の Runners = %+v、%v", runners, at)
+	}
+	if names, at := h.tr.Listed(); len(names) != 2 || !at.Equal(t0.Add(runnersInterval)) {
+		t.Errorf("打ち切った一覧の Listed = %v、%v (前の最後まで読めた一覧のまま)", names, at)
+	}
+}
+
 // 覚えておくリポジトリの数には上限がある。
 func TestRememberedRepositoriesAreBounded(t *testing.T) {
 	h := newHarness(t)

@@ -71,12 +71,14 @@ type wiring struct {
 	configProblems *repeated
 
 	// mu は下を守り、refresh を直列にする (読んでから写すまでの間に、別の refresh が新しい値を写して、古い値で上書きされないように)
-	mu          sync.Mutex
-	sync        *protocol.Sync
-	runners     []state.RunnerConfig
-	runnersSet  bool
+	mu         sync.Mutex
+	sync       *protocol.Sync
+	runners    []state.RunnerConfig
+	runnersSet bool
+	// missing は、リコンサイルが GitHub の一覧から消えたと判断したランナー (表示では offline にする)
+	missing     []string
 	jobs        map[state.JobID]state.JobInfo
-	apiRunners  []jobinfo.Runner
+	apiRunners  []state.RunnerStatus
 	apiRunnerAt time.Time
 
 	// adoptMu は adopted だけを守る。リコンサイルとサーバーからも読まれるので mu とは分け、持ったまま呼ぶのは
@@ -169,13 +171,15 @@ func newWiring(deps agentDeps, m machine.Machine, model *state.Model, logger *lo
 		}
 	}
 	w.rec, err = reconcile.New(reconcile.Options{
-		Config:   w.reconcileConfig,
-		Runners:  runners,
-		Services: services,
-		Activity: w.activity,
-		Now:      deps.clock.Now,
-		NewTimer: deps.clock.NewTimer,
-		Logf:     logger.Printf,
+		Config:          w.reconcileConfig,
+		Runners:         runners,
+		Services:        services,
+		Activity:        w.activity,
+		Listing:         w.listing,
+		ListingFreshFor: activityFreshFor,
+		Now:             deps.clock.Now,
+		NewTimer:        deps.clock.NewTimer,
+		Logf:            logger.Printf,
 	})
 	if err != nil {
 		return nil, err
@@ -268,6 +272,13 @@ func (w *wiring) activity(name string) reconcile.Activity {
 		return reconcile.ActivityUnknown
 	}
 	return reconcile.ActivityIdle
+}
+
+// listing は reconcile.Options.Listing に渡す。GitHub の一覧のうち、最後まで読めたものだけを渡す
+// (一覧に無いことを、登録が消えた根拠にするため。docs/decisions/0035)。
+func (w *wiring) listing() reconcile.Listing {
+	names, checkedAt := w.tracker.Listed()
+	return reconcile.Listing{Org: w.machine.Org, MachineID: w.machine.ID, Names: names, CheckedAt: checkedAt}
 }
 
 // adopt は、設定の同期がいま有効にしているリビジョンを、このマシンで使える形にして返す。
@@ -386,9 +397,14 @@ func (w *wiring) refreshRunners() {
 		return
 	}
 	runners := make([]state.RunnerConfig, 0, len(st.Runners))
+	var missing []string
 	for _, r := range st.Runners {
 		runners = append(runners, state.RunnerConfig{Name: r.Name, Scope: string(r.Scope)})
+		if r.Missing {
+			missing = append(missing, r.Name)
+		}
 	}
+	w.missing = missing
 	if w.runnersSet && slices.Equal(runners, w.runners) {
 		return
 	}
@@ -420,14 +436,28 @@ func (w *wiring) refreshJobs() {
 	w.jobs = applied
 
 	// 一覧の中身が同じでも、確かめた時刻が進んだら写し直す (状態モデルは、古くなった一覧を使わなくなるため)
-	runners, checkedAt := w.tracker.Runners()
-	if checkedAt.IsZero() || (checkedAt.Equal(w.apiRunnerAt) && slices.Equal(runners, w.apiRunners)) {
+	checkedAt, statuses := w.apiStatuses()
+	if checkedAt.IsZero() || (checkedAt.Equal(w.apiRunnerAt) && slices.Equal(statuses, w.apiRunners)) {
 		return
 	}
-	w.apiRunners, w.apiRunnerAt = runners, checkedAt
-	statuses := make([]state.RunnerStatus, 0, len(runners))
+	w.apiRunners, w.apiRunnerAt = statuses, checkedAt
+	w.model.ApplyRunners(checkedAt, statuses)
+}
+
+// apiStatuses は、API で見たランナーの状態を、状態モデルに渡す形にする。mu を持って呼ぶ (w.missing を読む)。
+//
+// リコンサイルが「GitHub の一覧から消えた」と判断したランナー (reconcile.Runner.Missing) を offline として足す。
+// 一覧に無いのでジョブを受けられず、idle (ジョブ待ち) には見せない (docs/decisions/0035)。作り直すまでの間と、
+// 作り直せないとき (ジョブの終わりを待つ・管理者の操作を待つ・登録に失敗し続ける) に効く。
+// 一覧に無いだけでは足さない: 登録した直後は、次に一覧を確かめるまで載っていないので、足すたびに offline がちらつく。
+func (w *wiring) apiStatuses() (checkedAt time.Time, statuses []state.RunnerStatus) {
+	runners, checkedAt := w.tracker.Runners()
+	statuses = make([]state.RunnerStatus, 0, len(runners)+len(w.missing))
 	for _, r := range runners {
 		statuses = append(statuses, state.RunnerStatus{Name: r.Name, Status: protocol.RunnerStatus(r.State)})
 	}
-	w.model.ApplyRunners(checkedAt, statuses)
+	for _, name := range w.missing {
+		statuses = append(statuses, state.RunnerStatus{Name: name, Status: protocol.RunnerOffline})
+	}
+	return checkedAt, statuses
 }

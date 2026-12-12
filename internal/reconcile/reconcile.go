@@ -8,7 +8,8 @@
 //   - Reconciler — 周期ときっかけで上の 2 つを回し、反映の状況を Status と Subscribe で見せる
 //
 // どの周期も、マシンの状態を読み直して操作を決め直す。前の周期の続きを覚えないので、途中で失敗しても
-// 落ちても、次の周期が同じ手順をやり直して収束する。
+// 落ちても、次の周期が同じ手順をやり直して収束する。覚えるのは、GitHub の一覧に見えなくなった時刻だけで
+// (登録が消えたランナーを見つけるため。docs/decisions/0035)、それもメモリにだけ置き、落ちたら数え直す。
 //
 // このパッケージは internal/configsync も internal/state も import しない。
 // 設定・ジョブを実行中かどうか・LaunchDaemon の操作は、どれも Options の関数と interface で受ける。
@@ -20,6 +21,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,6 +39,13 @@ const (
 	// DefaultErrorAfter は、失敗した周期が何回続いたら StateError にするか。
 	// 1 回の失敗 (GitHub の一時的な不調など) では「反映中」のままやり直す。
 	DefaultErrorAfter = 3
+	// DefaultMissingAfter は、GitHub の一覧に続けて見えなかったら登録が消えたとみなす長さ (docs/decisions/0035)。
+	// 一覧は 1 分ごとに確かめるので、約 10 回続けて見えなかったことになる。登録した直後に一覧へ載るまでの間や、
+	// 一時的に欠けた一覧で、動いているランナーを作り直さないための猶予。
+	DefaultMissingAfter = 10 * time.Minute
+	// DefaultListingFreshFor は、GitHub の一覧を「いまの姿」として使ってよい長さ。これより古い一覧 (読めない間) では、
+	// 登録が消えたかどうかを決めない。
+	DefaultListingFreshFor = 2 * time.Minute
 )
 
 // ErrNeedsAdmin は、Services が LaunchDaemon の登録・解除を自分ではできないときに返す。
@@ -46,6 +55,9 @@ var ErrNeedsAdmin = errors.New("reconcile: LaunchDaemon の操作に管理者権
 
 // Runners は、ランナーの一覧・登録・削除の境界。*runner.Manager がそのまま当てはまる。
 type Runners interface {
+	// Forget は、GitHub の登録を解除せずにディレクトリを消す。GitHub の側で登録が既に消えたランナー (ReasonMissing) に使う。
+	// LaunchDaemon を外したあとで呼ばれる。
+	Forget(name string) error
 	// List は pochi が作ったランナー (印のあるもの) を返す。
 	List() ([]runner.Instance, error)
 	// Add はランナーを 1 つ導入して登録する。LaunchDaemon には登録しない。失敗したら何も残さない。
@@ -141,6 +153,13 @@ type Options struct {
 	// Activity は、name のランナーがジョブを実行しているかを返す。nil なら、どのランナーも ActivityUnknown
 	// (LaunchDaemon が登録されたランナーを 1 つも消さない)。
 	Activity func(name string) Activity
+	// Listing は、GitHub の一覧のいまの値を返す。登録が消えたランナー (Runner.Missing) を見つけるのに使う。
+	// nil なら見つけない (印が登録済みのランナーは、GitHub の側で消えても登録済みとして扱う)。
+	Listing func() Listing
+	// MissingAfter は、一覧に続けて見えなかったら登録が消えたとみなす長さ。0 なら DefaultMissingAfter。
+	MissingAfter time.Duration
+	// ListingFreshFor は、一覧を使ってよい長さ。0 なら DefaultListingFreshFor。
+	ListingFreshFor time.Duration
 	// Interval は確かめ直す間隔。0 なら DefaultInterval。
 	Interval time.Duration
 	// MaxBackoff は、失敗が続いたときの間隔の上限。0 なら DefaultMaxBackoff。
@@ -156,6 +175,20 @@ type Options struct {
 	Logf func(format string, args ...any)
 }
 
+// Listing は、GitHub の organization に登録されているランナーの一覧 (の、このマシンの分)。
+// 一覧に無いことを「登録が消えた」根拠にするので、最後まで読めた一覧だけを渡す (jobinfo.Tracker.Listed)。
+type Listing struct {
+	// Org は一覧を読んだ organization。scope がこの organization のランナーだけを、一覧と比べる。
+	Org string
+	// MachineID は一覧に含めたランナーのマシン ID (名前が <MachineID>-<連番> のものだけを並べてある)。
+	// 印のマシン ID が違うランナーは、一覧と比べない。
+	MachineID string
+	// Names は一覧にあったランナーの名前。
+	Names []string
+	// CheckedAt は一覧を確かめた時刻。ゼロ値は、まだ 1 度も読めていない。
+	CheckedAt time.Time
+}
+
 // Reconciler はランナーの構成を設定どおりに保つ。メソッドは並行に呼んでよい。
 type Reconciler struct {
 	opts Options
@@ -164,6 +197,9 @@ type Reconciler struct {
 	passMu sync.Mutex
 	// logged は直前の周期で記録した失敗。Reconcile だけが触る (passMu で守る)。
 	logged []Failure
+	// absentSince は、GitHub の一覧に見えなくなったランナーの名前と、見えなかった最初の一覧の時刻。
+	// Reconcile だけが触る (passMu で守る)。メモリにだけ持つので、エージェントが起き直したら数え直す (作り直しが遅れる側に倒れる)。
+	absentSince map[string]time.Time
 
 	mu       sync.Mutex
 	state    State
@@ -197,6 +233,12 @@ func New(opts Options) (*Reconciler, error) {
 	if opts.Activity == nil {
 		opts.Activity = func(string) Activity { return ActivityUnknown }
 	}
+	if opts.MissingAfter <= 0 {
+		opts.MissingAfter = DefaultMissingAfter
+	}
+	if opts.ListingFreshFor <= 0 {
+		opts.ListingFreshFor = DefaultListingFreshFor
+	}
 	if opts.Interval <= 0 {
 		opts.Interval = DefaultInterval
 	}
@@ -219,10 +261,11 @@ func New(opts Options) (*Reconciler, error) {
 		opts.Logf = func(string, ...any) {}
 	}
 	return &Reconciler{
-		opts:  opts,
-		state: StateOK,
-		subs:  make(map[chan struct{}]struct{}),
-		wake:  make(chan struct{}, 1),
+		opts:        opts,
+		absentSince: map[string]time.Time{},
+		state:       StateOK,
+		subs:        make(map[chan struct{}]struct{}),
+		wake:        make(chan struct{}, 1),
 	}, nil
 }
 
@@ -468,7 +511,57 @@ func (r *Reconciler) observe(ctx context.Context) ([]Runner, error) {
 		}
 		runners[i] = Runner{Instance: inst, ServiceInstalled: installed, Activity: r.opts.Activity(inst.Name)}
 	}
+	r.markMissing(runners)
 	return runners, nil
+}
+
+// markMissing は、GitHub の一覧から消えたランナーの Missing を立てる (docs/decisions/0035)。passMu を持って呼ぶ。
+//
+// 消えたとみなすのは、次のすべてに当てはまるときだけ。どれかを確かめられなければ、登録済みのまま扱う。
+//
+//   - 印で登録済みで、scope の organization とマシン ID が、一覧を読んだものと同じ
+//   - 一覧が新しい (ListingFreshFor 以内に確かめた)。一覧を読めない間は、決めない
+//   - 一覧に無い状態が MissingAfter 以上続いている (見えなかった最初の一覧から、いまの一覧までの時刻の差)。
+//     登録した直後に一覧へ載るまでの間や、一時的に欠けた一覧では作り直さない
+//
+// 一覧に現れた名前と、手元から無くなった名前は、数え直す。
+func (r *Reconciler) markMissing(runners []Runner) {
+	if r.opts.Listing == nil {
+		return
+	}
+	l := r.opts.Listing()
+	fresh := !l.CheckedAt.IsZero() && r.opts.Now().Sub(l.CheckedAt) <= r.opts.ListingFreshFor
+	listed := make(map[string]bool, len(l.Names))
+	for _, name := range l.Names {
+		listed[name] = true
+	}
+	judged := map[string]bool{}
+	for i := range runners {
+		ri := &runners[i]
+		org, ok := ri.Scope.Org()
+		if !ri.Registered || !ok || !strings.EqualFold(org, l.Org) || ri.MachineID != l.MachineID {
+			continue
+		}
+		judged[ri.Name] = true
+		if !fresh {
+			continue // 読めない間は、数えたぶんを残したまま決めない
+		}
+		if listed[ri.Name] {
+			delete(r.absentSince, ri.Name)
+			continue
+		}
+		since, ok := r.absentSince[ri.Name]
+		if !ok {
+			since = l.CheckedAt
+			r.absentSince[ri.Name] = since
+		}
+		ri.Missing = l.CheckedAt.Sub(since) >= r.opts.MissingAfter
+	}
+	for name := range r.absentSince {
+		if !judged[name] {
+			delete(r.absentSince, name)
+		}
+	}
 }
 
 // logFailures は、直前の周期に無かった失敗だけを記録する (ログは回していないので、周期ごとに同じ行を書かない)。

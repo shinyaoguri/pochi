@@ -103,6 +103,8 @@ type listResult[T any] struct {
 	// (2 ページ目以降が変わったことを 1 ページ目の ETag では見分けられないため)。
 	etag  string
 	items []T
+	// truncated は、ページの上限 (maxPages) で打ち切り、total_count まで読めなかった。items は途中まで。
+	truncated bool
 }
 
 // client は、補完に要る GitHub API の 2 つの一覧を持つ。並行には呼ばない (Tracker.Poll が 1 つずつ呼ぶ)。
@@ -179,11 +181,12 @@ func list[P, T any](ctx context.Context, c *client, path, what, etag string, unp
 			out.etag = resp.etag
 		}
 		if len(items) == 0 || len(out.items) >= total {
-			break
+			return out, nil
 		}
 		// 1 ページに収まらなかった。次からは条件つきにしない
 		out.etag = ""
 	}
+	out.truncated = true
 	return out, nil
 }
 
