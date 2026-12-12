@@ -121,7 +121,7 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
 - `app/` — 表示アプリの殻 (Swift Package。依存なし。[0029](docs/decisions/0029-display-app-shell.md))。`Sources/PochiDisplayCore` が画面なしでテストできる部分、
   `Sources/PochiDisplay` が AppKit・WebKit に触る薄い部分。renderer のオリジン (`RendererBundle.origin`) は、`cmd/pochi/agent.go` の `displayAppOrigin` と一致させる。
   `.app` は `scripts/build-app.sh` が `app/build/` に組み立てる。動かすと画面を覆うので、短く済ませて止める (Esc で終わる)。`.go` ファイルは置かない
-- `docs/guide/` — 使う人向けの手順 (導入・更新・取り除き、表示アプリ、別の端末からの閲覧、設定の抜けの検査) と、実機確認の手順 (`real-machine-check.md`)
+- `docs/guide/` — 使う人向けの手順 (導入・更新・取り除き、ランナーを使い始める、表示アプリ、別の端末からの閲覧、設定の抜けの検査) と、実機確認の手順 (`real-machine-check.md`)
 - `docs/design/` — 設計の叩き台
 - `docs/decisions/` — ADR (状態 / 文脈 / 決定 / 影響)。設計判断はここへ残す
 - `scripts/` — CI とローカルで共用するスクリプト (検査と、表示アプリの組み立て)。リリース ([0031](docs/decisions/0031-release-by-tag-and-github-releases.md)) のものは、

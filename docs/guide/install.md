@@ -109,6 +109,8 @@ curl -s http://127.0.0.1:27624/v1/state
 
 ランナーの構成は、設定リポジトリの `pochi.yaml` を PR で直すと、エージェントが取り込んで揃えます。
 
+organization のリポジトリのジョブをこの Mac で流すまで (runner group・`runs-on`・入れておく道具) は [using-runners.md](using-runners.md)。
+
 ほかの端末のブラウザからも様子を見たいときは [lan-view.md](lan-view.md) (既定では見せません)。
 
 ## 更新する
