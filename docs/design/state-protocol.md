@@ -203,7 +203,8 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
 
 1. job hooks で開始を受け取り、終了をまだ受け取っていない → `busy` (`job` が入る)
 2. API が busy と言っている → `busy` (`job` は `null`)。ただし、そのランナーの最後の hook から 60 秒が過ぎるまでは、API の busy を使わない
-3. API が未接続と言っている → `offline`
+3. API が未接続と言っている、または一覧から消えて (GitHub の側で登録が消えて) 10 分たった → `offline`
+   (後者は、エージェントが作り直すまでの間。[ADR-0035](../decisions/0035-recreate-runners-missing-from-github.md))
 4. それ以外 (API でまだ見ていないランナーも含む) → `idle`
 
 API の状態は、organization のランナーの一覧を 60 秒ごとに読んだもの ([ADR-0022](../decisions/0022-job-info-from-api.md))。

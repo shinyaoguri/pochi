@@ -162,6 +162,8 @@ App は入っているが Actions を読む権限が無いときは 403 にな�
 - `Observe(events...)` — hook のイベントを渡す。同じイベントを再び渡しても結果は変わらない
 - `Find(event)` / `Jobs()` — 補完の結果。進み具合 (`pending` / `done` / `unavailable`) と、分かった項目
 - `Runners()` — このマシンのランナーの idle / busy / offline と、最後に確かめられた時刻
+- `Listed()` — 最後まで読めた (ページの上限で打ち切らなかった) 一覧にあった名前と、それを確かめた時刻。
+  一覧に無いことを「登録が消えた」根拠にする側 ([0035](0035-recreate-runners-missing-from-github.md)) のため。`Runners()` は表示用に、打ち切った一覧も使う
 - `Subscribe()` — 結果が変わるたびに 1 つ値が届くチャネル ([0021](0021-config-sync-and-last-known-good.md) と同じ形)
 - `Run(ctx)` / `Poll(ctx)` — 定期実行と、その 1 周分
 

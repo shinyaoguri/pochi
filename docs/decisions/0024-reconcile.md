@@ -6,6 +6,9 @@
 比べ方・操作の順序・失敗の扱い・状況の見せ方を決める。[0017](0017-launchdaemon-service-layout.md) と
 [0020](0020-runner-install-and-registration.md) が未決として残した「エージェント (`_pochi`) が LaunchDaemon をどう操作するか」も、ここで決める。経緯は #11
 
+GitHub の側で登録が消えたランナー (14 日つながらなかったものなど) を見つけて作り直すことは、[0035](0035-recreate-runners-missing-from-github.md) で足した
+(消す理由 `missing`。手元の印だけでは登録済みとみなさない)。
+
 実機での確認 (実際の organization で count・scope・labels を変えて反映されること、sudoers の規則が意図どおりに効くこと) は、
 この ADR を書いた時点では済んでいない。下の「実機で確かめていないこと」に並べる。確認して食い違いがあれば、この ADR を改訂する。
 
@@ -60,7 +63,8 @@ pochi が作ったランナーは印 (`.pochi-runner.json`) で見分けられ�
 - 比べる相手は印に書いてある登録したときの値で、GitHub の画面で手で変えられた分は見ない ([0020](0020-runner-install-and-registration.md))
 - **同じ形の項目が複数あれば、count を足した 1 つの項目として扱う。** ランナーは名前に項目の番号を持たないので、同じ形の項目同士を
   区別する手段も、区別する意味も無い
-- 形が合い、count に収まるランナーは残す。それ以外 (形がどの項目とも合わない・count を超えた・登録の途中で止まった作りかけ) は消す。
+- 形が合い、count に収まるランナーは残す。それ以外 (形がどの項目とも合わない・count を超えた・登録の途中で止まった作りかけ・
+  GitHub の側で登録が消えた — [0035](0035-recreate-runners-missing-from-github.md)) は消す。
   scope・group・labels の変更は「前の形のランナーが余り、新しい形の枠が空く」ことになり、作り直しになる
 - 対象は `runner.Manager.List` が返すもの (印のあるディレクトリ) だけ。印の無いランナーは `Plan` に渡らないので、何も起きない
 
