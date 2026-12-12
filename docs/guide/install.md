@@ -5,7 +5,8 @@ pochi を Mac に入れて、organization のセルフホストランナーに�
 
 ## 前提
 
-- macOS 13 以上 (Apple シリコンか Intel)。ランナーにする Mac ごとに 1 回ずつ行う。CI で確かめているのは macOS 26 (Apple シリコン) だけ
+- macOS 13 以上の Apple シリコン (M1 以上) の Mac。Intel の Mac は対象にしていません ([ADR-0037](../decisions/0037-apple-silicon-only.md))。
+  ランナーにする Mac ごとに 1 回ずつ行う。CI で確かめているのは macOS 26 だけ
 - その Mac の管理者アカウント (`sudo` を使う)
 - ランナーを登録する organization の管理者 (GitHub App を作ってインストールする)
 
@@ -15,24 +16,24 @@ pochi を Mac に入れて、organization のセルフホストランナーに�
 
 ### 配布物を取る
 
-Apple シリコンと Intel のどちらでも同じファイルです。空のディレクトリで行います。
+空のディレクトリで行います。
 
 ```bash
-curl -fLO https://github.com/shinyaoguri/pochi/releases/latest/download/pochi-macos-universal.tar.gz
+curl -fLO https://github.com/shinyaoguri/pochi/releases/latest/download/pochi-macos-arm64.tar.gz
 ```
 
 ```bash
 curl -fLO https://github.com/shinyaoguri/pochi/releases/latest/download/SHA256SUMS
 ```
 
-チェックサムを確かめます。`pochi-macos-universal.tar.gz: OK` と出なければ、使わずに取り直します。
+チェックサムを確かめます。`pochi-macos-arm64.tar.gz: OK` と出なければ、使わずに取り直します。
 
 ```bash
 shasum -a 256 --ignore-missing -c SHA256SUMS
 ```
 
 ```bash
-tar -xzf pochi-macos-universal.tar.gz
+tar -xzf pochi-macos-arm64.tar.gz
 ```
 
 ```bash
@@ -70,7 +71,6 @@ sudo ./pochi install
 初期設定は、ここに置いた pochi で行います。ランナーの導入とエージェントによる増減に使う sudo の許可 (`/etc/sudoers.d/pochi`) は、
 pochi が root の所有で、途中のディレクトリも管理者以外が書けない場所にあるときにだけ置けるためです。
 Homebrew (`/opt/homebrew/bin`) や `go install` で入れた pochi では、`sudo pochi init` が何も変えずに止まります。
-Intel の Mac で Homebrew が `/usr/local/bin` を管理者の所有で使っているときも同じで、いまは導入できません。
 
 ## 3. 初期設定する
 

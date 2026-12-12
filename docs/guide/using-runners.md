@@ -20,7 +20,7 @@ organization のリポジトリのジョブをこの Mac で流すまでの手�
 ## 2. ワークフローから使う
 
 ジョブの `runs-on` に、このランナーのラベルを書きます。ラベルは、actions/runner が付ける既定のもの
-(`self-hosted`・`macOS`・`ARM64` (Intel の Mac は `X64`)) と、`pochi.yaml` の `runners[].labels` に書いたものです。
+(`self-hosted`・`macOS`・`ARM64`) と、`pochi.yaml` の `runners[].labels` に書いたものです。
 
 ```yaml
 jobs:
@@ -52,7 +52,7 @@ private リポジトリの Settings > Actions > General の **"Run workflows fro
 - **Xcode Command Line Tools** (`xcode-select --install`。画面にログインした状態で行う)。無いと、`git`・`python3`・`clang`・`make` がジョブから使えず、
   `actions/checkout` は REST API で取るので `.git` がありません (`git diff` やコミットの SHA を git から取る処理が動かない)。
   `sudo pochi doctor` の「Xcode Command Line Tools」の項目 (id は `command-line-tools`) が、入っていないことを知らせます ([doctor.md](doctor.md))
-- **Homebrew と、その道具**。ジョブの `PATH` には `/opt/homebrew/bin` (Intel の Mac は `/usr/local/bin`) が入っているので、`brew install` したものはジョブから使えます
+- **Homebrew と、その道具**。ジョブの `PATH` には `/opt/homebrew/bin` が入っているので、`brew install` したものはジョブから使えます
 - そのほか、ワークフローが前提にしているもの (TeX など)。`PATH` に無い場所に入るものは、ワークフローで `$GITHUB_PATH` に足します
 
 入れたら、ジョブと同じユーザーで動くかを確かめます。
