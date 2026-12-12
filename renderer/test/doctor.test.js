@@ -97,12 +97,13 @@ test("警告が出ている間だけ印を描き、無くなれば消す", async
   assert.equal(host.layers[0].failed, false);
 });
 
-test("with.when で、出す場面を絞れる", async (t) => {
-  const { host, texts } = await mountMark(t, { when: { state: ["idle"] } });
+test("with.when で、出す場面を絞れる (ホストがレイヤーを隠す)", async (t) => {
+  const { host, root, texts } = await mountMark(t, { when: { state: ["idle"] } });
   const snapshot = { ...example("working"), doctor: { warnings: ["filevault"] } };
   host.update(viewOf(snapshot), 0.016);
-  assert.deepEqual(texts(), []);
+  assert.equal(root.children[0].style.display, "none");
   host.update(viewOf({ ...snapshot, state: "idle" }), 0.016);
+  assert.equal(root.children[0].style.display, "");
   assert.equal(texts().length, 2);
 });
 

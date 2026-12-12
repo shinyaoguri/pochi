@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ConfigError, loadConfig } from "../runtime/display.js";
+import { ConfigError, describeFallbacks, loadConfig } from "../runtime/display.js";
 
 const CH = { version: 1, animations: { idle: { image: "idle.png" } } };
 const SC = { version: 1, stage: { width: 320, height: 180 } };
@@ -65,4 +65,22 @@ test("displayBase が null なら display/ を読みに行かない", async () =
   const fetchJSON = fetcher(builtinFiles);
   await loadConfig({ fetchJSON, displayBase: null, builtinBase: "B/" });
   assert.ok(fetchJSON.seen.every((u) => u.startsWith("B/")));
+});
+
+test("名前のパックがどこにも無く標準で代えたものを fallbacks に出す", async () => {
+  const fetchJSON = fetcher({
+    ...builtinFiles,
+    "D/display.json": { version: 1, character: "inu", layers: [{ use: "backdrop", with: { scene: "heya" } }] },
+    "D/characters/neko/character.json": CH,
+  });
+  const c = await loadConfig({ fetchJSON, displayBase: "D/", builtinBase: "B/" });
+  assert.deepEqual(c.fallbacks, [
+    { dir: "scenes", name: "heya", used: "room" },
+    { dir: "characters", name: "inu", used: "shiba" },
+  ]);
+  assert.equal(describeFallbacks(c.fallbacks), "scenes/heya→room characters/inu→shiba");
+
+  const ok = await loadConfig({ fetchJSON: fetcher({ ...builtinFiles, "D/display.json": { version: 1 } }), displayBase: "D/", builtinBase: "B/" });
+  assert.deepEqual(ok.fallbacks, [], "名前どおりに見つかれば何も出さない");
+  assert.equal(describeFallbacks(ok.fallbacks), "");
 });

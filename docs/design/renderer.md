@@ -54,6 +54,7 @@ renderer/
 ```js
 export default {
   id: "sprite",
+  // handlesWhen: true,      // with.when を自分で判定するときだけ書く (下の「レイヤーの表示条件」)
   async mount(el, ctx) {
     // el: このレイヤーの <div>。中に DOM を作っても、canvas を作って何を使って描いてもよい
     return {
@@ -77,6 +78,17 @@ export default {
 | `ctx.pickState(available, view)` | 割り当てのある状態の中から、`view.state` にいちばん近いものを返す (語彙のフォールバックを辿る) |
 | `ctx.log(...)` | 開発用の記録 (どのレイヤーからかが分かる形で出す) |
 
+`with` を読めないとき (知らない値・欠けた座標など) は、`mount` で例外にします。ホストがそのレイヤーだけを止め、理由をコンソールに出します。
+黙って既定の値で描くと、書いた人が誤りに気付けません。
+
+### レイヤーの表示条件
+
+`with.when` は全プラグインで同じ意味を持ち、ホストが判定します。外れている間はレイヤーの要素を隠し、`update` は呼び続けます (アニメーションの時計を飛ばさない)。
+書き方の検査は `display.json` を読むときに済ませます。
+
+隠れ方を自分で決めたいプラグインは、`handlesWhen: true` を宣言して `ctx.when(ctx.params.when, view)` で判定します。
+標準では `particles` だけが宣言します (条件が外れても、出した粒は消え切るまで描くため)。
+
 ### プラグインを足す
 
 1. `renderer/plugins/<id>/index.js` を書く。PixiJS・p5.js などを使うなら、そのライブラリの ES module 版を同じディレクトリに置いて import する
@@ -92,9 +104,9 @@ export default {
 |---|---|---|
 | `backdrop` | シーンパックの背景とアイテム ([シーンパック](character-pack.md#シーンパック)) | DOM |
 | `sprite` | キャラクターパックのキャラクター ([キャラクターパック](character-pack.md#キャラクターパック)) | DOM |
-| `particles` | 汗・湯気などの粒 (`with.kind`・`with.when`) | Canvas 2D |
+| `particles` | 汗・湯気などの粒 (`with.kind`・`with.offset`・`with.rate`)。`with.when` は自分で判定する | Canvas 2D |
 | `cards` | 吹き出し ([ジョブの見せ方](character-pack.md#ジョブの見せ方)) | DOM (文字列は `textContent` で描く) |
-| `doctor` | 設定の抜け (`pochi doctor` の警告) を件数で知らせる、左下の小さな印。`with.when` で出す場面を絞れる ([ADR-0032](../decisions/0032-doctor.md#結果は警告の-id-だけを状態プロトコルに載せる)) | DOM と Canvas 2D (ドット絵の札) |
+| `doctor` | 設定の抜け (`pochi doctor` の警告) を件数で知らせる、左下の小さな印 ([ADR-0032](../decisions/0032-doctor.md#結果は警告の-id-だけを状態プロトコルに載せる)) | DOM と Canvas 2D (ドット絵の札) |
 
 ## view model
 

@@ -5,6 +5,7 @@ import { playScenario, scenarioSnapshot } from "../runtime/source-mock.js";
 import { buildView } from "../runtime/view.js";
 import { cardModel, DEFAULT_LINES, DISCONNECTED_LINE } from "../plugins/cards/index.js";
 import { speedOf } from "../plugins/sprite/index.js";
+import { readParams } from "../plugins/particles/index.js";
 
 test("ドット絵は整数倍、イラストは画面に合わせて拡大する", () => {
   assert.deepEqual(computeStage({ width: 320, height: 180 }, 1000, 600), { width: 320, height: 180, rendering: "pixelated", scale: 3, offsetX: 20, offsetY: 30 });
@@ -63,4 +64,22 @@ test("speedBy は負荷で再生速度を変え、値が無ければ 1 倍", () 
   assert.equal(speedOf(sb, { host: null }), 1);
   assert.equal(speedOf({ metric: "jobs", range: [1, 3] }, { jobs: 2 }), 2);
   assert.equal(speedOf(undefined, {}), 1);
+});
+
+test("particles は読めない with を例外にする (ホストがレイヤーを止めてコンソールに出す)", () => {
+  assert.deepEqual(readParams({ kind: "steam" }).offset, { x: 0, y: -44 });
+  assert.deepEqual(readParams({ kind: "sweat", offset: { x: 3, y: -2 }, rate: 0 }).offset, { x: 3, y: -2 });
+  for (const bad of [
+    { kind: "fire" },
+    { kind: "toString" },
+    { kind: "steam", offset: { x: 10 } },
+    { kind: "steam", offset: { x: "1", y: 2 } },
+    { kind: "steam", offset: null },
+    { kind: "steam", offset: [0, 0] },
+    { kind: "steam", rate: "6" },
+    { kind: "steam", rate: -1 },
+    { kind: "steam", rate: null },
+  ]) {
+    assert.throws(() => readParams(bad), Error, JSON.stringify(bad));
+  }
 });

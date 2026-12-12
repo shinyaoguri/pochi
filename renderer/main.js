@@ -2,7 +2,7 @@
 
 import { Host } from "./runtime/host.js";
 import { buildView } from "./runtime/view.js";
-import { loadConfig, httpFetchJSON } from "./runtime/display.js";
+import { loadConfig, httpFetchJSON, describeFallbacks } from "./runtime/display.js";
 import { connectSSE } from "./runtime/source-sse.js";
 import { playScenario } from "./runtime/source-mock.js";
 import { registry } from "./plugins/registry.js";
@@ -25,6 +25,7 @@ let connected = false;
 let revision; // 読み込んだ display/ のリビジョン (undefined はまだ読んでいない)
 let loading = false;
 let loaded = false;
+let fallbackNote = ""; // 名前のパックが無く、標準で代えたもの (?debug にも出す)
 
 async function reload(rev) {
   if (loading) return;
@@ -32,6 +33,8 @@ async function reload(rev) {
   try {
     const config = await loadConfig({ fetchJSON: httpFetchJSON, displayBase, builtinBase });
     revision = rev;
+    fallbackNote = describeFallbacks(config.fallbacks);
+    if (fallbackNote) console.warn(`[pochi] 名前のパックが display/ にも同梱にも無いので、標準のもので代えます: ${fallbackNote}`);
     await host.apply(config);
     loaded = true;
   } catch (err) {
@@ -73,7 +76,7 @@ function frame(t) {
   lastFrame = t;
   const view = buildView(snapshot, { connected, now: Date.now() });
   host.update(view, dt);
-  if (debug) debug.textContent = `${view.state}  jobs=${view.jobs}  cpu=${view.host?.cpu ?? "-"}  rev=${revision}`;
+  if (debug) debug.textContent = `${view.state}  jobs=${view.jobs}  cpu=${view.host?.cpu ?? "-"}  rev=${revision}${fallbackNote ? `  fallback: ${fallbackNote}` : ""}`;
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
