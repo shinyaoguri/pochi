@@ -51,7 +51,7 @@ private リポジトリの Settings > Actions > General の **"Run workflows fro
 
 - **Xcode Command Line Tools** (`xcode-select --install`。画面にログインした状態で行う)。無いと、`git`・`python3`・`clang`・`make` がジョブから使えず、
   `actions/checkout` は REST API で取るので `.git` がありません (`git diff` やコミットの SHA を git から取る処理が動かない)。
-  `sudo pochi doctor` の `command-line-tools` が、入っていないことを知らせます
+  `sudo pochi doctor` の「Xcode Command Line Tools」の項目 (id は `command-line-tools`) が、入っていないことを知らせます ([doctor.md](doctor.md))
 - **Homebrew と、その道具**。ジョブの `PATH` には `/opt/homebrew/bin` (Intel の Mac は `/usr/local/bin`) が入っているので、`brew install` したものはジョブから使えます
 - そのほか、ワークフローが前提にしているもの (TeX など)。`PATH` に無い場所に入るものは、ワークフローで `$GITHUB_PATH` に足します
 
@@ -94,7 +94,8 @@ organization の Settings > Secrets and variables > Actions > Variables に、`R
 
 設定リポジトリの検査 (`validate`) も、同じように変数 `POCHI_VALIDATE_RUNS_ON` でこの Mac に切り替えられます。
 ただし、この Mac が壊れているときに、直す設定の PR を検査できなくなります。既定は GitHub ホストのままにし、枠が無いときにだけ使います
-(雛形の [README](../../templates/config/README.md))。
+(雛形の [README の「検査を動かすランナー」](../../templates/config/README.md#検査を動かすランナー))。
+macOS のランナーで検査するときも、Command Line Tools が要ります (`pochi` をビルドするため)。
 
 ## 8. 使う人への案内
 
