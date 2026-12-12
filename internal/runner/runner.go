@@ -309,13 +309,27 @@ func (m *Manager) List() ([]Instance, error) {
 // 呼ぶ前に、LaunchDaemon を外してランナーを止めておく (動いたまま消すと、launchd が無いディレクトリの
 // run.sh を起こし続ける)。登録の解除に失敗したらディレクトリは残すので、原因を直してやり直せる。
 func (m *Manager) Remove(ctx context.Context, name string) error {
+	return m.remove(ctx, name, true)
+}
+
+// Forget は name のインスタンスを、GitHub の登録を解除せずに消す: ディレクトリと job hook の受け口だけを片付ける。
+// GitHub の側で登録が既に消えたランナー (14 日つながらなかったものなど) に使う (docs/decisions/0035)。
+// そのとき `config.sh remove` は、消す相手が無くて失敗し、手元のファイルを残すことがある。
+//
+// 登録が実は残っていても、GitHub に孤児は残らない。次の Add が同じ名前を `--replace` で登録し直し、古い登録を置き換える。
+// 印の無いディレクトリには触れず、ErrNotManaged を返す。呼ぶ前に LaunchDaemon を外しておくのは Remove と同じ。
+func (m *Manager) Forget(name string) error {
+	return m.remove(context.Background(), name, false)
+}
+
+func (m *Manager) remove(ctx context.Context, name string, unregister bool) error {
 	inst, err := m.Get(name)
 	if err != nil {
 		return err
 	}
 	// 登録が済んでいない作りかけは、解除するものが無い。GitHub の側に登録だけが残っていても、
 	// 次の Add が同じ名前を登録し直す
-	if inst.Registered {
+	if unregister && inst.Registered {
 		if err := m.unregister(ctx, inst); err != nil {
 			return err
 		}
