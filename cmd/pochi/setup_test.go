@@ -188,18 +188,26 @@ func TestSetupStopsAtFailedStage(t *testing.T) {
 	})
 }
 
-// --dry-run と sudo なしの実行は、install と init の計画だけを見せ、init はいま動いている pochi で起こす。
+// --dry-run と sudo なしの実行は、install と init の計画だけを見せる。展開しただけの pochi からは、init の計画を表示させない
+// (init は、自分が root の所有の置き場に無いと計画の表示でも止まる)。
 func TestSetupPlanOnly(t *testing.T) {
-	want := []string{
-		"install --dry-run",
-		"run /tmp/x/pochi init --org mylab --dry-run",
-	}
+	want := []string{"install --dry-run"}
+	t.Run("置き場の pochi から", func(t *testing.T) {
+		f := newSetupFixture()
+		f.deps.executable = func() (string, error) { return "/usr/local/bin/pochi", nil }
+		code, _, stderr := f.setup("--org", "mylab", "--dry-run")
+		wantRun := []string{"install --dry-run", "run /usr/local/bin/pochi init --org mylab --dry-run"}
+		if code != exitOK || !slices.Equal(f.calls, wantRun) {
+			t.Errorf("終了コード = %d (stderr: %s)、段 = %q", code, stderr, f.calls)
+		}
+	})
 	t.Run("--dry-run", func(t *testing.T) {
 		f := newSetupFixture()
-		code, _, stderr := f.setup("--org", "mylab", "--dry-run")
+		code, stdout, stderr := f.setup("--org", "mylab", "--dry-run")
 		if code != exitOK || !slices.Equal(f.calls, want) {
 			t.Errorf("終了コード = %d (stderr: %s)、段 = %q", code, stderr, f.calls)
 		}
+		check(t, "stdout", stdout, "置いた /usr/local/bin/pochi で init --org mylab を行います")
 	})
 	t.Run("sudo なし", func(t *testing.T) {
 		f := newSetupFixture()

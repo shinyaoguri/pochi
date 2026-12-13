@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"os/user"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -240,8 +241,11 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 	return exitOK
 }
 
-// setupPlan は、1 と 2 の段で行う操作を表示する (何も変えない)。init はいま動いている pochi で起こす
-// (初めての Mac では、まだ置き場に pochi が無い)。
+// setupPlan は、1 と 2 の段で行う操作を表示する (何も変えない)。
+//
+// init の計画は、置き場の pochi (/usr/local/bin/pochi) から実行しているときだけ、init 自身に表示させる。
+// init は計画の表示でも、sudoers に書く自分自身が root の所有の置き場にあるかを確かめるので、展開しただけの ./pochi では
+// 「置けない」で止まる (実際の実行では、1 の段で置いてから、置いた pochi で init を起こすので起きない)。
 func setupPlan(ctx context.Context, deps setupDeps, initArgs []string, dryRun bool, stdout, stderr io.Writer) int {
 	bin, err := deps.executable()
 	if err != nil {
@@ -253,7 +257,11 @@ func setupPlan(ctx context.Context, deps setupDeps, initArgs []string, dryRun bo
 		return code
 	}
 	fmt.Fprintln(stdout, "\n== setup 2/3. 初期設定 (計画)")
-	if err := deps.runBinary(ctx, append(append([]string{bin}, initArgs...), "--dry-run"), stdout, stderr); err != nil {
+	if resolvePath(bin) != resolvePath(deps.layout.BinPath) {
+		fmt.Fprintf(stdout, `置いた %s で %s を行います (GitHub App・設定リポジトリ・%s ユーザー・ランナー・LaunchDaemon。済んでいるものは飛ばします)。
+初期設定の詳しい計画は、置いたあとの pochi で表示します (sudo pochi setup --dry-run)
+`, deps.layout.BinPath, strings.Join(initArgs, " "), deps.layout.User)
+	} else if err := deps.runBinary(ctx, append(append([]string{deps.layout.BinPath}, initArgs...), "--dry-run"), stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "pochi setup: 初期設定の計画を表示できません (%v)\n", err)
 		return exitError
 	}
@@ -263,4 +271,12 @@ func setupPlan(ctx context.Context, deps setupDeps, initArgs []string, dryRun bo
 	}
 	fmt.Fprintln(stderr, "\npochi setup: 管理者権限が要るので何も実行していません。上の内容でよければ sudo を付けて実行し直してください")
 	return exitError
+}
+
+// resolvePath は、リンクをたどった path を返す。たどれなければ path のまま。
+func resolvePath(path string) string {
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		return r
+	}
+	return path
 }
