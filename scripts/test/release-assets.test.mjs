@@ -26,7 +26,7 @@ function mentionedAssets(text) {
 const docs = ["README.md", ...readdirSync(root + "docs/guide").filter((f) => f.endsWith(".md")).map((f) => `docs/guide/${f}`)];
 
 test("build-release.sh から配布物の名前を読める", () => {
-  assert.deepEqual([...releaseAssets()].sort(), ["SHA256SUMS", "pochi-app-macos-arm64.zip", "pochi-macos-arm64.tar.gz"]);
+  assert.deepEqual([...releaseAssets()].sort(), ["SHA256SUMS", "pochi-app-macos-arm64.zip", "pochi-macos-arm64.tar.gz", "setup.sh"]);
 });
 
 test("手順に書いた配布物の名前は、build-release.sh の作るものだけ", () => {
