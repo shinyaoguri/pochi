@@ -1,4 +1,4 @@
-//go:build !darwin
+//go:build !darwin || !cgo
 
 package host
 
@@ -9,6 +9,9 @@ import (
 )
 
 func TestReadUnsupported(t *testing.T) {
+	if Supported {
+		t.Error("Supported が true になっている")
+	}
 	if _, err := Read(); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("Read() のエラー = %v, want ErrUnsupported", err)
 	}

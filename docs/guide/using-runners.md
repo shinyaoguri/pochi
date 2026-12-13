@@ -95,7 +95,6 @@ organization の Settings > Secrets and variables > Actions > Variables に、`R
 設定リポジトリの検査 (`validate`) も、同じように変数 `POCHI_VALIDATE_RUNS_ON` でこの Mac に切り替えられます。
 ただし、この Mac が壊れているときに、直す設定の PR を検査できなくなります。既定は GitHub ホストのままにし、枠が無いときにだけ使います
 (雛形の [README の「検査を動かすランナー」](../../templates/config/README.md#検査を動かすランナー))。
-macOS のランナーで検査するときも、Command Line Tools が要ります (`pochi` をビルドするため)。
 
 ## 8. 使う人への案内
 

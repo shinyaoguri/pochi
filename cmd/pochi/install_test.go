@@ -61,10 +61,11 @@ func newInstallFixture(t *testing.T) *installFixture {
 		t.Fatal(err)
 	}
 	f.deps = installDeps{
-		goos:       "darwin",
-		goarch:     "arm64",
-		euid:       0,
-		executable: func() (string, error) { return f.src, nil },
+		goos:          "darwin",
+		goarch:        "arm64",
+		hostSupported: true,
+		euid:          0,
+		executable:    func() (string, error) { return f.src, nil },
 		service: &service.Manager{Layout: layout, Cmd: f.cmd, Sleep: func(time.Duration) {},
 			CheckBinary: func(string) error { return nil }},
 		local: &runner.Manager{Layout: layout},
@@ -231,6 +232,19 @@ func TestInstallRefusesIntel(t *testing.T) {
 	f.deps.goarch = "amd64"
 	code, _, stderr := f.install()
 	if code != exitError || !strings.Contains(stderr, "Apple シリコン") || !strings.Contains(stderr, "amd64") {
+		t.Errorf("終了コード = %d、stderr:\n%s", code, stderr)
+	}
+	if len(f.cmd.calls) != 0 {
+		t.Errorf("マシンに触った: %v", f.cmd.calls)
+	}
+}
+
+// 負荷を取れないビルド (cgo 無し) の pochi は、何も置かずに止める (#111)。
+func TestInstallRefusesWithoutHostSampling(t *testing.T) {
+	f := newInstallFixture(t)
+	f.deps.hostSupported = false
+	code, _, stderr := f.install()
+	if code != exitError || !strings.Contains(stderr, "負荷を取れないビルド") || !strings.Contains(stderr, "Command Line Tools") {
 		t.Errorf("終了コード = %d、stderr:\n%s", code, stderr)
 	}
 	if len(f.cmd.calls) != 0 {

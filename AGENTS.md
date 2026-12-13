@@ -25,7 +25,8 @@ pochi で作業する AI エージェント (Claude Code・Codex など) に共�
   `pochi validate` は `display/` のパックの書式も見る。**エージェントの同期が使う `config.Load` には入れない** ([0030](docs/decisions/0030-pack-format-v1.md))
 - 監視側は標準ライブラリで書き、依存を足すときは理由を PR に書く。
   `pochi.yaml` も YAML ライブラリを使わず、必要な部分集合だけを `internal/config` で読む ([0019](docs/decisions/0019-yaml-subset-and-config-template.md))。
-  macOS の API を呼ぶ部分は `_darwin.go` (cgo) に閉じ込め、darwin 以外ではスタブを返すようにして Linux でもビルド・テストできる形を保つ
+  macOS の API を呼ぶ部分は `_darwin.go` (cgo) に閉じ込め、darwin 以外と cgo 無しではスタブを返すようにして、Linux でも
+  C コンパイラの無い Mac でもビルド・テストできる形を保つ。負荷を取れないビルドは `pochi install` と `pochi init` が止める
 - [0001](docs/decisions/0001-record-decisions-and-defer-stack.md) が「CLAUDE.md の検証コマンド」と書く箇所は、
   いまはこのファイルの「検証コマンド」節を指す
 - 描画 (renderer) はビルド不要の素の JS で、npm の依存は持たない
@@ -43,6 +44,7 @@ go vet ./...
 go build ./...
 go test ./...
 GOOS=linux go vet ./...
+CGO_ENABLED=0 go vet ./...
 shellcheck scripts/*.sh internal/jobhook/*.sh
 actionlint
 actionlint templates/config/.github/workflows/*.yml
@@ -55,6 +57,7 @@ swift test --package-path app
 
 `gofmt -l .` は何も出なければよい。`GOOS=linux go vet ./...` は、darwin 専用のファイルを外しても
 ビルドが通ること (CI の `go-linux` ジョブ) を手元で確かめる。
+`CGO_ENABLED=0 go vet ./...` は、C コンパイラの無い Mac でもビルドが通ること (CI の `go-macos` ジョブ。設定リポジトリの検査が使う) を確かめる。
 Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で、CI はその minor の最新パッチを使う。
 
 ## 構成

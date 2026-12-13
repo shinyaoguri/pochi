@@ -23,6 +23,7 @@ import (
 	"github.com/shinyaoguri/pochi/internal/configsync"
 	"github.com/shinyaoguri/pochi/internal/ghapp"
 	"github.com/shinyaoguri/pochi/internal/ghauth"
+	"github.com/shinyaoguri/pochi/internal/host"
 	"github.com/shinyaoguri/pochi/internal/machine"
 	"github.com/shinyaoguri/pochi/internal/reconcile"
 	"github.com/shinyaoguri/pochi/internal/runner"
@@ -52,13 +53,15 @@ type initGitHub interface {
 
 // initDeps は `pochi init` がマシンと GitHub に触るところ。テストで差し替える。
 type initDeps struct {
-	goos       string
-	goarch     string
-	euid       int
-	username   func() (string, error)
-	hostname   func() (string, error)
-	executable func() (string, error)
-	service    *service.Manager
+	goos   string
+	goarch string
+	// hostSupported は、この pochi が負荷を取れるビルドか (host.Supported)。
+	hostSupported bool
+	euid          int
+	username      func() (string, error)
+	hostname      func() (string, error)
+	executable    func() (string, error)
+	service       *service.Manager
 	// local はランナーの置き場を読むだけに使う。
 	local *runner.Manager
 	// createApp は manifest フローで App を作る (ブラウザを使う)。
@@ -80,9 +83,10 @@ type initDeps struct {
 func runInit(args []string, stdout, stderr io.Writer) int {
 	layout := service.DefaultLayout()
 	deps := initDeps{
-		goos:   runtime.GOOS,
-		goarch: runtime.GOARCH,
-		euid:   os.Geteuid(),
+		goos:          runtime.GOOS,
+		goarch:        runtime.GOARCH,
+		hostSupported: host.Supported,
+		euid:          os.Geteuid(),
 		username: func() (string, error) {
 			u, err := user.Current()
 			if err != nil {
@@ -221,6 +225,10 @@ func initMain(ctx context.Context, deps initDeps, args []string, stdout, stderr 
 		return exitError
 	}
 	if err := checkAppleSilicon(deps.goarch); err != nil {
+		fmt.Fprintf(stderr, "pochi init: %v\n", err)
+		return exitError
+	}
+	if err := checkHostSampling(deps.hostSupported); err != nil {
 		fmt.Fprintf(stderr, "pochi init: %v\n", err)
 		return exitError
 	}

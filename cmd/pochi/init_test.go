@@ -122,12 +122,13 @@ func newInitFixture(t *testing.T) *initFixture {
 	f := &initFixture{t: t, layout: layout, cmd: &recordingCommander{loaded: map[string]string{}}}
 	f.gh = &fakeInitGitHub{layout: layout, sync: []func() (*config.Config, error){goodConfig}}
 	f.deps = initDeps{
-		goos:       "darwin",
-		goarch:     "arm64",
-		euid:       0,
-		username:   func() (string, error) { return "root", nil },
-		hostname:   func() (string, error) { return "Mac-mini.local", nil },
-		executable: func() (string, error) { return "/usr/local/bin/pochi", nil },
+		goos:          "darwin",
+		goarch:        "arm64",
+		hostSupported: true,
+		euid:          0,
+		username:      func() (string, error) { return "root", nil },
+		hostname:      func() (string, error) { return "Mac-mini.local", nil },
+		executable:    func() (string, error) { return "/usr/local/bin/pochi", nil },
 		service: &service.Manager{Layout: layout, Cmd: f.cmd, Sleep: func(time.Duration) {},
 			CheckBinary: func(string) error { return nil }},
 		local: &runner.Manager{Layout: layout},
@@ -491,6 +492,16 @@ func TestInitRefusesIntel(t *testing.T) {
 	f.deps.goarch = "amd64"
 	code, _, errOut := f.run("--org", "mylab")
 	if code != exitError || !strings.Contains(errOut, "Apple シリコン") || len(f.cmd.calls) != 0 {
+		t.Errorf("終了コード = %d、stderr:\n%s", code, errOut)
+	}
+}
+
+// 負荷を取れないビルド (cgo 無し) の pochi では、何も変えずに止める (#111)。
+func TestInitRefusesWithoutHostSampling(t *testing.T) {
+	f := newInitFixture(t)
+	f.deps.hostSupported = false
+	code, _, errOut := f.run("--org", "mylab")
+	if code != exitError || !strings.Contains(errOut, "負荷を取れないビルド") || len(f.cmd.calls) != 0 {
 		t.Errorf("終了コード = %d、stderr:\n%s", code, errOut)
 	}
 }

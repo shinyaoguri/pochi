@@ -1,6 +1,6 @@
 // Package host はマシンの負荷 (CPU・メモリ・熱状態) を取る。
 //
-// OS の API を呼ぶのは darwin 専用のファイル (cgo) だけにし、生値を 0〜1 や熱状態の語彙に直す計算は
+// OS の API を呼ぶのは darwin かつ cgo を使えるビルドのファイルだけにし、生値を 0〜1 や熱状態の語彙に直す計算は
 // OS に依存しない関数にして Linux でもテストする (docs/decisions/0013)。
 // 定期的な取得は Sampler が行い、最新の値を snapshot の host に載せる形 (protocol.Host) で返す。
 package host
@@ -12,8 +12,8 @@ import (
 	"github.com/shinyaoguri/pochi/internal/protocol"
 )
 
-// ErrUnsupported は負荷の取得に対応していない OS で Read が返す。
-var ErrUnsupported = errors.New("host: この OS では負荷を取れない")
+// ErrUnsupported は負荷を取れないビルド (darwin 以外か、cgo 無しでビルドした darwin) で Read が返す。
+var ErrUnsupported = errors.New("host: このビルドでは負荷を取れない")
 
 // Sample は 1 回分の生値。
 type Sample struct {
