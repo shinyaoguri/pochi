@@ -1,8 +1,12 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"encoding/xml"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -65,10 +69,101 @@ func ParseMembers(out []byte) map[string][]string {
 	return members
 }
 
+// ParseNames は `dscl . -list /Users` (または /Groups) の出力を、レコードの名前の集合に直す。
+// 属性を指定した一覧 (`-list /Users UniqueID`) は、その属性の無いレコードを出さないので、レコードがあるかはこちらで知る。
+func ParseNames(out []byte) map[string]bool {
+	names := map[string]bool{}
+	for _, line := range strings.Split(string(out), "\n") {
+		if fields := strings.Fields(line); len(fields) > 0 {
+			names[fields[0]] = true
+		}
+	}
+	return names
+}
+
+// Record は、dscl のレコード 1 つの属性。キーは属性の名前 (`dsAttrTypeStandard:` を外したもの)、値はその値の並び。
+type Record map[string][]string
+
+// ParseRecord は `dscl -plist . -read <パス>` の出力 (plist) を Record に直す。
+// 値は <string> だけを読み、ほかの型 (dscl は出さない) は無視する。
+func ParseRecord(out []byte) (Record, error) {
+	dec := xml.NewDecoder(bytes.NewReader(out))
+	rec := Record{}
+	var (
+		key, text    string
+		inArray      bool
+		sawPlist     bool
+		readingKey   bool
+		readingValue bool
+	)
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("service: dscl のレコードを読めない: %w", err)
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			switch t.Name.Local {
+			case "plist":
+				sawPlist = true
+			case "key":
+				readingKey, text = true, ""
+			case "array":
+				if key == "" {
+					return nil, errors.New("service: dscl のレコードを読めない: 属性の名前の無い値がある")
+				}
+				inArray = true
+				rec[key] = []string{}
+			case "string":
+				if inArray {
+					readingValue, text = true, ""
+				}
+			}
+		case xml.CharData:
+			if readingKey || readingValue {
+				text += string(t)
+			}
+		case xml.EndElement:
+			switch t.Name.Local {
+			case "key":
+				readingKey = false
+				key = strings.TrimPrefix(text, "dsAttrTypeStandard:")
+			case "string":
+				if readingValue {
+					readingValue = false
+					rec[key] = append(rec[key], text)
+				}
+			case "array":
+				inArray, key = false, ""
+			}
+		}
+	}
+	if !sawPlist {
+		return nil, errors.New("service: dscl のレコードを読めない: plist ではない")
+	}
+	return rec, nil
+}
+
+// Directory は、隠しユーザーを計画するのに使う、いまのディレクトリの状態。読むのは Manager.PlanSetup。
+type Directory struct {
+	// Users と Groups は、番号を持つユーザー・グループの名前から番号への対応 (ParseIDs の結果)。空き番号を探すのに使う。
+	Users, Groups map[string]int
+	// Members はグループのメンバー (ParseMembers の結果)。
+	Members map[string][]string
+	// Records は、pochi のアカウントのうち、あるレコードの属性 (パス `/Users/_pochi` などから)。無いレコードは入れない。
+	Records map[string]Record
+}
+
 // account は、pochi が作る隠しユーザー 1 つ。
 type account struct {
 	user, group, home, realName string
 }
+
+func (a account) userPath() string  { return "/Users/" + a.user }
+func (a account) groupPath() string { return "/Groups/" + a.group }
 
 // accounts は、エージェントとランナー (= ジョブ) の隠しユーザーを、作る順に返す (docs/decisions/0036)。
 func (l Layout) accounts() []account {
@@ -80,67 +175,131 @@ func (l Layout) accounts() []account {
 
 // PlanUser は、隠しユーザー 2 つ (エージェントの User とランナーの RunnerUser) とそのグループを作り、
 // User を RunnerGroup のメンバーにする操作を返す。そろっていれば何も返さない。
-// users と groups は、いまあるユーザー・グループの名前から番号への対応 (ParseIDs の結果)、
-// members はグループのメンバー (ParseMembers の結果)。
-func PlanUser(l Layout, users, groups map[string]int, members map[string][]string) ([]Step, error) {
+//
+// 作る途中で止まったもの (レコードはあるが属性が足りない) は、足りない属性だけを補う (#123)。
+// 既にある属性が pochi の作る値と食い違えば、何も変えずに誤りを返す (同じ名前の別のアカウントかもしれないため)。
+func PlanUser(l Layout, d Directory) ([]Step, error) {
 	// 同じ計画の中で 2 つ目のユーザーに同じ番号を渡さないよう、決めた番号を足しながら探す
-	usedUsers, usedGroups := maps.Clone(users), maps.Clone(groups)
-	var steps []Step
+	p := accountPlanner{dir: d, users: maps.Clone(d.Users), groups: maps.Clone(d.Groups)}
+	if p.users == nil {
+		p.users = map[string]int{}
+	}
+	if p.groups == nil {
+		p.groups = map[string]int{}
+	}
 	for _, a := range l.accounts() {
-		more, err := planAccount(a, usedUsers, usedGroups)
-		if err != nil {
+		if err := p.plan(a); err != nil {
 			return nil, err
 		}
-		steps = append(steps, more...)
 	}
-	if !slices.Contains(members[l.RunnerGroup], l.User) {
-		steps = append(steps, run(l.User+" を "+l.RunnerGroup+" のグループに入れる (ランナーの印と job hooks の受け口を読む)",
+	if len(p.conflicts) > 0 {
+		return nil, fmt.Errorf("service: 既にあるアカウントが、pochi の作るものと食い違う:\n  - %s\n"+
+			"pochi が作りかけたものでなければ、同じ名前の別のアカウント。pochi は変えないので、"+
+			"dscl . -read <レコード> で中身を確かめ、直すか片付けてから実行し直す",
+			strings.Join(p.conflicts, "\n  - "))
+	}
+	if !slices.Contains(d.Members[l.RunnerGroup], l.User) {
+		p.steps = append(p.steps, run(l.User+" を "+l.RunnerGroup+" のグループに入れる (ランナーの印と job hooks の受け口を読む)",
 			dseditgroupPath, "-o", "edit", "-a", l.User, "-t", "user", l.RunnerGroup))
 	}
-	return steps, nil
+	return p.steps, nil
 }
 
-// planAccount は隠しユーザー a とそのグループを作る操作を返し、使った番号を users・groups に足す。
-// どちらも既にあれば何も返さない。
-func planAccount(a account, users, groups map[string]int) ([]Step, error) {
-	_, hasUser := users[a.user]
-	gid, hasGroup := groups[a.group]
-	if hasUser && hasGroup {
-		return nil, nil
+// accountPlanner は、PlanUser が隠しユーザーを 1 つずつ計画するときの途中の状態。
+type accountPlanner struct {
+	dir           Directory
+	users, groups map[string]int // 使われている番号。計画で決めた番号も足す
+	steps         []Step
+	conflicts     []string
+}
+
+// plan は、隠しユーザー a とそのグループについて、無いレコードを作り、足りない属性を補う操作を足す。
+func (p *accountPlanner) plan(a account) error {
+	grec, hasGroup := p.dir.Records[a.groupPath()]
+	urec, hasUser := p.dir.Records[a.userPath()]
+	if hasUser && !hasGroup {
+		// 作る順 (グループが先) では起きない。手で触られた状態で、ユーザーの PrimaryGroupID と食い違うグループを足しかねない
+		return fmt.Errorf("service: ユーザー %s はあるのにグループ %s が無い。どちらかを手で直してから実行し直す", a.user, a.group)
 	}
-	if hasUser {
-		// 作りかけか、手で触られた状態。ユーザーの PrimaryGroupID を知らないままグループを足すと食い違う
-		return nil, fmt.Errorf("service: ユーザー %s はあるのにグループ %s が無い。どちらかを手で直してから実行し直す", a.user, a.group)
+	gid, hasGID, err := intAttr(a.groupPath(), grec, "PrimaryGroupID")
+	if err != nil {
+		return err
+	}
+	uid, hasUID, err := intAttr(a.userPath(), urec, "UniqueID")
+	if err != nil {
+		return err
+	}
+	// UID と GID は同じ番号にそろえる (docs/decisions/0017)。片方だけ決まっていれば、空いている限りその番号を使う
+	if !hasGID {
+		if gid, err = p.pickID(uid, hasUID, p.groups); err != nil {
+			return err
+		}
+		p.groups[a.group] = gid
+	}
+	if !hasUID {
+		if uid, err = p.pickID(gid, true, p.users); err != nil {
+			return err
+		}
+		p.users[a.user] = uid
 	}
 
-	id, err := freeID(users, groups)
-	if err != nil {
-		return nil, err
-	}
-	var steps []Step
+	group := a.groupPath()
 	if !hasGroup {
-		gid = id
-		groups[a.group] = gid
-		group := "/Groups/" + a.group
-		steps = append(steps,
-			run("グループ "+a.group+" を作る", dsclPath, ".", "-create", group),
-			run("グループの GID を決める", dsclPath, ".", "-create", group, "PrimaryGroupID", strconv.Itoa(gid)),
-			run("グループをパスワードで使えなくする", dsclPath, ".", "-create", group, "Password", "*"),
-		)
+		p.steps = append(p.steps, run("グループ "+a.group+" を作る", dsclPath, ".", "-create", group))
 	}
-	users[a.user] = id
-	user := "/Users/" + a.user
-	steps = append(steps,
-		run("隠しユーザー "+a.user+" を作る", dsclPath, ".", "-create", user),
-		run("ユーザーの UID を決める (500 未満はログイン画面に出ない)", dsclPath, ".", "-create", user, "UniqueID", strconv.Itoa(id)),
-		run("ユーザーのグループを決める", dsclPath, ".", "-create", user, "PrimaryGroupID", strconv.Itoa(gid)),
-		run("ユーザーのホームを決める", dsclPath, ".", "-create", user, "NFSHomeDirectory", a.home),
-		run("ログインシェルを無効にする", dsclPath, ".", "-create", user, "UserShell", "/usr/bin/false"),
-		run("表示名を付ける", dsclPath, ".", "-create", user, "RealName", a.realName),
-		run("パスワードでログインできなくする", dsclPath, ".", "-create", user, "Password", "*"),
-		run("ユーザーを一覧から隠す", dsclPath, ".", "-create", user, "IsHidden", "1"),
-	)
-	return steps, nil
+	p.ensure(group, grec, "PrimaryGroupID", strconv.Itoa(gid), "グループの GID を決める", true)
+	p.ensure(group, grec, "Password", "*", "グループをパスワードで使えなくする", true)
+
+	user := a.userPath()
+	if !hasUser {
+		p.steps = append(p.steps, run("隠しユーザー "+a.user+" を作る", dsclPath, ".", "-create", user))
+	}
+	p.ensure(user, urec, "UniqueID", strconv.Itoa(uid), "ユーザーの UID を決める (500 未満はログイン画面に出ない)", true)
+	p.ensure(user, urec, "PrimaryGroupID", strconv.Itoa(gid), "ユーザーのグループを決める", true)
+	p.ensure(user, urec, "NFSHomeDirectory", a.home, "ユーザーのホームを決める", true)
+	p.ensure(user, urec, "UserShell", "/usr/bin/false", "ログインシェルを無効にする", true)
+	// 表示名は #91 より前に作った _pochi では "pochi runner" なので、一致は求めない
+	p.ensure(user, urec, "RealName", a.realName, "表示名を付ける", false)
+	p.ensure(user, urec, "Password", "*", "パスワードでログインできなくする", true)
+	p.ensure(user, urec, "IsHidden", "1", "ユーザーを一覧から隠す", false)
+	return nil
+}
+
+// ensure は、レコード path の属性 key が無ければ want にする操作を足す。
+// あれば、must のときだけ want と一致するかを確かめ、食い違いを覚える (変える操作は足さない)。
+func (p *accountPlanner) ensure(path string, rec Record, key, want, desc string, must bool) {
+	got := rec[key]
+	if len(got) == 0 {
+		p.steps = append(p.steps, run(desc, dsclPath, ".", "-create", path, key, want))
+		return
+	}
+	if must && !(len(got) == 1 && got[0] == want) {
+		p.conflicts = append(p.conflicts, fmt.Sprintf("%s の %s が %s (pochi は %s にする)",
+			path, key, strings.Join(got, " "), want))
+	}
+}
+
+// pickID は、まだ決まっていない UID か GID を選ぶ。相方の番号 (other) が決まっていて、範囲内で、
+// 同じ種類 (used) のアカウントに使われていなければそれを使い、そうでなければ両方で空いている番号を探す。
+func (p *accountPlanner) pickID(other int, hasOther bool, used map[string]int) (int, error) {
+	if hasOther && other >= MinID && other <= MaxID && !slices.Contains(slices.Collect(maps.Values(used)), other) {
+		return other, nil
+	}
+	return freeID(p.users, p.groups)
+}
+
+// intAttr は、レコードの番号の属性を読む。無ければ ok が false。
+func intAttr(path string, rec Record, key string) (n int, ok bool, err error) {
+	v := rec[key]
+	switch len(v) {
+	case 0:
+		return 0, false, nil
+	case 1:
+		if n, err := strconv.Atoi(v[0]); err == nil {
+			return n, true, nil
+		}
+	}
+	return 0, false, fmt.Errorf("service: %s の %s を番号として読めない: %q", path, key, v)
 }
 
 // freeID は、ユーザーにもグループにも使われていない番号を MinID から順に探す。
@@ -162,26 +321,67 @@ func freeID(users, groups map[string]int) (int, error) {
 }
 
 // PlanSetup は、サービスを入れる前に要るもの (隠しユーザーと、pochi のディレクトリ) をそろえる操作を返す。
-// いまあるユーザーとグループ、ジョブのホームのフォルダがあるかを読むだけで、マシンの状態は変えない。
+// いまあるユーザーとグループ (pochi のアカウントは属性まで)、ジョブのホームのフォルダがあるかを読むだけで、マシンの状態は変えない。
 func (m *Manager) PlanSetup(ctx context.Context) ([]Step, error) {
-	users, err := m.listIDs(ctx, "/Users", "UniqueID")
+	d, err := m.readDirectory(ctx)
 	if err != nil {
 		return nil, err
 	}
-	groups, err := m.listIDs(ctx, "/Groups", "PrimaryGroupID")
-	if err != nil {
-		return nil, err
-	}
-	out, err := m.Cmd.Run(ctx, []string{dsclPath, ".", "-list", "/Groups", "GroupMembership"})
-	if err != nil {
-		return nil, fmt.Errorf("service: グループのメンバーの一覧を取れない: %w", err)
-	}
-	steps, err := PlanUser(m.Layout, users, groups, ParseMembers(out))
+	steps, err := PlanUser(m.Layout, d)
 	if err != nil {
 		return nil, err
 	}
 	steps = append(steps, dirSteps(m.Layout)...)
 	return append(steps, runnerHomeSteps(m.Layout)...), nil
+}
+
+// readDirectory は、PlanUser に渡す状態を dscl で読む。
+func (m *Manager) readDirectory(ctx context.Context) (Directory, error) {
+	var d Directory
+	var err error
+	if d.Users, err = m.listIDs(ctx, "/Users", "UniqueID"); err != nil {
+		return d, err
+	}
+	if d.Groups, err = m.listIDs(ctx, "/Groups", "PrimaryGroupID"); err != nil {
+		return d, err
+	}
+	out, err := m.Cmd.Run(ctx, []string{dsclPath, ".", "-list", "/Groups", "GroupMembership"})
+	if err != nil {
+		return d, fmt.Errorf("service: グループのメンバーの一覧を取れない: %w", err)
+	}
+	d.Members = ParseMembers(out)
+	userNames, err := m.listNames(ctx, "/Users")
+	if err != nil {
+		return d, err
+	}
+	groupNames, err := m.listNames(ctx, "/Groups")
+	if err != nil {
+		return d, err
+	}
+
+	d.Records = map[string]Record{}
+	for _, a := range m.Layout.accounts() {
+		for _, r := range []struct {
+			name, path string
+			names      map[string]bool
+			ids        map[string]int
+		}{
+			{a.group, a.groupPath(), groupNames, d.Groups},
+			{a.user, a.userPath(), userNames, d.Users},
+		} {
+			if _, hasID := r.ids[r.name]; !r.names[r.name] && !hasID {
+				continue
+			}
+			rec, err := m.readRecord(ctx, r.path)
+			if err != nil {
+				return d, err
+			}
+			if rec != nil {
+				d.Records[r.path] = rec
+			}
+		}
+	}
+	return d, nil
 }
 
 func (m *Manager) listIDs(ctx context.Context, path, key string) (map[string]int, error) {
@@ -190,6 +390,27 @@ func (m *Manager) listIDs(ctx context.Context, path, key string) (map[string]int
 		return nil, fmt.Errorf("service: %s の一覧を取れない: %w", path, err)
 	}
 	return ParseIDs(out)
+}
+
+func (m *Manager) listNames(ctx context.Context, path string) (map[string]bool, error) {
+	out, err := m.Cmd.Run(ctx, []string{dsclPath, ".", "-list", path})
+	if err != nil {
+		return nil, fmt.Errorf("service: %s の一覧を取れない: %w", path, err)
+	}
+	return ParseNames(out), nil
+}
+
+// readRecord は、レコード path の属性をすべて読む。一覧を取ってから読むまでの間に消えていれば nil を返す。
+// 属性を指定すると、無い属性について dscl が「No such key」を出し、出力の plist に混ざるので、指定しない。
+func (m *Manager) readRecord(ctx context.Context, path string) (Record, error) {
+	out, err := m.Cmd.Run(ctx, []string{dsclPath, "-plist", ".", "-read", path})
+	if exitErr, ok := errors.AsType[*ExitError](err); ok && strings.Contains(exitErr.Output, "eDSRecordNotFound") {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("service: %s を読めない: %w", path, err)
+	}
+	return ParseRecord(out)
 }
 
 // dirSteps は pochi のディレクトリを作り、所有者と権限をそろえる操作を返す。

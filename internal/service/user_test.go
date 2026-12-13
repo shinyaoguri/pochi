@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -116,8 +117,15 @@ func TestPlanUser(t *testing.T) {
 			want:   slices.Concat(agent(451, 451), runnerUser(453, 453), []string{addMember}),
 		},
 		{
-			name:   "グループだけあれば、その GID でユーザーだけ作る",
+			name:   "グループだけあれば、その GID と同じ番号でユーザーだけ作る",
 			users:  map[string]int{},
+			groups: map[string]int{"_pochi": 460},
+			want: slices.Concat(userSteps("_pochi", 460, 460, "/var/pochi/home", "pochi agent"),
+				runnerUser(450, 450), []string{addMember}),
+		},
+		{
+			name:   "グループの GID をほかのユーザーが使っていれば、空いている番号でユーザーを作る",
+			users:  map[string]int{"_other": 460},
 			groups: map[string]int{"_pochi": 460},
 			want: slices.Concat(userSteps("_pochi", 450, 460, "/var/pochi/home", "pochi agent"),
 				runnerUser(451, 451), []string{addMember}),
@@ -132,7 +140,8 @@ func TestPlanUser(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			users, groups := maps.Clone(tt.users), maps.Clone(tt.groups)
-			steps, err := PlanUser(l, tt.users, tt.groups, tt.members)
+			steps, err := PlanUser(l, Directory{Users: tt.users, Groups: tt.groups, Members: tt.members,
+				Records: completeRecords(tt.users, tt.groups)})
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("err = %v, want %q を含む誤り", err, tt.wantErr)
@@ -155,6 +164,41 @@ func TestPlanUser(t *testing.T) {
 			}
 		})
 	}
+}
+
+// completeRecords は、users・groups にある pochi のアカウントを、完成したレコードとして返す。
+// ユーザーの PrimaryGroupID は、同じ名前のグループがあればその GID、無ければ UID にする。
+func completeRecords(users, groups map[string]int) map[string]Record {
+	recs := map[string]Record{}
+	for _, a := range DefaultLayout().accounts() {
+		gid, hasGroup := groups[a.group]
+		if hasGroup {
+			recs[a.groupPath()] = Record{"PrimaryGroupID": {strconv.Itoa(gid)}, "Password": {"*"}}
+		}
+		uid, hasUser := users[a.user]
+		if !hasUser {
+			continue
+		}
+		if !hasGroup {
+			gid = uid
+		}
+		recs[a.userPath()] = Record{
+			"UniqueID": {strconv.Itoa(uid)}, "PrimaryGroupID": {strconv.Itoa(gid)},
+			"NFSHomeDirectory": {a.home}, "UserShell": {"/usr/bin/false"}, "RealName": {a.realName},
+			"Password": {"*"}, "IsHidden": {"1"},
+		}
+	}
+	return recs
+}
+
+// completePlists は、_pochi (450) と _pochirunner (451) が完成している状態の dscl -plist . -read の出力を返す。
+func completePlists() map[string]string {
+	ids := map[string]int{"_pochi": 450, "_pochirunner": 451}
+	out := map[string]string{}
+	for path, rec := range completeRecords(ids, ids) {
+		out[path] = plistOf(rec)
+	}
+	return out
 }
 
 // 番号は、ユーザーにもグループにも使われていない最小のものを選ぶ。
@@ -225,6 +269,7 @@ func TestPlanSetup(t *testing.T) {
 			users:   "_pochi 450\n_pochirunner 451\n",
 			groups:  "_pochi 450\n_pochirunner 451\n",
 			members: "_pochirunner _pochi\n",
+			records: completePlists(),
 		}
 		steps, err := setupManager(t, cmd).PlanSetup(ctx)
 		if err != nil {
@@ -287,9 +332,14 @@ func TestPlanSetupRunnerHomeFolders(t *testing.T) {
 		users:   "_pochi 450\n_pochirunner 451\n",
 		groups:  "_pochi 450\n_pochirunner 451\n",
 		members: "_pochirunner _pochi\n",
+		records: completePlists(),
 	}
 	m := newManager(t, cmd)
 	m.Layout.RunnerHomeDir = filepath.Join(t.TempDir(), "runner-home")
+	// ジョブのユーザーのホームも、置き換えたホームに合わせておく (食い違うと計画が止まる)
+	runner := completeRecords(map[string]int{"_pochirunner": 451}, map[string]int{"_pochirunner": 451})["/Users/_pochirunner"]
+	runner["NFSHomeDirectory"] = []string{m.Layout.RunnerHomeDir}
+	cmd.records["/Users/_pochirunner"] = plistOf(runner)
 	documents := filepath.Join(m.Layout.RunnerHomeDir, "Documents")
 	library := filepath.Join(m.Layout.RunnerHomeDir, "Library")
 	mkdir := func(path string) string {

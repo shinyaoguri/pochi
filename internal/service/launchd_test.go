@@ -22,6 +22,9 @@ type fakeCommander struct {
 	users   string            // dscl . -list /Users UniqueID の出力
 	groups  string            // dscl . -list /Groups PrimaryGroupID の出力
 	members string            // dscl . -list /Groups GroupMembership の出力
+	// records は、dscl -plist . -read <パス> の出力 (パス → plist)。無いパスはレコードが無いと答える。
+	// 名前だけの一覧 (dscl . -list /Users・/Groups) は、users・groups の名前と records のパスから作る。
+	records map[string]string
 	// fail に一致する (前方一致) コマンドは失敗させる。
 	fail string
 	// stuck なら、bootout しても loaded から外れない。
@@ -56,15 +59,43 @@ func (f *fakeCommander) Run(_ context.Context, argv []string) ([]byte, error) {
 		return []byte(f.groups), nil
 	case line == dsclPath+" . -list /Groups GroupMembership":
 		return []byte(f.members), nil
+	case line == dsclPath+" . -list /Users":
+		return f.names("/Users/", f.users), nil
+	case line == dsclPath+" . -list /Groups":
+		return f.names("/Groups/", f.groups), nil
+	case strings.HasPrefix(line, dsclPath+" -plist . -read "):
+		out, ok := f.records[argv[len(argv)-1]]
+		if !ok {
+			msg := "<dscl_cmd> DS Error: -14136 (eDSRecordNotFound)"
+			return []byte(msg), &ExitError{Argv: argv, Code: 56, Output: msg}
+		}
+		return []byte(out), nil
 	}
 	return nil, nil
 }
 
-// mutations は、記録したコマンドのうち読むだけのもの (launchctl print・dscl -list) を除いて返す。
+// names は、名前だけの一覧 (dscl . -list /Users など) の出力を、番号つきの一覧 ids と records のパスから作る。
+// 実物と同じく、属性の無いレコードも名前だけ出る。
+func (f *fakeCommander) names(prefix, ids string) []byte {
+	var names []string
+	for _, line := range strings.Split(ids, "\n") {
+		if fields := strings.Fields(line); len(fields) > 0 {
+			names = append(names, fields[0])
+		}
+	}
+	for path := range f.records {
+		if name, ok := strings.CutPrefix(path, prefix); ok && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return []byte(strings.Join(names, "\n") + "\n")
+}
+
+// mutations は、記録したコマンドのうち読むだけのもの (launchctl print・dscl -list・dscl -read) を除いて返す。
 func (f *fakeCommander) mutations() []string {
 	var out []string
 	for _, call := range f.calls {
-		if strings.HasPrefix(call, launchctlPath+" print ") || strings.Contains(call, " -list ") {
+		if strings.HasPrefix(call, launchctlPath+" print ") || strings.Contains(call, " -list") || strings.Contains(call, " -read ") {
 			continue
 		}
 		out = append(out, call)
