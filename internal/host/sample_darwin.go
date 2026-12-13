@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin && cgo
 
 package host
 
@@ -51,6 +51,9 @@ static long pochi_thermal_state(void) {
 import "C"
 
 import "fmt"
+
+// Supported は、このビルドで負荷を取れるか。
+const Supported = true
 
 // Read は CPU・メモリ・熱状態の生値を 1 回取る。
 func Read() (Sample, error) {

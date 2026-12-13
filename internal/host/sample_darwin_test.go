@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin && cgo
 
 package host
 
@@ -9,6 +9,9 @@ import (
 
 // 実機で値が取れ、0〜1 と熱状態の語彙に収まることを確かめる。値そのものは環境次第なので見ない。
 func TestReadOnDarwin(t *testing.T) {
+	if !Supported {
+		t.Error("Supported が false になっている")
+	}
 	first, err := Read()
 	if err != nil {
 		t.Fatal(err)
