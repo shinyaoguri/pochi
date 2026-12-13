@@ -14,9 +14,34 @@ pochi を Mac に入れて、organization のセルフホストランナーに�
 
 ## 1. pochi を用意する
 
-配布物を取るか、手元でビルドします。[Releases](https://github.com/shinyaoguri/pochi/releases) に版が 1 つも無い間は、配布物はまだありません。「手元でビルドする」へ進んでください。
+ふつうは「1 行で導入する」の 1 行で、この節と「2. セットアップする」をまとめて済ませます。手で配布物を取るか、手元でビルドすることもできます。
+[Releases](https://github.com/shinyaoguri/pochi/releases) に版が 1 つも無い間は、配布物はまだありません。「手元でビルドする」へ進んでください。
+
+### 1 行で導入する
+
+ターミナルで次の 1 行を実行します。`<org>` はランナーを登録する organization です。
+
+```bash
+curl -fsSL https://github.com/shinyaoguri/pochi/releases/latest/download/setup.sh | sh -s -- --org <org>
+```
+
+リリースに添付した取得用スクリプト `setup.sh` が、次を順に行います ([ADR-0039](../decisions/0039-setup-as-single-entry.md))。
+
+1. Apple シリコンの Mac であることを確かめます。macOS 以外や Intel の Mac では、何も取らずに止まります
+2. `setup.sh` と同じリリースの `pochi-macos-arm64.tar.gz` と `SHA256SUMS` を一時ディレクトリに取り、チェックサムを照合します。
+   取れない・合わないときは、何も置かずに止まります
+3. 取り出した pochi で `sudo pochi setup --org <org> --version <その版>` を行います (管理者のパスワードを聞かれます)。
+   ここからの進み方と表示は「2. セットアップする」と同じです。終わると一時ディレクトリは消えます
+
+`sh -s --` のあとに書いた引数は、そのまま `pochi setup` に渡ります (`--app-id`・`--key` なども同じ。`pochi setup --help`)。
+途中で止まったときは、表示に従って直してから、同じ 1 行か `sudo pochi setup` (置く段まで済んでいれば) をやり直します。
+
+特定の版を入れるときは、URL の `latest/download` を `download/v0.4.0` の形に替えます。`setup.sh` は自分と同じリリースの版だけを取ります。
+`setup.sh` が添付されていない古いリリースは、次の「配布物を取る」のとおりに用意します。
 
 ### 配布物を取る
+
+1 行で導入しないときは、配布物を手で取ります。
 
 このページは main の版で、次のリリースに合わせて書き換わります。配布物の名前が、公開中の版と違うことがあります。
 公開中の版を入れるときは、[最新のリリース](https://github.com/shinyaoguri/pochi/releases/latest) で版 (`v0.2.1` の形) を確かめ、その版のタグの導入の手順
@@ -179,7 +204,8 @@ sudo pochi setup
 
 手元でビルドした pochi ([手元でビルドする](#手元でビルドする)) は、`--version` を付けなければ GitHub から取らずに、その pochi を置きます。ビルドし直した pochi で `sudo ./pochi setup` を実行します。
 
-v0.2.1 までの pochi には setup がありません。それらの版から初めて上げるときは、新しい版を「1. pochi を用意する」のとおりに用意して、`sudo ./pochi setup` を実行します。
+v0.2.1 までの pochi には setup がありません。それらの版から初めて上げるときは、「1. pochi を用意する」の 1 行 (`--org` には導入したときの organization) を実行するか、
+新しい版を手で用意して `sudo ./pochi setup` を実行します。
 
 戻すのにも失敗したとき (初めて置いた版で直前の版が無いときを含む) や、途中で止まったときは、表示に従って直してから同じコマンドをやり直します。
 バイナリは置き終わっていても、起こし直しから続けます。更新の途中であることは `/Library/Logs/pochi/install-pending` が残っていることで分かります。
