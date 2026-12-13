@@ -78,6 +78,9 @@ jobs:
           go-version-file: go.mod
       - name: 静的検査 (go vet)
         run: go vet ./...
+      - name: cgo 無しでも通ること (go vet)
+        # C コンパイラの無い Mac でも pochi validate を入れられるように、負荷の取得はスタブになる (#111)
+        run: CGO_ENABLED=0 go vet ./...
       - name: ビルド
         run: go build ./...
       - name: テスト

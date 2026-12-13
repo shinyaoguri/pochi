@@ -49,6 +49,7 @@ tar -xzf pochi-macos-arm64.tar.gz
 ### 手元でビルドする
 
 Go (`go.mod` の `go` の版以上) と Xcode Command Line Tools (`xcode-select --install`) が要ります。負荷の取得に cgo を使うので、macOS の上でビルドします。
+Command Line Tools が無いとビルド自体は通りますが、負荷を取れない pochi になり、`sudo ./pochi install` と `sudo pochi init` が止めます。
 
 ```bash
 git clone https://github.com/shinyaoguri/pochi.git
