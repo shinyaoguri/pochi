@@ -77,6 +77,11 @@ type initDeps struct {
 	legacyRunners func() (bool, error)
 	// after は d だけ待つためのチャネルを返す。
 	after func(d time.Duration) <-chan time.Time
+	// adminToken は、sudo した管理者の GitHub の認証 (gh auth token) を返す。使えなければ errNoAdminAuth を包んだ誤り。
+	// nil なら使わない。root として呼び、トークンは 2 の段の中だけで使う (docs/decisions/0038)
+	adminToken func(ctx context.Context) (string, error)
+	// adminRepos は、管理者のトークンで設定リポジトリに触る口を作る。
+	adminRepos func(token string) adminRepos
 }
 
 // runInit は `pochi init` の入口。
@@ -105,8 +110,10 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 		legacyRunners: func() (bool, error) {
 			return legacyRunnersDir(layout)
 		},
-		github: openInitGitHub(layout, "", os.Executable),
-		after:  time.After,
+		github:     openInitGitHub(layout, "", os.Executable),
+		after:      time.After,
+		adminToken: newAdminTokenSource().token,
+		adminRepos: openAdminRepos(""),
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -125,7 +132,9 @@ sudo を付けずに実行するか --dry-run を付けると、行う操作を�
 同じ Mac で init が動いている間に重ねて実行すると、後の方は何もせずに止まる (先の init が終わってからやり直す)。
 
 GitHub App の作成とインストールは、この Mac のブラウザで行う (GitHub の画面を 2 回進める)。
-設定リポジトリは pochi からは作れないので、作り方を表示して、用意されるのを待つ。
+設定リポジトリは、sudo した管理者の gh の認証 (gh auth token) で、App を作る前に organization に作り、
+App ID が決まったら pochi.yaml を書いて、App のインストール先に入れる。認証は init の間だけ使い、どこにも保存しない。
+gh が無い・ログインしていない・権限が足りないときは、作り方を表示して、用意されるのを待つ。
 管理者権限の要らない段 (GitHub への問い合わせ・ランナーの導入と登録) は、_pochi に切り替えて行う。
 ランナーのディレクトリを触る部分は、さらに sudoers の規則で _pochirunner に切り替える。そのため pochi は、
 root の所有で管理者以外が書き換えられない場所 (sudo ./pochi install で置く /usr/local/bin/pochi) から実行する。
@@ -137,7 +146,7 @@ root の所有で管理者以外が書き換えられない場所 (sudo ./pochi 
   --app-name <名前>        GitHub App の名前 (既定は pochi-<org>-<マシン ID>。34 文字まで。マシン ID を含めること)
   --config-repo <名前>     設定リポジトリの名前 (既定は pochi-config-<マシン ID>。organization の下に置く)
   --config-branch <名前>   設定リポジトリの見るブランチ (既定は main)
-  --template <owner/repo>  設定リポジトリの template (既定は ` + defaultConfigTemplate + `)。空にすると template を案内しない
+  --template <owner/repo>  設定リポジトリを作るときの template (既定は ` + defaultConfigTemplate + `)。空にすると template を使わない
   --app-id <App ID>       既にある App を使う (pochi app create で作った・秘密鍵を発行し直した、など)。ブラウザでの作成を飛ばす
   --key <秘密鍵>           --app-id の App の秘密鍵 (PEM)。_pochi だけが読める置き場へ写す。置き場に既にあれば要らない
   --allow-existing-runners
@@ -414,14 +423,15 @@ func (c *initCmd) printPlan(ctx context.Context) error {
 %s
 次の段を順に行います。済んでいる段は飛ばします:
   1. [root]    %s・%s ユーザーと置き場 (%s) を用意し、%s を置く
-  2. [root]    %s
-               秘密鍵は %s、マシン側の設定は %s に置く
+  2. [root]    設定リポジトリ %s を、管理者の gh の認証で用意する (無ければ作る)
+               %s
+               秘密鍵は %s、マシン側の設定は %s に置く。App ID が決まったら、設定リポジトリに pochi.yaml を書く
   3. [%s]  マシン ID が、%s に登録済みのランナー名 (%s-<連番>) と重ならないことを確かめる
-  4. [%s]  設定リポジトリ %s の pochi.yaml を確かめる。無ければ作り方を表示して待つ
+  4. [%s]  App から設定リポジトリ %s の pochi.yaml を読めることを確かめる。読めなければ用意の仕方を表示して待つ
   5. [%s]  pochi.yaml の runners どおりに、足りないランナーを導入して登録する (ディレクトリは %s の持ち物)
   6. [root]    エージェントとランナーを LaunchDaemon として登録する
 
-`, m.Org, m.ID, note, l.User, l.RunnerUser, l.DataDir, l.SudoersFile, app, c.keyPath(), l.MachineFile,
+`, m.Org, m.ID, note, l.User, l.RunnerUser, l.DataDir, l.SudoersFile, repoString(m.ConfigRepo), app, c.keyPath(), l.MachineFile,
 		l.User, m.Org, m.ID, l.User, repoString(m.ConfigRepo), l.User, l.RunnerUser)
 
 	steps, err := c.planSetup(ctx)
@@ -465,11 +475,16 @@ func (c *initCmd) rootStages(ctx context.Context) int {
 		return c.fail(err)
 	}
 
-	// 2. GitHub App と、マシン側の設定
-	fmt.Fprintf(c.stdout, "\n== 2. GitHub App とマシン側の設定\n")
+	// 2. 設定リポジトリと GitHub App と、マシン側の設定。設定リポジトリは、App のインストール画面で選べるよう、App より先に用意する
+	fmt.Fprintf(c.stdout, "\n== 2. 設定リポジトリと GitHub App、マシン側の設定\n")
+	admin, code, ok := c.prepareConfigRepo(ctx)
+	if !ok {
+		return code
+	}
 	if code, ok := c.ensureApp(ctx); !ok {
 		return code
 	}
+	admin.finish(ctx)
 	// root が保存した鍵を、隠しユーザーの所有にする (鍵は所有者しか読めない。docs/decisions/0015)。
 	// 鍵の置き場は隠しユーザーが書けるので、root の所有の、ほかに名前 (ハードリンク) を持たない通常のファイルで
 	// あるときだけ行う。隠しユーザーが置いたものの所有者を、root として変えることはしない
@@ -831,7 +846,8 @@ func (c *initCmd) checkRunnerNames(ctx context.Context, gh initGitHub, m machine
 }
 
 // waitConfig は、設定リポジトリからこのマシンの設定が取れるまで待つ。取れない間は、何をすればよいかを表示する。
-// 設定リポジトリを作るのは人 (App には organization にリポジトリを作る権限を持たせない。docs/decisions/0025)。
+// 設定リポジトリは 2 の段が管理者の認証で用意する (docs/decisions/0038)。ここは App 自身が読めることを確かめ、
+// 用意できなかったとき (App には organization にリポジトリを作る権限を持たせない。docs/decisions/0025) は人が作るのを待つ。
 func (c *initCmd) waitConfig(ctx context.Context, gh initGitHub, m machine.Machine) (*config.Config, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.o.timeout)
 	defer cancel()
@@ -927,8 +943,8 @@ func (c *initCmd) configHelp(m machine.Machine, installationID int64, cause erro
 		fmt.Fprintf(&b, `
 4. 設定リポジトリ %s を読めません:
      %v
-   pochi は organization にリポジトリを作りません (GitHub App に、その権限を持たせていません)。
-   ブラウザで、次のどちらかの方法で private なリポジトリを作ってください。
+   2 の段で作れなかったときは (管理者の gh の認証を使えない・権限が足りない)、ブラウザで、
+   次のどちらかの方法で private なリポジトリを作ってください (GitHub App には、リポジトリを作る権限を持たせていません)。
 `, repoString(repo), cause)
 		newURL := fmt.Sprintf("https://github.com/new?owner=%s&name=%s&visibility=private", repo.Owner, repo.Name)
 		if owner, name, ok := strings.Cut(c.o.template, "/"); ok {

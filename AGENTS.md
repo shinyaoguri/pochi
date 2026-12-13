@@ -107,6 +107,9 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
   周期ときっかけで回す `Reconciler`・LaunchDaemon を sudoers が許したコマンドで操作する `SudoServices` ([0024](docs/decisions/0024-reconcile.md))・
   `pochi runner-user` を `_pochirunner` として呼ぶ `SudoRunnerUser` ([0036](docs/decisions/0036-separate-runner-user.md))。
   `RunnerNamePattern` を変えるときは、ADR の sudoers の規則と一緒に直す
+- `internal/configrepo/` — `pochi init` が管理者本人の gh の認証で、設定リポジトリを作り・`pochi.yaml` を書き・App のインストール先に足す部分
+  ([0038](docs/decisions/0038-init-prepares-config-repo-with-admin-gh.md))。エージェントからは使わない。トークンの取得 (`SUDO_USER` として `gh auth token`) は `cmd/pochi/init_admin.go`、
+  init の 2 の段への組み込みは `cmd/pochi/init_configrepo.go`。template の仮の値 (`id: my-mac`・`app_id: 1`) を変えたら、`templateMachineID`・`templateAppID` も直す
 - `templates/config/` — 設定リポジトリの雛形 (template リポジトリ `pochi-config-template` の中身の正本)。
   中のワークフローはこのリポジトリの CI としては動かない。`go test` が、雛形が `pochi validate` を通ることを確かめる
 - `internal/ghapp/` — GitHub App を manifest フローで作る (`pochi app create`。[0016](docs/decisions/0016-app-manifest-flow.md))。秘密鍵は `KeySaver` に渡すだけで、保管は持たない
