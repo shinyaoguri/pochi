@@ -229,6 +229,10 @@ sudo ./pochi install
 (中身の違うバイナリを作って置き直す。たとえば `go build -ldflags "-X main.version=0.0.1"`)
 
 - [ ] 動いているエージェントが落ちずに、`kickstart -k` で新しいバイナリに移る (`pochi --version` と、`ps -o lstart -p <エージェントの pid>`) `[0028]`
+- [ ] 「版 … のエージェントが動いていることを確かめました」と表示され、`curl -s http://127.0.0.1:27624/v1/state` の `agent` が置いた版と起こし直した時刻になる。
+  `/usr/local/bin/pochi.previous` が置き換える前の版 (`/usr/local/bin/pochi.previous --version`) になる `[0028]`
+- [ ] 起動できない版 (たとえば `agent` の起動直後に `os.Exit(1)` するように書き換えてビルドしたもの) を置くと、約 60 秒で直前の版に戻り、
+  終了コード 1 で「直前の版に戻しました」と表示され、エージェントが戻した版で応答する。`/Library/Logs/pochi/install-pending` が残らない `[0028]`
 
 ## 9. 取り除く
 

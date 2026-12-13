@@ -40,6 +40,7 @@ func fullSnapshot() protocol.Snapshot {
 		CheckedAt: ptr(time.Date(2026, 12, 2, 12, 35, 0, 0, time.UTC)),
 	}
 	s.Doctor = &protocol.Doctor{Warnings: []string{"filevault", "firewall"}}
+	s.Agent = &protocol.Agent{Version: "0.3.0", StartedAt: time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)}
 	return s
 }
 
@@ -71,22 +72,7 @@ func TestSnapshotMatchesSchema(t *testing.T) {
 // 載せるなら、形は決まっている。
 func TestDoctorIsOptionalInSchema(t *testing.T) {
 	schema := schematest.LoadSnapshot(t)
-	with := func(change func(snap map[string]any)) []byte {
-		t.Helper()
-		data, err := json.Marshal(fullSnapshot())
-		if err != nil {
-			t.Fatal(err)
-		}
-		var snap map[string]any
-		if err := json.Unmarshal(data, &snap); err != nil {
-			t.Fatal(err)
-		}
-		change(snap)
-		if data, err = json.Marshal(snap); err != nil {
-			t.Fatal(err)
-		}
-		return data
-	}
+	with := func(change func(snap map[string]any)) []byte { return changedSnapshot(t, change) }
 	old := with(func(snap map[string]any) { delete(snap, "doctor") })
 	if problems := schema.ValidateStrict(old); len(problems) > 0 {
 		t.Errorf("doctor の無い古い snapshot が弾かれた: %v", problems)
@@ -98,6 +84,47 @@ func TestDoctorIsOptionalInSchema(t *testing.T) {
 		"id が文字列でない":      map[string]any{"warnings": []any{1}},
 	} {
 		if problems := schema.ValidateStrict(with(func(snap map[string]any) { snap["doctor"] = doctor })); len(problems) == 0 {
+			t.Errorf("%s: 通ってしまった", name)
+		}
+	}
+}
+
+// changedSnapshot は、fullSnapshot の JSON を change で書き換えたものを返す。
+func changedSnapshot(t *testing.T, change func(snap map[string]any)) []byte {
+	t.Helper()
+	data, err := json.Marshal(fullSnapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap map[string]any
+	if err := json.Unmarshal(data, &snap); err != nil {
+		t.Fatal(err)
+	}
+	change(snap)
+	if data, err = json.Marshal(snap); err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// agent も v1 にあとから足したので、載せない古いエージェントの snapshot も、null もスキーマに合う。載せるなら、形は決まっている。
+func TestAgentIsOptionalInSchema(t *testing.T) {
+	schema := schematest.LoadSnapshot(t)
+	for name, change := range map[string]func(map[string]any){
+		"古いエージェント (agent が無い)": func(snap map[string]any) { delete(snap, "agent") },
+		"null": func(snap map[string]any) { snap["agent"] = nil },
+	} {
+		if problems := schema.ValidateStrict(changedSnapshot(t, change)); len(problems) > 0 {
+			t.Errorf("%s: 弾かれた: %v", name, problems)
+		}
+	}
+	for name, agent := range map[string]any{
+		"版だけ":       map[string]any{"version": "0.3.0"},
+		"時刻が時刻でない":  map[string]any{"version": "0.3.0", "startedAt": "きのう"},
+		"版が文字列でない":  map[string]any{"version": 3, "startedAt": "2026-12-02T09:00:00Z"},
+		"オブジェクトでない": "0.3.0",
+	} {
+		if problems := schema.ValidateStrict(changedSnapshot(t, func(snap map[string]any) { snap["agent"] = agent })); len(problems) == 0 {
 			t.Errorf("%s: 通ってしまった", name)
 		}
 	}

@@ -42,6 +42,8 @@ type installDeps struct {
 	// planBinary は、バイナリを置く操作を返す。nil なら service.Manager.PlanInstallBinary。
 	// テストは、置き場が root の所有で同じ内容になった (= 置き終わった) 形を、これで作る。
 	planBinary func(src string) ([]service.Step, error)
+	// verify は、更新したエージェントを確かめ、だめなら戻すところ (install_verify.go)。
+	verify verifyDeps
 }
 
 func newInstallDeps() installDeps {
@@ -58,7 +60,8 @@ func newInstallDeps() installDeps {
 		legacyRunners: func() (bool, error) {
 			return legacyRunnersDir(layout)
 		},
-		stdin: os.Stdin,
+		stdin:  os.Stdin,
+		verify: newVerifyDeps(),
 	}
 }
 
@@ -99,8 +102,10 @@ const installUsage = `pochi install — pochi のバイナリを /usr/local/bin/
   sudo ./pochi install [--dry-run]
 
 いま実行している pochi を /usr/local/bin/pochi へ写す。同じ内容が置かれていれば何もしない。
-エージェントが LaunchDaemon として入っていれば、置いたあとに新しいバイナリで起こし直す。
-前回の更新がエージェントを起こし直す前に止まっていれば、同じ内容でも起こし直しをやり直す。
+エージェントが LaunchDaemon として入っていれば、置き換える前の版を /usr/local/bin/pochi.previous に残し、
+置いたあとに新しいバイナリで起こし直して、新しい版が動き始めたことを確かめる (最長 60 秒)。
+動かなければ直前の版に戻して起こし直し、終了コード 1 で終わる。
+前回の更新が確かめ終わる前に止まっていれば、同じ内容でも起こし直しをやり直す。
 sudoers (エージェントがランナーの LaunchDaemon を増減するための許可) は、root の所有で管理者以外が
 書き換えられない場所にある pochi にしか置かれないので、Homebrew の置き場ではなくここへ入れる。
 
@@ -182,13 +187,18 @@ func installMain(ctx context.Context, deps installDeps, args []string, stdout, s
 	}
 	if agentInstalled && len(steps) > 0 {
 		// 置いてから起こし直すまでの間に止まっても、やり直しで起こし直せるよう、置く前に印を残す (#121)。
-		// 起こし直しが済んだら消すので、印が無く同じ内容なら、正常な再実行として何もしない
-		steps = append([]service.Step{{
+		// 起こし直した版が動いていると確かめたら消すので、印が無く同じ内容なら、正常な再実行として何もしない。
+		// 更新した版が動かなければ戻せるよう、置き換える前の版も残す (#124)。印だけ残った再開では、残してある版を上書きしない
+		keep, err := m.PlanKeepPrevious()
+		if err != nil {
+			return fail(err)
+		}
+		steps = slices.Concat([]service.Step{{
 			Kind: service.StepWriteFile,
-			Desc: "更新中の印を残す (エージェントを起こし直したら消す)",
+			Desc: "更新中の印を残す (起こし直した版が動いていると確かめたら消す)",
 			Path: marker,
 			Data: []byte(installPendingNote),
-		}}, steps...)
+		}}, keep, steps)
 	}
 	switch {
 	case len(steps) > 0:
@@ -247,13 +257,25 @@ func installMain(ctx context.Context, deps installDeps, args []string, stdout, s
 		}
 		refresh = append(refresh, restart...)
 	}
-	// 印は、起こし直し (または登録) が済んでから消す。途中で止まれば印が残り、やり直しで続きを行う
-	refresh = append(refresh, clearMarker)
+	// 印は、起こし直した版が動いていると確かめてから消す。途中で止まれば印が残り、やり直しで続きを行う。
+	// 起こし直しか確かめるのに失敗したら、直前の版に戻す (#124)
 	fmt.Fprintln(stdout, "\nエージェントを新しいバイナリで動かします")
+	since := deps.verify.now()
 	if err := m.Apply(ctx, refresh, stdout); err != nil {
-		return fail(fmt.Errorf("%w\n直してから同じコマンドをやり直すと、エージェントの起こし直しから続けます", err))
+		return rollbackAgent(ctx, m, deps.verify, err, clearMarker, stdout, stderr)
 	}
-	fmt.Fprintf(stdout, "\n%s を更新しました。状態は pochi service status で確かめられます\n", dst)
+	checked := "エージェントは起こし直していないので、動いているかは確かめていません"
+	if restarts(refresh) {
+		fmt.Fprintf(stdout, "\n版 %s のエージェントが動き始めるのを待ちます (最長 %s)\n", version, deps.verify.timeoutOrDefault())
+		if _, err := deps.verify.waitAgent(ctx, acceptUpdated(version, since)); err != nil {
+			return rollbackAgent(ctx, m, deps.verify, err, clearMarker, stdout, stderr)
+		}
+		checked = "版 " + version + " のエージェントが動いていることを確かめました"
+	}
+	if err := m.Apply(ctx, []service.Step{clearMarker}, stdout); err != nil {
+		return fail(err)
+	}
+	fmt.Fprintf(stdout, "\n%s を更新しました。%s。状態は pochi service status で確かめられます\n", dst, checked)
 	return exitOK
 }
 

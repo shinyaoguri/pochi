@@ -245,6 +245,11 @@ func TestAgentServesStateFromHooksAndHost(t *testing.T) {
 	if problems := s.schema.ValidateStrict(body); resp.StatusCode != http.StatusOK || len(problems) > 0 {
 		t.Errorf("GET /v1/state = %d %s: %v", resp.StatusCode, body, problems)
 	}
+	// pochi install が確かめに使う、エージェントの版と起動時刻が載る (docs/decisions/0028)
+	if agent, err := fetchAgentState(context.Background(), http.DefaultClient, a.url+"/v1/state"); err != nil || agent == nil ||
+		agent.Version != version || agent.StartedAt.IsZero() {
+		t.Errorf("agent = %+v, %v (版 %s と起動時刻のはず)", agent, err, version)
+	}
 
 	// 手元の設定リポジトリの display/ を配る。display/ の外は配らない
 	resp, err = http.Get(a.url + "/v1/display/display.json")

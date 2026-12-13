@@ -129,7 +129,8 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
   ],
   "host": { "cpu": 0.82, "mem": 0.61, "thermal": "nominal" },
   "sync": { "status": "ok", "revision": "9b8e7d6", "checkedAt": "2026-12-02T12:35:00Z" },
-  "doctor": { "warnings": ["filevault", "firewall"] }
+  "doctor": { "warnings": ["filevault", "firewall"] },
+  "agent": { "version": "0.3.0", "startedAt": "2026-12-02T09:00:00Z" }
 }
 ```
 
@@ -177,6 +178,9 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
   - 調べられなかった項目は載せない。だから空の配列は「警告が無い」で、「すべて問題なし」とは限らない
   - 説明・パス・直し方は載せない。知りたい人がその Mac で `sudo pochi doctor` を打つ
   - `state` には影響しない
+- `agent` は、この snapshot を配っているエージェントのプロセス。`version` は pochi の版 (`pochi --version` と同じで、先頭の v は付けない。
+  版の分からないビルドは `0.0.0`)、`startedAt` はプロセスが動き始めた時刻。`pochi install` が、起こし直したあとに目的の版が動き始めたかを
+  確かめるのに使う ([ADR-0028](../decisions/0028-distribution-and-uninstall.md))。renderer は使わなくてよい。エージェントは必ず埋め、`null` になるのはエージェントの外で組み立てた snapshot (テストの fixture など) だけ。v1 にあとから足したので、古いエージェントの snapshot には無い
 
 ### 誰のジョブか
 

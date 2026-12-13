@@ -48,6 +48,56 @@ func (m *Manager) PlanInstallBinary(src string) ([]Step, error) {
 		installPath, "-S", "-o", "root", "-g", "wheel", "-m", "755", src, dst)), nil
 }
 
+// PlanKeepPrevious は、いま BinPath にある pochi を PreviousBinPath へ写す操作を返す (更新に失敗したら戻すため)。
+// 写した先は root の所有にする。BinPath に通常のファイルが無ければ (初めて置くとき) 何も返さない。
+func (m *Manager) PlanKeepPrevious() ([]Step, error) {
+	info, err := os.Lstat(m.Layout.BinPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("service: %s を確かめられない: %w", m.Layout.BinPath, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil
+	}
+	return []Step{run("直前の版を残す (更新した版が動かなければ戻す)",
+		installPath, "-S", "-o", "root", "-g", "wheel", "-m", "755", m.Layout.BinPath, m.Layout.PreviousBinPath())}, nil
+}
+
+// PlanRestorePrevious は、PreviousBinPath に残した pochi を BinPath へ戻す操作を返す。残っていなければ何も返さない。
+// 戻したものは root が実行するので、sudoers で許すバイナリと同じく、隠しユーザーが書き換えられないことを確かめる。
+func (m *Manager) PlanRestorePrevious() ([]Step, error) {
+	prev := m.Layout.PreviousBinPath()
+	if _, err := os.Lstat(prev); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, fmt.Errorf("service: %s を確かめられない: %w", prev, err)
+	}
+	check := m.CheckBinary
+	if check == nil {
+		check = CheckSudoersBinary
+	}
+	if err := check(prev); err != nil {
+		return nil, fmt.Errorf("service: 直前の版 %s を戻せない: %w", prev, err)
+	}
+	return []Step{run("直前の版に戻す (一時ファイルに書いてから置き換える)",
+		installPath, "-S", "-o", "root", "-g", "wheel", "-m", "755", prev, m.Layout.BinPath)}, nil
+}
+
+// rootRegular は、path が root の所有の通常のファイルかを返す。無ければ false。
+func rootRegular(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("service: %s を確かめられない: %w", path, err)
+	}
+	uid, ok := ownerUID(info)
+	return ok && uid == 0 && info.Mode().IsRegular(), nil
+}
+
 // PlanRestart は、読み込まれているサービスを起こし直す操作を返す (置き換えたバイナリを読ませる)。
 // 読み込まれていなければ何も返さない。
 func (m *Manager) PlanRestart(ctx context.Context, label string) ([]Step, error) {
@@ -98,10 +148,13 @@ func (m *Manager) PlanTeardown(ctx context.Context) ([]Step, error) {
 		}
 	}
 
-	if info, err := os.Lstat(l.BinPath); err == nil {
-		// 置いたもの (root の所有の通常のファイル) だけを消す。同じ場所に別の手段で入れたものには触れない
-		if uid, ok := ownerUID(info); ok && uid == 0 && info.Mode().IsRegular() {
-			steps = append(steps, Step{Kind: StepRemoveFile, Desc: "pochi のバイナリを消す", Path: l.BinPath})
+	// 置いたもの (root の所有の通常のファイル) だけを消す。同じ場所に別の手段で入れたものには触れない
+	for _, bin := range []struct{ desc, path string }{
+		{"pochi のバイナリを消す", l.BinPath},
+		{"更新の前に残した pochi のバイナリを消す", l.PreviousBinPath()},
+	} {
+		if ok, _ := rootRegular(bin.path); ok {
+			steps = append(steps, Step{Kind: StepRemoveFile, Desc: bin.desc, Path: bin.path})
 		}
 	}
 	return steps, nil

@@ -45,6 +45,10 @@
     "doctor": {
       "description": "設定の抜けの検査 (pochi doctor) の結果。まだ調べていない・調べない動かし方のときは null。v1 にあとから足したので、古いエージェントの snapshot には無い (required に入れない)",
       "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/doctor" }]
+    },
+    "agent": {
+      "description": "この snapshot を配っているエージェントのプロセス。pochi install が、起こし直した版が動いているかを確かめるのに使う。分からない動かし方のときは null。v1 にあとから足したので、古いエージェントの snapshot には無い (required に入れない)",
+      "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/agent" }]
     }
   },
   "$defs": {
@@ -109,6 +113,14 @@
           "type": "array",
           "items": { "type": "string" }
         }
+      }
+    },
+    "agent": {
+      "type": "object",
+      "required": ["version", "startedAt"],
+      "properties": {
+        "version": { "type": "string", "description": "pochi の版 (先頭の v は付けない。pochi --version と同じ)。版の分からないビルドは 0.0.0" },
+        "startedAt": { "type": "string", "format": "date-time", "description": "プロセスが動き始めた時刻" }
       }
     }
   }

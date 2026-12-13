@@ -34,6 +34,9 @@ type Snapshot struct {
 	Sync Sync `json:"sync"`
 	// Doctor は設定の抜けの検査 (pochi doctor) の結果。まだ調べていない・調べない動かし方のときは null。
 	Doctor *Doctor `json:"doctor"`
+	// Agent は、この snapshot を配っているエージェントのプロセス。pochi install が、起こし直した版が動いているかを確かめるのに使う
+	// (docs/decisions/0028)。分からない動かし方のときは null。
+	Agent *Agent `json:"agent"`
 }
 
 // NewSnapshot は、type と v を埋め、配列を空にした Snapshot を返す。
@@ -145,6 +148,14 @@ type RecentJob struct {
 	Conclusion *Conclusion `json:"conclusion"`
 	// FinishedAt はジョブのステップがすべて終わった時刻 (UTC・秒単位)。
 	FinishedAt time.Time `json:"finishedAt"`
+}
+
+// Agent は、snapshot を配っているエージェントのプロセス。
+type Agent struct {
+	// Version は pochi の版 (先頭の v は付けない。pochi --version と同じ)。版の分からないビルドは 0.0.0。
+	Version string `json:"version"`
+	// StartedAt はプロセスが動き始めた時刻 (UTC・秒単位)。
+	StartedAt time.Time `json:"startedAt"`
 }
 
 // Doctor は設定の抜けの検査の結果。読み取り専用で広く配るものなので、説明・パス・直し方は載せない (docs/decisions/0032)。

@@ -7,5 +7,6 @@
   "recent": [],
   "host": null,
   "sync": { "status": "syncing", "revision": null, "checkedAt": null },
-  "doctor": null
+  "doctor": null,
+  "agent": { "version": "0.3.0", "startedAt": "2026-12-02T09:00:00Z" }
 }

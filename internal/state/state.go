@@ -63,6 +63,9 @@ type Options struct {
 	HookGrace        time.Duration
 	RunnerStaleAfter time.Duration
 	RecentLimit      int
+
+	// Agent は、snapshot の agent に載せるエージェントのプロセス。nil なら null。
+	Agent *protocol.Agent
 }
 
 // RunnerConfig は、このマシンに置くと決まっているランナー 1 つ。
@@ -124,6 +127,7 @@ type Model struct {
 	hookGrace        time.Duration
 	runnerStaleAfter time.Duration
 	recentLimit      int
+	agent            *protocol.Agent // 変わらないので、ロックの外で持つ
 
 	mu      sync.Mutex
 	machine protocol.Machine
@@ -222,6 +226,11 @@ func New(opts Options) *Model {
 	}
 	if m.recentLimit <= 0 {
 		m.recentLimit = DefaultRecentLimit
+	}
+	if opts.Agent != nil {
+		a := *opts.Agent
+		a.StartedAt = a.StartedAt.UTC().Truncate(time.Second)
+		m.agent = &a
 	}
 	return m
 }
@@ -672,6 +681,10 @@ func (m *Model) Snapshot() protocol.Snapshot {
 		snap.Host = &v
 	}
 	snap.Doctor = copyDoctor(m.doctor)
+	if m.agent != nil {
+		a := *m.agent
+		snap.Agent = &a
+	}
 
 	// 一瞬の状態。重なったら新しい方
 	var transient protocol.MachineState

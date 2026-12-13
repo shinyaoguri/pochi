@@ -143,3 +143,63 @@ func TestPlanTeardown(t *testing.T) {
 		}
 	})
 }
+
+// 置き換える前の版は、BinPath に通常のファイルがあるときだけ、root の所有で隣に残す。
+func TestPlanKeepPrevious(t *testing.T) {
+	m := newManager(t, &fakeCommander{})
+	m.Layout.BinPath = filepath.Join(t.TempDir(), "pochi")
+	if steps, err := m.PlanKeepPrevious(); err != nil || len(steps) != 0 {
+		t.Errorf("初めて置くとき: %q, %v", stepLines(steps), err)
+	}
+	if err := os.Symlink("/opt/homebrew/bin/pochi", m.Layout.BinPath); err != nil {
+		t.Fatal(err)
+	}
+	if steps, err := m.PlanKeepPrevious(); err != nil || len(steps) != 0 {
+		t.Errorf("リンクは残さない: %q, %v", stepLines(steps), err)
+	}
+	if err := os.Remove(m.Layout.BinPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(m.Layout.BinPath, []byte("古い pochi"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	steps, err := m.PlanKeepPrevious()
+	want := []string{Quote([]string{"/usr/bin/install", "-S", "-o", "root", "-g", "wheel", "-m", "755", m.Layout.BinPath, m.Layout.BinPath + ".previous"})}
+	if err != nil || !reflect.DeepEqual(stepLines(steps), want) {
+		t.Errorf("操作 = %q, %v, want %q", stepLines(steps), err, want)
+	}
+}
+
+// 直前の版は、残っていて、隠しユーザーが書き換えられない (sudoers で許すバイナリと同じ検査を通る) ときだけ戻す。
+func TestPlanRestorePrevious(t *testing.T) {
+	m := newManager(t, &fakeCommander{})
+	m.Layout.BinPath = filepath.Join(t.TempDir(), "pochi")
+	var checked []string
+	m.CheckBinary = func(bin string) error {
+		checked = append(checked, bin)
+		return nil
+	}
+	if steps, err := m.PlanRestorePrevious(); err != nil || len(steps) != 0 {
+		t.Errorf("残っていないとき: %q, %v", stepLines(steps), err)
+	}
+	if err := os.WriteFile(m.Layout.PreviousBinPath(), []byte("古い pochi"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	steps, err := m.PlanRestorePrevious()
+	want := []string{Quote([]string{"/usr/bin/install", "-S", "-o", "root", "-g", "wheel", "-m", "755", m.Layout.PreviousBinPath(), m.Layout.BinPath})}
+	if err != nil || !reflect.DeepEqual(stepLines(steps), want) {
+		t.Errorf("操作 = %q, %v, want %q", stepLines(steps), err, want)
+	}
+	if !reflect.DeepEqual(checked, []string{m.Layout.PreviousBinPath()}) {
+		t.Errorf("確かめたもの = %q", checked)
+	}
+	m.CheckBinary = func(string) error { return os.ErrPermission }
+	if _, err := m.PlanRestorePrevious(); err == nil {
+		t.Error("書き換えられうる直前の版を戻そうとした")
+	}
+	// 既定の検査 (CheckSudoersBinary) は、テストの一時ディレクトリ (root の所有でない) を通さない
+	m.CheckBinary = nil
+	if _, err := m.PlanRestorePrevious(); err == nil {
+		t.Error("root の所有でない直前の版を戻そうとした")
+	}
+}
