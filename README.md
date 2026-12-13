@@ -52,7 +52,7 @@ pochi 本体と表示アプリの修正は、次の順に進みます。
 
 1. **このリポジトリの main へのマージ** — まだどの Mac にも届きません
 2. **リリースの公開** — [Releases](https://github.com/shinyaoguri/pochi/releases) に配布物ができます。導入済みの Mac は、これだけでは変わりません
-3. **各 Mac への適用** — 管理者が Mac ごとに配布物を取り直し、`sudo ./pochi setup` で置き直します (表示アプリも入れ替えます)。
+3. **各 Mac への適用** — 管理者が Mac ごとに `sudo pochi setup` を実行すると、最新の版を取って確かめ、置き直します (表示アプリは別に入れ替えます)。
    手順は [導入・更新・取り除き の「更新する」](docs/guide/install.md#更新する)。設定リポジトリから更新を管理する仕組みは [#118](https://github.com/shinyaoguri/pochi/issues/118) で検討しています
 
 ## 構成

@@ -46,6 +46,8 @@ type setupDeps struct {
 	runAs func(ctx context.Context, username string, argv []string, stdout, stderr io.Writer) error
 	// check は、隠しユーザーの段で動作を確かめるところ (setup_check.go)。
 	check setupCheckDeps
+	// fetch は、適用する版を決め、違う版なら取得して引き継ぐところ (setup_fetch.go)。
+	fetch setupFetchDeps
 }
 
 // runSetup は `pochi setup` の入口。
@@ -74,13 +76,10 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 			d.fromSetup = true
 			return installMain(ctx, d, args, stdout, stderr)
 		},
-		runBinary: func(ctx context.Context, argv []string, stdout, stderr io.Writer) error {
-			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, stderr
-			return cmd.Run()
-		},
-		runAs: execAs(layout),
-		check: newSetupCheckDeps(layout),
+		runBinary: runInteractive,
+		runAs:     execAs(layout),
+		check:     newSetupCheckDeps(layout),
+		fetch:     newSetupFetchDeps(),
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -91,19 +90,24 @@ const setupUsage = `pochi setup — この Mac を organization のランナー�
 
 使い方:
   sudo ./pochi setup --org <org> [フラグ]     初めての Mac (展開した配布物の pochi で)
-  sudo pochi setup [フラグ]                  導入済みの Mac (直す・確かめる)
+  sudo pochi setup [フラグ]                  導入済みの Mac (更新する・直す・確かめる)
 
 次の段を順に行う。どの段も済んでいれば何もしないので、途中で止まっても同じコマンドをやり直せば続きから進む。
+  0. 版を確かめる: GitHub Releases の最新の版 (--version があればその版) が、この pochi の版と違えば、その版の配布物と
+                 SHA256SUMS を取って照合し、その版の pochi setup に引き継ぐ (以降の段は引き継いだ版が行う)。
+                 古い版へは --allow-downgrade が無ければ移らない。ジョブを実行中のランナーがあれば移らない。
+                 手元でビルドした pochi は、--version が無ければ取りに行かず、その pochi を置く
   1. 置く:       pochi install と同じ。自分を /usr/local/bin/pochi に置く (同じ内容なら何もしない)
   2. 初期設定:   置いた pochi で pochi init を行う (GitHub App・設定リポジトリ・隠しユーザー・ランナー・LaunchDaemon)
   3. 確かめる:   エージェントの応答・設定の同期・設定どおりのランナーが GitHub に接続したことを、期限まで待って確かめる。
                  確かめられなければ、未確認の項目を表示して失敗で終わる
-sudo を付けずに実行するか --dry-run を付けると、1 と 2 で行う操作を表示するだけで何も変えない。
-新しい版への更新は、新しい配布物の pochi で sudo ./pochi setup を実行する。
+sudo を付けずに実行するか --dry-run を付けると、行う操作を表示するだけで何も変えない (版を変えるときは、取得もしない)。
 
 フラグ:
   --org <org>             ランナーを登録する organization。初めての Mac では必須。
                           導入済みなら省ける (マシン側の設定から読む。違う organization を渡すと何も変えずに止まる)
+  --version <vX.Y.Z>      適用する版 (既定は GitHub Releases の最新)。いまの版を渡すと、GitHub から取らずに直す・確かめる
+  --allow-downgrade       いまより古い版へ移ることを認める
   --verify-timeout <時間>  3 の段で待つ時間 (既定は 5m)
   --dry-run               行う操作を表示するだけで、何も変えない
 
@@ -121,6 +125,8 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 	org := flags.String("org", "", "")
 	verifyTimeout := flags.Duration("verify-timeout", setupVerifyTimeout, "")
 	dryRun := flags.Bool("dry-run", false, "")
+	pin := flags.String("version", "", "")
+	allowDowngrade := flags.Bool("allow-downgrade", false, "")
 	// init に渡すものは、ここでは文字列として受けるだけで、確かめるのは init に任せる (確かめ方を 2 か所に持たない)
 	for _, name := range setupInitFlags {
 		if name == "allow-existing-runners" {
@@ -179,6 +185,7 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 		return fail(legacyLayoutError(layout))
 	}
 	saved, err := deps.loadMachine(layout.MachineFile)
+	initialized := err == nil
 	switch {
 	case err == nil:
 		if *org == "" {
@@ -200,6 +207,14 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 		}
 	default:
 		return fail(err)
+	}
+
+	// 適用する版がいまの版と違えば、その版を取って引き継ぐ (docs/decisions/0039)
+	if done, code := setupFetch(ctx, deps.fetch, setupFetchRequest{
+		pin: *pin, allowDowngrade: *allowDowngrade, apply: !*dryRun && deps.euid == 0, dryRun: *dryRun,
+		initialized: initialized, flags: flags,
+	}, stdout, stderr); done {
+		return code
 	}
 
 	initArgs := []string{"init", "--org", *org}
@@ -271,6 +286,13 @@ func setupPlan(ctx context.Context, deps setupDeps, initArgs []string, dryRun bo
 	}
 	fmt.Fprintln(stderr, "\npochi setup: 管理者権限が要るので何も実行していません。上の内容でよければ sudo を付けて実行し直してください")
 	return exitError
+}
+
+// runInteractive は argv を root のまま子プロセスとして実行し、入出力をそのままつなぐ。
+func runInteractive(ctx context.Context, argv []string, stdout, stderr io.Writer) error {
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, stderr
+	return cmd.Run()
 }
 
 // resolvePath は、リンクをたどった path を返す。たどれなければ path のまま。

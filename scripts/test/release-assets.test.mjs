@@ -42,6 +42,18 @@ test("手順に書いた配布物の名前は、build-release.sh の作るもの
   for (const name of assets) assert.ok(seen.has(name), `${name} を取る手順が README と docs/guide/ のどこにも無い`);
 });
 
+// pochi setup が取りに行く名前 (internal/dist の ArchiveName・SumsName)。改名し忘れると、更新が「配布物が無い」で止まる
+test("internal/dist が取る配布物は、build-release.sh の作るもの", () => {
+  const source = read("internal/dist/dist.go");
+  const constant = (name) => source.match(new RegExp(`\\b${name}\\s*=\\s*"([^"]+)"`))?.[1];
+  const assets = releaseAssets();
+  for (const name of ["ArchiveName", "SumsName"]) {
+    const value = constant(name);
+    assert.ok(value, `internal/dist/dist.go に ${name} の定数が無い`);
+    assert.ok(assets.has(value), `internal/dist の ${name} = ${value} は、build-release.sh が作らない`);
+  }
+});
+
 test("mentionedAssets は URL とファイル名の両方を拾う", () => {
   assert.deepEqual(
     mentionedAssets("curl -fLO https://github.com/o/r/releases/download/v0.1.0/SHA256SUMS\n`tar -xzf pochi-macos-x.tar.gz`、pochi.app は拾わない"),
