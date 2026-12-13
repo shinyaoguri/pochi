@@ -3,6 +3,7 @@
 ## 状態
 
 採用 (2026-12-11)。#57
+導入・更新の手順は、[0039](0039-setup-as-single-entry.md) で `sudo pochi setup` にまとめた。`pochi install` は setup の段として残る
 
 ## 文脈
 
@@ -100,6 +101,7 @@ sudoers を置くのは、pochi のバイナリと、根までのすべてのデ
 ## 影響
 
 - 導入は「ビルドする → `sudo ./pochi install` → `sudo pochi init --org <org>`」の 3 手になる。手順は [docs/guide/install.md](../guide/install.md)
+  → 配布物を用意したあとは `sudo ./pochi setup --org <org>` の 1 手にした ([0039](0039-setup-as-single-entry.md))
 - [0025](0025-init-and-machine-settings.md) の「影響」の 2 つ (配布のしかたを決めるときに `/usr/local/bin` に root の所有で置く・アンインストールが 1 つのコマンドになっていない) が解ける
 - `/usr/local/bin` を管理者の所有で使っている Mac (Intel の Mac の Homebrew) では、`pochi install` しても sudoers は置かれない。
   → [0037](0037-apple-silicon-only.md) で Intel の Mac を対象から外したので、起きなくなった。

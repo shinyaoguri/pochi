@@ -92,6 +92,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case service.RunnerUserCommand:
 		// 隠しサブコマンド。エージェントが sudo でランナーのユーザーとして呼ぶ (docs/decisions/0036)。使い方には載せない
 		return runRunnerUser(fs.Args()[1:], os.Stdin, stdout, stderr)
+	case "setup":
+		return runSetup(fs.Args()[1:], stdout, stderr)
 	case "init":
 		return runInit(fs.Args()[1:], stdout, stderr)
 	case "install":
@@ -112,8 +114,9 @@ func usage(w io.Writer, fs *flag.FlagSet) {
   pochi [フラグ] <サブコマンド>
 
 サブコマンド:
-  install   pochi を /usr/local/bin に root の所有で置く (導入と更新。sudo ./pochi install)
-  init      この Mac を organization のランナーにする (最初の 1 回の設定。pochi init --help)
+  setup     この Mac を organization のランナーにする・更新する・直す (導入の入口。pochi setup --help)
+  install   pochi を /usr/local/bin に root の所有で置く (setup の段の 1 つ。sudo ./pochi install)
+  init      この Mac を初期設定する (setup の段の 1 つ。pochi init --help)
   uninstall pochi init と pochi install の逆を行う (pochi uninstall --help)
   agent     常駐エージェントを起動し、状態を配る (pochi agent --help)
   validate  設定リポジトリを検査する (pochi validate --help)

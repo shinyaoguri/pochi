@@ -51,25 +51,42 @@ func newVerifyDeps() verifyDeps {
 
 // fetchAgentState は、状態の配信 (url) から snapshot を読み、agent を返す。
 func fetchAgentState(ctx context.Context, client *http.Client, url string) (*protocol.Agent, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s が %s を返した", url, resp.Status)
-	}
 	var snap struct {
 		Agent *protocol.Agent `json:"agent"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&snap); err != nil {
-		return nil, fmt.Errorf("%s の本文を読めない: %w", url, err)
+	if err := getState(ctx, client, url, &snap); err != nil {
+		return nil, err
 	}
 	return snap.Agent, nil
+}
+
+// fetchSnapshot は、状態の配信 (url) から snapshot 全体を読む (`pochi setup` の確かめる段)。
+func fetchSnapshot(ctx context.Context, client *http.Client, url string) (*protocol.Snapshot, error) {
+	var snap protocol.Snapshot
+	if err := getState(ctx, client, url, &snap); err != nil {
+		return nil, err
+	}
+	return &snap, nil
+}
+
+// getState は、状態の配信 (url) を GET し、本文の JSON を v に読む。
+func getState(ctx context.Context, client *http.Client, url string, v any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s が %s を返した", url, resp.Status)
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(v); err != nil {
+		return fmt.Errorf("%s の本文を読めない: %w", url, err)
+	}
+	return nil
 }
 
 // waitAgent は、エージェントが応答し、accept が受け入れるまで待つ。期限を過ぎたら、最後に見たものを誤りにして返す。

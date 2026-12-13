@@ -130,6 +130,7 @@ const initUsage = `pochi init — この Mac を organization のセルフホス
 どの段も「済んでいるか」を確かめてから進むので、途中で止まっても同じコマンドをやり直せば続きから進む。
 sudo を付けずに実行するか --dry-run を付けると、行う操作を表示するだけで何も変えない。
 同じ Mac で init が動いている間に重ねて実行すると、後の方は何もせずに止まる (先の init が終わってからやり直す)。
+ふだんの導入は、pochi を置くことから動作の確認までを続けて行う sudo ./pochi setup を使う (pochi setup --help)。
 
 GitHub App の作成とインストールは、この Mac のブラウザで行う (GitHub の画面を 2 回進める)。
 設定リポジトリは、sudo した管理者の gh の認証 (gh auth token) で、App を作る前に organization に作り、

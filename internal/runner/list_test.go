@@ -129,3 +129,30 @@ func TestRegisteredNamesPageLimit(t *testing.T) {
 		t.Errorf("リクエストが %d 回", len(*queries))
 	}
 }
+
+// Registered は、名前と一緒に GitHub での状態 (status・busy) を返す。
+func TestRegistered(t *testing.T) {
+	m, _ := runnersServer(t, nil, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"total_count":3,"runners":[`+
+			`{"id":1,"name":"mac-1","status":"online","busy":false},`+
+			`{"id":2,"name":"mac-2","status":"online","busy":true},`+
+			`{"id":3,"name":"mac-3","status":"offline","busy":false}]}`)
+	})
+	got, err := m.Registered(context.Background(), "mylab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Registration{
+		{Name: "mac-1", Status: "online"},
+		{Name: "mac-2", Status: "online", Busy: true},
+		{Name: "mac-3", Status: "offline"},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %+v\nwant %+v", got, want)
+	}
+	for i, wantOnline := range []bool{true, true, false} {
+		if got[i].Online() != wantOnline {
+			t.Errorf("%s の Online() = %v。want %v", got[i].Name, got[i].Online(), wantOnline)
+		}
+	}
+}
