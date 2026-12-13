@@ -581,3 +581,19 @@ func TestUninstallNothingInstalled(t *testing.T) {
 		t.Errorf("終了コード = %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
 	}
 }
+
+// setup の段として呼ばれたときは、次に打つコマンド (init) を案内しない (setup が続けて行う)。
+func TestInstallFromSetupOmitsInitHint(t *testing.T) {
+	f := newInstallFixture(t)
+	f.deps.fromSetup = true
+	code, stdout, stderr := f.install()
+	if code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+	}
+	if strings.Contains(stdout, "sudo pochi init") {
+		t.Errorf("init を案内した: %q", stdout)
+	}
+	if len(f.cmd.mutations()) == 0 {
+		t.Error("バイナリを置いていない")
+	}
+}

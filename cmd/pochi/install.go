@@ -44,6 +44,8 @@ type installDeps struct {
 	planBinary func(src string) ([]service.Step, error)
 	// verify は、更新したエージェントを確かめ、だめなら戻すところ (install_verify.go)。
 	verify verifyDeps
+	// fromSetup は、`pochi setup` の段として呼ばれたか。そのときは、次に打つコマンドの案内を出さない (setup が続けて行う)。
+	fromSetup bool
 }
 
 func newInstallDeps() installDeps {
@@ -111,6 +113,7 @@ sudoers (エージェントがランナーの LaunchDaemon を増減するため
 
 sudo を付けずに実行するか --dry-run を付けると、行う操作を表示するだけで何も変えない。
 初めて入れたあとは sudo pochi init --org <org> で初期設定する。
+ふだんの導入・更新は、置くことから確かめることまでを続けて行う sudo ./pochi setup を使う (pochi setup --help)。
 `
 
 func installMain(ctx context.Context, deps installDeps, args []string, stdout, stderr io.Writer) int {
@@ -232,7 +235,7 @@ func installMain(ctx context.Context, deps installDeps, args []string, stdout, s
 				return fail(err)
 			}
 		}
-		if len(steps) == 0 {
+		if len(steps) == 0 || deps.fromSetup {
 			return exitOK
 		}
 		fmt.Fprintf(stdout, `
