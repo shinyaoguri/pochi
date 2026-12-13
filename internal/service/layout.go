@@ -73,6 +73,13 @@ type Layout struct {
 	// SudoersFile は、隠しユーザーに LaunchDaemon の登録と解除だけを許す sudoers の drop-in (docs/decisions/0025)。
 	// sudo は名前に `.` を含むファイルを読まないので、拡張子を付けない。
 	SudoersFile string
+	// InitLockFile は、root として動く `pochi init` が、終わるまで flock で持つ鍵 (docs/decisions/0025)。
+	// 同じ Mac の init が重ならないようにする。置き場 (DataDir) ができる前から要るので、root の持ち物の場所に置く。
+	// 中身は使わない。鍵はプロセスが終われば外れるので、ファイルが残っていてもよい
+	InitLockFile string
+	// InitStageLockFile は、User として動く init の段 (root が起こしたものも、直接呼ばれたものも) が持つ鍵。
+	// root の鍵とは分ける (root が鍵を持ったまま、同じコマンドを User として起こすため)
+	InitStageLockFile string
 }
 
 // PreviousBinPath は、`pochi install` が置き換える前の pochi を残す場所 (BinPath の隣。docs/decisions/0028)。
@@ -102,6 +109,9 @@ func DefaultLayout() Layout {
 		LaunchDaemonsDir: "/Library/LaunchDaemons",
 		BinPath:          "/usr/local/bin/pochi",
 		SudoersFile:      "/etc/sudoers.d/pochi",
+		// /var/run は起動のたびに空になる。鍵が意味を持つのは動いている間だけなので、それでよい
+		InitLockFile:      "/var/run/pochi-init.lock",
+		InitStageLockFile: "/var/pochi/home/init.lock",
 	}
 }
 

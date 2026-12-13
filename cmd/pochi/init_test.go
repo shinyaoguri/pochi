@@ -51,9 +51,14 @@ func (g *fakeInitGitHub) AddRunner(_ context.Context, spec runner.Spec) (runner.
 	if g.failAdd == len(g.added) {
 		return runner.Instance{}, errors.New("config.sh が失敗した")
 	}
-	entries, _ := os.ReadDir(g.layout.RunnersDir)
+	return placeRunner(g.layout, spec)
+}
+
+// placeRunner は、spec のランナーを登録済みとして置き場に置く (印だけ)。
+func placeRunner(layout service.Layout, spec runner.Spec) (runner.Instance, error) {
+	entries, _ := os.ReadDir(layout.RunnersDir)
 	name := fmt.Sprintf("%s-%d", spec.MachineID, len(entries)+1)
-	dir := g.layout.RunnerDir(name)
+	dir := layout.RunnerDir(name)
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return runner.Instance{}, err
 	}
@@ -112,6 +117,8 @@ func newInitFixture(t *testing.T) *initFixture {
 	layout.HookInboxDir = filepath.Join(root, "hooks", "inbox")
 	layout.MachineFile = filepath.Join(root, "machine.json")
 	layout.SudoersFile = filepath.Join(root, "sudoers.d", "pochi")
+	layout.InitLockFile = filepath.Join(root, "init.lock")
+	layout.InitStageLockFile = filepath.Join(root, "init-stage.lock")
 	layout.LaunchDaemonsDir = filepath.Join(root, "LaunchDaemons")
 	layout.LogDir = filepath.Join(root, "Logs")
 	for _, dir := range []string{layout.RunnersDir, layout.SecretsDir, layout.LaunchDaemonsDir, layout.LogDir, filepath.Dir(layout.SudoersFile)} {
@@ -181,6 +188,17 @@ func (f *initFixture) run(args ...string) (code int, stdout, stderr string) {
 	if all := out.String() + errOut.String(); strings.Contains(all, "PRIVATE KEY") {
 		f.t.Errorf("出力に秘密鍵が出ている:\n%s", all)
 	}
+	return code, out.String(), errOut.String()
+}
+
+// runAsUser は、user として (root でなく) init を実行する。sudo -u <user> pochi init で直接呼んだ形。
+func (f *initFixture) runAsUser(user string, args ...string) (code int, stdout, stderr string) {
+	f.t.Helper()
+	deps := f.deps
+	deps.euid = 250
+	deps.username = func() (string, error) { return user, nil }
+	var out, errOut bytes.Buffer
+	code = initMain(context.Background(), deps, args, &out, &errOut)
 	return code, out.String(), errOut.String()
 }
 
@@ -956,6 +974,179 @@ func TestInitStopsOnLegacyLayout(t *testing.T) {
 			checkAll(t, "stderr", errOut, tt.want)
 			if got := f.cmd.mutations(); len(got) != 0 {
 				t.Errorf("止まる前に状態を変えた: %q", got)
+			}
+		})
+	}
+}
+
+// 同じ Mac の init が重なっても、ランナーを設定の数より多く登録しない (#122)。
+// 先に動いた方が設定を待っている間 (SyncConfig の中) に、後発の init を最後まで動かす。
+// 後発は、sudo pochi init (root) でも、sudo -u _pochi pochi init (隠しユーザーの段を直接) でも止まる。
+func TestInitOverlappingRuns(t *testing.T) {
+	for _, later := range []string{"root", "_pochi"} {
+		t.Run(later, func(t *testing.T) {
+			f := newInitFixture(t)
+			var (
+				ran               bool
+				code              int
+				laterOut, laterEr string
+			)
+			f.gh.sync = []func() (*config.Config, error){func() (*config.Config, error) {
+				if !ran {
+					ran = true
+					if later == "root" {
+						code, laterOut, laterEr = f.run("--org", "mylab")
+					} else {
+						code, laterOut, laterEr = f.runAsUser("_pochi", "--org", "mylab")
+					}
+				}
+				return goodConfig()
+			}}
+			first, out, errOut := f.run("--org", "mylab")
+			if first != exitOK {
+				t.Fatalf("先発の終了コード = %d (stderr: %s)\n%s", first, errOut, out)
+			}
+			if !ran {
+				t.Fatal("後発の init を動かせていない")
+			}
+			if code != exitError {
+				t.Errorf("後発の終了コード = %d、want %d\nstdout: %s\nstderr: %s", code, exitError, laterOut, laterEr)
+			}
+			checkAll(t, "後発の stderr", laterEr, "ほかの pochi init が動いています", "同じコマンドをやり直してください")
+			if len(f.created) != 1 || len(f.gh.added) != 1 {
+				t.Errorf("重複した: createApp %d 回、AddRunner %d 回", len(f.created), len(f.gh.added))
+			}
+			list, err := f.deps.local.List()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(list) != 1 {
+				t.Errorf("手元のランナー = %+v、1 台のはず", list)
+			}
+
+			// 先発が終われば鍵は外れていて、やり直しても何も増えない
+			f.markLoaded()
+			f.cmd.calls = nil
+			code, out, errOut = f.run("--org", "mylab")
+			if code != exitOK {
+				t.Fatalf("やり直しの終了コード = %d (stderr: %s)", code, errOut)
+			}
+			if len(f.created) != 1 || len(f.gh.added) != 1 {
+				t.Errorf("やり直しで増えた: createApp %d 回、AddRunner %d 回", len(f.created), len(f.gh.added))
+			}
+			checkAll(t, "やり直しの stdout", out, "ランナーは pochi.yaml の数だけそろっています")
+		})
+	}
+}
+
+// 鍵を取る前に読んだマシン側の設定は使わない。読んでから鍵を取るまでの間に先の init が終わったら、
+// その結果 (作った App) を読み直して続きから進む (#122)。
+func TestInitRereadsMachineAfterLock(t *testing.T) {
+	f := newInitFixture(t)
+	username := f.deps.username
+	ran := false
+	// username は、マシン側の設定を読んだあと・鍵を取る前に呼ばれる。そこで先の init を最後まで動かす
+	f.deps.username = func() (string, error) {
+		if !ran {
+			ran = true
+			if code, _, errOut := f.run("--org", "mylab"); code != exitOK {
+				t.Fatalf("先の init の終了コード = %d (stderr: %s)", code, errOut)
+			}
+		}
+		return username()
+	}
+	code, out, errOut := f.run("--org", "mylab")
+	if code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)\n%s", code, errOut, out)
+	}
+	if len(f.created) != 1 || len(f.gh.added) != 1 {
+		t.Errorf("重複した: createApp %d 回、AddRunner %d 回", len(f.created), len(f.gh.added))
+	}
+	checkAll(t, "stdout", out, "済み (App ID 123456)")
+}
+
+// 設定を待っている間に、動いているエージェントがランナーを補ったら、その分は足さない (#122)。
+// 待つ前に取った一覧ではなく、待った後に取り直した一覧で、足りない分を決める。
+func TestInitRelistsRunnersAfterWaitingForConfig(t *testing.T) {
+	f := newInitFixture(t)
+	f.gh.sync = []func() (*config.Config, error){
+		func() (*config.Config, error) {
+			// エージェントのリコンサイルが、設定どおりのランナーを 1 つ置いた
+			if _, err := placeRunner(f.layout, runner.Spec{MachineID: "mac-mini", Scope: "org:mylab", Group: config.DefaultRunnerGroup}); err != nil {
+				t.Fatal(err)
+			}
+			return accessFailure()
+		},
+		goodConfig,
+	}
+	code, out, errOut := f.run("--org", "mylab")
+	if code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)\n%s", code, errOut, out)
+	}
+	if len(f.gh.added) != 0 {
+		t.Errorf("待つ前の一覧で足した: AddRunner = %+v", f.gh.added)
+	}
+	checkAll(t, "stdout", out, "ランナーは pochi.yaml の数だけそろっています")
+	// エージェントが置いたランナーも、LaunchDaemon として登録する
+	if _, err := os.Stat(f.layout.PlistPath("io.github.shinyaoguri.pochi.runner.mac-mini-1")); err != nil {
+		t.Errorf("ランナーの plist が無い: %v", err)
+	}
+}
+
+// 鍵を持つ init がいる間は、root でも隠しユーザーでも、何も変えずに止まる。
+// 先に動いていた方が異常終了したら (鍵のファイルが残っていても)、同じコマンドで続けられる。
+func TestInitLock(t *testing.T) {
+	for _, tc := range []struct {
+		user string
+		lock func(service.Layout) string
+	}{
+		{"root", func(l service.Layout) string { return l.InitLockFile }},
+		{"_pochi", func(l service.Layout) string { return l.InitStageLockFile }},
+	} {
+		t.Run(tc.user, func(t *testing.T) {
+			f := newInitFixture(t)
+			if tc.user == "_pochi" {
+				// 隠しユーザーの段は、マシン側の設定と鍵が済んでから
+				if code, _, errOut := f.run("--org", "mylab"); code != exitOK {
+					t.Fatalf("1 回目の終了コード = %d (stderr: %s)", code, errOut)
+				}
+				if err := os.RemoveAll(f.layout.RunnerDir("mac-mini-1")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, synced, created := len(f.gh.added), f.gh.synced, len(f.created)
+			f.cmd.calls = nil
+			run := func() (int, string, string) {
+				if tc.user == "root" {
+					return f.run("--org", "mylab")
+				}
+				return f.runAsUser(tc.user, "--org", "mylab")
+			}
+
+			release, err := lockFile(tc.lock(f.layout))
+			if err != nil {
+				t.Fatal(err)
+			}
+			code, out, errOut := run()
+			if code != exitError {
+				t.Errorf("鍵があるときの終了コード = %d (stdout: %s)", code, out)
+			}
+			checkAll(t, "stderr", errOut, "ほかの pochi init が動いています", tc.lock(f.layout))
+			if len(f.cmd.mutations()) > 0 || len(f.created) != created || len(f.gh.added) != before || f.gh.synced != synced {
+				t.Errorf("鍵があるのに進めた: 実行 %q、createApp %d 回、AddRunner %d 回、SyncConfig %d 回",
+					f.cmd.mutations(), len(f.created)-created, len(f.gh.added)-before, f.gh.synced-synced)
+			}
+
+			// 鍵を持っていたプロセスが終わった (ファイルは残る)
+			release()
+			if _, err := os.Stat(tc.lock(f.layout)); err != nil {
+				t.Fatalf("鍵のファイルが無い: %v", err)
+			}
+			if code, out, errOut := run(); code != exitOK {
+				t.Fatalf("鍵が外れた後の終了コード = %d (stderr: %s)\n%s", code, errOut, out)
+			}
+			if len(f.gh.added) != before+1 {
+				t.Errorf("AddRunner %d 回、want %d", len(f.gh.added), before+1)
 			}
 		})
 	}
