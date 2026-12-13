@@ -297,12 +297,12 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 		run(func() { watchDoctor(ctx, deps.doctor, deps.clock, model, logger) })
 	}
 
-	// 負荷。対応していない OS では値なしのまま (snapshot の host は null) 動き続ける
+	// 負荷。取れないビルド (darwin 以外か、cgo 無し) では値なしのまま (snapshot の host は null) 動き続ける
 	hostErrors := newRepeated(logger, "負荷を取れません: ", "負荷を取れるようになりました")
 	sampler := host.NewSampler(append([]host.Option{host.WithOnError(hostErrors.report)}, deps.samplerOptions...)...)
 	run(func() {
 		if err := sampler.Run(ctx); errors.Is(err, host.ErrUnsupported) {
-			logger.Print("この OS では負荷を取れません。host は null のまま配ります")
+			logger.Print("このビルドでは負荷を取れません (darwin 以外か、cgo 無しでビルドした)。host は null のまま配ります")
 		}
 	})
 

@@ -355,7 +355,7 @@ func TestAgentWithoutHostLoad(t *testing.T) {
 	if got := <-code; got != exitOK {
 		t.Errorf("終了コード = %d", got)
 	}
-	if !strings.Contains(stderr.String(), "この OS では負荷を取れません") {
+	if !strings.Contains(stderr.String(), "このビルドでは負荷を取れません") {
 		t.Errorf("stderr = %q", stderr.String())
 	}
 }

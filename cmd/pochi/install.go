@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/shinyaoguri/pochi/internal/host"
 	"github.com/shinyaoguri/pochi/internal/machine"
 	"github.com/shinyaoguri/pochi/internal/runner"
 	"github.com/shinyaoguri/pochi/internal/service"
@@ -24,7 +25,9 @@ import (
 type installDeps struct {
 	goos   string
 	goarch string
-	euid   int
+	// hostSupported は、この pochi が負荷を取れるビルドか (host.Supported)。
+	hostSupported bool
+	euid          int
 	// executable は、いま動いている pochi の場所を返す。
 	executable func() (string, error)
 	service    *service.Manager
@@ -41,13 +44,14 @@ type installDeps struct {
 func newInstallDeps() installDeps {
 	layout := service.DefaultLayout()
 	return installDeps{
-		goos:       runtime.GOOS,
-		goarch:     runtime.GOARCH,
-		euid:       os.Geteuid(),
-		executable: os.Executable,
-		service:    &service.Manager{Layout: layout, Cmd: service.ExecCommander{}},
-		local:      &runner.Manager{Layout: layout},
-		runAs:      execAs(layout),
+		goos:          runtime.GOOS,
+		goarch:        runtime.GOARCH,
+		hostSupported: host.Supported,
+		euid:          os.Geteuid(),
+		executable:    os.Executable,
+		service:       &service.Manager{Layout: layout, Cmd: service.ExecCommander{}},
+		local:         &runner.Manager{Layout: layout},
+		runAs:         execAs(layout),
 		legacyRunners: func() (bool, error) {
 			return legacyRunnersDir(layout)
 		},
@@ -60,6 +64,16 @@ func newInstallDeps() installDeps {
 func checkAppleSilicon(goarch string) error {
 	if goarch != "arm64" {
 		return fmt.Errorf("Apple シリコン (M1 以上) の Mac でだけ使えます (この pochi は %s 向け)。Intel の Mac は対象にしていません", goarch)
+	}
+	return nil
+}
+
+// checkHostSampling は、この pochi が負荷を取れないビルド (cgo 無しでビルドした darwin) なら誤りを返す。
+// そのまま置くと、エージェントが負荷を配らないまま黙って動く (#111)。
+func checkHostSampling(supported bool) error {
+	if !supported {
+		return errors.New("この pochi は負荷を取れないビルドです (cgo 無しでビルドされた)。" +
+			"Xcode Command Line Tools を入れてビルドし直すか、GitHub Releases の配布物を使ってください")
 	}
 	return nil
 }
@@ -116,6 +130,9 @@ func installMain(ctx context.Context, deps installDeps, args []string, stdout, s
 		return exitError
 	}
 	if err := checkAppleSilicon(deps.goarch); err != nil {
+		return fail(err)
+	}
+	if err := checkHostSampling(deps.hostSupported); err != nil {
 		return fail(err)
 	}
 
