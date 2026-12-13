@@ -10,11 +10,8 @@ Mac ごとに次の 2 つを organization に用意します。
 
 - **GitHub App** — その Mac のエージェントが、ランナーを登録し、設定リポジトリとジョブの情報を読むためのもの。`pochi init` がブラウザで作ります
 - **設定リポジトリ** — その Mac のランナーの構成 (`pochi.yaml`) とキャラクター (`display/`) の正本。
-  [pochi-config-template](https://github.com/shinyaoguri/pochi-config-template) から作ります。`pochi init` も作り方を表示します
-
-  ```bash
-  gh repo create <org>/pochi-config-<マシン ID> --private --template shinyaoguri/pochi-config-template
-  ```
+  管理者が Mac の `gh` にログインしていれば、`pochi init` が [pochi-config-template](https://github.com/shinyaoguri/pochi-config-template) から作り、
+  その Mac の `pochi.yaml` を書きます。`gh` が使えないときは、`pochi init` が作り方を表示します
 
 対象は Apple シリコン (M1 以上) の Mac です。どの Mac も同じ手順で、ほかの Mac とは独立して管理します。
 

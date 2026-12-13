@@ -9,6 +9,8 @@ pochi を Mac に入れて、organization のセルフホストランナーに�
   ランナーにする Mac ごとに 1 回ずつ行う。CI で確かめているのは macOS 26 だけ
 - その Mac の管理者アカウント (`sudo` を使う)
 - ランナーを登録する organization の管理者 (GitHub App を作ってインストールする)
+- (推奨) その管理者として、Mac の [GitHub CLI (`gh`)](https://cli.github.com/) にログインしていること (`gh auth login`)。
+  init が設定リポジトリを作り、`pochi.yaml` を書くのに使います。無くても導入できます (設定リポジトリを手で作る流れになります)
 
 ## 1. pochi を用意する
 
@@ -84,19 +86,34 @@ Homebrew (`/opt/homebrew/bin`) や `go install` で入れた pochi では、`sud
 sudo pochi init --org <org>
 ```
 
-この Mac 専用の GitHub App の作成 (ブラウザで 2 画面)、設定リポジトリの用意 (作り方が表示される)、
+この Mac 専用の GitHub App の作成 (ブラウザで 2 画面)、設定リポジトリの用意、
 `_pochi` (エージェント) と `_pochirunner` (ジョブ) のユーザー・ランナー・LaunchDaemon までを続けて行います。途中で止まっても、同じコマンドをやり直せば続きから進みます。同じ Mac で init が動いている間に重ねて実行すると、後から実行した方は何もせずに止まります。
-詳しくは `pochi init --help` と [ADR-0025](../decisions/0025-init-and-machine-settings.md)。
+詳しくは `pochi init --help`・[ADR-0025](../decisions/0025-init-and-machine-settings.md)・[ADR-0038](../decisions/0038-init-prepares-config-repo-with-admin-gh.md)。
+
+### 設定リポジトリ
+
+管理者が `gh` にログインしていれば、init は sudo した管理者の認証 (`gh auth token`) を使って、次を行います。
+認証は init の間だけ使い、どこにも保存しません。
+
+1. App を作る前に、organization に private な設定リポジトリ (既定の名前は `pochi-config-<マシン ID>`) を、
+   template ([`shinyaoguri/pochi-config-template`](https://github.com/shinyaoguri/pochi-config-template)) から作ります。既にあれば、そのまま使います
+2. App を作ったら、その App ID とマシン ID を入れた `pochi.yaml` を書きます。template の仮の値 (`id: my-mac`・`app_id: 1`) のままなら、その値だけを書き換えます。
+   既にこの Mac の設定になっていれば書かず、別のマシンの設定なら書き換えません
+3. App を "Only select repositories" でインストールしていれば、設定リポジトリをインストール先に入れます
+
+`gh` が無い・ログインしていない・organization にリポジトリを作る権限が無いときは、その理由を表示して、作り方を表示する流れに戻ります。
+表示に従ってブラウザで作り、表示された `pochi.yaml` を置き、App のインストール先に足すと、そのまま続きから進みます。
+
+同じ名前のリポジトリがあるのに管理者の認証で読めないときは、init は止まります。アクセス権を確かめるか、`--config-repo <名前>` で別の名前を指してやり直してください。
 
 ### App をインストールするリポジトリ
 
 App のインストール画面では、"All repositories" でなく **"Only select repositories"** を選び、次だけを入れます。
 
-- この Mac の設定リポジトリ (必須。既定の名前は `pochi-config-<マシン ID>`)
+- この Mac の設定リポジトリ (必須。init が App より先に作るので、一覧から選べます。選び忘れても、管理者の認証が使えれば init が足します)
 - ジョブ名・URL・結果を画面に出したい、このランナーを使うリポジトリ (任意。入れないと、そのジョブは誰の・どのリポジトリかだけが出ます)
 
-初めての初期設定では、App をインストールする時点で設定リポジトリはまだありません (作るのはそのあとの段です)。
-インストール画面では選べるリポジトリだけを入れておき、設定リポジトリを作ったら、init が表示するインストールの設定画面
+設定リポジトリを手で作る流れになったときは、作ったあとで、init が表示するインストールの設定画面
 (`https://github.com/organizations/<org>/settings/installations/<番号>`) で、インストール先に足してください。
 足すまで、init は設定リポジトリを読めずに待ち続けます。足せば、そのまま続きから進みます。
 

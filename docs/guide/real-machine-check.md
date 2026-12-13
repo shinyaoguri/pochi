@@ -44,7 +44,12 @@ sudo pochi init --org <試験用の org>
 - [ ] root で起こした `open` が、ログインしている管理者のブラウザで GitHub の App 作成画面を開く (開かなくても URL が表示される) `[0025]`
 - [ ] App の作成とインストールを終えると先へ進む。`_pochi` に切り替えた段が `/usr/local/bin/pochi` を実行でき、`/var/pochi` を読み書きできる
   (`syscall.Credential` での切り替えと、`user.Lookup("_pochi")` が隠しユーザーを引けること) `[0025]`
-- [ ] 設定リポジトリの作り方が表示され、作ると先へ進む
+- [ ] 管理者が `gh` にログインしていれば、App の作成画面より前に、設定リポジトリが private で template から作られる。
+  root から管理者の uid に下げた gh が、ログインキーチェーンのトークンを読めること (読めなければ「設定リポジトリは用意しません」と理由が出る) `[0038]`
+- [ ] App のインストール画面で、設定リポジトリを選べる。App の作成後、`pochi.yaml` がこのマシンの値 (マシン ID・App ID・ランナー 1 つ) で書かれ、
+  `pochi init` のコミットが 1 つ入る。"Only select repositories" で設定リポジトリを選ばずにインストールしても、インストール先に入る `[0038]`
+- [ ] 同じコマンドをやり直しても、設定リポジトリに新しいコミットが入らない `[0038]`
+- [ ] `gh auth logout` した状態 (か、`--template ""`・既にあるリポジトリを `--config-repo` で指す場合) でも、作り方が表示され、作ると先へ進む
 - [ ] ランナーが 1 つ登録される。`_pochi` の段から `sudo -n -u _pochirunner /usr/local/bin/pochi runner-user add` に切り替え、
   `_pochirunner` の環境 (ログインシェルが `/usr/bin/false`・ホームが `/var/pochi/runner-home`) で `config.sh` が登録を終える `[0020]`・`[0036]`
 - [ ] organization の Settings > Actions > Runners で、`<マシン ID>-1` がオンラインになる `[0020]`
