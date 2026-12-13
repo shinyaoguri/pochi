@@ -107,6 +107,37 @@ func (f *installFixture) installAgent(t *testing.T, bin string) {
 	f.cmd.loaded[agentLabel] = ""
 }
 
+// useASCIIBinPath は、バイナリの置き場を英数字だけのパスにする。sudoers に書けるパスは英数字と記号の一部だけで、
+// t.TempDir() はテスト名 (日本語) を含むので、別に取る。
+func (f *installFixture) useASCIIBinPath(t *testing.T) {
+	t.Helper()
+	ascii, err := os.MkdirTemp("", "pochi-install")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(ascii) })
+	f.layout.BinPath = filepath.Join(ascii, "pochi")
+	f.deps.service.Layout.BinPath = f.layout.BinPath
+}
+
+// placed は、置き場に root の所有で同じ内容のバイナリが置かれた形にする (テストは root で動かず、
+// recordingCommander は install を実行しないので、計画が空になるところだけを作る)。
+// 呼び出しの記録と、失敗させるコマンドも消す。
+func (f *installFixture) placed() {
+	f.deps.planBinary = func(string) ([]service.Step, error) { return nil, nil }
+	f.cmd.failOn = ""
+	f.cmd.calls = nil
+}
+
+func (f *installFixture) pending(t *testing.T) bool {
+	t.Helper()
+	pending, err := installPending(installPendingPath(f.layout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pending
+}
+
 func installLine(src, dst string) string {
 	return service.Quote([]string{"/usr/bin/install", "-S", "-o", "root", "-g", "wheel", "-m", "755", src, dst})
 }
@@ -186,14 +217,7 @@ func TestInstallRefreshesAgent(t *testing.T) {
 
 	t.Run("別の場所のバイナリで入っていれば、置いた場所へ入れ直す", func(t *testing.T) {
 		f := newInstallFixture(t)
-		// sudoers に書けるパスは英数字と記号の一部だけ。t.TempDir() はテスト名 (日本語) を含むので、別に取る
-		ascii, err := os.MkdirTemp("", "pochi-install")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { os.RemoveAll(ascii) })
-		f.layout.BinPath = filepath.Join(ascii, "pochi")
-		f.deps.service.Layout.BinPath = f.layout.BinPath
+		f.useASCIIBinPath(t)
 		f.installAgent(t, "/opt/homebrew/bin/pochi")
 		code, _, stderr := f.install()
 		if code != exitOK {
@@ -213,6 +237,123 @@ func TestInstallRefreshesAgent(t *testing.T) {
 			t.Errorf("sudoers = %q (%v)", sudoers, err)
 		}
 	})
+}
+
+// 置いたあとの起こし直し (kickstart -k) に失敗したら、同じ内容のやり直しで起こし直しだけを行う (#121)。
+func TestInstallResumesAfterRestartFailure(t *testing.T) {
+	f := newInstallFixture(t)
+	f.installAgent(t, f.layout.BinPath)
+	f.cmd.failOn = "launchctl kickstart"
+	code, _, stderr := f.install()
+	if code != exitError || !strings.Contains(stderr, "同じコマンドをやり直す") {
+		t.Fatalf("終了コード = %d、stderr:\n%s", code, stderr)
+	}
+	if !f.pending(t) {
+		t.Fatal("起こし直せなかったのに、更新中の印が無い")
+	}
+
+	f.placed()
+	code, stdout, stderr := f.install()
+	if code != exitOK {
+		t.Fatalf("やり直しの終了コード = %d (stderr: %s)", code, stderr)
+	}
+	check(t, "stdout", stdout, "前回の更新はエージェントを起こし直す前に止まっています")
+	if got := f.cmd.mutations(); !hasCall(got, "launchctl kickstart -k system/"+agentLabel) {
+		t.Errorf("起こし直していない: %q", got)
+	}
+	if f.pending(t) {
+		t.Error("起こし直したのに、更新中の印が残っている")
+	}
+
+	// 済んだあとは、正常な再実行として何もしない
+	f.cmd.calls = nil
+	if code, stdout, _ := f.install(); code != exitOK || !strings.Contains(stdout, "変更はありません") || len(f.cmd.calls) != 0 {
+		t.Errorf("終了コード = %d、呼び出し %q\n%s", code, f.cmd.calls, stdout)
+	}
+}
+
+// plist が変わり、bootout のあとの bootstrap に失敗したら (エージェントは登録されていない)、やり直しで登録する (#121)。
+func TestInstallResumesAfterBootstrapFailure(t *testing.T) {
+	f := newInstallFixture(t)
+	f.useASCIIBinPath(t)
+	f.installAgent(t, "/opt/homebrew/bin/pochi")
+	f.cmd.failOn = "launchctl bootstrap"
+	code, _, stderr := f.install()
+	if code != exitError {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+	}
+	if _, loaded := f.cmd.loaded[agentLabel]; loaded || !f.pending(t) {
+		t.Fatalf("前提が違う: 読み込み %v、印 %v", loaded, f.pending(t))
+	}
+
+	f.placed()
+	code, _, stderr = f.install()
+	if code != exitOK {
+		t.Fatalf("やり直しの終了コード = %d (stderr: %s)", code, stderr)
+	}
+	got := f.cmd.mutations()
+	if !hasCall(got, service.Quote([]string{"/bin/launchctl", "bootstrap", "system", f.layout.PlistPath(agentLabel)})) {
+		t.Errorf("登録していない: %q", got)
+	}
+	if f.pending(t) {
+		t.Error("登録したのに、更新中の印が残っている")
+	}
+}
+
+// 正常に更新し終えたあとの再実行は、launchctl を呼ばない (毎回起こし直さない。止めてあるエージェントも起こさない)。
+func TestInstallRerunAfterSuccessDoesNothing(t *testing.T) {
+	f := newInstallFixture(t)
+	f.installAgent(t, f.layout.BinPath)
+	if code, _, stderr := f.install(); code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+	}
+	if f.pending(t) {
+		t.Fatal("更新し終えたのに、更新中の印が残っている")
+	}
+	f.placed()
+	// エージェントを止めてある (bootout 済み) 形にしても、起こさない
+	delete(f.cmd.loaded, agentLabel)
+	code, stdout, stderr := f.install()
+	if code != exitOK {
+		t.Fatalf("再実行の終了コード = %d (stderr: %s)", code, stderr)
+	}
+	check(t, "stdout", stdout, "変更はありません")
+	if len(f.cmd.calls) != 0 {
+		t.Errorf("呼び出した: %q", f.cmd.calls)
+	}
+}
+
+// plist の置き場を読めなければ、エージェントが入っていないと見なして置くだけで終わらずに止まる。
+func TestInstallStopsWhenLabelsUnreadable(t *testing.T) {
+	f := newInstallFixture(t)
+	notDir := filepath.Join(t.TempDir(), "LaunchDaemons")
+	if err := os.WriteFile(notDir, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.deps.service.Layout.LaunchDaemonsDir = notDir
+	code, _, stderr := f.install()
+	if code != exitError || !strings.Contains(stderr, "plist の置き場を読めない") {
+		t.Fatalf("終了コード = %d、stderr:\n%s", code, stderr)
+	}
+	if got := f.cmd.mutations(); len(got) != 0 {
+		t.Errorf("止まる前に実行した: %q", got)
+	}
+}
+
+// 前回の印が残っていても、エージェントが入っていなければ、印を消すだけで起こさない。
+func TestInstallClearsStaleMarkerWithoutAgent(t *testing.T) {
+	f := newInstallFixture(t)
+	if err := os.WriteFile(installPendingPath(f.layout), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.placed()
+	code, _, stderr := f.install()
+	if code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+	}
+	if len(f.cmd.calls) != 0 || f.pending(t) {
+		t.Errorf("呼び出し %q、印 %v", f.cmd.calls, f.pending(t))
+	}
 }
 
 func TestInstallUsageErrors(t *testing.T) {

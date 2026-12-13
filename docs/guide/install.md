@@ -127,6 +127,9 @@ organization のリポジトリのジョブをこの Mac で流すまで (runner
 sudo ./pochi install
 ```
 
+置いたあとのエージェントの起こし直しに失敗したときは、表示に従って直してから同じコマンド (または `sudo pochi install`) をやり直します。
+バイナリは置き終わっていても、起こし直しから続けます。更新の途中であることは `/Library/Logs/pochi/install-pending` が残っていることで分かります。
+
 v0.1.0 で入れた Mac は、ジョブを `_pochi` で動かしていました。新しい版はジョブを `_pochirunner` で動かすので
 ([ADR-0036](../decisions/0036-separate-runner-user.md))、置き直すだけでは移れません (新しい版の `sudo ./pochi install` は何も変えずに止まります)。
 **いま入っている v0.1.0 の** `sudo pochi uninstall` で取り除いてから、新しい版で「2. 置く」と「3. 初期設定する」をやり直します。GitHub App と設定リポジトリはそのまま使えます

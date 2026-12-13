@@ -39,6 +39,9 @@ type installDeps struct {
 	stdin io.Reader
 	// legacyRunners は、ランナーの置き場がユーザーを分ける前の置き方かを返す (init の同名のものと同じ)。
 	legacyRunners func() (bool, error)
+	// planBinary は、バイナリを置く操作を返す。nil なら service.Manager.PlanInstallBinary。
+	// テストは、置き場が root の所有で同じ内容になった (= 置き終わった) 形を、これで作る。
+	planBinary func(src string) ([]service.Step, error)
 }
 
 func newInstallDeps() installDeps {
@@ -97,6 +100,7 @@ const installUsage = `pochi install — pochi のバイナリを /usr/local/bin/
 
 いま実行している pochi を /usr/local/bin/pochi へ写す。同じ内容が置かれていれば何もしない。
 エージェントが LaunchDaemon として入っていれば、置いたあとに新しいバイナリで起こし直す。
+前回の更新がエージェントを起こし直す前に止まっていれば、同じ内容でも起こし直しをやり直す。
 sudoers (エージェントがランナーの LaunchDaemon を増減するための許可) は、root の所有で管理者以外が
 書き換えられない場所にある pochi にしか置かれないので、Homebrew の置き場ではなくここへ入れる。
 
@@ -151,19 +155,54 @@ func installMain(ctx context.Context, deps installDeps, args []string, stdout, s
 	if err != nil {
 		return fail(fmt.Errorf("pochi 自身の場所が分からない: %w", err))
 	}
-	steps, err := m.PlanInstallBinary(src)
+	planBinary := deps.planBinary
+	if planBinary == nil {
+		planBinary = m.PlanInstallBinary
+	}
+	steps, err := planBinary(src)
 	if err != nil {
 		return fail(err)
 	}
-	agentInstalled := slices.Contains(mustLabels(m), service.AgentLabel())
+	// plist の置き場を読めないときに「エージェントは入っていない」と見なすと、置いたバイナリでエージェントを起こし直さずに終わる
+	labels, err := m.Labels()
+	if err != nil {
+		return fail(err)
+	}
+	agentInstalled := slices.Contains(labels, service.AgentLabel())
+	marker := installPendingPath(m.Layout)
+	pending, err := installPending(marker)
+	if err != nil {
+		return fail(err)
+	}
+	clearMarker := service.Step{Kind: service.StepRemoveFile, Desc: "更新中の印を消す", Path: marker}
 
-	if len(steps) == 0 {
+	if len(steps) == 0 && !pending {
 		fmt.Fprintf(stdout, "pochi は %s に置かれています (同じ内容)。変更はありません\n", dst)
 		return exitOK
 	}
-	printPlan(stdout, steps)
-	if agentInstalled {
+	if agentInstalled && len(steps) > 0 {
+		// 置いてから起こし直すまでの間に止まっても、やり直しで起こし直せるよう、置く前に印を残す (#121)。
+		// 起こし直しが済んだら消すので、印が無く同じ内容なら、正常な再実行として何もしない
+		steps = append([]service.Step{{
+			Kind: service.StepWriteFile,
+			Desc: "更新中の印を残す (エージェントを起こし直したら消す)",
+			Path: marker,
+			Data: []byte(installPendingNote),
+		}}, steps...)
+	}
+	switch {
+	case len(steps) > 0:
+		printPlan(stdout, steps)
+	case agentInstalled:
+		fmt.Fprintf(stdout, "pochi は %s に置かれています (同じ内容) が、前回の更新はエージェントを起こし直す前に止まっています (%s)。続きを行います\n", dst, marker)
+	default:
+		fmt.Fprintf(stdout, "pochi は %s に置かれています (同じ内容)。前回の更新の印 (%s) が残っていますが、エージェントは入っていないので、印だけを消します\n", dst, marker)
+	}
+	switch {
+	case agentInstalled && len(steps) > 0:
 		fmt.Fprintf(stdout, "置いたあと、エージェントを %s で入れ直して起こし直します (内容は置いたあとに表示します)\n", dst)
+	case agentInstalled:
+		fmt.Fprintf(stdout, "エージェントを %s で入れ直して起こし直します (内容は実行するときに表示します)\n", dst)
 	}
 	if *dryRun {
 		return exitOK
@@ -178,6 +217,14 @@ func installMain(ctx context.Context, deps installDeps, args []string, stdout, s
 	}
 
 	if !agentInstalled {
+		if pending {
+			if err := m.Apply(ctx, []service.Step{clearMarker}, stdout); err != nil {
+				return fail(err)
+			}
+		}
+		if len(steps) == 0 {
+			return exitOK
+		}
 		fmt.Fprintf(stdout, `
 %s に置きました。初めてなら、次のコマンドでこの Mac を初期設定します:
   sudo pochi init --org <org>
@@ -185,7 +232,8 @@ func installMain(ctx context.Context, deps installDeps, args []string, stdout, s
 		return exitOK
 	}
 	// エージェントを、置いた場所のバイナリで入れ直す (Homebrew などから移したときは plist の場所が変わる)。
-	// sudoers は置いたバイナリを確かめてから置くので、置いたあとで計画する
+	// sudoers は置いたバイナリを確かめてから置くので、置いたあとで計画する。
+	// 前回の bootout のあとで止まっていれば、plist は同じでも読み込まれていないので、ここで登録し直す
 	svc := serviceDeps{goos: deps.goos, euid: deps.euid, executable: func() (string, error) { return dst, nil }, manager: m}
 	refresh, err := planInstall(ctx, svc, "agent", dst, "", false, stderr)
 	if err != nil {
@@ -199,20 +247,43 @@ func installMain(ctx context.Context, deps installDeps, args []string, stdout, s
 		}
 		refresh = append(refresh, restart...)
 	}
-	if len(refresh) > 0 {
-		fmt.Fprintln(stdout, "\nエージェントを新しいバイナリで動かします")
-		if err := m.Apply(ctx, refresh, stdout); err != nil {
-			return fail(err)
-		}
+	// 印は、起こし直し (または登録) が済んでから消す。途中で止まれば印が残り、やり直しで続きを行う
+	refresh = append(refresh, clearMarker)
+	fmt.Fprintln(stdout, "\nエージェントを新しいバイナリで動かします")
+	if err := m.Apply(ctx, refresh, stdout); err != nil {
+		return fail(fmt.Errorf("%w\n直してから同じコマンドをやり直すと、エージェントの起こし直しから続けます", err))
 	}
 	fmt.Fprintf(stdout, "\n%s を更新しました。状態は pochi service status で確かめられます\n", dst)
 	return exitOK
 }
 
-// mustLabels は、plist が置かれている pochi のサービスのラベルを返す。読めなければ空 (表示の補助にしか使わない)。
-func mustLabels(m *service.Manager) []string {
-	labels, _ := m.Labels()
-	return labels
+// installPendingName は、更新中の印のファイル名 (installPendingPath)。
+const installPendingName = "install-pending"
+
+// installPendingNote は、更新中の印の中身。見つけた人に向けた説明で、pochi は中身を読まない (あるかどうかだけを見る)。
+const installPendingNote = "pochi install が pochi を置き換え、エージェントを起こし直す途中です。\n" +
+	"終わっていなければ、sudo pochi install をやり直すと起こし直しから続けます。\n"
+
+// installPendingPath は、`pochi install` が「バイナリを置いたが、エージェントをまだ起こし直していない」ことを残す印の場所。
+//
+// ログの置き場 (LogDir) に置く。pochi のものだけが入る置き場のうち、root の所有で隠しユーザーが書けないのはここだけで
+// (Layout.Dirs)、root が書くファイルの名前を、隠しユーザーやジョブがシンボリックリンクへ差し替えられない。
+// データの根 (DataDir) は _pochi の所有なので使わない。管理者が sudo なしで中身を読めることと、
+// `pochi uninstall` が置き場ごと消すことも、印の置き場として都合がよい。
+func installPendingPath(l service.Layout) string {
+	return filepath.Join(l.LogDir, installPendingName)
+}
+
+// installPending は、更新中の印があるかを返す。確かめられなければ誤り (無いと見なすと、起こし直しをやり直さずに終わる)。
+func installPending(path string) (bool, error) {
+	_, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("更新中の印 %s を確かめられない: %w", path, err)
+	}
+	return true, nil
 }
 
 func isBootstrap(step service.Step) bool {
