@@ -8,10 +8,10 @@ macOS で動く GitHub Actions のセルフホストランナーを、簡単に�
 使うのに、このリポジトリを clone・fork する必要はありません。管理者は [Releases](https://github.com/shinyaoguri/pochi/releases) の配布物をランナーにする Mac に入れ、
 Mac ごとに次の 2 つを organization に用意します。
 
-- **GitHub App** — その Mac のエージェントが、ランナーを登録し、設定リポジトリとジョブの情報を読むためのもの。`pochi init` がブラウザで作ります
+- **GitHub App** — その Mac のエージェントが、ランナーを登録し、設定リポジトリとジョブの情報を読むためのもの。`pochi setup` がブラウザで作ります
 - **設定リポジトリ** — その Mac のランナーの構成 (`pochi.yaml`) とキャラクター (`display/`) の正本。
-  管理者が Mac の `gh` にログインしていれば、`pochi init` が [pochi-config-template](https://github.com/shinyaoguri/pochi-config-template) から作り、
-  その Mac の `pochi.yaml` を書きます。`gh` が使えないときは、`pochi init` が作り方を表示します
+  管理者が Mac の `gh` にログインしていれば、`pochi setup` が [pochi-config-template](https://github.com/shinyaoguri/pochi-config-template) から作り、
+  その Mac の `pochi.yaml` を書きます。`gh` が使えないときは、`pochi setup` が作り方を表示します
 
 対象は Apple シリコン (M1 以上) の Mac です。どの Mac も同じ手順で、ほかの Mac とは独立して管理します。
 
@@ -20,8 +20,9 @@ Mac ごとに次の 2 つを organization に用意します。
 **公開中の版を入れるときは、[最新のリリース](https://github.com/shinyaoguri/pochi/releases/latest) のノートのリンクから、その版のタグの手順に従います。**
 このリポジトリの `docs/` は main の版で、次のリリースに合わせて書き換わるため、配布物の名前などが公開中の版と違うことがあります。
 
-1. 配布物を取ってチェックサムを確かめ、置く (`sudo ./pochi install`)
-2. 初期設定する (`sudo pochi init --org <org>`)。GitHub App の作成、設定リポジトリの用意、ランナーの登録とサービス化までを続けて行います
+1. 配布物を取ってチェックサムを確かめる
+2. セットアップする (`sudo ./pochi setup --org <org>`)。pochi を置き、GitHub App の作成、設定リポジトリの用意、ランナーの登録とサービス化を行い、
+   ランナーが GitHub に接続したことまで確かめます。途中で止まっても、同じコマンドで続きから進みます
 3. 任意で、キャラクターを画面に出す表示アプリを入れる。同じ画面を別の端末のブラウザから見ることもできます (既定では見せません)
 
 手順は [導入・更新・取り除き](docs/guide/install.md)・[表示アプリ](docs/guide/display-app.md)・[別の端末からの閲覧](docs/guide/lan-view.md)・
@@ -51,7 +52,7 @@ pochi 本体と表示アプリの修正は、次の順に進みます。
 
 1. **このリポジトリの main へのマージ** — まだどの Mac にも届きません
 2. **リリースの公開** — [Releases](https://github.com/shinyaoguri/pochi/releases) に配布物ができます。導入済みの Mac は、これだけでは変わりません
-3. **各 Mac への適用** — 管理者が Mac ごとに配布物を取り直し、`sudo ./pochi install` で置き直します (表示アプリも入れ替えます)。
+3. **各 Mac への適用** — 管理者が Mac ごとに配布物を取り直し、`sudo ./pochi setup` で置き直します (表示アプリも入れ替えます)。
    手順は [導入・更新・取り除き の「更新する」](docs/guide/install.md#更新する)。設定リポジトリから更新を管理する仕組みは [#118](https://github.com/shinyaoguri/pochi/issues/118) で検討しています
 
 ## 構成

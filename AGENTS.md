@@ -18,15 +18,16 @@ pochi で作業する AI エージェント (Claude Code・Codex など) に共�
   API による補完 (`internal/jobinfo`)・リコンサイル (`internal/reconcile`) もつなぐ ([0026](docs/decisions/0026-agent-wiring.md)。
   配線は `cmd/pochi/agent_wiring.go`。部品同士は import でつながず、値を写すのは配線の役目)。無ければ hook と負荷だけを配る。
   実機 (実際の organization・sudoers) での確認は残っている (手順は [docs/guide/real-machine-check.md](docs/guide/real-machine-check.md))。各マイルストーンの範囲は overview.md の表を参照
-- 初期設定は `sudo pochi init --org <org>` ([0025](docs/decisions/0025-init-and-machine-settings.md))。`pochi agent` は起動時にマシン側の設定を読む。
-  pochi は、GitHub Releases の配布物か手元でビルドしたものを、`sudo ./pochi install` で `/usr/local/bin` に root の所有で置き、`sudo pochi uninstall` で取り除く
-  ([0028](docs/decisions/0028-distribution-and-uninstall.md)・[docs/guide/install.md](docs/guide/install.md))
+- 導入・更新・修復の入口は `sudo ./pochi setup --org <org>` で、置く (`pochi install`)・初期設定 (`pochi init`)・動作の確認を続けて行う
+  ([0039](docs/decisions/0039-setup-as-single-entry.md))。`install` と `init` は setup の段として残っている。`pochi agent` は起動時にマシン側の設定を読む。
+  pochi は、GitHub Releases の配布物か手元でビルドしたものを `/usr/local/bin` に root の所有で置き、`sudo pochi uninstall` で取り除く
+  ([0025](docs/decisions/0025-init-and-machine-settings.md)・[0028](docs/decisions/0028-distribution-and-uninstall.md)・[docs/guide/install.md](docs/guide/install.md))
 - 設定の読み込みと検証 (`internal/config`・`pochi validate`) が入っている。スキーマは [config-repo.md](docs/design/config-repo.md)。
   `pochi validate` は `display/` のパックの書式も見る。**エージェントの同期が使う `config.Load` には入れない** ([0030](docs/decisions/0030-pack-format-v1.md))
 - 監視側は標準ライブラリで書き、依存を足すときは理由を PR に書く。
   `pochi.yaml` も YAML ライブラリを使わず、必要な部分集合だけを `internal/config` で読む ([0019](docs/decisions/0019-yaml-subset-and-config-template.md))。
   macOS の API を呼ぶ部分は `_darwin.go` (cgo) に閉じ込め、darwin 以外と cgo 無しではスタブを返すようにして、Linux でも
-  C コンパイラの無い Mac でもビルド・テストできる形を保つ。負荷を取れないビルドは `pochi install` と `pochi init` が止める
+  C コンパイラの無い Mac でもビルド・テストできる形を保つ。負荷を取れないビルドは `pochi setup`・`pochi install`・`pochi init` が止める
 - [0001](docs/decisions/0001-record-decisions-and-defer-stack.md) が「CLAUDE.md の検証コマンド」と書く箇所は、
   いまはこのファイルの「検証コマンド」節を指す
 - 描画 (renderer) はビルド不要の素の JS で、npm の依存は持たない
@@ -73,6 +74,8 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
   `agentDeps.doctor` のゼロ値は「調べない」(テストが、動かしている Mac を調べないように)
 - `cmd/pochi/init.go` — `pochi init` ([0025](docs/decisions/0025-init-and-machine-settings.md))。root で通して動かし、`_pochi` の段は同じコマンドを起こし直す。
   段を足すときは「済んでいるかを先に確かめる」形を保つ。`machineTokens` は、エージェントがマシン側の設定からトークンの取得元を作るのにも使う
+- `cmd/pochi/setup.go`・`setup_check.go` — `pochi setup` ([0039](docs/decisions/0039-setup-as-single-entry.md))。install を同じプロセスで、init を置いた `/usr/local/bin/pochi` の子プロセスで行い、
+  確かめる段は `_pochi` として同じコマンドを起こし直す (エージェントの版・同期のリビジョン・ランナーの台数・GitHub での online)。新しい判定は持たず、段の判定は install と init に任せる
 - `cmd/pochi/install.go` — `pochi install` (自分を `service.Layout.BinPath` へ置く) と `pochi uninstall` (`pochi init` の逆) ([0028](docs/decisions/0028-distribution-and-uninstall.md))
 - `cmd/pochi/doctor.go` — `pochi doctor` の表示と終了コード。検査は `internal/doctor`
 - `internal/doctor/` — 設定の抜けの検査 ([0032](docs/decisions/0032-doctor.md))。読むだけで、`sudo` を呼ばない。分からないものは「問題なし」にせず `Unknown` にする。

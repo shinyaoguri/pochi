@@ -56,7 +56,7 @@ tar -xzf pochi-macos-arm64.tar.gz
 ### 手元でビルドする
 
 Go (`go.mod` の `go` の版以上) と Xcode Command Line Tools (`xcode-select --install`) が要ります。負荷の取得に cgo を使うので、macOS の上でビルドします。
-Command Line Tools が無いとビルド自体は通りますが、負荷を取れない pochi になり、`sudo ./pochi install` と `sudo pochi init` が止めます。
+Command Line Tools が無いとビルド自体は通りますが、負荷を取れない pochi になり、`sudo ./pochi setup` が何も変えずに止めます。
 
 ```bash
 git clone https://github.com/shinyaoguri/pochi.git
@@ -68,31 +68,45 @@ cd pochi && go build -o pochi ./cmd/pochi
 
 できるのは、ビルドした Mac の CPU と macOS 用です。別の Mac に入れるときは、その Mac でビルドするか、配布物を使います。
 
-## 2. 置く
+## 2. セットアップする
+
+用意した pochi (`./pochi`) で、次を実行します。
 
 ```bash
-sudo ./pochi install
+sudo ./pochi setup --org <org>
 ```
 
-`/usr/local/bin/pochi` に root の所有で置きます。sudo を付けずに実行すると、行う操作を表示するだけです。
+次の 3 つの段を続けて行います ([ADR-0039](../decisions/0039-setup-as-single-entry.md))。どの段も、済んでいれば何もしません。
+途中で止まっても、表示に従って直してから同じコマンドをやり直せば続きから進みます。sudo を付けずに実行すると、行う操作を表示するだけです。
 
-初期設定は、ここに置いた pochi で行います。ランナーの導入とエージェントによる増減に使う sudo の許可 (`/etc/sudoers.d/pochi`) は、
+1. **置く**: pochi を `/usr/local/bin/pochi` に root の所有で置きます
+2. **初期設定**: 置いた pochi で、この Mac 専用の GitHub App の作成 (ブラウザで 2 画面)、設定リポジトリの用意、
+   `_pochi` (エージェント) と `_pochirunner` (ジョブ) のユーザー・ランナー・LaunchDaemon までを行います
+3. **確かめる**: エージェントが応答すること、設定リポジトリを同期したこと、設定どおりの台数のランナーが GitHub に接続した (online) ことを、最長 5 分待って確かめます
+
+終わると、確かめた項目が並びます。
+
+```text
+  ✓ エージェント: 版 0.3.0 が応答している
+  ✓ 設定の同期: リビジョン 1a2b3c4
+  ✓ ランナーの台数: 設定どおり 1 台
+  ✓ GitHub への接続: 1/1 台が online
+```
+
+5 分待ってもそろわない項目は × で、理由と一緒に表示され、終了コード 1 で終わります (セットアップは終わっていません)。
+表示に従って、`pochi service status`・`/Library/Logs/pochi/` のログ・organization のランナーの一覧を見て直し、同じコマンドをやり直します。
+待つ時間は `--verify-timeout 10m` の形で変えられます。
+
+pochi を `/usr/local/bin` に root の所有で置くのは、ランナーの導入とエージェントによる増減に使う sudo の許可 (`/etc/sudoers.d/pochi`) が、
 pochi が root の所有で、途中のディレクトリも管理者以外が書けない場所にあるときにだけ置けるためです。
-Homebrew (`/opt/homebrew/bin`) や `go install` で入れた pochi では、`sudo pochi init` が何も変えずに止まります。
+Homebrew (`/opt/homebrew/bin`) や `go install` で入れた pochi では、初期設定が何も変えずに止まります。
 
-## 3. 初期設定する
-
-```bash
-sudo pochi init --org <org>
-```
-
-この Mac 専用の GitHub App の作成 (ブラウザで 2 画面)、設定リポジトリの用意、
-`_pochi` (エージェント) と `_pochirunner` (ジョブ) のユーザー・ランナー・LaunchDaemon までを続けて行います。途中で止まっても、同じコマンドをやり直せば続きから進みます。同じ Mac で init が動いている間に重ねて実行すると、後から実行した方は何もせずに止まります。
-詳しくは `pochi init --help`・[ADR-0025](../decisions/0025-init-and-machine-settings.md)・[ADR-0038](../decisions/0038-init-prepares-config-repo-with-admin-gh.md)。
+同じ Mac で setup や init が動いている間に重ねて実行すると、後から実行した方は何もせずに止まります。
+初期設定の段の詳しい動きは `pochi init --help`・[ADR-0025](../decisions/0025-init-and-machine-settings.md)・[ADR-0038](../decisions/0038-init-prepares-config-repo-with-admin-gh.md)。
 
 ### 設定リポジトリ
 
-管理者が `gh` にログインしていれば、init は sudo した管理者の認証 (`gh auth token`) を使って、次を行います。
+管理者が `gh` にログインしていれば、初期設定の段 (init) は sudo した管理者の認証 (`gh auth token`) を使って、次を行います。
 認証は init の間だけ使い、どこにも保存しません。
 
 1. App を作る前に、organization に private な設定リポジトリ (既定の名前は `pochi-config-<マシン ID>`) を、
@@ -120,42 +134,49 @@ App のインストール画面では、"All repositories" でなく **"Only sel
 App の権限 (Contents: read・Actions: read) は、インストールしたすべてのリポジトリに効きます。秘密鍵はこの Mac のエージェント (`_pochi`) だけが読め、
 ジョブ (`_pochirunner`) からは読めませんが ([ADR-0036](../decisions/0036-separate-runner-user.md))、鍵が漏れたときに読まれる範囲を狭めるため、要るものだけにします。
 
-終わったら、状態を確かめます。
-
-```bash
-pochi service status
-```
-
-```bash
-curl -s http://127.0.0.1:27624/v1/state
-```
-
 ランナーの構成は、設定リポジトリの `pochi.yaml` を PR で直すと、エージェントが取り込んで揃えます。
 
 organization のリポジトリのジョブをこの Mac で流すまで (runner group・`runs-on`・入れておく道具) は [using-runners.md](using-runners.md)。
 
 ほかの端末のブラウザからも様子を見たいときは [lan-view.md](lan-view.md) (既定では見せません)。
 
-## 更新する
+## 直す・確かめる
 
-新しい版を「1. pochi を用意する」のとおりに用意して、同じコマンドで置き直します。いまの版は `pochi --version`、版ごとの変更は [Releases](https://github.com/shinyaoguri/pochi/releases) で見られます。エージェントは新しいバイナリで起こし直されます。
+導入済みの Mac では、`--org` を省いて同じ入口を使います。済んでいる段は飛ばし、足りないものを補ってから、最後の確認をやり直します。
 
 ```bash
-sudo ./pochi install
+sudo pochi setup
 ```
 
-置いたあと、新しい版のエージェントが動き始めたことを確かめます (最長 60 秒待ちます)。置き換える前の版は `/usr/local/bin/pochi.previous` に残します。
+## 更新する
 
+新しい版を「1. pochi を用意する」のとおりに用意して、その pochi でセットアップし直します。いまの版は `pochi --version`、版ごとの変更は [Releases](https://github.com/shinyaoguri/pochi/releases) で見られます。
+
+```bash
+sudo ./pochi setup
+```
+
+置く段で、置き換える前の版を `/usr/local/bin/pochi.previous` に残し、エージェントを新しいバイナリで起こし直して、新しい版が動き始めたことを確かめます (最長 60 秒待ちます)。
 新しい版が動かなかったときは、直前の版に自動で戻してエージェントを起こし直し、終了コード 1 で終わります。
-表示される理由とログ (`/Library/Logs/pochi/` のエージェントのログ) で原因を確かめ、直してから新しい版でもう一度 `sudo ./pochi install` を実行します。
+表示される理由とログ (`/Library/Logs/pochi/` のエージェントのログ) で原因を確かめ、直してから新しい版でもう一度 `sudo ./pochi setup` を実行します。
 
-戻すのにも失敗したとき (初めて置いた版で直前の版が無いときを含む) や、途中で止まったときは、表示に従って直してから同じコマンド (または `sudo pochi install`) をやり直します。
+導入済みの pochi が新しい版を取ってくる形 (`sudo pochi setup` だけで更新する) は [#137](https://github.com/shinyaoguri/pochi/issues/137) で作っています。
+
+戻すのにも失敗したとき (初めて置いた版で直前の版が無いときを含む) や、途中で止まったときは、表示に従って直してから同じコマンドをやり直します。
 バイナリは置き終わっていても、起こし直しから続けます。更新の途中であることは `/Library/Logs/pochi/install-pending` が残っていることで分かります。
 
 v0.1.0 で入れた Mac は、ジョブを `_pochi` で動かしていました。新しい版はジョブを `_pochirunner` で動かすので
-([ADR-0036](../decisions/0036-separate-runner-user.md))、置き直すだけでは移れません (新しい版の `sudo ./pochi install` は何も変えずに止まります)。
-**いま入っている v0.1.0 の** `sudo pochi uninstall` で取り除いてから、新しい版で「2. 置く」と「3. 初期設定する」をやり直します。GitHub App と設定リポジトリはそのまま使えます
-(`sudo pochi init --org <org> --app-id <App ID> --key <秘密鍵>`。秘密鍵は App の設定画面で発行し直せます)。
+([ADR-0036](../decisions/0036-separate-runner-user.md))、置き直すだけでは移れません (新しい版の `sudo ./pochi setup` は何も変えずに止まります)。
+**いま入っている v0.1.0 の** `sudo pochi uninstall` で取り除いてから、新しい版で「2. セットアップする」をやり直します。GitHub App と設定リポジトリはそのまま使えます
+(`sudo ./pochi setup --org <org> --app-id <App ID> --key <秘密鍵>`。秘密鍵は App の設定画面で発行し直せます)。
+
+## 段を個別に行う
+
+setup の段は、それぞれ単独のコマンドとしても使えます。ふだんは setup を使い、調べるときや一部だけやり直すときに使います。
+
+- `sudo ./pochi install`: 置く段だけ (`pochi install --help`)
+- `sudo pochi init --org <org>`: 初期設定の段だけ。`/usr/local/bin/pochi` で実行します (`pochi init --help`)
+- `sudo -u _pochi pochi setup`: 確かめる段だけ
 
 ## 取り除く
 

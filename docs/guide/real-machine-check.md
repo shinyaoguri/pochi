@@ -17,25 +17,31 @@
 
 記録には、各段のコマンドの出力の要点と、期待と違ったところを残す。秘密鍵・トークン・`machine.json` の中身は貼らない。
 
-## 1. 置く
+## 1. セットアップする
 
 ```bash
 go build -o pochi ./cmd/pochi
 ```
 
 ```bash
-sudo ./pochi install
+sudo ./pochi setup --org <試験用の org>
 ```
+
+置く (1/3)・初期設定 (2/3)・確かめる (3/3) の段を続けて行う。1・2 の段で確かめることは、この節と次の節に分けて並べる。
 
 - [ ] `ls -l /usr/local/bin/pochi` が `root wheel` で `-rwxr-xr-x`。`/usr/local/bin` が無かった Mac では、作られたディレクトリも `root wheel` で 755 `[0028]`
-- [ ] もう一度 `sudo ./pochi install` を実行すると「変更はありません」
+- [ ] 3/3 の段が `_pochi` として動き、4 つの項目 (エージェント・設定の同期・ランナーの台数・GitHub への接続) が ✓ になる。
+  登録したばかりのランナーが、既定の 5 分の中で online になる `[0039]`
+- [ ] もう一度 `sudo pochi setup` (`--org` なし) を実行すると、置く段は「変更はありません」、設定リポジトリに新しいコミットが入らず、
+  エージェントとランナーが起こし直されず (`ps -o lstart -p <pid>` が変わらない)、3/3 の段が ✓ で終わる `[0039]`
+- [ ] エージェントを止めた状態 (`sudo launchctl bootout system/io.github.shinyaoguri.pochi.agent`) で `sudo pochi setup --verify-timeout 30s` を実行すると、
+  初期設定の段がエージェントを入れ直し、3/3 の段が ✓ で終わる。止めたまま確かめる段だけ (`sudo -u _pochi pochi setup --verify-timeout 30s`) を実行すると、
+  × の項目と再開の方法を表示して終了コード 1 で終わる `[0039]`
 - [ ] (リリースが出ていれば) [install.md](install.md) の「配布物を取る」のとおりに取った `pochi` が、Gatekeeper に止められずに動き、`pochi --version` がその版を出す `[0031]`
 
-## 2. 初期設定する
+## 2. 初期設定の段
 
-```bash
-sudo pochi init --org <試験用の org>
-```
+1 のコマンドの 2/3 の段 (`/usr/local/bin/pochi init --org <試験用の org>`) で確かめる。
 
 - [ ] `_pochi` と `_pochirunner` のユーザーが作られる: `dscl . -read /Users/_pochi UniqueID PrimaryGroupID NFSHomeDirectory UserShell IsHidden`
   (`_pochirunner` も同じ。ホームは `/var/pochi/runner-home`) `[0017]`・`[0036]`
@@ -228,7 +234,7 @@ pochi service status; ps -o lstart= -p "$(pochi service status | awk '$1=="agent
 ## 8. 更新
 
 ```bash
-sudo ./pochi install
+sudo ./pochi setup
 ```
 
 (中身の違うバイナリを作って置き直す。たとえば `go build -ldflags "-X main.version=0.0.1"`)
@@ -254,7 +260,7 @@ sudo pochi uninstall
 - [ ] organization の一覧から、このマシンのランナーが消える。GitHub の側で既に消えている登録への `config.sh remove` が成功で終わる
   (一覧から手で 1 つ消しておいてから取り除く) `[0020]`
 - [ ] App と設定リポジトリの消し方 (URL) が表示される
-- [ ] もう一度 `sudo pochi init --org <試験用の org>` から始めると、`_pochi`・`_pochirunner` が同じ UID・GID で作り直される `[0028]`
+- [ ] もう一度 `sudo ./pochi setup --org <試験用の org>` から始めると、`_pochi`・`_pochirunner` が同じ UID・GID で作り直される `[0028]`
 
 ## ほかに気付いたこと
 
