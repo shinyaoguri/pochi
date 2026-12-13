@@ -27,9 +27,9 @@ minimum_macos() {
 
 cd "$dist"
 files=(*)
-expect "配布物" "SHA256SUMS pochi-app-macos-arm64.zip pochi-macos-arm64.tar.gz" "${files[*]}"
+expect "配布物" "SHA256SUMS pochi-app-macos-arm64.zip pochi-macos-arm64.tar.gz setup.sh" "${files[*]}"
 shasum -a 256 -c SHA256SUMS
-expect "SHA256SUMS の行数" 2 "$(wc -l < SHA256SUMS | xargs)"
+expect "SHA256SUMS の行数" 3 "$(wc -l < SHA256SUMS | xargs)"
 
 expect "pochi-macos-arm64.tar.gz の中身" "pochi" "$(tar -tzf pochi-macos-arm64.tar.gz)"
 tar -xzf pochi-macos-arm64.tar.gz -C "$work"
@@ -47,4 +47,19 @@ for key in CFBundleShortVersionString CFBundleVersion; do
   expect "pochi.app の $key" "$version" "$(plutil -extract "$key" raw "$app/Contents/Info.plist")"
 done
 codesign --verify --strict --deep --all-architectures "$app"
+
+# 取得用スクリプト: 版が埋め込まれていて、実物の配布物を取って照合し、展開した pochi に setup を渡すこと。
+# sudo は差し替えて、渡された pochi の --version と引数を書き出すだけにする (何も置かない)
+expect "setup.sh の版" "version='$version'" "$(grep -E "^version=" setup.sh)"
+shim="$work/shim"
+mkdir "$shim"
+cat > "$shim/sudo" <<'SHIM'
+#!/bin/sh
+pochi="$1"
+shift
+{ "$pochi" --version; echo "$*"; } > "$SETUP_RESULT"
+SHIM
+chmod +x "$shim/sudo"
+SETUP_RESULT="$work/setup-result" PATH="$shim:$PATH" POCHI_SETUP_BASE_URL="file://$dist" sh setup.sh --org example </dev/null
+expect "setup.sh が渡した pochi と引数" "pochi $version|setup --org example --version v$version" "$(paste -sd '|' "$work/setup-result")"
 echo "OK: 配布物は $version として揃っている"

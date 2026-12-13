@@ -20,10 +20,14 @@ Mac ごとに次の 2 つを organization に用意します。
 **公開中の版を入れるときは、[最新のリリース](https://github.com/shinyaoguri/pochi/releases/latest) のノートのリンクから、その版のタグの手順に従います。**
 このリポジトリの `docs/` は main の版で、次のリリースに合わせて書き換わるため、配布物の名前などが公開中の版と違うことがあります。
 
-1. 配布物を取ってチェックサムを確かめる
-2. セットアップする (`sudo ./pochi setup --org <org>`)。pochi を置き、GitHub App の作成、設定リポジトリの用意、ランナーの登録とサービス化を行い、
-   ランナーが GitHub に接続したことまで確かめます。途中で止まっても、同じコマンドで続きから進みます
-3. 任意で、キャラクターを画面に出す表示アプリを入れる。同じ画面を別の端末のブラウザから見ることもできます (既定では見せません)
+1. ランナーにする Mac で、次の 1 行を実行する。配布物を取ってチェックサムを確かめ、`pochi setup` で pochi を置き、GitHub App の作成、設定リポジトリの用意、
+   ランナーの登録とサービス化を行い、ランナーが GitHub に接続したことまで確かめます。途中で止まっても、同じコマンドで続きから進みます
+
+   ```bash
+   curl -fsSL https://github.com/shinyaoguri/pochi/releases/latest/download/setup.sh | sh -s -- --org <org>
+   ```
+
+2. 任意で、キャラクターを画面に出す表示アプリを入れる。同じ画面を別の端末のブラウザから見ることもできます (既定では見せません)
 
 手順は [導入・更新・取り除き](docs/guide/install.md)・[表示アプリ](docs/guide/display-app.md)・[別の端末からの閲覧](docs/guide/lan-view.md)・
 [設定の抜けの検査](docs/guide/doctor.md) にあります。ランナーをどのリポジトリに使わせるか (runner group) は [ランナーを使い始める](docs/guide/using-runners.md)。

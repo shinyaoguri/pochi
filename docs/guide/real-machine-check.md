@@ -38,6 +38,8 @@ sudo ./pochi setup --org <試験用の org>
   初期設定の段がエージェントを入れ直し、3/3 の段が ✓ で終わる。止めたまま確かめる段だけ (`sudo -u _pochi pochi setup --verify-timeout 30s`) を実行すると、
   × の項目と再開の方法を表示して終了コード 1 で終わる `[0039]`
 - [ ] (リリースが出ていれば) [install.md](install.md) の「配布物を取る」のとおりに取った `pochi` が、Gatekeeper に止められずに動き、`pochi --version` がその版を出す `[0031]`
+- [ ] (`setup.sh` を添付したリリースが出ていれば) pochi の入っていない Mac で、[install.md](install.md) の「1 行で導入する」の 1 行から、
+  上と同じく 3/3 の段が ✓ で終わる。終わったあと `ls "${TMPDIR:-/tmp}" | grep pochi-setup` が何も出さない `[0039]`
 
 ## 2. 初期設定の段
 

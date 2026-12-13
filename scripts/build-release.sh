@@ -34,6 +34,11 @@ COPYFILE_DISABLE=1 tar -czf "$dist/pochi-macos-arm64.tar.gz" -C "$work" pochi
 # --norsrc --noextattr: 拡張属性を ._ のファイルとして混ぜない (unzip で展開すると署名が壊れる)
 ditto -c -k --norsrc --noextattr --keepParent app/build/pochi.app "$dist/pochi-app-macos-arm64.zip"
 
+# 取得用スクリプト (docs/decisions/0039)。取得元をこのリリースに固定するため、雛形の版を置き換える
+grep -c "'@POCHI_VERSION@'" scripts/setup.sh | grep -qx 1 || { echo "scripts/setup.sh に版の置き場がちょうど 1 つ無い" >&2; exit 1; }
+sed "s/'@POCHI_VERSION@'/'$version'/" scripts/setup.sh > "$dist/setup.sh"
+chmod 755 "$dist/setup.sh"
+
 cd "$dist"
-shasum -a 256 pochi-macos-arm64.tar.gz pochi-app-macos-arm64.zip > SHA256SUMS
+shasum -a 256 pochi-macos-arm64.tar.gz pochi-app-macos-arm64.zip setup.sh > SHA256SUMS
 cat SHA256SUMS
