@@ -122,6 +122,7 @@ const initUsage = `pochi init — この Mac を organization のセルフホス
 ランナー・LaunchDaemon までを続けて設定する。
 どの段も「済んでいるか」を確かめてから進むので、途中で止まっても同じコマンドをやり直せば続きから進む。
 sudo を付けずに実行するか --dry-run を付けると、行う操作を表示するだけで何も変えない。
+同じ Mac で init が動いている間に重ねて実行すると、後の方は何もせずに止まる (先の init が終わってからやり直す)。
 
 GitHub App の作成とインストールは、この Mac のブラウザで行う (GitHub の画面を 2 回進める)。
 設定リポジトリは pochi からは作れないので、作り方を表示して、用意されるのを待つ。
@@ -240,8 +241,22 @@ func initMain(ctx context.Context, deps initDeps, args []string, stdout, stderr 
 	if err != nil {
 		return c.fail(err)
 	}
+	// 同じ Mac の init を重ねない (#122)。変える側の実行 (root と、隠しユーザーの段) だけが鍵を取る。
+	// 計画を見せるだけの実行は、鍵を取らない
+	stage := who == c.layout.User && !o.dryRun
+	if stage || (deps.euid == 0 && !o.dryRun) {
+		release, code, ok := c.lock(stage)
+		if !ok {
+			return code
+		}
+		defer release()
+		// 鍵を取る前に読んだマシン側の設定は、先に動いていた init が書いたかもしれないので、読み直す
+		if code, ok := c.resolve(); !ok {
+			return code
+		}
+	}
 	// root が隠しユーザーとして起こした段 (か、sudo -u _pochi で直接呼ばれたとき)。計画は親が見せてある
-	if who == c.layout.User && !o.dryRun {
+	if stage {
 		return c.runnerUserStage(ctx)
 	}
 
@@ -256,6 +271,30 @@ func initMain(ctx context.Context, deps initDeps, args []string, stdout, stderr 
 		return exitError
 	}
 	return c.rootStages(ctx)
+}
+
+// lock は、init が終わるまで持つ排他の鍵を取る。root は service.Layout.InitLockFile、隠しユーザーの段は InitStageLockFile。
+// 分けるのは、root が鍵を持ったまま、同じコマンドを隠しユーザーとして起こすため (段を直接呼んだ実行とは、段の鍵で重ならない)。
+// 待たずに止める: 先に動いている init は、ブラウザでの操作や設定リポジトリを長く待つことがあり、後から来た方が黙って待つと、
+// 何を待っているのかが分からない。鍵は flock なので、先に動いていた方が異常終了しても残らず、同じコマンドで続けられる。
+func (c *initCmd) lock(stage bool) (release func(), code int, ok bool) {
+	path := c.layout.InitLockFile
+	if stage {
+		path = c.layout.InitStageLockFile
+	}
+	release, err := lockFile(path)
+	if errors.Is(err, errInitBusy) {
+		fmt.Fprintf(c.stderr, `pochi init: この Mac で、ほかの pochi init が動いています (%s の鍵を持っています)。
+重ねて進めると、GitHub App やランナーを二重に作るので、何もせずに止めます。
+先の init が終わってから、同じコマンドをやり直してください (済んだ段は飛ばします)。
+先の init が止まっているように見えるなら、そのターミナルで Ctrl-C を押して止めてからやり直してください。
+`, path)
+		return nil, exitError, false
+	}
+	if err != nil {
+		return nil, c.fail(err), false
+	}
+	return release, exitOK, true
 }
 
 func (c *initCmd) usageError(format string, a ...any) int {
@@ -276,6 +315,8 @@ func (c *initCmd) keyPath() string {
 // resolve は、フラグと保存済みのマシン側の設定から、このマシンの ID・organization・設定リポジトリを決める。
 // 保存済みの設定があれば、それが正本で、フラグが食い違えば止まる (別のマシン ID で黙って作り直さない)。
 func (c *initCmd) resolve() (code int, ok bool) {
+	// 鍵を取ったあとに読み直すので、前に読んだ結果を持ち越さない
+	c.saved, c.found, c.unreadable = machine.Machine{}, false, false
 	saved, err := machine.Load(c.layout.MachineFile)
 	switch {
 	case err == nil:
@@ -738,6 +779,11 @@ func (c *initCmd) runnerUserStage(ctx context.Context) int {
 	if err != nil {
 		return c.fail(err)
 	}
+	// 足りない分は、待った後の一覧で決める。待っている間に、動いているエージェントのリコンサイルが
+	// ランナーを補っていることがある (#122。済んでいるかを、行う直前に確かめる)
+	if local, err = c.deps.local.List(); err != nil {
+		return c.fail(err)
+	}
 	if err := c.addRunners(ctx, gh, m, cfg, local); err != nil {
 		return c.fail(err)
 	}
@@ -1095,3 +1141,6 @@ func legacyRunnersDir(l service.Layout) (bool, error) {
 	}
 	return strconv.Itoa(service.OwnerUID(info)) == u.Uid, nil
 }
+
+// errInitBusy は、同じ Mac で、ほかの `pochi init` が鍵を持っていること。
+var errInitBusy = errors.New("ほかの pochi init が鍵を持っている")

@@ -85,7 +85,7 @@ sudo pochi init --org <org>
 ```
 
 この Mac 専用の GitHub App の作成 (ブラウザで 2 画面)、設定リポジトリの用意 (作り方が表示される)、
-`_pochi` (エージェント) と `_pochirunner` (ジョブ) のユーザー・ランナー・LaunchDaemon までを続けて行います。途中で止まっても、同じコマンドをやり直せば続きから進みます。
+`_pochi` (エージェント) と `_pochirunner` (ジョブ) のユーザー・ランナー・LaunchDaemon までを続けて行います。途中で止まっても、同じコマンドをやり直せば続きから進みます。同じ Mac で init が動いている間に重ねて実行すると、後から実行した方は何もせずに止まります。
 詳しくは `pochi init --help` と [ADR-0025](../decisions/0025-init-and-machine-settings.md)。
 
 ### App をインストールするリポジトリ
