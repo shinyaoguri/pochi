@@ -39,6 +39,17 @@ func openStore(dir string) (*store, error) {
 	return &store{dir: dir}, nil
 }
 
+// LoadCurrent は、置き場 dir に保存済みの last-known-good を、読むだけで返す。無い・読めない・検査を通らないときは ok が false。
+// Syncer と違って、置き場を作らず、途中で残ったものも消さない (動いているエージェントの置き場を、外から読むのに使う。
+// `pochi setup` の確認。docs/decisions/0039)。
+func LoadCurrent(dir string) (rev Revision, ok bool) {
+	r := (&store{dir: dir}).load()
+	if r == nil {
+		return Revision{}, false
+	}
+	return *r, true
+}
+
 // load は保存済みの last-known-good を読む。無い・読めない・検査を通らないときは nil を返す
 // (壊れた保存物で止まるより、設定なしで始めて取り直すほうを選ぶ)。
 func (st *store) load() *Revision {

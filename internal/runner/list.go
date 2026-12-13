@@ -27,7 +27,33 @@ const (
 // (docs/decisions/0011・0025)。Add は同じ名前の登録を `--replace` で置き換えるので、重なったまま進めると
 // ほかのマシンの登録を奪う。
 func (m *Manager) RegisteredNames(ctx context.Context, org string) ([]string, error) {
-	fail := func(err error) ([]string, error) {
+	list, err := m.Registered(ctx, org)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(list))
+	for _, r := range list {
+		names = append(names, r.Name)
+	}
+	return names, nil
+}
+
+// Registration は、GitHub に登録されているランナー 1 つの名前と状態。
+type Registration struct {
+	Name string
+	// Status は GitHub の status (online / offline)。
+	Status string
+	// Busy はジョブを実行中か。
+	Busy bool
+}
+
+// Online は、GitHub に接続しているか (ジョブ中でもよい)。
+func (r Registration) Online() bool { return r.Status == "online" }
+
+// Registered は、org に登録されているセルフホストランナーを、GitHub での状態と一緒にすべて返す
+// (`GET /orgs/{org}/actions/runners`)。`pochi setup` が、登録したランナーが接続したかを確かめるのにも使う (docs/decisions/0039)。
+func (m *Manager) Registered(ctx context.Context, org string) ([]Registration, error) {
+	fail := func(err error) ([]Registration, error) {
 		return nil, fmt.Errorf("runner: %s のランナーの一覧を取得できない: %w", org, err)
 	}
 	if m.Tokens == nil {
@@ -39,24 +65,24 @@ func (m *Manager) RegisteredNames(ctx context.Context, org string) ([]string, er
 	}
 	endpoint := fmt.Sprintf("%s/orgs/%s/actions/runners", strings.TrimRight(base, "/"), url.PathEscape(org))
 
-	var names []string
+	var list []Registration
 	for page := 1; page <= maxRunnerPages; page++ {
 		total, got, err := m.runnersPage(ctx, org, fmt.Sprintf("%s?per_page=%d&page=%d", endpoint, runnersPerPage, page))
 		if err != nil {
 			return nil, err
 		}
-		names = append(names, got...)
+		list = append(list, got...)
 		// total_count は途中で変わりうるので、短いページでも終わりとみなす
-		if len(got) < runnersPerPage || len(names) >= total {
-			return names, nil
+		if len(got) < runnersPerPage || len(list) >= total {
+			return list, nil
 		}
 	}
 	return fail(fmt.Errorf("%d 件を超えている", maxRunnerPages*runnersPerPage))
 }
 
 // runnersPage は、ランナーの一覧の 1 ページを取る。
-func (m *Manager) runnersPage(ctx context.Context, org, pageURL string) (total int, names []string, err error) {
-	fail := func(err error) (int, []string, error) {
+func (m *Manager) runnersPage(ctx context.Context, org, pageURL string) (total int, list []Registration, err error) {
+	fail := func(err error) (int, []Registration, error) {
 		return 0, nil, fmt.Errorf("runner: %s のランナーの一覧を取得できない: %w", org, err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, apiTimeout)
@@ -94,7 +120,9 @@ func (m *Manager) runnersPage(ctx context.Context, org, pageURL string) (total i
 	var out struct {
 		TotalCount int `json:"total_count"`
 		Runners    []struct {
-			Name string `json:"name"`
+			Name   string `json:"name"`
+			Status string `json:"status"`
+			Busy   bool   `json:"busy"`
 		} `json:"runners"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
@@ -105,7 +133,7 @@ func (m *Manager) runnersPage(ctx context.Context, org, pageURL string) (total i
 		return fail(errors.New("応答に runners が無い"))
 	}
 	for _, r := range out.Runners {
-		names = append(names, r.Name)
+		list = append(list, Registration{Name: r.Name, Status: r.Status, Busy: r.Busy})
 	}
-	return out.TotalCount, names, nil
+	return out.TotalCount, list, nil
 }
