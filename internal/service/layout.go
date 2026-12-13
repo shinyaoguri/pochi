@@ -75,6 +75,13 @@ type Layout struct {
 	SudoersFile string
 }
 
+// PreviousBinPath は、`pochi install` が置き換える前の pochi を残す場所 (BinPath の隣。docs/decisions/0028)。
+// 更新した版が動かなければ、ここから戻す。root が実行するので、BinPath と同じく管理者以外が書けない場所に置く
+// (/var/pochi は隠しユーザーの持ち物なので使わない)。
+func (l Layout) PreviousBinPath() string {
+	return l.BinPath + ".previous"
+}
+
 // DefaultLayout は実機での配置を返す (docs/decisions/0017)。
 func DefaultLayout() Layout {
 	return Layout{

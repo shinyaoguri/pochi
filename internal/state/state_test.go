@@ -113,9 +113,24 @@ func TestInitialSnapshot(t *testing.T) {
 	f := newFixture(t)
 	got := asJSON(t, f.snap())
 	want := `{"type":"snapshot","v":1,"machine":{"id":"","displayName":""},"state":"syncing","runners":[],"recent":[],` +
-		`"host":null,"sync":{"status":"syncing","revision":null,"checkedAt":null},"doctor":null}`
+		`"host":null,"sync":{"status":"syncing","revision":null,"checkedAt":null},"doctor":null,"agent":null}`
 	if got != want {
 		t.Errorf("最初の snapshot:\n got %s\nwant %s", got, want)
+	}
+}
+
+// 渡したエージェントのプロセスを、秒単位の UTC にして載せる。snapshot を書き換えても、モデルの値は変わらない。
+func TestAgent(t *testing.T) {
+	jst := time.FixedZone("JST", 9*60*60)
+	m := New(Options{Agent: &protocol.Agent{Version: "0.3.0", StartedAt: time.Date(2026, 12, 2, 18, 0, 0, 999_000_000, jst)}})
+	snap := m.Snapshot()
+	want := protocol.Agent{Version: "0.3.0", StartedAt: time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)}
+	if snap.Agent == nil || *snap.Agent != want {
+		t.Fatalf("agent = %+v, want %+v", snap.Agent, want)
+	}
+	snap.Agent.Version = "書き換え"
+	if got := m.Snapshot().Agent.Version; got != "0.3.0" {
+		t.Errorf("snapshot を書き換えるとモデルの値が変わった: %q", got)
 	}
 }
 

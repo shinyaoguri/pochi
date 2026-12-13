@@ -127,7 +127,12 @@ organization のリポジトリのジョブをこの Mac で流すまで (runner
 sudo ./pochi install
 ```
 
-置いたあとのエージェントの起こし直しに失敗したときは、表示に従って直してから同じコマンド (または `sudo pochi install`) をやり直します。
+置いたあと、新しい版のエージェントが動き始めたことを確かめます (最長 60 秒待ちます)。置き換える前の版は `/usr/local/bin/pochi.previous` に残します。
+
+新しい版が動かなかったときは、直前の版に自動で戻してエージェントを起こし直し、終了コード 1 で終わります。
+表示される理由とログ (`/Library/Logs/pochi/` のエージェントのログ) で原因を確かめ、直してから新しい版でもう一度 `sudo ./pochi install` を実行します。
+
+戻すのにも失敗したとき (初めて置いた版で直前の版が無いときを含む) や、途中で止まったときは、表示に従って直してから同じコマンド (または `sudo pochi install`) をやり直します。
 バイナリは置き終わっていても、起こし直しから続けます。更新の途中であることは `/Library/Logs/pochi/install-pending` が残っていることで分かります。
 
 v0.1.0 で入れた Mac は、ジョブを `_pochi` で動かしていました。新しい版はジョブを `_pochirunner` で動かすので
@@ -142,7 +147,7 @@ sudo pochi uninstall
 ```
 
 エージェントとランナーの LaunchDaemon を外し、ランナーの GitHub への登録を解除してから、sudo の許可・
-`/var/pochi` (ランナー・秘密鍵・設定の写し)・`/Library/Logs/pochi`・`_pochirunner` と `_pochi` のユーザー・`/usr/local/bin/pochi` を消します。
+`/var/pochi` (ランナー・秘密鍵・設定の写し)・`/Library/Logs/pochi`・`_pochirunner` と `_pochi` のユーザー・`/usr/local/bin/pochi` (と更新の前に残した `pochi.previous`) を消します。
 行う操作を表示して `[y/N]` で確かめます (`--dry-run` で表示だけ)。
 
 - GitHub に届かないなどで登録を解除できないときは、何も消さずに止まります。登録を残して進むなら `--keep-registrations` を付け、

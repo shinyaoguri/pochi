@@ -173,6 +173,10 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 	if stateOptions.NewTimer == nil {
 		stateOptions.NewTimer = deps.clock.NewTimer
 	}
+	if stateOptions.Agent == nil {
+		// pochi install が、起こし直した版が動いているかを確かめるのに使う (docs/decisions/0028)
+		stateOptions.Agent = &protocol.Agent{Version: version, StartedAt: deps.clock.now()}
+	}
 	model := state.New(stateOptions)
 	displayDir := func() string { return "" }
 	var wire *wiring

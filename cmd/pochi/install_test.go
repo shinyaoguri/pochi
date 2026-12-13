@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/shinyaoguri/pochi/internal/machine"
+	"github.com/shinyaoguri/pochi/internal/protocol"
 	"github.com/shinyaoguri/pochi/internal/runner"
 	"github.com/shinyaoguri/pochi/internal/service"
 )
@@ -26,6 +27,10 @@ type installFixture struct {
 	// ranAs は、隠しユーザーとして起こしたコマンド。
 	ranAs  [][]string
 	runErr error
+	// now は確かめに使う時計 (sleep で進む)。ran は、戻したバイナリとして実行したコマンド。
+	now    time.Time
+	ran    [][]string
+	ranErr error
 }
 
 func newInstallFixture(t *testing.T) *installFixture {
@@ -75,6 +80,19 @@ func newInstallFixture(t *testing.T) *installFixture {
 		},
 		stdin:         strings.NewReader(""),
 		legacyRunners: func() (bool, error) { return false, nil },
+	}
+	f.now = time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	f.deps.verify = verifyDeps{
+		// 既定では、起こし直すとすぐ、この版のエージェントがいまの時刻に動き始めたと答える
+		fetchAgent: func(context.Context) (*protocol.Agent, error) {
+			return &protocol.Agent{Version: version, StartedAt: f.now}, nil
+		},
+		runBinary: func(_ context.Context, argv []string, _, _ io.Writer) error {
+			f.ran = append(f.ran, argv)
+			return f.ranErr
+		},
+		now:   func() time.Time { return f.now },
+		sleep: func(d time.Duration) { f.now = f.now.Add(d) },
 	}
 	return f
 }

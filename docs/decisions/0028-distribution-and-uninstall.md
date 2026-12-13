@@ -30,14 +30,31 @@ sudoers を置くのは、pochi のバイナリと、根までのすべてのデ
   `pochi service install agent` と同じ計画を置いた場所のバイナリで作り直し (plist と sudoers が別の場所を指していれば直す)、
   plist が変わらなければ `launchctl kickstart -k` で起こし直す。ランナーは actions/runner なので、pochi の更新では起こし直さない
 - **置いてから起こし直すまでに止まっても、同じコマンドのやり直しで続きを行う** (#121)。エージェントが入っていれば、バイナリを置く前に
-  更新中の印 `/Library/Logs/pochi/install-pending` (`LogDir` の下) を残し、起こし直し (plist が変わったときは登録) が済んでから消す。
+  更新中の印 `/Library/Logs/pochi/install-pending` (`LogDir` の下) を残し、起こし直した版が動いていると確かめてから消す (下の「更新の確かめと戻し」)。
   やり直しでは、バイナリが同じ内容でも印があれば起こし直しからやり直す。印が無く同じ内容なら何もしない
   (正常な再実行のたびに起こし直さない。人が止めたエージェントも起こさない)
   - 印を `LogDir` に置くのは、pochi のものだけが入る置き場のうち root の所有で隠しユーザーが書けないのがここだけだから。
     root が書く印の名前を、`_pochi` やジョブがシンボリックリンクへ差し替えられない (`DataDir` は `_pochi` の所有)。
     管理者が sudo なしで見られることと、`pochi uninstall` が置き場ごと消すことも都合がよい
   - plist の置き場を読めないときは、エージェントが入っていないと見なさずに止まる (見なすと、置いたバイナリで起こし直さずに終わる)
-  - 新しい版が起動して応答できるかの確かめと、だめなときに前の版へ戻すことは、ここでは行わない (#124)
+- **更新の確かめと戻し** (#124)。エージェントが入っていれば、次のようにする
+  - 置き換える前に、いまの `BinPath` を隣の `/usr/local/bin/pochi.previous` (`Layout.PreviousBinPath`) へ `install -S -o root -g wheel -m 755` で写す (1 世代だけ)。
+    root が実行するものなので、`BinPath` と同じく管理者以外が書けない置き場に置く。`/var/pochi` は `_pochi` の持ち物なので使わない
+    (差し替えられると、戻したときに root として実行されてしまう)。印だけが残った再開 (バイナリは置き終わっている) では写さない (残してある直前の版を上書きしない)
+  - 起こし直したら (bootstrap か kickstart をしたら)、状態の配信 (`127.0.0.1:27624/v1/state`) を 1 秒ごとに読み、
+    `agent.version` が置いた版で、`agent.startedAt` が起こし直す前の時刻以降になるまで最長 60 秒待つ ([state-protocol.md](../design/state-protocol.md))。
+    起動時刻も見るのは、古いプロセスの応答を成功にしないためと、手元のビルドは版がどれも `0.0.0` で版だけでは見分けられないため
+  - 起こし直しか確かめが失敗したら、`pochi.previous` を `BinPath` へ戻し、**戻したバイナリ自身に** `pochi service install agent` を実行させて
+    plist と sudoers をその版の形で作り直し、`kickstart -k` で起こし直して同じように確かめる。新しい版は、古い版の書式を知らなくてよい。
+    戻す前に、`pochi.previous` が sudoers で許すバイナリと同じ検査 (`CheckSudoersBinary`) を通ることを確かめる。
+    #124 より前の版は状態に `agent` を載せないので、戻した版は応答があれば動いているとする
+  - **戻せても、更新は失敗なので終了コード 1** にする。失敗の理由・戻した結果・動いている版・ログの場所を表示する。戻せたら印を消す
+    (次に新しい版で `pochi install` すれば、もう一度更新を試みる)。直前の版が無い (初めて置いたとき) か、戻すのも失敗したら、
+    印を残して終了コード 1 にし、同じコマンドのやり直しで起こし直しから続けられることを表示する
+  - 配布物の取得と検証、GitHub の一時障害との区別は、取得そのものを作る #126 で扱う
+- **旧版に戻せない移行は、`pochi install` では行わない。** そういう移行 (置き場やマシン側の設定の書き換え) が要るときは `pochi init` で行い、
+  `install` は古い置き方を見つけたら何も変えずに止まる (ランナーの置き場をユーザーで分けたときの `legacyRunnersDir` がこの形)。
+  こうしておけば、`install` の失敗はいつでも直前の版へ戻せる。移行を前もって見つける仕組み (置き場の版を記録するなど) は、最初にそういう移行が要るときに作る
 - それまでは GitHub Releases に配布物を置かない。手元で `go build ./cmd/pochi` したものを入れる (cgo を使うので macOS の上でビルドする)。
   リリースの仕組み (版の正本・配布物・チェックサム) は別に決める → [0031](0031-release-by-tag-and-github-releases.md) で決めた
 
@@ -49,13 +66,13 @@ sudoers を置くのは、pochi のバイナリと、根までのすべてのデ
 2. ランナーの LaunchDaemon を外す (plist が置かれている pochi のサービスすべて)
 3. 置き場のランナーのうち登録済みのものを、`_pochi` として `pochi runner remove --app-id <App ID> <名前>...` で GitHub から外す。
    App の ID は `machine.json` から読む
-4. `/var/pochi` (ランナー・秘密鍵・設定の写し)・`/Library/Logs/pochi`・`_pochi` ユーザーとグループ・`/usr/local/bin/pochi` を消す
+4. `/var/pochi` (ランナー・秘密鍵・設定の写し)・`/Library/Logs/pochi`・`_pochi` ユーザーとグループ・`/usr/local/bin/pochi` と `pochi.previous` を消す
 
 - 消したものは戻せないので、行う操作をすべて表示してから `[y/N]` で確かめる。`--yes` で確かめずに進む。`--dry-run` は表示だけ
 - **3 が失敗したら、4 を行わずに止める。** 秘密鍵とランナーのディレクトリが残るので、直して同じコマンドをやり直せる。
   GitHub に届かない・鍵が無いなど、解除をあきらめるときは `--keep-registrations` で 3 を飛ばし、最後に残った登録と消し方を表示する
 - 登録済みのランナーがあるのに `machine.json` が無ければ (App の ID が分からない)、何もせずに止めて `--keep-registrations` を案内する
-- バイナリは、`BinPath` にある root の所有の通常のファイルだけを消す (同じ場所に別の手段で入れたものには触れない)
+- バイナリは、`BinPath` と `PreviousBinPath` にある root の所有の通常のファイルだけを消す (同じ場所に別の手段で入れたものには触れない)
 - 丸ごと消す置き場 (`DataDir`・`LogDir`) は、正規化済みの絶対パスで 2 階層以上のものだけを受け付ける (`Layout` の取り違えへの備え)。
   `rm -R` はシンボリックリンクをたどらないので、`_pochi` が中に置いたリンクの先は消さない
 - **GitHub App と設定リポジトリは消さない。** App の削除は organization の管理者の操作で、設定リポジトリは pochi の持ち物ではない
@@ -78,6 +95,7 @@ sudoers を置くのは、pochi のバイナリと、根までのすべてのデ
 - 実機で `install -S` が、動いているエージェントのバイナリを置き換えても、エージェントが落ちずに `kickstart -k` で新しいバイナリへ移ること
 - `/usr/local/bin` が無い Apple シリコンの Mac で、作った置き場が `CheckSudoersBinary` を通ること (`/usr/local` は root の所有のはず)
 - `dscl . -delete` で `_pochi` を消したあと、同じ UID・GID を次の `pochi init` が使い直せること
+- 実機で、更新した版が起動できないときに 60 秒で戻り、戻した版のエージェントが応答すること (`pochi service install agent` を root で実行し直しても sudoers の検査を通ること)
 
 ## 影響
 
