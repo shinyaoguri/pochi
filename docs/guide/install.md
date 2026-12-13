@@ -16,6 +16,11 @@ pochi を Mac に入れて、organization のセルフホストランナーに�
 
 ### 配布物を取る
 
+このページは main の版で、次のリリースに合わせて書き換わります。配布物の名前が、公開中の版と違うことがあります。
+公開中の版を入れるときは、[最新のリリース](https://github.com/shinyaoguri/pochi/releases/latest) で版 (`v0.2.1` の形) を確かめ、その版のタグの導入の手順
+(`https://github.com/shinyaoguri/pochi/blob/<版>/docs/guide/install.md`。リリースノートにもリンクがあります) に従ってください。
+タグのページでこれを読んでいるなら、このまま進めます。
+
 空のディレクトリで行います。
 
 ```bash

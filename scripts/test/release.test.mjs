@@ -48,7 +48,7 @@ test("buildNotes は type ごとに並べ、空の見出しを出さない", () 
   });
   assert.equal(
     notes,
-    `入れ方と、チェックサムの確かめ方は [導入の手順](https://github.com/o/r/blob/v0.2.0/docs/guide/install.md) にあります。
+    `この版の入れ方と、チェックサムの確かめ方は [導入の手順](https://github.com/o/r/blob/v0.2.0/docs/guide/install.md) にあります。キャラクターを画面に出す表示アプリは [表示アプリの手順](https://github.com/o/r/blob/v0.2.0/docs/guide/display-app.md) から入れます。
 
 ## 互換性の無い変更
 

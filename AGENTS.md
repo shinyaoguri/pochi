@@ -130,7 +130,7 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
 - `docs/decisions/` — ADR (状態 / 文脈 / 決定 / 影響)。設計判断はここへ残す
 - `scripts/` — CI とローカルで共用するスクリプト (検査と、表示アプリの組み立て)。リリース ([0031](docs/decisions/0031-release-by-tag-and-github-releases.md)) のものは、
   `release.mjs` (版の計算とノート。テストは `scripts/test/`)・`build-release.sh` (配布物を `dist/` に作る)・`verify-release.sh` (展開して確かめる)。
-  配布物の名前を変えるときは、`docs/guide/` の手順と一緒に直す
+  配布物の名前を変えるときは、README と `docs/guide/` の手順と一緒に直す (`scripts/test/release-assets.test.mjs` が確かめる)
 - `.github/workflows/release.yml` — 人が起こすリリース (既定は `dry_run`)。版の正本は git のタグで、リリースはリポジトリのファイルを変えない。
   タグを手で打たない。**人に頼まれずに起こさない**。`CHANGELOG.md` には書き足さない (変更履歴はリリースノート)
 - `.github/workflows/freshness.yml` — 週次のリンク切れ検知と、`templates/config/` と template リポジトリのずれの検知 (`scripts/check-template-drift.sh`)。
