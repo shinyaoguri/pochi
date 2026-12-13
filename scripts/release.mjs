@@ -72,7 +72,8 @@ export function buildNotes({ tag, previous, subjects, repository }) {
     ["その他", other],
   ];
   return [
-    `入れ方と、チェックサムの確かめ方は [導入の手順](${url}/blob/${tag}/docs/guide/install.md) にあります。`,
+    `この版の入れ方と、チェックサムの確かめ方は [導入の手順](${url}/blob/${tag}/docs/guide/install.md) にあります。` +
+      `キャラクターを画面に出す表示アプリは [表示アプリの手順](${url}/blob/${tag}/docs/guide/display-app.md) から入れます。`,
     ...sections.filter(([, items]) => items.length).map(([title, items]) => `## ${title}\n\n${items.join("\n")}`),
     previous ? `[${previous} からの差分](${url}/compare/${previous}...${tag})` : "最初のリリースです。",
   ].join("\n\n") + "\n";

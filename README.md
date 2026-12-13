@@ -3,24 +3,66 @@
 macOS で動く GitHub Actions のセルフホストランナーを、簡単に構築・運用するための支援ツールです (開発中)。
 ランナーの構成とキャラクターを Mac ごとの設定リポジトリで管理し、ジョブの状態とマシンの負荷を、キャラクターが働く様子として全画面に表示します。
 
-## 導入
+## 全体像
 
-ランナーにする Mac に pochi を置き、初期設定します。pochi は [Releases](https://github.com/shinyaoguri/pochi/releases) から取るか、
-手元でビルドします (まだ版が出ていない間はビルドだけ)。取り方・更新・取り除き方は [docs/guide/install.md](docs/guide/install.md)。
+使うのに、このリポジトリを clone・fork する必要はありません。管理者は [Releases](https://github.com/shinyaoguri/pochi/releases) の配布物をランナーにする Mac に入れ、
+Mac ごとに次の 2 つを organization に用意します。
 
-```bash
-sudo ./pochi install
-sudo pochi init --org <org>
+- **GitHub App** — その Mac のエージェントが、ランナーを登録し、設定リポジトリとジョブの情報を読むためのもの。`pochi init` がブラウザで作ります
+- **設定リポジトリ** — その Mac のランナーの構成 (`pochi.yaml`) とキャラクター (`display/`) の正本。
+  [pochi-config-template](https://github.com/shinyaoguri/pochi-config-template) から作ります。`pochi init` も作り方を表示します
+
+  ```bash
+  gh repo create <org>/pochi-config-<マシン ID> --private --template shinyaoguri/pochi-config-template
+  ```
+
+対象は Apple シリコン (M1 以上) の Mac です。どの Mac も同じ手順で、ほかの Mac とは独立して管理します。
+
+## Mac を用意する人 (管理者)
+
+**公開中の版を入れるときは、[最新のリリース](https://github.com/shinyaoguri/pochi/releases/latest) のノートのリンクから、その版のタグの手順に従います。**
+このリポジトリの `docs/` は main の版で、次のリリースに合わせて書き換わるため、配布物の名前などが公開中の版と違うことがあります。
+
+1. 配布物を取ってチェックサムを確かめ、置く (`sudo ./pochi install`)
+2. 初期設定する (`sudo pochi init --org <org>`)。GitHub App の作成、設定リポジトリの用意、ランナーの登録とサービス化までを続けて行います
+3. 任意で、キャラクターを画面に出す表示アプリを入れる。同じ画面を別の端末のブラウザから見ることもできます (既定では見せません)
+
+手順は [導入・更新・取り除き](docs/guide/install.md)・[表示アプリ](docs/guide/display-app.md)・[別の端末からの閲覧](docs/guide/lan-view.md)・
+[設定の抜けの検査](docs/guide/doctor.md) にあります。ランナーをどのリポジトリに使わせるか (runner group) は [ランナーを使い始める](docs/guide/using-runners.md)。
+
+## ジョブを流す人
+
+使いたいリポジトリのワークフローで、ジョブの `runs-on` にランナーのラベルを書きます。
+
+```yaml
+jobs:
+  test:
+    runs-on: [self-hosted, macOS, ARM64]
 ```
 
-キャラクターを画面に出すには、表示アプリを入れます。手順は [docs/guide/display-app.md](docs/guide/display-app.md)。
-同じ画面を、別の端末のブラウザからも見られます (既定では見せません)。手順は [docs/guide/lan-view.md](docs/guide/lan-view.md)。
+`pochi.yaml` で足したラベルも使えます。ジョブは `sudo` のできないユーザーで動くので、要る道具は管理者に入れてもらいます。
+詳しくは [ランナーを使い始める](docs/guide/using-runners.md)。
+
+## 変更がどう届くか
+
+| 変えるもの | どこを変えるか | Mac に届くまで |
+|---|---|---|
+| ランナーの構成・キャラクター | その Mac の設定リポジトリ (`pochi.yaml`・`display/`) を PR で直して main へマージ | 自動。エージェントが既定では 1 分ごとに取りに来て反映する |
+| pochi 本体・表示アプリ | このリポジトリ | 手作業。下の 3 段を経る |
+
+pochi 本体と表示アプリの修正は、次の順に進みます。
+
+1. **このリポジトリの main へのマージ** — まだどの Mac にも届きません
+2. **リリースの公開** — [Releases](https://github.com/shinyaoguri/pochi/releases) に配布物ができます。導入済みの Mac は、これだけでは変わりません
+3. **各 Mac への適用** — 管理者が Mac ごとに配布物を取り直し、`sudo ./pochi install` で置き直します (表示アプリも入れ替えます)。
+   手順は [導入・更新・取り除き の「更新する」](docs/guide/install.md#更新する)。設定リポジトリから更新を管理する仕組みは [#118](https://github.com/shinyaoguri/pochi/issues/118) で検討しています
 
 ## 構成
 
 - `cmd/pochi/`・`internal/` — 監視側 (CLI とエージェント) の Go のソースとテスト
 - `app/` — 表示アプリの殻 (Swift)
 - `renderer/` — 標準 renderer (描画)
+- `templates/config/` — 設定リポジトリの雛形 (pochi-config-template の中身の正本)
 - `docs/guide/` — 使い方 (導入・更新・取り除き・ランナーを使い始める・表示アプリ・別の端末からの閲覧・設定の抜けの検査)
 - `docs/design/` — 設計の叩き台 (全体像は [overview.md](docs/design/overview.md))
 - `docs/decisions/` — 設計判断の記録 (ADR)
