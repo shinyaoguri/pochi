@@ -1,0 +1,329 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os/exec"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/shinyaoguri/pochi/internal/dist"
+	"github.com/shinyaoguri/pochi/internal/machine"
+)
+
+// fakeReleases は、GitHub Releases の偽物。起こしたことを f.calls に残す。
+type fakeReleases struct {
+	f *setupFixture
+	// latest は最新の版。tags は --version で求められる版。
+	latest string
+	tags   []string
+	old    []string
+	// listErr はリリースを調べるときの誤り、fetchErr は取得の誤り。
+	listErr  error
+	fetchErr error
+}
+
+func (r *fakeReleases) Latest(context.Context) (dist.Release, error) {
+	r.f.calls = append(r.f.calls, "latest")
+	if r.listErr != nil {
+		return dist.Release{}, r.listErr
+	}
+	return r.release(r.latest), nil
+}
+
+// release は、版 v の偽のリリースを返す。old にある版は、配布物の名前が arm64 になる前の古いリリース。
+func (r *fakeReleases) release(v string) dist.Release {
+	if slices.Contains(r.old, v) {
+		return dist.Release{Version: v}
+	}
+	return dist.Release{Version: v, ArchiveURL: "https://example.invalid/a", ArchiveSize: 10, SumsURL: "https://example.invalid/s"}
+}
+
+func (r *fakeReleases) Tag(_ context.Context, v string) (dist.Release, error) {
+	r.f.calls = append(r.f.calls, "tag "+v)
+	if r.listErr != nil {
+		return dist.Release{}, r.listErr
+	}
+	if !slices.Contains(r.tags, v) && v != r.latest {
+		return dist.Release{}, fmt.Errorf("dist: v%s のリリース: %w", v, dist.ErrNotFound)
+	}
+	return r.release(v), nil
+}
+
+func (r *fakeReleases) Fetch(_ context.Context, rel dist.Release, dir string) (string, error) {
+	r.f.calls = append(r.f.calls, "fetch "+rel.Version+" "+dir)
+	if r.fetchErr != nil {
+		return "", r.fetchErr
+	}
+	return dir + "/pochi", nil
+}
+
+// fetchFixture は、取得の段の偽のマシン。
+type fetchFixture struct {
+	*setupFixture
+	rel *fakeReleases
+	// busy・busyErr は、エージェントの状態で読めるジョブ中のランナー。
+	busy    []string
+	busyErr error
+	// fetchedVersion は、取り出した pochi が名乗る版 (空なら求めた版)。noSetup は、取り出した pochi に setup が無い。
+	fetchedVersion string
+	noSetup        bool
+	startErr       error
+	// handoffErr は、引き継いだ setup の結果。
+	handoffErr error
+}
+
+func newFetchFixture(current string) *fetchFixture {
+	ff := &fetchFixture{setupFixture: newSetupFixture()}
+	f := ff.setupFixture
+	f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab"}, nil
+	ff.rel = &fakeReleases{f: f, latest: "0.4.0", tags: []string{"0.2.1", "0.3.0", "0.4.0"}}
+	f.deps.fetch = setupFetchDeps{
+		version:  current,
+		releases: ff.rel,
+		busyRunners: func(context.Context) ([]string, error) {
+			return ff.busy, ff.busyErr
+		},
+		mkdirTemp: func() (string, error) { return "/tmp/pochi-setup-1", nil },
+		removeAll: func(path string) error {
+			f.calls = append(f.calls, "rm "+path)
+			return nil
+		},
+		output: func(_ context.Context, argv []string) (string, error) {
+			f.calls = append(f.calls, "output "+strings.Join(argv[1:], " "))
+			switch {
+			case ff.startErr != nil:
+				return "", ff.startErr
+			case argv[1] == "--version":
+				v := ff.fetchedVersion
+				if v == "" {
+					v = strings.TrimPrefix(strings.Fields(f.calls[len(f.calls)-2])[1], "v")
+				}
+				return "pochi " + v + "\n", nil
+			case ff.noSetup:
+				return "", errors.New("exit status 2")
+			}
+			return "usage", nil
+		},
+		runBinary: func(_ context.Context, argv []string, _, _ io.Writer) error {
+			f.calls = append(f.calls, "handoff "+strings.Join(argv, " "))
+			return ff.handoffErr
+		},
+	}
+	return ff
+}
+
+// 正常な更新: 最新を調べ、取って確かめ、その版の setup に引き継ぐ。いまの版の段 (install・init) は起こさない。
+func TestSetupUpdatesToLatest(t *testing.T) {
+	ff := newFetchFixture("0.3.0")
+	code, stdout, stderr := ff.setup("--verify-timeout", "2m")
+	if code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+	}
+	want := []string{
+		"latest",
+		"fetch 0.4.0 /tmp/pochi-setup-1",
+		"output --version",
+		"output setup --help",
+		"handoff /tmp/pochi-setup-1/pochi setup --verify-timeout=2m0s --version=v0.4.0",
+		"rm /tmp/pochi-setup-1",
+	}
+	if !slices.Equal(ff.calls, want) {
+		t.Errorf("段が違う:\n got %q\nwant %q", ff.calls, want)
+	}
+	check(t, "stdout", stdout, "いまの版は v0.3.0、適用する版は v0.4.0 です")
+}
+
+// 同じ版の再実行: 取得せず、いまの版で 1/3 からを行う。--version にいまの版を渡せば GitHub に問い合わせもしない。
+func TestSetupSameVersionDoesNotFetch(t *testing.T) {
+	t.Run("最新と同じ", func(t *testing.T) {
+		ff := newFetchFixture("0.4.0")
+		code, stdout, stderr := ff.setup()
+		if code != exitOK {
+			t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+		}
+		if ff.calls[0] != "latest" || ff.calls[1] != "install" || slices.ContainsFunc(ff.calls, isFetchCall) {
+			t.Errorf("段が違う: %q", ff.calls)
+		}
+		check(t, "stdout", stdout, "いまの版 v0.4.0 が最新です")
+	})
+	t.Run("--version にいまの版", func(t *testing.T) {
+		ff := newFetchFixture("0.4.0")
+		ff.rel.listErr = fmt.Errorf("dist: %w", dist.ErrUnavailable) // 問い合わせれば失敗する
+		code, _, stderr := ff.setup("--version", "v0.4.0")
+		if code != exitOK {
+			t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+		}
+		if ff.calls[0] != "install" {
+			t.Errorf("段が違う: %q", ff.calls)
+		}
+	})
+}
+
+func isFetchCall(c string) bool {
+	return strings.HasPrefix(c, "fetch ") || strings.HasPrefix(c, "handoff ")
+}
+
+// 版の固定: --version の版を調べて引き継ぐ (先頭の v は省ける)。
+func TestSetupPinnedVersion(t *testing.T) {
+	ff := newFetchFixture("0.2.1")
+	code, _, stderr := ff.setup("--version", "0.3.0", "--org", "mylab")
+	if code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+	}
+	if ff.calls[0] != "tag 0.3.0" || !slices.Contains(ff.calls, "handoff /tmp/pochi-setup-1/pochi setup --org=mylab --version=v0.3.0") {
+		t.Errorf("段が違う: %q", ff.calls)
+	}
+}
+
+// 古い版へ下げる操作: --allow-downgrade が無ければ、取らずに止まる。付ければ引き継ぐ (フラグも渡す)。
+func TestSetupDowngrade(t *testing.T) {
+	ff := newFetchFixture("0.4.0")
+	ff.rel.old = []string{"0.3.0"} // 配布物のそろわない古いリリースでも、先に下げる確認で止まる
+	code, _, stderr := ff.setup("--version", "v0.3.0")
+	if code != exitError {
+		t.Fatalf("終了コード = %d", code)
+	}
+	check(t, "stderr", stderr, "v0.3.0 はいまの版 v0.4.0 より古いので止めました")
+	if !slices.Equal(ff.calls, []string{"tag 0.3.0"}) {
+		t.Errorf("止まる前に何かを起こした: %q", ff.calls)
+	}
+
+	ff = newFetchFixture("0.4.0")
+	if code, _, stderr := ff.setup("--version", "v0.3.0", "--allow-downgrade"); code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+	}
+	if !slices.Contains(ff.calls, "handoff /tmp/pochi-setup-1/pochi setup --allow-downgrade=true --version=v0.3.0") {
+		t.Errorf("段が違う: %q", ff.calls)
+	}
+}
+
+// 取得・検証の失敗: いまの版の段を起こさず、GitHub の障害・版が無い・配布物が合わないを見分けて伝える。
+func TestSetupFetchFailures(t *testing.T) {
+	tests := []struct {
+		name   string
+		prep   func(ff *fetchFixture)
+		args   []string
+		stderr []string
+	}{
+		{"GitHub に届かない", func(ff *fetchFixture) {
+			ff.rel.listErr = fmt.Errorf("dist: 最新のリリース: %w", dist.ErrUnavailable)
+		}, nil, []string{"一時的に応答しません", "--version v0.3.0 を付けてください"}},
+		{"無い版", nil, []string{"--version", "v9.9.9"}, []string{"求めた版のリリースか配布物がありません"}},
+		{"チェックサム不一致", func(ff *fetchFixture) {
+			ff.rel.fetchErr = fmt.Errorf("dist: SHA-256 が合わない: %w", dist.ErrBroken)
+		}, nil, []string{"取得した配布物を確かめられません", "SHA-256 が合わない"}},
+		{"配布物の取得中に途切れた", func(ff *fetchFixture) {
+			ff.rel.fetchErr = fmt.Errorf("dist: %w: reset", dist.ErrUnavailable)
+		}, nil, []string{"一時的に応答しません"}},
+		{"取り出した pochi が起動できない", func(ff *fetchFixture) {
+			ff.startErr = errors.New("exec format error")
+		}, nil, []string{"この Mac で起動できません"}},
+		{"取り出した pochi の版が違う", func(ff *fetchFixture) { ff.fetchedVersion = "0.3.9" }, nil, []string{`版が "pochi 0.3.9" で、v0.4.0 ではありません`}},
+		{"setup の無い版", func(ff *fetchFixture) { ff.noSetup = true }, []string{"--version", "v0.2.1", "--allow-downgrade"}, []string{"v0.2.1 の pochi には setup が無い"}},
+		{"配布物の無い古いリリース", func(ff *fetchFixture) { ff.rel.old = []string{"0.2.1"} }, []string{"--version", "v0.2.1", "--allow-downgrade"}, []string{"古いリリースには、この Mac 向けの pochi-macos-arm64.tar.gz がありません"}},
+		{"ジョブ中のランナー", func(ff *fetchFixture) { ff.busy = []string{"mac-1-2"} }, nil, []string{"ジョブを実行中のランナーがあるので", "mac-1-2"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ff := newFetchFixture("0.3.0")
+			if tt.prep != nil {
+				tt.prep(ff)
+			}
+			code, _, stderr := ff.setup(tt.args...)
+			if code != exitError {
+				t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+			}
+			for _, s := range append(tt.stderr, "何も変えていません") {
+				check(t, "stderr", stderr, s)
+			}
+			for _, c := range ff.calls {
+				if c == "install" || strings.HasPrefix(c, "run ") || strings.HasPrefix(c, "handoff ") {
+					t.Errorf("止まるはずが %q を起こした (段: %q)", c, ff.calls)
+				}
+			}
+			// 一時ディレクトリを作ったなら消す
+			if slices.ContainsFunc(ff.calls, func(c string) bool { return strings.HasPrefix(c, "fetch ") }) &&
+				ff.calls[len(ff.calls)-1] != "rm /tmp/pochi-setup-1" {
+				t.Errorf("一時ディレクトリを消していない: %q", ff.calls)
+			}
+		})
+	}
+}
+
+// エージェントの状態を読めないときは、確かめられなかったと伝えて進む (壊れたエージェントを直す更新を妨げない)。
+func TestSetupUpdateWithoutAgentState(t *testing.T) {
+	ff := newFetchFixture("0.3.0")
+	ff.busyErr = errors.New("connection refused")
+	code, stdout, stderr := ff.setup()
+	if code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+	}
+	check(t, "stdout", stdout, "ジョブを実行中のランナーがあるかは確かめていません")
+	if !slices.ContainsFunc(ff.calls, func(c string) bool { return strings.HasPrefix(c, "handoff ") }) {
+		t.Errorf("引き継いでいない: %q", ff.calls)
+	}
+}
+
+// 引き継いだ setup の終了コードを、そのまま返す。
+func TestSetupHandoffExitCode(t *testing.T) {
+	ff := newFetchFixture("0.3.0")
+	ff.handoffErr = exec.Command("sh", "-c", "exit 2").Run()
+	if code, _, _ := ff.setup(); code != 2 {
+		t.Errorf("終了コード = %d (期待は 2)", code)
+	}
+}
+
+// 手元でビルドした pochi: --version が無ければ取りに行かず、その pochi を置く。--version があれば取る。
+func TestSetupLocalBuild(t *testing.T) {
+	for _, v := range []string{"0.0.0", "0.2.2-0.20261213000000-abcdef"} {
+		ff := newFetchFixture(v)
+		code, stdout, stderr := ff.setup()
+		if code != exitOK {
+			t.Fatalf("%s: 終了コード = %d (stderr: %s)", v, code, stderr)
+		}
+		if ff.calls[0] != "install" {
+			t.Errorf("%s: 段が違う: %q", v, ff.calls)
+		}
+		check(t, "stdout", stdout, "手元でビルドした版")
+	}
+	ff := newFetchFixture("0.0.0")
+	if code, _, stderr := ff.setup("--version", "v0.2.1"); code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+	}
+	if !slices.Contains(ff.calls, "handoff /tmp/pochi-setup-1/pochi setup --version=v0.2.1") {
+		t.Errorf("段が違う: %q", ff.calls)
+	}
+}
+
+// --dry-run と sudo なし: 版を調べて計画を見せるだけで、取得もしない。
+func TestSetupUpdatePlanOnly(t *testing.T) {
+	ff := newFetchFixture("0.3.0")
+	code, stdout, _ := ff.setup("--dry-run")
+	if code != exitOK || !slices.Equal(ff.calls, []string{"latest"}) {
+		t.Errorf("終了コード = %d、段 = %q", code, ff.calls)
+	}
+	check(t, "stdout", stdout, "その版の pochi setup に引き継ぎます")
+
+	ff = newFetchFixture("0.3.0")
+	ff.deps.euid = 501
+	code, _, stderr := ff.setup()
+	if code != exitError || !slices.Equal(ff.calls, []string{"latest"}) {
+		t.Errorf("終了コード = %d、段 = %q", code, ff.calls)
+	}
+	check(t, "stderr", stderr, "sudo を付けて実行し直してください")
+}
+
+// --version の書き方が違えば、使い方の誤り。
+func TestSetupBadVersionFlag(t *testing.T) {
+	ff := newFetchFixture("0.3.0")
+	if code, _, stderr := ff.setup("--version", "latest"); code != exitUsage || !strings.Contains(stderr, "--version") {
+		t.Errorf("終了コード = %d (stderr: %s)", code, stderr)
+	}
+	if len(ff.calls) != 0 {
+		t.Errorf("何かを起こした: %q", ff.calls)
+	}
+}
