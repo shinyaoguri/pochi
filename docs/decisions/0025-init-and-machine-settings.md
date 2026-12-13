@@ -11,6 +11,7 @@
 同じ Mac の init を重ねない鍵と、5 の段で設定を待った後にランナーの一覧を取り直すことは、#122 で足した (「同じ Mac の init を重ねない」)。
 「設定リポジトリは人が作り、`pochi init` は確かめて待つ」と検討した案 (c) は、[0038](0038-init-prepares-config-repo-with-admin-gh.md) で改めた。
 init は、管理者の gh の認証が使えれば 2 の段で設定リポジトリを作り、`pochi.yaml` を書き、App のインストール先に足す。使えないときは、下の流れ (作り方を表示して待つ) に戻る
+利用者が打つ入口は、[0039](0039-setup-as-single-entry.md) で `sudo pochi setup` にした。setup は `pochi init` を段の 1 つとして起こす。init はコマンドとして残る
 
 ## 文脈
 
@@ -232,6 +233,7 @@ sudoers が通したあとも、root として動く `pochi service` が自分�
 ## 影響
 
 - 初期設定は `sudo pochi init --org <org>` の 1 つになる。手での 4 つのコマンド ([0020](0020-runner-install-and-registration.md)) も残る
+  → 利用者の手順は `sudo pochi setup` ([0039](0039-setup-as-single-entry.md)) にまとめた。init はその段の 1 つ
 - `pochi` のバイナリは `/usr/local/bin` に root の所有で置く。Homebrew で入れたものは、sudoers が置かれない (警告が出る)。
   → 置き方は `sudo ./pochi install` に決めた ([0028](0028-distribution-and-uninstall.md))
 - `pochi agent` は、起動時に `machine.Load` でマシン側の設定を読み、`machineTokens` でトークンの取得元を作って、
