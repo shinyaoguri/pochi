@@ -273,13 +273,13 @@ func installMain(ctx context.Context, deps installDeps, args []string, stdout, s
 	fmt.Fprintln(stdout, "\nエージェントを新しいバイナリで動かします")
 	since := deps.verify.now()
 	if err := m.Apply(ctx, refresh, stdout); err != nil {
-		return rollbackAgent(ctx, m, deps.verify, err, clearMarker, stdout, stderr)
+		return rollbackAgent(ctx, m, deps.verify, err, clearMarker, deps.fromSetup, stdout, stderr)
 	}
 	checked := "エージェントは起こし直していないので、動いているかは確かめていません"
 	if restarts(refresh) {
 		fmt.Fprintf(stdout, "\n版 %s のエージェントが動き始めるのを待ちます (最長 %s)\n", version, deps.verify.timeoutOrDefault())
 		if _, err := deps.verify.waitAgent(ctx, acceptUpdated(version, since)); err != nil {
-			return rollbackAgent(ctx, m, deps.verify, err, clearMarker, stdout, stderr)
+			return rollbackAgent(ctx, m, deps.verify, err, clearMarker, deps.fromSetup, stdout, stderr)
 		}
 		checked = "版 " + version + " のエージェントが動いていることを確かめました"
 	}
