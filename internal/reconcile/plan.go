@@ -39,9 +39,9 @@ func (a Activity) String() string {
 type Runner struct {
 	// Instance は印に書いてある、登録したときの値。
 	runner.Instance
-	// ServiceInstalled は、LaunchDaemon が登録されているか (plist がある、または launchd に読み込まれている)。
-	// `pochi service stop` で止めてあるだけのものも true (止めた人の意図を残すので、起こし直さない)。
-	ServiceInstalled bool
+	// Service は LaunchDaemon の様子。`pochi service stop` で止めてあるもの (ServiceStopped) は、
+	// 止めた人の意図を残すので起こし直さない。起動していないもの (ServiceNotStarted) は起こし直す。
+	Service ServiceState
 	// Activity はジョブを実行しているかどうか。
 	Activity Activity
 	// Missing は、印では登録済みなのに、GitHub の organization のランナーの一覧から消えたと確かめられた
@@ -51,16 +51,27 @@ type Runner struct {
 }
 
 // removable は、いま止めて消してよいかを返す。
-// LaunchDaemon が登録されていなければプロセスは動いていないので、Activity を見ずに消してよい。
+// LaunchDaemon が登録されていないもの・起動していないものはプロセスが動いていないので、Activity を見ずに消してよい。
+// 止めてあるもの (ServiceStopped) は、これまでどおり idle と確かめてから消す。
 func (r Runner) removable() bool {
-	return !r.ServiceInstalled || r.Activity == ActivityIdle
+	switch r.Service {
+	case ServiceNotInstalled, ServiceNotStarted:
+		return true
+	}
+	return r.Activity == ActivityIdle
+}
+
+// needsStart は、LaunchDaemon を登録して起動する (KindStart) 必要があるかを返す。
+func (r Runner) needsStart() bool {
+	return r.Service == ServiceNotInstalled || r.Service == ServiceNotStarted
 }
 
 // Kind は操作の種類。
 type Kind string
 
 const (
-	// KindStart は、ランナーはあるのに LaunchDaemon が登録されていないので、登録して起動する。
+	// KindStart は、ランナーはあるのに LaunchDaemon が登録されていない (か、起動していない) ので、登録して起動する。
+	// GitHub への登録はし直さない (Services.Install だけを呼ぶ)。
 	KindStart Kind = "start"
 	// KindRemove は、LaunchDaemon を外してから、ランナーの登録を解除して消す。
 	KindRemove Kind = "remove"
@@ -129,7 +140,7 @@ type Action struct {
 //
 // 同じ形のランナーが count より多いときは、次の順で消すものを選ぶ。
 //
-//  1. LaunchDaemon が登録されていないもの (動いていないので、失うものが無い)
+//  1. LaunchDaemon が登録されていないもの・起動していないもの (動いていないので、失うものが無い)
 //  2. ジョブを実行していないもの
 //  3. 連番の大きいもの
 //
@@ -191,7 +202,7 @@ func Plan(cfg *config.Config, actual []Runner) []Action {
 			s.have = s.have[:s.want]
 		}
 		for _, r := range s.have {
-			if !r.ServiceInstalled {
+			if r.needsStart() {
 				starts = append(starts, Action{Kind: KindStart, Name: r.Name})
 			}
 		}
@@ -302,7 +313,7 @@ func keepRank(r Runner) int {
 	switch {
 	case !r.removable():
 		return 0 // いま消せない (ジョブを実行中か、様子が分からない)
-	case r.ServiceInstalled:
+	case r.Service == ServiceLoaded || r.Service == ServiceStopped:
 		return 1
 	default:
 		return 2 // 動いていない

@@ -223,6 +223,21 @@ jobs:
   sudo -u _pochi /usr/bin/sudo -n -l /usr/local/bin/pochi service install agent
   ```
 
+### 止めたランナーと起動していないランナー
+
+「管理者が止めた」は launchd の無効の印で決まる (#145)。`<名前>` は `<マシン ID>-1` などに置き換える。
+
+```bash
+sudo -u _pochi /bin/launchctl print-disabled system | grep pochi
+```
+
+- [ ] `_pochi` で `print-disabled` を読め、0 で終わる (読めなければ `sync.status` が `error` になり、sudoers の規則か読み方を決め直す) `[0024]`
+- [ ] 出力の値の形が `disabled` / `enabled` か `true` / `false` か (macOS の版も一緒に記録する) `[0024]`
+- [ ] `sudo pochi service stop runner/<名前>` のあと、`pochi service status` が `stopped` になり、`print-disabled` でそのラベルが無効になる。
+  次の周期を過ぎてもランナーは起こし直されず、`sync.status` は `ok` のまま `[0017]`・`[0024]`
+- [ ] `sudo pochi service start runner/<名前>` で戻ったあと、`disable` を付けずに `sudo launchctl bootout system/io.github.shinyaoguri.pochi.runner.<名前>` すると、
+  `pochi service status` が `not-started` になり、次の周期でエージェントが起こし直す (GitHub にランナーが二重に並ばない) `[0024]`
+
 ## 7. 再起動
 
 FileVault が有効な Mac では、再起動のあと誰かがロックを解くまで LaunchDaemon は動かない ([ADR-0032](../decisions/0032-doctor.md))。

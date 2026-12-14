@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/user"
@@ -18,9 +19,12 @@ import (
 
 // recordingCommander は実行されたコマンドを記録し、マシンには触らない。
 // launchctl print は loaded にあるラベルだけ成功させ、bootout でそのラベルを外す。
+// enable・disable は無効の表 disabled を書き換え、print-disabled はその表を答える。
 type recordingCommander struct {
 	calls  []string
 	loaded map[string]string
+	// disabled は launchd の無効の表 (ラベル → 無効か)。表に無いラベルは印が付いていない。
+	disabled map[string]bool
 	// failOn が空でなければ、それを含むコマンドを失敗させる。
 	failOn string
 }
@@ -40,6 +44,17 @@ func (c *recordingCommander) Run(_ context.Context, argv []string) ([]byte, erro
 		return []byte(out), nil
 	case strings.Contains(line, "launchctl bootout system/"):
 		delete(c.loaded, strings.TrimPrefix(argv[2], "system/"))
+	case strings.Contains(line, "launchctl print-disabled system"):
+		out := "disabled services = {\n"
+		for label, disabled := range c.disabled {
+			out += fmt.Sprintf("\t%q => %s\n", label, map[bool]string{true: "disabled", false: "enabled"}[disabled])
+		}
+		return []byte(out + "}\n"), nil
+	case strings.Contains(line, "launchctl enable system/"), strings.Contains(line, "launchctl disable system/"):
+		if c.disabled == nil {
+			c.disabled = map[string]bool{}
+		}
+		c.disabled[strings.TrimPrefix(argv[2], "system/")] = argv[1] == "disable"
 	case argv[0] == "/usr/bin/install" && len(argv) >= 2 && argv[len(argv)-2] == os.DevNull:
 		// ログファイルの用意。次の計画で「用意済み」と読めるよう、置き場 (テストでは一時ディレクトリ) に作る
 		if err := os.WriteFile(argv[len(argv)-1], nil, 0o644); err != nil {
@@ -59,7 +74,7 @@ func (c *recordingCommander) Run(_ context.Context, argv []string) ([]byte, erro
 func (c *recordingCommander) mutations() []string {
 	var out []string
 	for _, call := range c.calls {
-		if strings.Contains(call, "launchctl print ") || strings.Contains(call, " -list ") || strings.HasSuffix(call, "sudo -V") {
+		if strings.Contains(call, "launchctl print ") || strings.Contains(call, "launchctl print-disabled ") || strings.Contains(call, " -list ") || strings.HasSuffix(call, "sudo -V") {
 			continue
 		}
 		out = append(out, call)

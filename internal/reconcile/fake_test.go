@@ -22,8 +22,8 @@ type machineState struct {
 	mu sync.Mutex
 	// instances はランナーの置き場 (名前 → 印の中身)。
 	instances map[string]runner.Instance
-	// installed は LaunchDaemon が登録されているランナー。
-	installed map[string]bool
+	// service は LaunchDaemon の様子。無い名前は ServiceNotInstalled。
+	service map[string]ServiceState
 	// activity は Options.Activity が返す値。無い名前は ActivityUnknown。
 	activity map[string]Activity
 	// calls は、状態を変える呼び出しを呼ばれた順に並べたもの。
@@ -36,10 +36,12 @@ type machineState struct {
 	addErr func(spec runner.Spec) error
 	// removeErr・installErr・uninstallErr は、名前ごとの失敗。"*" はどの名前にも当てはまる。
 	removeErr, installErr, uninstallErr map[string]error
-	// installedErr は Installed の失敗。
-	installedErr error
+	// stateErr は State の失敗。
+	stateErr error
 	// stuck は、Uninstall が成功を返しても登録が残るランナー。
 	stuck map[string]bool
+	// leavePlist なら、Install が失敗しても plist を残す (plist を書いたあと bootstrap だけが失敗した形。#145)。
+	leavePlist bool
 	// onRemoveCheck は、消す直前の Activity の問い合わせ (2 回目以降) に差し込む。
 	onActivity func(name string, nth int) (Activity, bool)
 	asked      map[string]int
@@ -48,7 +50,7 @@ type machineState struct {
 func newMachine(runners ...Runner) *machineState {
 	m := &machineState{
 		instances:    map[string]runner.Instance{},
-		installed:    map[string]bool{},
+		service:      map[string]ServiceState{},
 		activity:     map[string]Activity{},
 		removeErr:    map[string]error{},
 		installErr:   map[string]error{},
@@ -58,7 +60,7 @@ func newMachine(runners ...Runner) *machineState {
 	}
 	for _, r := range runners {
 		m.instances[r.Name] = r.Instance
-		m.installed[r.Name] = r.ServiceInstalled
+		m.service[r.Name] = r.Service
 		m.activity[r.Name] = r.Activity
 	}
 	return m
@@ -181,7 +183,7 @@ func (f fakeRunners) Add(ctx context.Context, spec runner.Spec) (runner.Instance
 func (f fakeRunners) Remove(ctx context.Context, name string) error {
 	f.m.mu.Lock()
 	defer f.m.mu.Unlock()
-	if f.m.installed[name] {
+	if f.m.service[name].installed() {
 		// 実物の CLI が守っている約束 (docs/decisions/0020)。リコンサイルが破ったら、テストを落とす
 		panic("LaunchDaemon が登録されたままのランナー " + name + " を消そうとした")
 	}
@@ -200,7 +202,7 @@ func (f fakeRunners) Remove(ctx context.Context, name string) error {
 func (f fakeRunners) Forget(name string) error {
 	f.m.mu.Lock()
 	defer f.m.mu.Unlock()
-	if f.m.installed[name] {
+	if f.m.service[name].installed() {
 		panic("LaunchDaemon が登録されたままのランナー " + name + " を消そうとした")
 	}
 	if _, ok := f.m.instances[name]; !ok {
@@ -217,13 +219,13 @@ func (f fakeRunners) Forget(name string) error {
 
 type fakeServices struct{ m *machineState }
 
-func (f fakeServices) Installed(ctx context.Context, name string) (bool, error) {
+func (f fakeServices) State(ctx context.Context, name string) (ServiceState, error) {
 	f.m.mu.Lock()
 	defer f.m.mu.Unlock()
-	if f.m.installedErr != nil {
-		return false, f.m.installedErr
+	if f.m.stateErr != nil {
+		return ServiceNotInstalled, f.m.stateErr
 	}
-	return f.m.installed[name], nil
+	return f.m.service[name], nil
 }
 
 func (f fakeServices) Install(ctx context.Context, name, dir string) error {
@@ -234,9 +236,12 @@ func (f fakeServices) Install(ctx context.Context, name, dir string) error {
 	}
 	if err := lookup(f.m.installErr, name); err != nil {
 		f.m.record("install-failed %s", name)
+		if f.m.leavePlist {
+			f.m.service[name] = ServiceNotStarted
+		}
 		return err
 	}
-	f.m.installed[name] = true
+	f.m.service[name] = ServiceLoaded
 	f.m.record("install %s", name)
 	return nil
 }
@@ -249,7 +254,7 @@ func (f fakeServices) Uninstall(ctx context.Context, name string) error {
 		return err
 	}
 	if !f.m.stuck[name] {
-		f.m.installed[name] = false
+		delete(f.m.service, name)
 	}
 	f.m.record("uninstall %s", name)
 	return nil
@@ -303,9 +308,16 @@ type fakeTimer struct {
 
 func newFixture(t *testing.T, cfg *config.Config, runners ...Runner) *fixture {
 	t.Helper()
+	return newFixtureOn(t, newMachine(runners...), cfg)
+}
+
+// newFixtureOn は、既にある偽物のマシン m に、新しい Reconciler をつなぐ (エージェントを起こし直した形)。
+// Reconciler がメモリに持つもの (失敗の回数・一覧に見えなかった時刻) は引き継がない。
+func newFixtureOn(t *testing.T, m *machineState, cfg *config.Config) *fixture {
+	t.Helper()
 	f := &fixture{
 		t:      t,
-		m:      newMachine(runners...),
+		m:      m,
 		clock:  &clock{now: t0},
 		timers: make(chan fakeTimer, 16),
 		cfg:    cfg,

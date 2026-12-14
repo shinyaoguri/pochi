@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -29,6 +30,13 @@ type fakeCommander struct {
 	fail string
 	// stuck なら、bootout しても loaded から外れない。
 	stuck bool
+	// disabled は launchd の無効の表 (ラベル → 無効か)。enable・disable が書き換え、print-disabled が読む。
+	// 表に無いラベルは、印が付いていない (print-disabled の一覧に出ない)。無効のラベルは bootstrap が失敗する (実物と同じ)。
+	disabled map[string]bool
+	// oldDisabledForm なら、print-disabled が古い macOS の形 (`=> true` / `=> false`) で答える。
+	oldDisabledForm bool
+	// printDisabled が空でなければ、print-disabled は表を使わずにこれをそのまま返す。
+	printDisabled string
 	// missing なら、コマンドを起動できない (launchctl が無い OS)。
 	missing bool
 }
@@ -53,6 +61,25 @@ func (f *fakeCommander) Run(_ context.Context, argv []string) ([]byte, error) {
 		if !f.stuck {
 			delete(f.loaded, strings.TrimPrefix(argv[2], "system/"))
 		}
+	case line == launchctlPath+" print-disabled system":
+		if f.printDisabled != "" {
+			return []byte(f.printDisabled), nil
+		}
+		return []byte(f.disabledOutput()), nil
+	case strings.HasPrefix(line, launchctlPath+" enable system/"):
+		f.setDisabled(strings.TrimPrefix(argv[2], "system/"), false)
+	case strings.HasPrefix(line, launchctlPath+" disable system/"):
+		f.setDisabled(strings.TrimPrefix(argv[2], "system/"), true)
+	case strings.HasPrefix(line, launchctlPath+" bootstrap system "):
+		label := strings.TrimSuffix(filepath.Base(argv[3]), ".plist")
+		if f.disabled[label] {
+			msg := "Bootstrap failed: 5: Input/output error"
+			return []byte(msg), &ExitError{Argv: argv, Code: 5, Output: msg}
+		}
+		if f.loaded == nil {
+			f.loaded = map[string]string{}
+		}
+		f.loaded[label] = ""
 	case line == dsclPath+" . -list /Users UniqueID":
 		return []byte(f.users), nil
 	case line == dsclPath+" . -list /Groups PrimaryGroupID":
@@ -74,6 +101,30 @@ func (f *fakeCommander) Run(_ context.Context, argv []string) ([]byte, error) {
 	return nil, nil
 }
 
+func (f *fakeCommander) setDisabled(label string, disabled bool) {
+	if f.disabled == nil {
+		f.disabled = map[string]bool{}
+	}
+	f.disabled[label] = disabled
+}
+
+// disabledOutput は、無効の表から `launchctl print-disabled system` の出力を作る。
+func (f *fakeCommander) disabledOutput() string {
+	labels := slices.Sorted(maps.Keys(f.disabled))
+	var b strings.Builder
+	b.WriteString("disabled services = {\n")
+	for _, label := range labels {
+		value := map[bool]string{true: "disabled", false: "enabled"}[f.disabled[label]]
+		if f.oldDisabledForm {
+			value = map[bool]string{true: "true", false: "false"}[f.disabled[label]]
+		}
+		b.WriteString("\t\"" + label + "\" => " + value + "\n")
+	}
+	// 無効の一覧のあとに別の一覧を続ける。同じラベルがあっても、無効の一覧だけを読むことを確かめるため
+	b.WriteString("}\n\nlogin item associations = {\n\t\"" + runnerLabel + "\" => disabled\n}\n")
+	return b.String()
+}
+
 // names は、名前だけの一覧 (dscl . -list /Users など) の出力を、番号つきの一覧 ids と records のパスから作る。
 // 実物と同じく、属性の無いレコードも名前だけ出る。
 func (f *fakeCommander) names(prefix, ids string) []byte {
@@ -91,11 +142,11 @@ func (f *fakeCommander) names(prefix, ids string) []byte {
 	return []byte(strings.Join(names, "\n") + "\n")
 }
 
-// mutations は、記録したコマンドのうち読むだけのもの (launchctl print・dscl -list・dscl -read) を除いて返す。
+// mutations は、記録したコマンドのうち読むだけのもの (launchctl print・print-disabled・dscl -list・dscl -read) を除いて返す。
 func (f *fakeCommander) mutations() []string {
 	var out []string
 	for _, call := range f.calls {
-		if strings.HasPrefix(call, launchctlPath+" print ") || strings.Contains(call, " -list") || strings.Contains(call, " -read ") {
+		if strings.HasPrefix(call, launchctlPath+" print ") || strings.HasPrefix(call, launchctlPath+" print-disabled ") || strings.Contains(call, " -list") || strings.Contains(call, " -read ") {
 			continue
 		}
 		out = append(out, call)
@@ -491,32 +542,53 @@ func TestStatus(t *testing.T) {
 		log    func(t *testing.T, path string) // nil ならログファイルを作らない
 		want   Status
 		loaded bool
+		// disabled なら、launchd の無効の印が付いている (stop した)。
+		disabled bool
+		// apply が nil でなければ、上の用意のあとに、その操作を当てる (失敗しても続ける)。
+		apply func(t *testing.T, m *Manager, cmd *fakeCommander)
 	}{
-		{"動いている", printRunning, true, logFile, Status{State: StateRunning, PID: 366, LastExit: "(never exited)"}, true},
-		{"起こし直しを待っている", printWaiting, true, logFile, Status{State: StateWaiting, LastExit: "78: EX_CONFIG"}, true},
-		{"出力が読めなくても誤りにしない", "まったく別の形式", true, logFile, Status{State: StateWaiting}, true},
-		{"stop した", "", true, logFile, Status{State: StateStopped}, false},
-		{"登録されていない", "", false, nil, Status{State: StateNotInstalled}, false},
+		{"動いている", printRunning, true, logFile, Status{State: StateRunning, PID: 366, LastExit: "(never exited)"}, true, false, nil},
+		{"起こし直しを待っている", printWaiting, true, logFile, Status{State: StateWaiting, LastExit: "78: EX_CONFIG"}, true, false, nil},
+		{"出力が読めなくても誤りにしない", "まったく別の形式", true, logFile, Status{State: StateWaiting}, true, false, nil},
+		{"stop した", "", true, logFile, Status{State: StateStopped}, false, true, nil},
+		// #145: 無効の印が無いのに読み込まれていないものは、管理者が止めたものではない
+		{"無効の印が無いのに読み込まれていない", "", true, logFile, Status{State: StateNotStarted}, false, false, nil},
+		{"登録されていない", "", false, nil, Status{State: StateNotInstalled}, false, false, nil},
 		// #97: launchd はログを作り直さないので、起動できずに待ち続ける
 		{"ログファイルが無い", printWaiting, true, nil,
-			Status{State: StateWaiting, LastExit: "78: EX_CONFIG", Log: LogFileMissing}, true},
-		{"stop したままログファイルが無い", "", true, nil, Status{State: StateStopped, Log: LogFileMissing}, false},
+			Status{State: StateWaiting, LastExit: "78: EX_CONFIG", Log: LogFileMissing}, true, false, nil},
+		{"stop したままログファイルが無い", "", true, nil, Status{State: StateStopped, Log: LogFileMissing}, false, true, nil},
 		{"ログファイルがシンボリックリンク", printRunning, true, func(t *testing.T, path string) {
 			if err := os.Symlink(filepath.Join(t.TempDir(), "先"), path); err != nil {
 				t.Fatal(err)
 			}
-		}, Status{State: StateRunning, PID: 366, LastExit: "(never exited)", Log: LogFileReplaced}, true},
+		}, Status{State: StateRunning, PID: 366, LastExit: "(never exited)", Log: LogFileReplaced}, true, false, nil},
 		{"ログファイルがディレクトリ", printWaiting, true, func(t *testing.T, path string) {
 			if err := os.Mkdir(path, 0o755); err != nil {
 				t.Fatal(err)
 			}
-		}, Status{State: StateWaiting, LastExit: "78: EX_CONFIG", Log: LogFileDirectory}, true},
+		}, Status{State: StateWaiting, LastExit: "78: EX_CONFIG", Log: LogFileDirectory}, true, false, nil},
+		// #145: plist を書いたあと bootstrap だけが失敗すると plist が残る。止めたものと取り違えない
+		{"install の bootstrap が失敗した", "", false, logFile, Status{State: StateNotStarted}, false, false, applyInstallFailingBootstrap},
+		{"install の bootstrap が失敗したあと stop した", "", false, logFile, Status{State: StateStopped}, false, false,
+			func(t *testing.T, m *Manager, cmd *fakeCommander) {
+				applyInstallFailingBootstrap(t, m, cmd)
+				applyPlan(t, m, m.PlanStop)
+			}},
+		{"stop したあと start した", printRunning, true, logFile, Status{State: StateWaiting}, true, false,
+			func(t *testing.T, m *Manager, cmd *fakeCommander) {
+				applyPlan(t, m, m.PlanStop)
+				applyPlan(t, m, m.PlanStart)
+			}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cmd := &fakeCommander{loaded: map[string]string{}}
 			if tt.loaded {
 				cmd.loaded[runnerLabel] = tt.print
+			}
+			if tt.disabled {
+				cmd.setDisabled(runnerLabel, true)
 			}
 			m := newManager(t, cmd)
 			if tt.plist {
@@ -527,6 +599,9 @@ func TestStatus(t *testing.T) {
 			if tt.log != nil {
 				tt.log(t, m.Layout.LogPath(runnerLabel))
 			}
+			if tt.apply != nil {
+				tt.apply(t, m, cmd)
+			}
 			got, err := m.Status(context.Background(), runnerLabel)
 			if err != nil {
 				t.Fatal(err)
@@ -536,6 +611,109 @@ func TestStatus(t *testing.T) {
 				t.Errorf("Status = %+v, want %+v", got, tt.want)
 			}
 		})
+	}
+}
+
+// applyInstallFailingBootstrap は、ランナーの install を、bootstrap だけが失敗するようにして当てる (plist は書かれる)。
+func applyInstallFailingBootstrap(t *testing.T, m *Manager, cmd *fakeCommander) {
+	t.Helper()
+	cmd.fail = launchctlPath + " bootstrap"
+	defer func() { cmd.fail = "" }()
+	steps, err := m.PlanInstall(context.Background(), testJob(t, m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Apply(context.Background(), steps, &bytes.Buffer{}); err == nil {
+		t.Fatal("bootstrap が失敗するはずなのに、install が成功した")
+	}
+	if _, err := os.Stat(m.Layout.PlistPath(runnerLabel)); err != nil {
+		t.Fatalf("plist が残っていない: %v", err)
+	}
+}
+
+// applyPlan は、plan が返す runnerLabel の操作を当てる。
+func applyPlan(t *testing.T, m *Manager, plan func(context.Context, string) ([]Step, error)) {
+	t.Helper()
+	steps, err := plan(context.Background(), runnerLabel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Apply(context.Background(), steps, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// launchctl print-disabled の出力は版で形が違う。どちらの形も読み、読めないときは止まっていると決めつけずに誤りにする (#145)。
+func TestStatusReadsPrintDisabled(t *testing.T) {
+	const other = "io.github.shinyaoguri.pochi.runner.mac-02"
+	tests := []struct {
+		name string
+		out  string
+		want State // 空なら誤り
+	}{
+		{"新しい形で無効", "disabled services = {\n\t\"" + runnerLabel + "\" => disabled\n}\n", StateStopped},
+		{"新しい形で有効", "disabled services = {\n\t\"" + runnerLabel + "\" => enabled\n}\n", StateNotStarted},
+		{"古い形で無効", "disabled services = {\n\t\"" + runnerLabel + "\" => true\n}\n", StateStopped},
+		{"古い形で有効", "disabled services = {\n\t\"" + runnerLabel + "\" => false\n}\n", StateNotStarted},
+		{"一覧に無い", "disabled services = {\n\t\"" + other + "\" => disabled\n}\n", StateNotStarted},
+		{"一覧が空", "disabled services = {\n}\n", StateNotStarted},
+		{"名前の前方一致では取らない", "disabled services = {\n\t\"" + runnerLabel + "0\" => disabled\n}\n", StateNotStarted},
+		{"値を読めない", "disabled services = {\n\t\"" + runnerLabel + "\" => maybe\n}\n", ""},
+		{"見出しが無い", "\"" + runnerLabel + "\" => disabled\n", ""},
+		{"空", "\n", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &fakeCommander{printDisabled: tt.out}
+			m := newManager(t, cmd)
+			if err := os.WriteFile(m.Layout.PlistPath(runnerLabel), []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			got, err := m.Status(context.Background(), runnerLabel)
+			if tt.want == "" {
+				if err == nil {
+					t.Fatalf("読めない出力なのに状態 %q を返した", got.State)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.State != tt.want {
+				t.Errorf("State = %q, want %q", got.State, tt.want)
+			}
+		})
+	}
+
+	// 表から作る出力も、古い形で読める (enable・disable が書き換える表と、Status の判定が噛み合う)
+	cmd := &fakeCommander{oldDisabledForm: true}
+	m := newManager(t, cmd)
+	if err := os.WriteFile(m.Layout.PlistPath(runnerLabel), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	applyPlan(t, m, m.PlanStop)
+	if got, err := m.Status(context.Background(), runnerLabel); err != nil || got.State != StateStopped {
+		t.Errorf("Status = %+v, %v, want stopped", got, err)
+	}
+}
+
+// print-disabled を実行できないときは、誤りにする (止まっているとも、起動していないとも決めつけない)。
+// 読み込まれているときと plist が無いときは、print-disabled を読まない。
+func TestStatusPrintDisabledFails(t *testing.T) {
+	cmd := &fakeCommander{fail: launchctlPath + " print-disabled"}
+	m := newManager(t, cmd)
+	if _, err := m.Status(context.Background(), runnerLabel); err != nil {
+		t.Errorf("plist が無いのに print-disabled を読んで誤りになった: %v", err)
+	}
+	if err := os.WriteFile(m.Layout.PlistPath(runnerLabel), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := m.Status(context.Background(), runnerLabel); err == nil {
+		t.Errorf("print-disabled を読めないのに状態 %q を返した", got.State)
+	}
+	cmd.loaded = map[string]string{runnerLabel: printRunning}
+	if got, err := m.Status(context.Background(), runnerLabel); err != nil || got.State != StateRunning {
+		t.Errorf("読み込み済みなのに Status = %+v, %v", got, err)
 	}
 }
 

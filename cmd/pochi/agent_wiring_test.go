@@ -394,10 +394,13 @@ type fakeAgentServices struct {
 	err error
 }
 
-func (f *fakeAgentServices) Installed(_ context.Context, name string) (bool, error) {
+func (f *fakeAgentServices) State(_ context.Context, name string) (reconcile.ServiceState, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.installed[name], nil
+	if f.installed[name] {
+		return reconcile.ServiceLoaded, nil
+	}
+	return reconcile.ServiceNotInstalled, nil
 }
 
 func (f *fakeAgentServices) Install(_ context.Context, name, _ string) error {

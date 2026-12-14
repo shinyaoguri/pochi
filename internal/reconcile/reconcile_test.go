@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shinyaoguri/pochi/internal/config"
 	"github.com/shinyaoguri/pochi/internal/runner"
 )
 
@@ -70,7 +71,7 @@ func TestAddRegistersThenInstalls(t *testing.T) {
 	if len(st.Pending) != 0 || len(st.Failures) != 0 {
 		t.Errorf("揃ったのに残りがある: %+v", st)
 	}
-	if len(st.Runners) != 2 || st.Runners[0].Name != "mac-1" || !st.Runners[1].ServiceInstalled {
+	if len(st.Runners) != 2 || st.Runners[0].Name != "mac-1" || st.Runners[1].Service != ServiceLoaded {
 		t.Errorf("Runners = %+v", st.Runners)
 	}
 	if !st.ObservedAt.Equal(t0) {
@@ -277,7 +278,7 @@ func TestInstallNeedsAdmin(t *testing.T) {
 	}
 
 	// 人が `sudo pochi service install runner/mac-1` を実行したあとの周期で ok に戻る
-	f.m.set(func() { f.m.installed["mac-1"] = true })
+	f.m.set(func() { f.m.service["mac-1"] = ServiceLoaded })
 	wantCalls(t, f.pass())
 	wantState(t, f, StateOK)
 }
@@ -296,12 +297,12 @@ func TestUninstallNeedsAdmin(t *testing.T) {
 	}
 
 	// 人が `sudo pochi service uninstall runner/mac-1` を実行した
-	f.m.set(func() { f.m.installed["mac-1"] = false })
+	f.m.set(func() { delete(f.m.service, "mac-1") })
 	wantCalls(t, f.pass(), "unregister mac-1", "register mac-1 org:lab/Default[gpu]", "install-failed mac-1")
 	wantState(t, f, StateError)
 
 	// 人が `sudo pochi service install runner/mac-1` を実行した
-	f.m.set(func() { f.m.installed["mac-1"] = true })
+	f.m.set(func() { f.m.service["mac-1"] = ServiceLoaded })
 	wantCalls(t, f.pass())
 	wantState(t, f, StateOK)
 }
@@ -352,7 +353,7 @@ func TestObserveFailure(t *testing.T) {
 	}
 
 	// LaunchDaemon の状態を読めないときも同じ
-	f.m.set(func() { f.m.listErr, f.m.installedErr = nil, errBoom })
+	f.m.set(func() { f.m.listErr, f.m.stateErr = nil, errBoom })
 	wantCalls(t, f.pass())
 	wantNames(t, f, "mac-1")
 	if st := f.r.Status(); len(st.Failures) != 1 || st.Failures[0].Step != StepObserve {
@@ -688,4 +689,80 @@ func TestMissingForgetFailureIsRetried(t *testing.T) {
 	f.setListing()
 	wantCalls(t, f.pass(), "forget mac-1", "register mac-1 org:lab/Default[]", "install mac-1")
 	wantState(t, f, StateOK)
+}
+
+// notStartedFixture は、ランナーを 1 つ登録したところで LaunchDaemon の bootstrap だけが失敗し、plist が残ったマシン (#145)。
+func notStartedFixture(t *testing.T, cfg *config.Config) *fixture {
+	t.Helper()
+	f := newFixture(t, cfg)
+	f.m.leavePlist = true
+	f.m.installErr["*"] = errBoom
+	wantCalls(t, f.pass(), "register mac-1 org:lab/Default[]", "install-failed mac-1")
+	wantState(t, f, StateSyncing)
+	return f
+}
+
+// #145: bootstrap だけが失敗して残った plist を、止めたものと取り違えない。エージェントを起こし直したあとも、
+// GitHub に登録し直さずに LaunchDaemon だけを起こし直し、ok に戻る。
+func TestNotStartedRunnerIsStartedAfterRestart(t *testing.T) {
+	cfg := cfgOf(lab(1))
+	f := notStartedFixture(t, cfg)
+
+	// bootstrap が通るようになってから、エージェントを起こし直す
+	f.m.set(func() { delete(f.m.installErr, "*") })
+	f = newFixtureOn(t, f.m, cfg)
+	for i := range 5 {
+		if i == 0 {
+			wantCalls(t, f.pass(), "install mac-1")
+		} else {
+			wantCalls(t, f.pass())
+		}
+		wantState(t, f, StateOK)
+	}
+	wantNames(t, f, "mac-1")
+}
+
+// #145: 起動し直せない間は、周期をまたいでも、エージェントを起こし直しても ok にしない。続けば error にする。
+func TestNotStartedRunnerIsNotOKWhileFailing(t *testing.T) {
+	cfg := cfgOf(lab(1))
+	f := notStartedFixture(t, cfg)
+	for n := 2; n <= 5; n++ {
+		wantCalls(t, f.pass(), "install-failed mac-1")
+		want := StateSyncing
+		if n >= DefaultErrorAfter {
+			want = StateError
+		}
+		st := wantState(t, f, want)
+		if got := describeAll(st.Pending); !reflect.DeepEqual(got, []string{"start mac-1"}) {
+			t.Fatalf("%d 周期目の Pending = %q", n, got)
+		}
+	}
+
+	f = newFixtureOn(t, f.m, cfg)
+	wantCalls(t, f.pass(), "install-failed mac-1")
+	wantState(t, f, StateSyncing)
+}
+
+// #145: 起動していないランナーはジョブを走らせていないので、様子が分からなくても待たずに外す (plist を外してから消す)。
+func TestNotStartedRunnerIsRemovedWithoutWaiting(t *testing.T) {
+	f := notStartedFixture(t, cfgOf(lab(1)))
+	f.setConfig(cfgOf())
+	wantCalls(t, f.pass(), "uninstall mac-1", "unregister mac-1")
+	wantState(t, f, StateOK)
+	wantNames(t, f)
+}
+
+// #145: 止めた (launchd の無効の印がある) ランナーには、周期を重ねても、エージェントを起こし直しても何もせず、ok のまま。
+func TestStoppedRunnerIsLeftAlone(t *testing.T) {
+	cfg := cfgOf(lab(1))
+	f := newFixture(t, cfg, rn("mac-1", stopped, unknown))
+	for range 5 {
+		wantCalls(t, f.pass())
+		wantState(t, f, StateOK)
+	}
+	f = newFixtureOn(t, f.m, cfg)
+	for range 5 {
+		wantCalls(t, f.pass())
+		wantState(t, f, StateOK)
+	}
 }

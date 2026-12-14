@@ -103,9 +103,9 @@ pochi が作りかけたものではなく、同じ名前の別のアカウン�
 | 操作 | launchctl | 補足 |
 |---|---|---|
 | install | `enable` → `bootstrap system <plist>` | 読み込み済みで plist が変わったときは、先に `bootout` して外れるのを待つ |
-| stop | `disable` → `bootout` | `KeepAlive` なので kill では止まらない。`disable` を付けて、再起動しても止まったままにする |
+| stop | `disable` → `bootout` | `KeepAlive` なので kill では止まらない。`disable` を付けて、再起動しても止まったままにする。この無効の印が「管理者が止めた」の正本で、status とリコンサイルが読む ([0024](0024-reconcile.md)・#145) |
 | start | `enable` → `bootstrap` (読み込み済みなら `kickstart`) | |
-| status | `launchctl print system/<ラベル>` | 管理者権限は要らない。出力の形式は約束されていないので、読めない項目は空にして誤りにしない |
+| status | `launchctl print system/<ラベル>` | 管理者権限は要らない。出力の形式は約束されていないので、読めない項目は空にして誤りにしない。plist があって読み込まれていないときだけ `launchctl print-disabled system` も読み、無効の印があれば `stopped`、無ければ `not-started` (bootstrap だけが失敗した・手で `bootout` した) にする。こちらは読めなければ誤りにする |
 | uninstall | `bootout` → plist を消す | `_pochi` とデータ・ログは残す |
 
 ### 却下した案
