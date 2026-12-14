@@ -416,6 +416,64 @@ func TestStatusWhileApplying(t *testing.T) {
 	}
 }
 
+// 有効な設定で 1 度も周期を回していない間は、ok にしない (#213)。ok は「構成が設定どおり」なので、
+// まだ反映していない設定 (起動時の last-known-good・取り込んだばかりの設定) で ok を出すと、登録する前から反映済みに見える。
+func TestStatusBeforePassingConfig(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(1)))
+	if st := f.r.Status(); st.State != StateSyncing || st.Applying {
+		t.Fatalf("最初の周期の前の Status = %+v, want syncing", st)
+	}
+	wantCalls(t, f.pass(), "register mac-1 org:lab/Default[]", "install mac-1")
+	wantState(t, f, StateOK)
+
+	// 設定が替わったら、その設定で周期を回し終えるまで syncing
+	f.setConfig(cfgOf(lab(2)))
+	if st := f.r.Status(); st.State != StateSyncing {
+		t.Fatalf("替わった設定を回す前の State = %q, want syncing", st.State)
+	}
+	wantCalls(t, f.pass(), "register mac-2 org:lab/Default[]", "install mac-2")
+	wantState(t, f, StateOK)
+
+	// 設定が無い間は、揃えるものが無いので ok のまま (設定の同期の側が syncing を出している)
+	if st := newFixture(t, nil).r.Status(); st.State != StateOK {
+		t.Errorf("設定が無いときの State = %q, want ok", st.State)
+	}
+}
+
+// error の間に設定が替わっても、回す前から syncing にはしない (人の操作を待っている間、コミットのたびに行き来させない)。
+func TestStatusKeepsErrorBeforePassingConfig(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(1)))
+	f.m.installErr["*"] = needsAdmin("install")
+	f.pass()
+	wantState(t, f, StateError)
+	f.setConfig(cfgOf(lab(2)))
+	if st := f.r.Status(); st.State != StateError {
+		t.Fatalf("error の間に替わった設定を回す前の State = %q, want error", st.State)
+	}
+}
+
+// 設定が替わっただけでは、Subscribe には届かない (読み手は設定の同期の合図で読み直し、syncing を見る)。
+// 回し終えたら、操作が何も無かった (構成が同じ設定に替わった) ときも届く。届かないと、読み手は syncing を写したまま残る。
+func TestSubscribeAfterPassingChangedConfig(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(1)))
+	f.pass()
+	changed, cancel := f.r.Subscribe()
+	defer cancel()
+	f.setConfig(cfgOf(lab(1)))
+	select {
+	case <-changed:
+		t.Fatal("周期を回していないのに届いた")
+	default:
+	}
+	f.pass()
+	select {
+	case <-changed:
+	default:
+		t.Fatal("替わった設定を回し終えたのに届かない")
+	}
+	wantState(t, f, StateOK)
+}
+
 func TestSubscribe(t *testing.T) {
 	f := newFixture(t, cfgOf(lab(1)))
 	changed, cancel := f.r.Subscribe()

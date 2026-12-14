@@ -126,7 +126,8 @@ const (
 	// StateOK は、構成が設定どおりに揃っている。有効な設定がまだ無いときもこれ (揃えるものが無い)。
 	StateOK State = "ok"
 	// StateSyncing は、反映の途中。操作を実行している間と、放っておけば進む残りがある間
-	// (ジョブが終わるのを待っている・失敗をやり直している)。
+	// (ジョブが終わるのを待っている・失敗をやり直している)、有効な設定でまだ周期を回し終えていない間
+	// (起動したばかり・設定が替わったばかり。#213)。
 	StateSyncing State = "syncing"
 	// StateError は、残りがあるのに進まない。人が操作するのを待っている (ErrNeedsAdmin) か、失敗が続いている。
 	// 周期は回り続け、直れば StateOK に戻る。
@@ -317,12 +318,15 @@ func New(opts Options) (*Reconciler, error) {
 
 // Status は反映の状況を返す。
 func (r *Reconciler) Status() Status {
+	cur := r.config()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.statusLocked()
+	return r.statusLocked(cur)
 }
 
-func (r *Reconciler) statusLocked() Status {
+// statusLocked は、いまの設定が cur のときの状況を返す。mu を持って呼ぶ。
+// cur は mu の外で読む (Options.Config は外の境界なので、mu を持ったまま呼ばない)。
+func (r *Reconciler) statusLocked(cur *config.Config) Status {
 	st := Status{
 		State:      r.state,
 		Applying:   r.applying,
@@ -331,9 +335,11 @@ func (r *Reconciler) statusLocked() Status {
 		Pending:    slices.Clone(r.pending),
 		Failures:   slices.Clone(r.failures),
 	}
-	// 実行している間は syncing。ただし error だった構成をやり直している間は error のままにする
-	// (人の操作を待っている間、周期のたびに syncing と error を行き来させない)
-	if r.applying && r.state != StateError {
+	// 実行している間と、いまの設定でまだ周期を回し終えていない間は syncing。r.state は前の周期 (前の設定か、
+	// 周期を回す前の初期値) の結果なので、まだ反映していない設定で ok と見せると、登録する前から揃って見える (#213)。
+	// ただし error だった構成をやり直している間は error のままにする
+	// (人の操作を待っている間、周期やコミットのたびに syncing と error を行き来させない)
+	if (r.applying || cur != r.lastCfg) && r.state != StateError {
 		st.State = StateSyncing
 	}
 	return st
@@ -356,11 +362,12 @@ func (r *Reconciler) Subscribe() (changed <-chan struct{}, cancel func()) {
 
 // update は mu を持って状況を書き換え、中身が変わっていれば購読している側へ知らせる。
 func (r *Reconciler) update(change func()) {
+	cur := r.config()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	before := r.statusLocked()
+	before := r.statusLocked(cur)
 	change()
-	after := r.statusLocked()
+	after := r.statusLocked(cur)
 	// 確かめた時刻が進んだだけなら知らせない (何も起きていない周期のたびに、読み手を起こさない)
 	if before.ObservedAt.IsZero() == after.ObservedAt.IsZero() {
 		before.ObservedAt = after.ObservedAt
