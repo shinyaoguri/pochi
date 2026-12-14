@@ -55,6 +55,8 @@ type Config struct {
 	DisplayName string
 	Sync        Sync
 	GitHub      GitHub
+	// Update は pochi 本体の更新のしかた (docs/decisions/0045)。update を書かなければゼロ値 (手動)。
+	Update Update
 	// Runners はこのマシンに置くランナー。空なら、pochi が作ったランナーをすべて外す。
 	Runners []Runner
 
@@ -66,6 +68,37 @@ type Config struct {
 type Sync struct {
 	// Interval は設定を取りに行く間隔。
 	Interval time.Duration
+}
+
+// Update は pochi 本体 (CLI とエージェント) をどの版にするか (docs/decisions/0045)。
+type Update struct {
+	// Version は update.version に書いた値そのまま: UpdateManual・UpdateLatest・`vX.Y.Z`。
+	// update を書かなければ空 (手動と同じ)。
+	Version string
+}
+
+const (
+	// UpdateManual は、自動では版を変えないこと。update を書かないのと同じ。
+	UpdateManual = "manual"
+	// UpdateLatest は、GitHub Releases の最新の版 (prerelease を除く) に追従すること。古い版へは下げない。
+	UpdateLatest = "latest"
+)
+
+// updateVersionPattern は、update.version に固定の版として書ける形 (先頭に v を付けた 3 桁)。
+// internal/dist の版の形 (X.Y.Z) と同じ数字の並び。
+var updateVersionPattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
+
+// Pinned は、固定した版 (先頭の v を外したもの) を返す。固定していなければ ok が false。
+func (u Update) Pinned() (version string, ok bool) {
+	if !updateVersionPattern.MatchString(u.Version) {
+		return "", false
+	}
+	return u.Version[1:], true
+}
+
+// Latest は、最新の版に追従するかを返す。
+func (u Update) Latest() bool {
+	return u.Version == UpdateLatest
 }
 
 // GitHub は GitHub との接続。
@@ -189,6 +222,12 @@ func (c *Config) Validate() Problems {
 		"%s 以上 %s 以下にしてください (いま %s)", MinSyncInterval, MaxSyncInterval, c.Sync.Interval)
 
 	v.check("github.app_id", c.GitHub.AppID > 0, "GitHub App の ID (正の整数) を書いてください")
+
+	if _, written := c.lines["update"]; written || c.Update.Version != "" {
+		_, pinned := c.Update.Pinned()
+		v.check("update.version", pinned || c.Update.Version == UpdateManual || c.Update.Latest(),
+			"%s・%s・v<版> (例: v0.3.1) のどれかを書いてください (いま %q)", UpdateManual, UpdateLatest, c.Update.Version)
+	}
 
 	for i, r := range c.Runners {
 		path := fmt.Sprintf("runners[%d]", i)

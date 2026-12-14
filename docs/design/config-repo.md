@@ -49,6 +49,8 @@ sync:
   interval: 60s                # 設定を取りに行く間隔
 github:
   app_id: 123456               # このマシンの GitHub App の ID (秘密鍵はマシン側にだけ置く)
+update:
+  version: v0.3.1              # pochi 本体をこの版にする (latest で最新に追従、省略か manual で手動)
 runners:
   - scope: org:mylab           # org 単位
     group: lab-default         # runner group (省略時は Default)
@@ -65,6 +67,7 @@ runners:
 | `display_name` | | 文字列 | 人が読む名前。64 文字まで。省略すると `id` で代える |
 | `sync.interval` | | 文字列 | 設定を取りに行く間隔。`60s`・`5m`・`1h30m` の形で、10 秒以上 24 時間以下。省略すると `60s` |
 | `github.app_id` | ○ | 整数 | このマシンの GitHub App の ID (正の整数) |
+| `update.version` | | 文字列 | pochi 本体 (CLI とエージェント) の版 ([ADR-0045](../decisions/0045-managed-update.md))。`manual`・`latest`・`v<版>` (例: `v0.3.1`。`v` を付けた 3 桁) のどれか。`update` を省くと `manual` と同じ |
 | `runners` | ○ | 列 | このマシンに置くランナー。置かないなら `[]` |
 | `runners[].scope` | ○ | 文字列 | 登録先。`org:<org>` だけ |
 | `runners[].group` | | 文字列 | runner group。64 文字まで。省略すると `Default` |
@@ -79,6 +82,10 @@ runners:
 - ランナー名は `<id>-<連番>` を既定にする (例: `mac-mini-1-1`)
 - 書かれていないランナーは、pochi が作ったものに限って削除する (手で登録したランナーには触れない)。
   `runners: []` は「pochi が作ったランナーをすべて外す」の意味になるので、キーごと省くことは許さない
+- `update` は、そのマシンの pochi 本体をどの版にするかを決める ([ADR-0045](../decisions/0045-managed-update.md))。既定は手動 (`manual`) で、新しい版が公開されても変わらない。
+  `v<版>` はその版に固定し (いまより古い版も選べる)、`latest` は GitHub Releases の最新 (prerelease を除く) に追従する (古い版へは下げない)。
+  `update` を知らない古い pochi は、知らないキーとして設定全体を受け付けない (last-known-good のまま `sync.status` が `error`) ので、
+  先にそのマシンを自動更新に対応した版へ手で (`sudo pochi setup`) 上げてから書く
 - どのキャラクターを使うかは `pochi.yaml` には書かない。`display/display.json` に書く ([ADR-0012](../decisions/0012-split-monitor-and-display.md))
 
 ### 対応する YAML の範囲

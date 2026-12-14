@@ -292,3 +292,73 @@ func TestProblemString(t *testing.T) {
 		t.Errorf("Error() = %q, want %q", got, want)
 	}
 }
+
+// update (docs/decisions/0045): 書かなければ手動、manual・latest・v<版> を受け付ける。
+func TestParseUpdate(t *testing.T) {
+	withUpdate := func(body string) string { return minimal + body }
+	tests := []struct {
+		name       string
+		body       string
+		wantPinned string
+		wantLatest bool
+	}{
+		{"書かない (手動)", "", "", false},
+		{"manual", "update:\n  version: manual\n", "", false},
+		{"latest", "update:\n  version: latest\n", "", true},
+		{"固定", "update:\n  version: v0.3.1\n", "0.3.1", false},
+		{"引用符で囲んだ固定", "update:\n  version: \"v1.10.0\"\n", "1.10.0", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, problems := Parse([]byte(withUpdate(tt.body)))
+			if problems != nil {
+				t.Fatalf("Parse: %v", problems)
+			}
+			pinned, ok := cfg.Update.Pinned()
+			if pinned != tt.wantPinned || ok != (tt.wantPinned != "") || cfg.Update.Latest() != tt.wantLatest {
+				t.Errorf("Pinned = %q, %v / Latest = %v", pinned, ok, cfg.Update.Latest())
+			}
+			// 書き出しても同じ値に戻る
+			out, err := cfg.Marshal()
+			if err != nil {
+				t.Fatal(err)
+			}
+			again, problems := Parse(out)
+			if problems != nil || again.Update != cfg.Update {
+				t.Errorf("書き出して読み直すと %+v (%v)\n%s", again.Update, problems, out)
+			}
+		})
+	}
+
+	bad := []struct {
+		name, body, field, msg string
+		line                   int
+	}{
+		{"版に v が無い", "update:\n  version: 0.3.1\n", "update.version", "v<版>", 7},
+		{"2 桁の版", "update:\n  version: v0.3\n", "update.version", "v<版>", 7},
+		{"prerelease の版", "update:\n  version: v0.3.1-rc1\n", "update.version", "v<版>", 7},
+		{"知らない値", "update:\n  version: stable\n", "update.version", "manual・latest・v<版>", 7},
+		{"大文字", "update:\n  version: Latest\n", "update.version", "manual・latest・v<版>", 7},
+		{"空", "update:\n  version: \"\"\n", "update.version", "manual・latest・v<版>", 7},
+		{"version が無い", "update:\n  channel: latest\n", "update.channel", "知らないキー", 7},
+		{"update がスカラー", "update: latest\n", "update", "マップ", 6},
+		{"version が数値", "update:\n  version: 1\n", "update.version", "引用符で囲んで", 7},
+	}
+	for _, tt := range bad {
+		t.Run(tt.name, func(t *testing.T) {
+			_, problems := Parse([]byte(withUpdate(tt.body)))
+			found := false
+			for _, p := range problems {
+				found = found || (p.Field == tt.field && p.Line == tt.line && strings.Contains(p.Message, tt.msg))
+			}
+			if !found {
+				t.Errorf("%s:%d の %q を含む問題が無い: %v", tt.field, tt.line, tt.msg, problems)
+			}
+		})
+	}
+	// version を書かずに update だけを書くと、何を書くかを示す
+	_, problems := Parse([]byte(withUpdate("update:\n  # version: latest\n  {}\n")))
+	if problems == nil {
+		t.Error("中身の無い update が通る")
+	}
+}
