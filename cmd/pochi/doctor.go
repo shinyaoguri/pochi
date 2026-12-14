@@ -57,6 +57,7 @@ macOS 以外でも動く。問題が見つかっても終了コードは 0、ワ
 // (/v1/state の agent.update) を読む (sudo は要らない)。エージェントの定期検査も、自分の配信を同じように読む。
 func newDoctor(layout service.Layout) *doctor.Checker {
 	c := doctor.New(layout)
+	c.Version = version
 	c.Update = agentUpdateAt("http://" + defaultListen + "/v1/state")
 	return c
 }
