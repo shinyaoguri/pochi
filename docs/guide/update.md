@@ -3,7 +3,8 @@
 Mac ごとの設定リポジトリの `pochi.yaml` に版を書くと、その Mac のエージェントが、ジョブの合間に pochi 本体 (CLI とエージェント) をその版へ更新します
 ([ADR-0045](../decisions/0045-managed-update.md))。Mac を回って `sudo pochi setup` を打たずに、選んだ Mac だけに修正版を届けられます。
 
-- 更新するのは `/usr/local/bin/pochi` (CLI とエージェント) だけです。表示アプリ (`.app`) と actions/runner は対象外です
+- 更新するのは `/usr/local/bin/pochi` (CLI とエージェント) です。actions/runner は対象外です。
+  表示アプリ (`.app`) は、[表示専用ユーザー](display-app.md#表示専用ユーザーで常時表示する)を使う Mac でだけ、本体を置いたあとで同じ版に揃えます (揃えられなくても本体は戻しません)
 - 何も書かなければ手動のままです。新しい版が公開されても、`update` を書いていない Mac は変わりません
 
 手で更新するとき・特定の版へ移るときは、これまでどおり `sudo pochi setup` を使います ([導入・更新・取り除き](install.md#更新する))。

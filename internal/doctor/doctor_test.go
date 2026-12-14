@@ -220,6 +220,31 @@ func newFixture(t *testing.T) *fixture {
 const runnerLabel = service.LabelPrefix + "runner.mac-1-1"
 
 // agentLog は、エージェントのログファイルの場所。
+// useDisplayUser は、表示専用ユーザーを使う設定にし、置き場に版 version の表示アプリを置く。pochi は v0.3.0。
+func (f *fixture) useDisplayUser(t *testing.T, version string) {
+	t.Helper()
+	f.Version = "0.3.0"
+	m, err := machine.Load(f.Layout.MachineFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.DisplayUser = true
+	if err := machine.Save(f.Layout.MachineFile, m); err != nil {
+		t.Fatal(err)
+	}
+	f.Layout.DisplayApp = filepath.Join(filepath.Dir(f.Layout.DataDir), "Application Support", "pochi", "pochi.app")
+	if err := os.MkdirAll(filepath.Dir(f.Layout.DisplayAppBinary()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, f.Layout.DisplayAppBinary(), "", 0o755)
+	f.cmd[f.plutilVersion()] = reply{out: version + "\n"}
+}
+
+// plutilVersion は、表示アプリの版を読むコマンド。
+func (f *fixture) plutilVersion() string {
+	return "/usr/bin/plutil -extract CFBundleShortVersionString raw -o - " + filepath.Join(f.Layout.DisplayApp, "Contents", "Info.plist")
+}
+
 func (f *fixture) agentLog() string {
 	return f.Layout.LogPath(service.AgentLabel())
 }
@@ -607,6 +632,31 @@ func TestChecks(t *testing.T) {
 		{"更新を扱っていない", UpdateHeld, func(_ *testing.T, f *fixture) { f.update = nil }, Unknown, "扱っていない", "pochi --version"},
 		{"読む口が無い", UpdateHeld, func(_ *testing.T, f *fixture) { f.Update = nil }, Unknown, "読む口が無い", ""},
 
+		{"表示専用ユーザーを使っていない", DisplayAppVer, nil, OK, "使っていない", ""},
+		{"表示アプリが同じ版", DisplayAppVer, func(t *testing.T, f *fixture) { f.useDisplayUser(t, "0.3.0") }, OK, "v0.3.0 (pochi と同じ)", ""},
+		{"表示アプリの版が違う", DisplayAppVer, func(t *testing.T, f *fixture) { f.useDisplayUser(t, "0.2.9") }, Warning, "v0.2.9 で、pochi の v0.3.0 と違う", "sudo pochi setup"},
+		{"表示アプリが無い", DisplayAppVer, func(t *testing.T, f *fixture) {
+			f.useDisplayUser(t, "0.3.0")
+			remove(t, f.Layout.DisplayAppBinary())
+		}, Warning, "表示アプリ", "sudo pochi setup"},
+		{"表示アプリの版が書かれていない", DisplayAppVer, func(t *testing.T, f *fixture) {
+			f.useDisplayUser(t, "0.3.0")
+			f.cmd[f.plutilVersion()] = reply{out: "No value at that key path", code: 1}
+		}, Warning, "版を読めない", "sudo pochi setup"},
+		{"手元のビルドは版を比べない", DisplayAppVer, func(t *testing.T, f *fixture) {
+			f.useDisplayUser(t, "0.2.9")
+			f.Version = "0.0.0"
+		}, OK, "手元でビルド", ""},
+		{"表示アプリを確かめられない", DisplayAppVer, func(t *testing.T, f *fixture) {
+			f.useDisplayUser(t, "0.3.0")
+			f.denied = append(f.denied, f.Layout.DisplayApp)
+		}, Unknown, "確かめられない", ""},
+		{"plutil を動かせない", DisplayAppVer, func(t *testing.T, f *fixture) {
+			f.useDisplayUser(t, "0.3.0")
+			f.cmd[f.plutilVersion()] = reply{err: errors.New("exec: no such file")}
+		}, Unknown, "plutil を実行できない", ""},
+		{"マシン側の設定が壊れている", DisplayAppVer, func(t *testing.T, f *fixture) { write(t, f.Layout.MachineFile, "{", 0o644) }, Unknown, "読めない", ""},
+
 		{"画面を案内する", ForkPRApproval, nil, Unknown, "Administration: read", "https://github.com/organizations/mylab/settings/actions"},
 		{"organization が分からない", ForkPRApproval, func(t *testing.T, f *fixture) { remove(t, f.Layout.MachineFile) }, Unknown, "", "https://github.com/organizations/<org>/settings/actions"},
 	}
@@ -735,7 +785,7 @@ func TestItemIDsAreStable(t *testing.T) {
 		}
 	}
 	want := []string{"filevault", "remote-login", "screen-sharing", "firewall", "command-line-tools", "data-permissions", "log-files",
-		"private-key", "sudoers", "runner-version", "update-held", "fork-pr-approval"}
+		"private-key", "sudoers", "runner-version", "update-held", "display-app-version", "fork-pr-approval"}
 	if !slices.Equal(got, want) {
 		t.Errorf("項目 = %q, want %q", got, want)
 	}
@@ -763,7 +813,7 @@ func TestBeforeInit(t *testing.T) {
 	f.updateErr = errors.New("エージェントが動いていない")
 	for _, r := range f.Run(context.Background()) {
 		switch r.ID {
-		case DataPermissions, LogFiles, PrivateKey, Sudoers, RunnerVersion, UpdateHeld, ForkPRApproval:
+		case DataPermissions, LogFiles, PrivateKey, Sudoers, RunnerVersion, UpdateHeld, DisplayAppVer, ForkPRApproval:
 			if r.Status != Unknown || r.Detail == "" || r.Hint == "" {
 				t.Errorf("%s = %+v", r.ID, r)
 			}

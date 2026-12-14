@@ -40,6 +40,7 @@ const (
 	Sudoers          ID = "sudoers"
 	RunnerVersion    ID = "runner-version"
 	UpdateHeld       ID = "update-held"
+	DisplayAppVer    ID = "display-app-version"
 	ForkPRApproval   ID = "fork-pr-approval"
 )
 
@@ -92,6 +93,8 @@ type Checker struct {
 	// Update は、エージェントの状態の配信の agent.update (pochi 本体の更新の様子。docs/decisions/0045) を読む。
 	// エージェントが更新を扱っていなければ nil で、誤りも nil。nil の関数なら、その項目は「調べられない」。
 	Update func(ctx context.Context) (*protocol.Update, error)
+	// Version は、調べる pochi の版 (main.version)。表示専用ユーザーの表示アプリの版と比べる (docs/decisions/0047)。
+	Version string
 
 	// 以下は時計と、ファイルとユーザーの読み取りの境界。テストで差し替える。
 	now       func() time.Time
@@ -191,6 +194,7 @@ func (c *Checker) items() []item {
 		{Sudoers, "エージェントに許した sudo", c.checkSudoers},
 		{RunnerVersion, "ランナーの版", c.checkRunnerVersion},
 		{UpdateHeld, "設定で選んだ pochi の版", c.checkUpdateHeld},
+		{DisplayAppVer, "表示専用ユーザーの表示アプリの版", c.checkDisplayAppVersion},
 		{ForkPRApproval, "fork からの PR の承認設定", c.checkForkPRApproval},
 	}
 }
