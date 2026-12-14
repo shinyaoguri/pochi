@@ -127,6 +127,8 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
 - `internal/runnerenv/` — ランナーの標準環境の定義 (ジョブが当てにしてよい道具の分類。[0041](docs/decisions/0041-runner-standard-environment.md))。セットアップ (#132) と診断 (#133) が読む。
   表 [runner-environment.md](docs/design/runner-environment.md) と ID・分類・順を一致させる (テストが確かめる)。公式の macOS ランナーの道具の記録 (`docs/design/runner-environment/official-tools.txt`) は、
   週次の freshness が `scripts/runner-image-tools.mjs` で取り直して比べる
+- `internal/workflowcheck/` — 移す前のワークフローの静的な診断 ([0042](docs/decisions/0042-workflow-static-diagnosis.md))。ワークフローの YAML を読む部分集合のパーサー (`yaml.go`) を持つ。
+  `internal/config` のパーサーとは別で、ほかの用途には使わない。読む範囲を変えるときは、ADR の「読む」「誤りにする」とテストを一緒に直す
 - `internal/runner/` — actions/runner の取得・検証・展開と、organization への登録・削除 (`pochi runner`。[0020](docs/decisions/0020-runner-install-and-registration.md))。
   トークンは `_pochi` が取り、ディレクトリを触る部分 (`AddLocal`・`RemoveLocal`) は `Switcher` 越しに `_pochirunner` として動かす (`switch.go`。[0036](docs/decisions/0036-separate-runner-user.md))。
   pochi が作ったディレクトリには印を置く
