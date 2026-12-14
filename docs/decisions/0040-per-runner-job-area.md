@@ -5,6 +5,7 @@
 採用 (2026-12-14)。経緯は #135。[0036](0036-separate-runner-user.md) の「ジョブの `HOME` は `/var/pochi/runner-home`」を改める。
 #135 を 3 本の PR に分けた 1 本目で、この ADR はその決定と、残りの 2 本の向きを残す。2 本目・3 本目で決めたことは、ここへ書き足す。
 2 本目 (ジョブの前後の片付け) を「[ジョブの前後の片付け](#ジョブの前後の片付け-2-本目)」に書き足した (2026-12-14)。
+3 本目 (道具のキャッシュの上限) を「[道具のキャッシュ](#道具のキャッシュ-3-本目)」に書き足した (2026-12-14)。これで #135 の 3 本はそろった。
 **実機ではまだ確かめていない** (「まだ確かめていないこと」)
 
 ## 文脈
@@ -92,7 +93,7 @@ actions/runner (75697f7) のソースで、job hooks が走る時機と、その
 |---|---|
 | 作業領域 `/var/pochi/jobs/<名前>` | 根の中は `home`・`tmp` だけにする。`home`・`tmp` の中身を消し、`home/Documents`・`home/Library` を作り直す (すべて 0700)。無い・リンク・ファイルなら、名前だけ消して作り直す |
 | 作業ディレクトリ `/var/pochi/runners/<名前>/_work` | 直下の、ランナーが管理するもの (`_actions`・`_temp`・`_tool`・`_PipelineMapping`・`_update`) のほかを消す (ソース・成果物・`node_modules`・仮想環境)。開始 hook では、いまのジョブの作業ディレクトリ `_work/<p>/<w>` とその親は残して中身を消す (ランナーが直前に作ったもので、消すとステップが作業ディレクトリを失う) |
-| 触らないもの | ランナー本体と登録情報 (ランナーのディレクトリの `_work` 以外)・ほかのランナーの作業領域と作業ディレクトリ・`/var/pochi/runner-home`・標準環境 (#131・#132)・`_work/_tool` (キャッシュとして 3 本目で扱う) |
+| 触らないもの | ランナー本体と登録情報 (ランナーのディレクトリの `_work` 以外)・ほかのランナーの作業領域と作業ディレクトリ・`/var/pochi/runner-home`・標準環境 (#131・#132)。`_work/_tool` は消さずに、上限で回収する (3 本目) |
 
 #### 外を消さない
 
@@ -116,15 +117,67 @@ actions/runner (75697f7) のソースで、job hooks が走る時機と、その
 hook スクリプトは、これまでランナーを足すとき (`runner.Manager.Add`) にしか書き直されなかった。`pochi init` の隠しユーザーの段 (`pochi setup` から毎回通る) でも置き直す。
 `.env` が指すパスは変わらず、ランナーは hook をジョブのたびに読むので、ランナーを起こし直さなくても次のジョブから効く。
 
-### 3 本目の向き (まだ決定ではない)
+### 道具のキャッシュ (3 本目)
 
-- **キャッシュ**: 再利用を明示したものだけを作業領域の外に置き、容量と保存期間で回収する。`_work/_tool` もここで扱う
+#### 調べたこと (actions/runner 75697f7・actions/toolkit 0c3a9c3 の tool-cache)
+
+- tool cache の場所はランナーのプロセスが決める。環境変数 `RUNNER_TOOL_CACHE` (などの別名) が無ければ `_work/_tool` で、
+  「Set up job」で作ってから `runner.tool_cache` に入れる (`HostContext.GetDirectory(WellKnownDirectory.Tools)`・`JobRunner.cs`)
+- ステップへ渡す `RUNNER_TOOL_CACHE` は、runner の文脈から、**ワークフローの `env:` を入れたあとで上書き**される
+  (`NodeScriptActionHandler`・`ScriptHandler` の `GetRuntimeEnvironmentVariables`)。ワークフローからは差し替えられない
+- toolkit の書式は `<tool>/<version>/<arch>/` と、入れ終わりの印 `<tool>/<version>/<arch>.complete`。入れる前に両方を消してから作り、
+  `find` は印のあるものだけを返す。同じ版を 2 つのジョブが同時に入れると、片方が使っているものをもう片方が消す
+- tool cache は `PATH` に入らない。setup-* の action が版を指定して呼ばれたときだけ、そのジョブの `PATH` に足される
+- npm・pip・Go のモジュールとビルドのキャッシュは、ジョブの `HOME` (`~/.npm`・`~/Library/Caches/*`・`~/go`) に入り、2 本目の片付けで毎回消える
+
+#### 残すもの
+
+- **残すキャッシュは tool cache (`_work/_tool`) だけ。** ワークフローが setup-* に版を書いて初めて効くので、再利用を明示した形になっている。
+  前のジョブが入れたものでも、版を指定した setup-* を通さなければ `PATH` に入らない
+- npm・pip・Go などのパッケージのキャッシュは手元に残さない。ジョブをまたいで使うときは、ワークフローに `actions/cache` (と setup-* の `cache:`) を書き、
+  GitHub の cache から戻す。戻すかどうかがワークフローに見えている
+- `/var/folders` の利用者ごとの一時ディレクトリ (`confstr(_CS_DARWIN_USER_CACHE_DIR)` など) は片付けの外のまま。すべてのランナーのジョブが同じユーザーなので共有で、
+  並行するジョブが使っているものを消さずに分ける手段が無い
+- 中身が正しいかは確かめない (印と書式だけを見る)。研究室の信頼できるリポジトリを流す前提 (#135) で、tool cache に置かれたものは版を指定した setup-* を通してだけ効く
+
+#### 置き場: ランナーごと、いまの `_work/_tool` のまま
+
+- 共有にしない。toolkit は入れる前に同じ版を消すので、並行する 2 つのランナーが同じ版を入れると、使っているものを消し合う
+- ランナーごとなら、回収する hook の時点で、そのキャッシュを使うジョブは動いていない (開始 hook はステップの前、終了 hook はステップと action の post のあと)。
+  回収が使用中のものに当たらず、別のランナーのキャッシュには触らない
+- 移さない。`RUNNER_TOOL_CACHE` で別の場所へ移すと、LaunchDaemon の作り直しと移行が要り、得るものが無い。
+  作業領域 (`HOME`・`TMPDIR`) と、作業ディレクトリの片付けからは、もう分かれている (2 本目で `_tool` を残している)
+
+#### 回収
+
+`jobclean.Reset` が、片付けのあとで、`Target.ToolCache` の上限に収める。
+
+| 項目 | 決めたこと |
+|---|---|
+| 単位 | `<tool>/<version>/<arch>` と印 `<arch>.complete` の組。入れた時刻は印の mtime。大きさは、中のファイル (とリンクそのもの) の大きさの和 |
+| 書式に合わないもの | 印の無い `<arch>` (入れかけ)・ディレクトリの無い印・各段のファイルやリンク・知らない名前のファイルは消す。hook の時点では誰も入れていない。消えても次のジョブが入れ直すだけ。空になった `<version>`・`<tool>` も消す |
+| 期限 | 入れてから **7 日** を過ぎたものを消す (ちょうどは残す)。使っていても消す。版の範囲指定 (`node-version: 24`) が古いパッチに留まり続けないため。公式のイメージも週ごとに更新される。atime は当てにならないので、最後に使った時刻は見ない |
+| 容量 | ランナー 1 つにつき **5 GiB**。超えていれば、入れた時刻の古いもの (同じなら名前順) から、上限以下になるまで消す。Node・Go は 1 つ 200〜300 MB なので、ふつうは期限で入れ替わり、容量は暴走の歯止め |
+| 時機 | 開始 hook と終了 hook の両方で、片付けと一緒に毎回。終了 hook で回るので、ジョブが来なくても、容量はジョブの終わりで上限以下になっている。期限切れは次のジョブの hook まで残る (ジョブが無い間は増えない) |
+| 失敗 | 片付けと同じ。消せないもの (`chflags uchg`)・別のボリュームの mount 先は誤りにして、ほかは消し続ける。開始 hook ならそのジョブのステップを始めない。消すときは印を先に消すので、途中で止まっても、次は入れかけとして消える |
+| 外を消さない | 片付けと同じく `os.Root` の上で辿り、リンクはたどらない。`_tool` 自体がリンク・ファイルなら、名前だけ消してディレクトリを作り直す |
+
+- エージェントからは回さない。エージェント (`_pochi`) は `_pochirunner` の持ち物に触れず、そのために sudoers を増やさない
+- 上限の値は定数 (`jobclean.DefaultToolCacheMaxBytes`・`DefaultToolCacheMaxAge`) で、設定は持たない。変えたい要望が来たら、設定を足す
+
+#### 再利用を無効にする
+
+- ジョブ単位: 最初のステップで `find "$RUNNER_TOOL_CACHE" -mindepth 1 -delete`。そのランナーのキャッシュなので、ほかのジョブに響かない。
+  ワークフローの `env:` で `RUNNER_TOOL_CACHE` を差し替える方法は効かない (上の調べ)。新しいパッチを使いたいだけなら、setup-* の `check-latest: true`
+- マシン単位 (管理者): `sudo -u _pochirunner find /var/pochi/runners/<名前>/_work/_tool -mindepth 1 -delete`
 
 ## 影響
 
 - 並行して動く 2 つのランナーのジョブは、`HOME` と `TMPDIR` を共有しなくなる。片方の `~/` に書いたものは、もう片方から見えない
 - 1 つのランナーの中でも、ジョブをまたいで残らない (2 本目)。先のジョブが HOME に入れたコマンド・`git config --global`・ソース・一時ファイルは、次のジョブから見えない。
-  `_work/_tool` (setup-* の action のキャッシュ) だけはまだ残る (3 本目)
+  `_work/_tool` (setup-* の action のキャッシュ) だけは、入れてから 7 日・5 GiB まで残る (3 本目)
+- tool cache の容量は、ランナーの数 × 5 GiB まで使いうる。同じ道具でもランナーごとに 1 度ずつ取り、7 日ごとに取り直す
+- setup-* が範囲指定の版 (`node-version: 24`) で手元のものを使うと、入れてから最大 7 日、新しいパッチが出ても古いものを使う
 - ジョブの前後に、作業領域と作業ディレクトリを消す時間がかかる (`node_modules` が大きいほど長い)。開始 hook は、ほぼ空のものを確かめるだけで済む
 - 片付けられない状態 (消せないファイル・mount) になると、管理者が直すまで、そのランナーのジョブは「Set up runner」で失敗し続ける。直し方はジョブのログに出る
 - ランナー (.NET) のプロセスが TMPDIR に置く診断用のソケット (`dotnet-diagnostic-*`・`clr-debug-pipe-*`) も消える。ランナーに診断の道具をつなげなくなるだけで、動作には響かない
@@ -145,13 +198,19 @@ hook スクリプトは、これまでランナーを足すとき (`runner.Manag
 - 消せないファイル (`chflags uchg`) を置くと、次のジョブが「Set up runner」で止まり、表示された直し方で戻ること
 - ジョブが裏で残したプロセスが終了 hook のあとに書き足したものが、次のジョブの開始 hook で消えること
 - 実際のランナーで、`GITHUB_WORKSPACE` がどちらの形 (`/var/...`・`/private/var/...`) で届いても照合が通ること
+- setup-node で入れた版を、次のジョブが取り直さずに使うこと (回収が印を消していないこと)。setup-go・setup-uv の書式も `<tool>/<version>/<arch>` と印であること
+- 印の mtime を 8 日前にすると、次のジョブの開始 hook で消え、setup-node が入れ直すこと
+- 上限を超える量を入れると、終了 hook で古いものから消えること (上限は定数なので、実機では大きな版をいくつか入れて mtime をずらして見る)
+- 2 つのランナーで同時にジョブを流しても、互いの tool cache が消えないこと
 
 ## 根拠
 
 - GitHub の文書 [Running scripts before or after a job](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/run-scripts):
   開始 hook が 0 以外で終わるとジョブは走らず失敗になる。終了 hook はワークフローのステップがすべて走ったあと、ジョブが完了する前に走る。時間制限は無い
 - actions/runner のソース (75697f7): `src/Runner.Worker/JobExtension.cs` (`InitializeJob`・`FinalizeJob`)・`JobHookProvider.cs`・`JobRunner.cs`・
-  `StepsRunner.cs`・`ExecutionContext.cs` (`PostJobSteps`)・`ActionManager.cs`・`PipelineDirectoryManager.cs`・`TempDirectoryManager.cs`・`Handlers/ScriptHandler.cs`
+  `StepsRunner.cs`・`ExecutionContext.cs` (`PostJobSteps`)・`ActionManager.cs`・`PipelineDirectoryManager.cs`・`TempDirectoryManager.cs`・`Handlers/ScriptHandler.cs`・
+  `Handlers/NodeScriptActionHandler.cs`・`RunnerContext.cs`・`src/Runner.Common/HostContext.cs` (tool cache の場所)
+- actions/toolkit の `packages/tool-cache/src/tool-cache.ts` (0c3a9c3。`find`・`_createToolPath`・`_completeToolPath`・`_getCacheDirectory`): tool cache の書式と印
 
 - #135 の本文 (共有のホームを消すと並行ジョブを壊すので、先にランナーごとに書き込み先を分ける)
 - [0036](0036-separate-runner-user.md) の `Documents`・`Library` の扱い (ジョブの持ち物は、ジョブのユーザーとして無いものだけ作る)
