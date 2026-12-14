@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -76,12 +77,16 @@ type fakeGitHub struct {
 	assetStatus int
 	// sizeOverride が 0 でなければ、リリースの情報に載せる配布物の大きさ。
 	sizeOverride int64
-	// omitSums は、リリースに SHA256SUMS を載せない。
+	// omitSums は、リリースに SHA256SUMS を載せない。omitSig は、署名を載せない。
 	omitSums bool
+	omitSig  bool
+	// key は、SHA256SUMS に署名する鍵。sig が空でなければ、署名の代わりにそれを配る。
+	key ed25519.PrivateKey
+	sig string
 }
 
 func newFakeGitHub(t *testing.T, tags ...string) *fakeGitHub {
-	f := &fakeGitHub{tags: tags, archive: makeArchive(t, tarEntry{name: "pochi", body: "binary"})}
+	f := &fakeGitHub{tags: tags, archive: makeArchive(t, tarEntry{name: "pochi", body: "binary"}), key: newKey(t)}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.Close)
 	return f
@@ -98,6 +103,9 @@ func (f *fakeGitHub) release(tag string) map[string]any {
 	}
 	if !f.omitSums {
 		assets = append(assets, map[string]any{"name": SumsName, "size": 100, "browser_download_url": f.URL + "/dl/" + tag + "/" + SumsName})
+	}
+	if !f.omitSig {
+		assets = append(assets, map[string]any{"name": SigName, "size": 300, "browser_download_url": f.URL + "/dl/" + tag + "/" + SigName})
 	}
 	return map[string]any{"tag_name": tag, "assets": assets}
 }
@@ -136,11 +144,13 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		case ArchiveName:
 			w.Write(f.archive)
 		case SumsName:
-			sums := f.sums
-			if sums == "" {
-				sums = sha(f.archive) + "  " + ArchiveName + "\n" + strings.Repeat("0", 64) + "  pochi-app-macos-arm64.zip\n"
+			fmt.Fprint(w, f.sumsBody())
+		case SigName:
+			if f.sig != "" {
+				fmt.Fprint(w, f.sig)
+				return
 			}
-			fmt.Fprint(w, sums)
+			w.Write(signSSH(f.key, SignatureNamespace, []byte(f.sumsBody())))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -149,8 +159,17 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// sumsBody は、配る SHA256SUMS の中身。
+func (f *fakeGitHub) sumsBody() string {
+	if f.sums != "" {
+		return f.sums
+	}
+	return sha(f.archive) + "  " + ArchiveName + "\n" + strings.Repeat("0", 64) + "  pochi-app-macos-arm64.zip\n"
+}
+
+// client は、偽の GitHub を指し、その署名の鍵を信頼する Client。
 func (f *fakeGitHub) client() *Client {
-	return &Client{APIBaseURL: f.URL, HTTP: f.Client()}
+	return &Client{APIBaseURL: f.URL, HTTP: f.Client(), Keys: []ed25519.PublicKey{f.key.Public().(ed25519.PublicKey)}}
 }
 
 func TestLatestAndTag(t *testing.T) {
@@ -159,7 +178,8 @@ func TestLatestAndTag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rel.Version != "0.3.0" || !strings.HasSuffix(rel.ArchiveURL, "/v0.3.0/"+ArchiveName) || !strings.HasSuffix(rel.SumsURL, "/v0.3.0/"+SumsName) {
+	if rel.Version != "0.3.0" || !strings.HasSuffix(rel.ArchiveURL, "/v0.3.0/"+ArchiveName) || !strings.HasSuffix(rel.SumsURL, "/v0.3.0/"+SumsName) ||
+		!strings.HasSuffix(rel.SigURL, "/v0.3.0/"+SigName) {
 		t.Errorf("最新 = %+v", rel)
 	}
 	rel, err = f.client().Tag(context.Background(), "0.2.1")
@@ -183,6 +203,8 @@ func TestReleaseErrors(t *testing.T) {
 		{"回数制限 (429)", func(f *fakeGitHub) { f.status = http.StatusTooManyRequests }, "", ErrUnavailable},
 		{"GitHub の障害 (502)", func(f *fakeGitHub) { f.status = http.StatusBadGateway }, "", ErrUnavailable},
 		{"SHA256SUMS が無いリリース", func(f *fakeGitHub) { f.omitSums = true }, "", ErrNotFound},
+		// 署名だけが無いリリースは、待っても直らないので「無い」ではなく「確かめられない」
+		{"署名が無いリリース", func(f *fakeGitHub) { f.omitSig = true }, "", ErrBroken},
 		{"大きすぎる配布物", func(f *fakeGitHub) { f.sizeOverride = maxArchiveSize + 1 }, "", ErrBroken},
 	}
 	for _, tt := range tests {
@@ -274,6 +296,19 @@ func TestFetchErrors(t *testing.T) {
 		}, ErrBroken},
 		{"gzip でない", func(_ *testing.T, f *fakeGitHub) { f.archive = []byte("not gzip") }, ErrBroken},
 		{"配信の障害", func(_ *testing.T, f *fakeGitHub) { f.assetStatus = http.StatusServiceUnavailable }, ErrUnavailable},
+		// 署名: リリースの差し替え (鍵を持たない人が SHA256SUMS ごと作り直した) を置かない
+		{"知らない鍵の署名", func(t *testing.T, f *fakeGitHub) {
+			f.sig = string(signSSH(newKey(t), SignatureNamespace, []byte(f.sumsBody())))
+		}, ErrBroken},
+		{"別の名前空間の署名", func(_ *testing.T, f *fakeGitHub) {
+			f.sig = string(signSSH(f.key, "git", []byte(f.sumsBody())))
+		}, ErrBroken},
+		{"別の SHA256SUMS への署名", func(_ *testing.T, f *fakeGitHub) {
+			f.sig = string(signSSH(f.key, SignatureNamespace, []byte(strings.Repeat("c", 64)+"  "+ArchiveName+"\n")))
+		}, ErrBroken},
+		{"署名が壊れている", func(_ *testing.T, f *fakeGitHub) {
+			f.sig = "-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n"
+		}, ErrBroken},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -304,6 +339,17 @@ func TestFetchIncompleteRelease(t *testing.T) {
 		t.Fatalf("版 = %q, %v", rel.Version, err)
 	}
 	if _, err := f.client().Fetch(context.Background(), rel, t.TempDir()); !errors.Is(err, ErrNotFound) {
+		t.Errorf("誤り = %v", err)
+	}
+}
+
+// 信頼する鍵が無い (埋め込んだ一覧が空) なら、どのリリースも置かない。
+func TestFetchWithoutTrustedKeys(t *testing.T) {
+	f := newFakeGitHub(t, "v0.3.0")
+	c := f.client()
+	c.Keys = []ed25519.PublicKey{}
+	rel, _ := c.Latest(context.Background())
+	if _, err := c.Fetch(context.Background(), rel, t.TempDir()); !errors.Is(err, ErrBroken) {
 		t.Errorf("誤り = %v", err)
 	}
 }

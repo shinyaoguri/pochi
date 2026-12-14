@@ -19,11 +19,13 @@ type doctorDeps struct {
 	goos string
 	// run はすべての項目を調べる。
 	run func(ctx context.Context) []doctor.Result
+	// thisMac は `--workflows --this-mac` で道具を探す口 (#170)。
+	thisMac func() thisMac
 }
 
 // runDoctor は `pochi doctor` の入口。
 func runDoctor(args []string, stdout, stderr io.Writer) int {
-	deps := doctorDeps{goos: runtime.GOOS, run: doctor.New(service.DefaultLayout()).Run}
+	deps := doctorDeps{goos: runtime.GOOS, run: doctor.New(service.DefaultLayout()).Run, thisMac: realThisMac}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	return doctorMain(ctx, deps, args, stdout, stderr)
@@ -33,7 +35,7 @@ const doctorUsage = `pochi doctor — この Mac の設定の抜けを調べる
 
 使い方:
   pochi doctor
-  pochi doctor --workflows [<リポジトリ>]
+  pochi doctor --workflows [--this-mac] [<リポジトリ>]
 
 FileVault・共有サービス・ファイアウォール・pochi の置き場と秘密鍵の権限・エージェントに許した sudo・ランナーの版を調べる。
 調べるだけで、何も変えない。警告があっても終了コードは 0。
@@ -43,6 +45,9 @@ FileVault・共有サービス・ファイアウォール・pochi の置き場�
 --workflows を付けると、この Mac ではなく、リポジトリ (既定はいまのディレクトリ) の .github/workflows を
 pochi のランナーへ移す前に静的に診断する。ランナーの標準環境に照らした見込みで、ワークフローもスクリプトも実行しない。
 macOS 以外でも動く。問題が見つかっても終了コードは 0、ワークフローが無ければ 1。
+
+--this-mac を付けると、「標準で提供」「管理者が選択」の道具の実行ファイルが、この Mac のジョブの PATH にあるかも探し、
+見込みとは別の行 (「この Mac (実測)」) に出す。stat で探すだけで、実行はせず、sudo も要らない。ランナーの Mac で打つ。macOS でだけ使える。
 `
 
 // doctorLabels は結果の表示名。
@@ -57,6 +62,7 @@ func doctorMain(ctx context.Context, deps doctorDeps, args []string, stdout, std
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
 	workflows := fs.Bool("workflows", false, "")
+	mac := fs.Bool("this-mac", false, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, doctorUsage)
@@ -74,7 +80,20 @@ func doctorMain(ctx context.Context, deps doctorDeps, args []string, stdout, std
 		if fs.NArg() == 1 {
 			root = fs.Arg(0)
 		}
-		return doctorWorkflows(root, stdout, stderr)
+		var probe *thisMac
+		if *mac {
+			if deps.goos != "darwin" {
+				fmt.Fprintln(stderr, "pochi doctor --workflows --this-mac: macOS でだけ使えます (--this-mac を外すと、見込みだけを診断します)")
+				return exitError
+			}
+			p := deps.thisMac()
+			probe = &p
+		}
+		return doctorWorkflows(root, probe, stdout, stderr)
+	}
+	if *mac {
+		fmt.Fprintf(stderr, "pochi doctor: --this-mac は --workflows と一緒に使います\n\n%s", doctorUsage)
+		return exitUsage
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "pochi doctor: 引数は取りません\n\n%s", doctorUsage)

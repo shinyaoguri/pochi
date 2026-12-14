@@ -3,7 +3,8 @@
 ## 状態
 
 採用 (2026-12-11)。#57
-導入・更新の手順は、[0039](0039-setup-as-single-entry.md) で `sudo pochi setup` にまとめた。`pochi install` は setup の段として残る
+導入・更新の手順は、[0039](0039-setup-as-single-entry.md) で `sudo pochi setup` にまとめた。`pochi install` は setup の段として残る。
+設定リポジトリからの自動更新 ([0045](0045-managed-update.md)) は、root の更新ジョブが取り出した版の `pochi install` を起こす。`install` は更新ジョブの LaunchDaemon もエージェントと一緒に置く
 
 ## 文脈
 

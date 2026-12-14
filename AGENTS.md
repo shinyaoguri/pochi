@@ -88,7 +88,8 @@ cd website && npm ci && npm test && npm run build && npm run check
   確かめる段は、置いたランナーごとに `_pochirunner` として `pochi runner-user probe` を起こしてから、`_pochi` として同じコマンドを起こし直す (エージェントの版・同期のリビジョン・ランナーの台数・GitHub での online)。新しい判定は持たず、段の判定は install と init に任せる。
   その前の「版を確かめる」段 (`setup_fetch.go`) は、適用する版が自分と違えば、その版の配布物を取って確かめ、その版の `pochi setup` に `--version` を付けて引き継ぐ
 - `internal/dist/` — pochi 自身の配布物 (GitHub Releases の `pochi-macos-arm64.tar.gz` と `SHA256SUMS`) を調べ、取って照合し、`pochi` を取り出す ([0039](docs/decisions/0039-setup-as-single-entry.md))。
-  失敗は `ErrUnavailable`・`ErrNotFound`・`ErrBroken` で見分ける。配布物の名前は `scripts/build-release.sh` と一致させる
+  失敗は `ErrUnavailable`・`ErrNotFound`・`ErrBroken` で見分ける。配布物の名前は `scripts/build-release.sh` と一致させる。
+  `SHA256SUMS` の署名 (`SHA256SUMS.sig`) を、埋め込んだ公開鍵 (`allowed_signers`) で確かめてから使う (`sshsig.go`。[0045](docs/decisions/0045-managed-update.md))。名前空間は `scripts/sign-release.sh` と一致させる
 - `cmd/pochi/update.go` — `pochi update start|run|status` ([0045](docs/decisions/0045-managed-update.md))。`start` はエージェントが sudoers の規則で root として呼び、要求を書いて更新ジョブ
   (`service.UpdateJob`。root で動く唯一の LaunchDaemon) を kickstart するだけ。`run` が取得・署名と照合の確認・取り出した版の `install --dry-run`・busy の確認・`install` を行い、
   結果を `internal/selfupdate` の形で `/Library/Logs/pochi/update-result.json` に書く。更新ジョブの中の `install` は、更新ジョブ自身の LaunchDaemon を入れ直さない
@@ -146,7 +147,7 @@ cd website && npm ci && npm test && npm run build && npm run check
   作るのは `_pochirunner` 自身 (`internal/runner` の `AddLocal` と、置き直すときの `Layout.JobAreaSteps`) ([0040](docs/decisions/0040-per-runner-job-area.md))
 - `internal/machine/` — マシン側の設定 (`/var/pochi/machine.json`: マシン ID・organization・App ID・設定リポジトリ・別の端末に見せるポート) の読み書き。秘密は入れない
 - `internal/runnerenv/` — ランナーの標準環境の定義 (ジョブが当てにしてよい道具の分類。[0041](docs/decisions/0041-runner-standard-environment.md))。セットアップ (`internal/envsetup`) と診断 (#133) が読む。
-  表 [runner-environment.md](docs/design/runner-environment.md) と ID・分類・順・揃え方 (`Provision`) を一致させる (テストが確かめる)。実行ファイルをジョブの PATH (`service.JobPath`) から `stat` だけで探す `Find` も持つ。公式の macOS ランナーの道具の記録 (`docs/design/runner-environment/official-tools.txt`) は、
+  表 [runner-environment.md](docs/design/runner-environment.md) と ID・分類・順・揃え方 (`Provision`) を一致させる (テストが確かめる)。実行ファイルをジョブの PATH (`service.JobPath`) から `stat` だけで探す `Find` と、項目ごとに「ある・無い・調べられない」を返す `Locate` も持つ。公式の macOS ランナーの道具の記録 (`docs/design/runner-environment/official-tools.txt`) は、
   週次の freshness が `scripts/runner-image-tools.mjs` で取り直して比べる
 - `internal/envsetup/` — `pochi setup` の 2 の段で、標準環境の足りないものを揃える ([0044](docs/decisions/0044-runner-environment-provisioning.md))。調べる (`Inspect`・`Plan`) と揃える (`Apply`) を分け、マシンに触るのは `Machine` の向こうだけ
   (実物は `cmd/pochi/setup_env.go`)。インストール元は Apple のインストール画面・Homebrew の公式の署名付き pkg (`HomebrewTeamID` で署名者を確かめる)・`runnerenv` の表にある formula と cask だけ。
@@ -157,7 +158,8 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `internal/workflowcheck/` — 移す前のワークフローの静的な診断 (`pochi doctor --workflows`。[0042](docs/decisions/0042-workflow-static-diagnosis.md))。リポジトリのファイルを読むだけで、何も実行しない。
   ワークフローの YAML を読む部分集合のパーサー (`yaml.go`)・`run` からコマンドを取り出す部分 (`shell.go`)・`if:` を macOS・ARM64 として評価する部分 (`expr.go`)・アクションとコマンドの知識 (`rules.go`。分類の正本は `internal/runnerenv`) を持つ。
   YAML のパーサーは `internal/config` のものとは別で、ほかの用途には使わない。読む範囲を変えるときは、ADR の「読む」「誤りにする」とテストを一緒に直す。
-  結果に `run` の中身や `with` の値を出さない (テストが確かめる)。表示は `cmd/pochi/doctor_workflows.go`
+  結果に `run` の中身や `with` の値を出さない (テストが確かめる)。表示は `cmd/pochi/doctor_workflows.go` で、
+  `--this-mac` のときだけ、道具をこの Mac のジョブの PATH で探す (`runnerenv.Locate`。マシンに触るのは `thisMac` の向こうだけ。#170)
 - `internal/runner/` — actions/runner の取得・検証・展開と、organization への登録・削除 (`pochi runner`。[0020](docs/decisions/0020-runner-install-and-registration.md))。
   トークンは `_pochi` が取り、ディレクトリを触る部分 (`AddLocal`・`RemoveLocal`) は `Switcher` 越しに `_pochirunner` として動かす (`switch.go`。[0036](docs/decisions/0036-separate-runner-user.md))。
   pochi が作ったディレクトリには印を置く。`AddLocal` は、登録 (`config.sh`) の前に `Manager.Probe` (`envprobe`) で確かめ、通らなければ作りかけを消して登録しない。
@@ -181,7 +183,7 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `docs/design/` — 設計の叩き台
 - `docs/decisions/` — ADR (状態 / 文脈 / 決定 / 影響)。設計判断はここへ残す
 - `scripts/` — CI とローカルで共用するスクリプト (検査と、表示アプリの組み立て)。リリース ([0031](docs/decisions/0031-release-by-tag-and-github-releases.md)) のものは、
-  `release.mjs` (版の計算とノート。テストは `scripts/test/`)・`build-release.sh` (配布物を `dist/` に作る)・`verify-release.sh` (展開して確かめる)。
+  `release.mjs` (版の計算とノート。テストは `scripts/test/`)・`build-release.sh` (配布物を `dist/` に作る)・`sign-release.sh` (`SHA256SUMS` に署名する。[0045](docs/decisions/0045-managed-update.md))・`verify-release.sh` (展開して確かめる)。
   配布物の名前を変えるときは、README と `docs/guide/` の手順と一緒に直す (`scripts/test/release-assets.test.mjs` が確かめる)。
   `setup.sh` は pochi の無い Mac で最初に打つ取得用スクリプトの雛形 (POSIX sh。[0039](docs/decisions/0039-setup-as-single-entry.md))で、
   `build-release.sh` が版を埋め込んで配布物に入れる。テストは `scripts/test/setup-sh.test.mjs`
