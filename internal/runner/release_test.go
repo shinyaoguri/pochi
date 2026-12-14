@@ -1,10 +1,14 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -209,4 +213,159 @@ func TestFetchHTTPError(t *testing.T) {
 	rel.URL = gh.srv.URL + "/fail"
 	_, err := m.fetch(context.Background(), rel)
 	mustContain(t, err, "502")
+}
+
+// slowServer は、配布物の取得の遅れを再現する取得元。fakeGitHub は応答の間ロックを持つので、別に立てる。
+// handler が止まったままでもテストの後始末で抜けられるよう、release が閉じたら戻る。
+type slowServer struct {
+	srv     *httptest.Server
+	release chan struct{}
+	data    []byte
+}
+
+func newSlowServer(t *testing.T, handler func(s *slowServer, w http.ResponseWriter, r *http.Request)) *slowServer {
+	t.Helper()
+	s := &slowServer{release: make(chan struct{}), data: bytes.Repeat([]byte("pochi-runner"), 1024)}
+	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handler(s, w, r) }))
+	t.Cleanup(s.srv.Close)
+	t.Cleanup(func() { close(s.release) }) // 後に登録したものから動くので、Close より先に handler を放す
+	return s
+}
+
+// wait は d だけ待つ。その間に後始末が始まるか、取得した側が諦めたら false を返す。
+func (s *slowServer) wait(r *http.Request, d time.Duration) bool {
+	select {
+	case <-time.After(d):
+		return true
+	case <-s.release:
+	case <-r.Context().Done():
+	}
+	return false
+}
+
+func (s *slowServer) rel() Release {
+	return Release{
+		Version: testVersion, AssetName: testAsset, URL: s.srv.URL + "/download",
+		SHA256: sha256Hex(s.data), Size: int64(len(s.data)),
+	}
+}
+
+// fetchWithin は fetch を走らせ、limit のうちに戻らなければ失敗にする (止まった取得でテストがハングしないように)。
+func fetchWithin(t *testing.T, ctx context.Context, m *Manager, rel Release, limit time.Duration) (string, error) {
+	t.Helper()
+	type result struct {
+		path string
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		path, err := m.fetch(ctx, rel)
+		done <- result{path, err}
+	}()
+	select {
+	case r := <-done:
+		return r.path, r.err
+	case <-time.After(limit):
+		t.Fatalf("fetch が %s のうちに戻らない", limit)
+		return "", nil
+	}
+}
+
+func mustEmptyCache(t *testing.T, m *Manager) {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(m.Layout.RunnersDir, cacheDirName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("置き場に %d 個残っている: %v", len(entries), entries)
+	}
+}
+
+// 転送が途中で止まったら、DownloadIdleTimeout で打ち切り、不完全な配布物を残さない (#147)。
+func TestFetchAbortsStalledDownload(t *testing.T) {
+	tests := []struct {
+		name    string
+		handler func(s *slowServer, w http.ResponseWriter, r *http.Request)
+	}{
+		{"本文の途中で止まる", func(s *slowServer, w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Length", strconv.Itoa(len(s.data)))
+			w.Write(s.data[:len(s.data)/2])
+			w.(http.Flusher).Flush()
+			s.wait(r, time.Hour)
+		}},
+		{"応答ヘッダーが来ない", func(s *slowServer, w http.ResponseWriter, r *http.Request) {
+			s.wait(r, time.Hour)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, _, _ := newTestManager(t)
+			s := newSlowServer(t, tt.handler)
+			m.HTTPClient = s.srv.Client()
+			m.DownloadIdleTimeout = 50 * time.Millisecond
+
+			_, err := fetchWithin(t, context.Background(), m, s.rel(), 5*time.Second)
+			if !errors.Is(err, ErrDownloadStalled) {
+				t.Fatalf("fetch のエラーが ErrDownloadStalled でない: %v", err)
+			}
+			// 打ち切った理由がそのまま読める (http の誤り "context canceled" や Get "..." に埋もれない)
+			if !strings.HasPrefix(err.Error(), ErrDownloadStalled.Error()+": ") {
+				t.Errorf("誤りの文が打ち切りの理由で始まらない: %v", err)
+			}
+			mustContain(t, err, "50ms", s.srv.URL)
+			mustEmptyCache(t, m)
+		})
+	}
+}
+
+// 止まった取得も、呼んだ側の ctx を取り消せば戻る。誤りは打ち切りと見分けられる。
+func TestFetchStalledDownloadCancelled(t *testing.T) {
+	m, _, _ := newTestManager(t)
+	s := newSlowServer(t, func(s *slowServer, w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(s.data)))
+		w.Write(s.data[:10])
+		w.(http.Flusher).Flush()
+		s.wait(r, time.Hour)
+	})
+	m.HTTPClient = s.srv.Client()
+	m.DownloadIdleTimeout = time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel)
+
+	_, err := fetchWithin(t, ctx, m, s.rel(), 5*time.Second)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("fetch のエラーが context.Canceled でない: %v", err)
+	}
+	if errors.Is(err, ErrDownloadStalled) {
+		t.Errorf("取り消しを打ち切りと取り違えた: %v", err)
+	}
+	mustEmptyCache(t, m)
+}
+
+// 少しずつでも届いていれば、全体で DownloadIdleTimeout を超えても打ち切らない (遅い回線)。
+func TestFetchSlowDownloadSucceeds(t *testing.T) {
+	m, _, _ := newTestManager(t)
+	const chunks = 10
+	s := newSlowServer(t, func(s *slowServer, w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(s.data)))
+		step := (len(s.data) + chunks - 1) / chunks
+		for i := 0; i < len(s.data); i += step {
+			if !s.wait(r, 40*time.Millisecond) {
+				return
+			}
+			w.Write(s.data[i:min(i+step, len(s.data))])
+			w.(http.Flusher).Flush()
+		}
+	})
+	m.HTTPClient = s.srv.Client()
+	m.DownloadIdleTimeout = 200 * time.Millisecond // 全体 (40ms × 10) より短く、1 回の間隔より長い
+
+	path, err := fetchWithin(t, context.Background(), m, s.rel(), 10*time.Second)
+	if err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if got, _ := os.ReadFile(path); !bytes.Equal(got, s.data) {
+		t.Error("保存した中身が配布物と違う")
+	}
 }

@@ -17,7 +17,8 @@ import (
 const DefaultReleaseURL = "https://api.github.com/repos/actions/runner/releases/latest"
 
 const (
-	// apiTimeout は GitHub API の 1 リクエストを打ち切る時間。配布物の取得には掛けない。
+	// apiTimeout は GitHub API の 1 リクエストを打ち切る時間。配布物の取得には掛けない
+	// (配布物は大きく、遅い回線では長く掛かるので、全体ではなく無通信の長さ Manager.DownloadIdleTimeout で打ち切る)。
 	apiTimeout = 30 * time.Second
 	// maxResponseSize は読み込む API のレスポンスの上限。リリースの情報は本文 (リリースノート) 込みで数十 KB。
 	maxResponseSize = 4 << 20

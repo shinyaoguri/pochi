@@ -5,9 +5,11 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeExec は SudoRunnerUser の実行先。argv と標準入力を記録し、respond の結果を返す。
@@ -149,5 +151,59 @@ func TestExecRunnerUser(t *testing.T) {
 	}
 	if _, _, err := ExecRunnerUser(context.Background(), nil, nil); err == nil {
 		t.Error("空の argv を受け付けた")
+	}
+}
+
+// execRunnerUserWithin は、ready ができたら ctx を取り消して ExecRunnerUser を走らせ、limit のうちに戻らなければ失敗にする。
+func execRunnerUserWithin(t *testing.T, script string, limit time.Duration) (stdout []byte, err error) {
+	t.Helper()
+	ready := filepath.Join(t.TempDir(), "ready")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		for deadline := time.Now().Add(limit); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(ready); err == nil {
+				break
+			}
+		}
+		cancel()
+	}()
+	type result struct {
+		out []byte
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		out, _, err := ExecRunnerUser(ctx, []string{"/bin/sh", "-c", script, "sh", ready}, nil)
+		done <- result{out, err}
+	}()
+	select {
+	case r := <-done:
+		return r.out, r.err
+	case <-time.After(limit):
+		t.Fatalf("取り消してから %s のうちに戻らない", limit)
+		return nil, nil
+	}
+}
+
+// 取り消したら SIGKILL ではなく SIGTERM を送る。sudo は SIGTERM を子 (runner-user) へ中継するので、
+// 子が取得を取り消して一時ファイルを片付けられる (#147)。
+func TestExecRunnerUserCancelSendsSIGTERM(t *testing.T) {
+	out, err := execRunnerUserWithin(t, `trap 'echo term; exit 0' TERM; : > "$1"; while :; do /bin/sleep 0.05; done`, 5*time.Second)
+	if err == nil {
+		t.Error("取り消したのに誤りにならない")
+	}
+	if !strings.Contains(string(out), "term") {
+		t.Errorf("SIGTERM を受けていない (stdout = %q, err = %v)", out, err)
+	}
+}
+
+// SIGTERM で終わらない子が出力を握っていても、runnerUserWaitDelay の後に戻る (構成の反映を止めない)。
+func TestExecRunnerUserWaitDelay(t *testing.T) {
+	old := runnerUserWaitDelay
+	runnerUserWaitDelay = 100 * time.Millisecond
+	t.Cleanup(func() { runnerUserWaitDelay = old })
+	if _, err := execRunnerUserWithin(t, `trap '' TERM; : > "$1"; /bin/sleep 5`, 3*time.Second); err == nil {
+		t.Error("打ち切ったのに誤りにならない")
 	}
 }

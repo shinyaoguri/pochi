@@ -21,6 +21,13 @@ const cacheDirName = ".cache"
 // ErrChecksum は、取得した配布物の SHA-256 か大きさがリリースの情報と合わないときに返す。
 var ErrChecksum = errors.New("runner: 配布物のチェックサムが合わない")
 
+// ErrDownloadStalled は、配布物の取得で何も届かないまま Manager.DownloadIdleTimeout を過ぎ、打ち切ったときに返す。
+var ErrDownloadStalled = errors.New("runner: 配布物の転送が止まった")
+
+// DefaultDownloadIdleTimeout は、Manager.DownloadIdleTimeout がゼロのときの、何も届かないまま待つ長さ。
+// 全体の上限ではないので、少しずつでも届いていれば遅い回線でも打ち切らない。
+const DefaultDownloadIdleTimeout = 60 * time.Second
+
 // fetch は rel の配布物を手元に用意し、その場所を返す。返すファイルは SHA-256 を確かめてある。
 //
 // 配布物は 100 MB を超えるので、2 つ目以降のインスタンスで取り直さないよう置き場に残す。
@@ -60,25 +67,47 @@ func (m *Manager) fetch(ctx context.Context, rel Release) (string, error) {
 
 // download は rel.URL の中身を w に書き、大きさと SHA-256 を確かめる。
 // 取得元は GitHub の API ではない (リリースの asset の配信元) ので、トークンは付けない。
+//
+// 何も届かないまま Manager.DownloadIdleTimeout を過ぎたら打ち切り、ErrDownloadStalled を包んだ誤りを返す。
+// 期限は応答ヘッダーを待つ間から掛かり、本文が届くたびに延びる。全体の上限は置かない (遅い回線でも取り終えられるように)。
+// 止まった取得を打ち切らないと、ランナーの構成の反映 (直列で動く) がそこで止まったままになる (#147)。
 func (m *Manager) download(ctx context.Context, rel Release, w io.Writer) error {
+	idle := m.DownloadIdleTimeout
+	if idle <= 0 {
+		idle = DefaultDownloadIdleTimeout
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	stalled := fmt.Errorf("%w: %s のあいだ何も届かないので打ち切った (%s)", ErrDownloadStalled, idle, rel.URL)
+	timer := time.AfterFunc(idle, func() { cancel(stalled) })
+	defer timer.Stop()
+	// 打ち切ったときは、http の誤り (context canceled) ではなく、打ち切った理由を返す
+	fail := func(err error) error {
+		if cause := context.Cause(ctx); errors.Is(cause, ErrDownloadStalled) {
+			return cause
+		}
+		return fmt.Errorf("runner: 配布物を取得できない: %w", err)
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rel.URL, nil)
 	if err != nil {
-		return fmt.Errorf("runner: 配布物を取得できない: %w", err)
+		return fail(err)
 	}
 	req.Header.Set("User-Agent", userAgent)
 	resp, err := m.httpClient().Do(req)
 	if err != nil {
-		return fmt.Errorf("runner: 配布物を取得できない: %w", err)
+		return fail(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("runner: 配布物を取得できない: %s (%s)", resp.Status, rel.URL)
 	}
 	hash := sha256.New()
+	body := &idleReader{r: resp.Body, timer: timer, idle: idle}
 	// 言われた大きさより 1 バイトだけ多く読み、大きすぎる中身を際限なく書かない
-	n, err := io.Copy(io.MultiWriter(w, hash), io.LimitReader(resp.Body, rel.Size+1))
+	n, err := io.Copy(io.MultiWriter(w, hash), io.LimitReader(body, rel.Size+1))
 	if err != nil {
-		return fmt.Errorf("runner: 配布物を取得できない: %w", err)
+		return fail(err)
 	}
 	if n != rel.Size {
 		return fmt.Errorf("%w: %s の大きさが %d バイト (リリースの情報では %d)", ErrChecksum, rel.AssetName, n, rel.Size)
@@ -87,6 +116,22 @@ func (m *Manager) download(ctx context.Context, rel Release, w io.Writer) error 
 		return fmt.Errorf("%w: %s の SHA-256 が %s (リリースの情報では %s)", ErrChecksum, rel.AssetName, sum, rel.SHA256)
 	}
 	return nil
+}
+
+// idleReader は、r から何か読めるたびに timer を idle だけ先へ延ばす。
+type idleReader struct {
+	r     io.Reader
+	timer *time.Timer
+	idle  time.Duration
+}
+
+func (r *idleReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if n > 0 {
+		// 期限を過ぎて打ち切ったあとに延ばしても、取り消しは戻らない (次の Read が誤りを返す)
+		r.timer.Reset(r.idle)
+	}
+	return n, err
 }
 
 // hashFile は path の SHA-256 (16 進) と大きさを返す。

@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/shinyaoguri/pochi/internal/config"
 	"github.com/shinyaoguri/pochi/internal/ghauth"
@@ -52,8 +53,11 @@ type Manager struct {
 	// nil なら、呼んだプロセスがランナーのユーザーとして動いているとみなし、同じプロセスで行う。
 	AsRunner Switcher
 	// HTTPClient は GitHub API と配布物の取得に使う。nil なら http.DefaultClient
-	// (配布物の取得は長いので全体の打ち切りは置かず、ctx で止める)。
+	// (配布物の取得は長いので全体の打ち切りは置かず、DownloadIdleTimeout と ctx で止める)。
 	HTTPClient *http.Client
+	// DownloadIdleTimeout は、配布物の取得で何も届かないまま待つ長さ。これを超えたら打ち切る。
+	// 応答ヘッダーを待つ間にも掛かり、本文が届くたびに延びる。ゼロなら DefaultDownloadIdleTimeout。
+	DownloadIdleTimeout time.Duration
 	// APIBaseURL は GitHub API のベース URL。空なら ghauth.DefaultBaseURL。
 	APIBaseURL string
 	// WebURL は GitHub の Web のベース URL。空なら DefaultWebURL。
