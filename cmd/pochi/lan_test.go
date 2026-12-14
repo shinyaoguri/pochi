@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -122,7 +123,7 @@ func TestLANOnRenewOff(t *testing.T) {
 	}
 	if want := original; m.LANPort != 27625 {
 		t.Errorf("ポート = %d", m.LANPort)
-	} else if want.LANPort = 27625; m != want {
+	} else if want.LANPort = 27625; !reflect.DeepEqual(m, want) {
 		t.Errorf("ほかの設定が変わった: %+v", m)
 	}
 	// 置き場に触る段は隠しユーザーとして動かし、起こし直しだけを root が行う
@@ -285,7 +286,7 @@ func TestInitKeepsLANSetting(t *testing.T) {
 	if code, _, errOut := f.run("--org", "mylab"); code != exitOK {
 		t.Fatalf("やり直しの pochi init = %d (%s)", code, errOut)
 	}
-	if got := f.machine(); got != m {
+	if got := f.machine(); !reflect.DeepEqual(got, m) {
 		t.Errorf("machine.json = %+v、want %+v", got, m)
 	}
 }

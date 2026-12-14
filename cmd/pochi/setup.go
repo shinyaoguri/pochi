@@ -16,8 +16,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shinyaoguri/pochi/internal/envsetup"
 	"github.com/shinyaoguri/pochi/internal/host"
 	"github.com/shinyaoguri/pochi/internal/machine"
+	"github.com/shinyaoguri/pochi/internal/runnerenv"
 	"github.com/shinyaoguri/pochi/internal/service"
 )
 
@@ -38,6 +40,12 @@ type setupDeps struct {
 	// legacyRunners は、ランナーの置き場がユーザーを分ける前の置き方かを返す (init・install の同名のものと同じ)。
 	legacyRunners func() (bool, error)
 	loadMachine   func(path string) (machine.Machine, error)
+	// saveMachine は、選んだ道具をマシン側の設定に残すときに使う (machine.Save)。
+	saveMachine func(path string, m machine.Machine) error
+	// lock は、setup が終わるまで持つ排他の鍵を取る (lockFile)。ほかが持っていれば errInitBusy。
+	lock func(path string) (release func(), err error)
+	// environ は、ランナーの標準環境を揃える段 (setup_env.go)。
+	environ func(ctx context.Context, req envRequest, stdout io.Writer) error
 	// install は `pochi install` を、setup の段として同じプロセスで行う。
 	install func(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	// runBinary は argv を root のまま子プロセスとして実行し、出力をそのまま流す。init の段に使う。
@@ -71,6 +79,11 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 			return legacyRunnersDir(layout)
 		},
 		loadMachine: machine.Load,
+		saveMachine: machine.Save,
+		lock:        lockFile,
+		environ: func(ctx context.Context, req envRequest, stdout io.Writer) error {
+			return setupEnv(ctx, newSetupEnvDeps(), req, stdout)
+		},
 		install: func(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			d := newInstallDeps()
 			d.fromSetup = true
@@ -98,8 +111,13 @@ const setupUsage = `pochi setup — この Mac を organization のランナー�
                  古い版へは --allow-downgrade が無ければ移らない。ジョブを実行中のランナーがあれば移らない。
                  手元でビルドした pochi は、--version が無ければ取りに行かず、その pochi を置く
   1. 置く:       pochi install と同じ。自分を /usr/local/bin/pochi に置く (同じ内容なら何もしない)
-  2. 初期設定:   置いた pochi で pochi init を行う (GitHub App・設定リポジトリ・隠しユーザー・ランナー・LaunchDaemon)
-  3. 確かめる:   エージェントの応答・設定の同期・設定どおりのランナーが GitHub に接続したことを、期限まで待って確かめる。
+  2. 標準環境:   ジョブが当てにしてよい道具 (Command Line Tools・Homebrew・gh・git-lfs・GNU tar・jq) と、--tools で選んだ道具の
+                 うち、ジョブの PATH に無いものだけを入れる。入っているものは版も設定も変えない。
+                 Command Line Tools は、sudo した管理者の画面に Apple のインストール画面を出して待つ。Homebrew は公式の
+                 署名付き pkg で入れ、ほかは Homebrew の持ち主 (sudo した管理者) として brew install する。
+                 揃わなければ、要る操作を表示して止まる (初期設定には進まない)
+  3. 初期設定:   置いた pochi で pochi init を行う (GitHub App・設定リポジトリ・隠しユーザー・ランナー・LaunchDaemon)
+  4. 確かめる:   エージェントの応答・設定の同期・設定どおりのランナーが GitHub に接続したことを、期限まで待って確かめる。
                  確かめられなければ、未確認の項目を表示して失敗で終わる
 sudo を付けずに実行するか --dry-run を付けると、行う操作を表示するだけで何も変えない (版を変えるときは、取得もしない)。
 
@@ -108,7 +126,11 @@ sudo を付けずに実行するか --dry-run を付けると、行う操作を�
                           導入済みなら省ける (マシン側の設定から読む。違う organization を渡すと何も変えずに止まる)
   --version <vX.Y.Z>      適用する版 (既定は GitHub Releases の最新)。いまの版を渡すと、GitHub から取らずに直す・確かめる
   --allow-downgrade       いまより古い版へ移ることを認める
-  --verify-timeout <時間>  3 の段で待つ時間 (既定は 5m)
+  --tools <ID,...>        2 の段で揃える、管理者が選ぶ道具 (xcode・ffmpeg・google-chrome・tex)。マシン側の設定に残り、
+                          次からは省ける。--tools= (空) で選んだものを外す (入れたものは消さない)。
+                          xcode と tex は pochi が入れない (入るまで止まり、入れ方を表示する)
+  --clt-timeout <時間>    Command Line Tools のインストール画面を出してから、入り終わるまで待つ時間 (既定は 30m)
+  --verify-timeout <時間>  4 の段で待つ時間 (既定は 5m)
   --dry-run               行う操作を表示するだけで、何も変えない
 
 次のフラグは pochi init にそのまま渡す (意味は pochi init --help):
@@ -127,6 +149,8 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 	dryRun := flags.Bool("dry-run", false, "")
 	pin := flags.String("version", "", "")
 	allowDowngrade := flags.Bool("allow-downgrade", false, "")
+	toolsFlag := flags.String("tools", "", "")
+	cltTimeout := flags.Duration("clt-timeout", envsetup.DefaultCLTTimeout, "")
 	// init に渡すものは、ここでは文字列として受けるだけで、確かめるのは init に任せる (確かめ方を 2 か所に持たない)
 	for _, name := range setupInitFlags {
 		if name == "allow-existing-runners" {
@@ -156,6 +180,17 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 		return usageError("余分な引数 %q", flags.Args())
 	case *verifyTimeout <= 0:
 		return usageError("--verify-timeout は正の時間にしてください")
+	case *cltTimeout <= 0:
+		return usageError("--clt-timeout は正の時間にしてください")
+	}
+	toolsSet := false
+	flags.Visit(func(f *flag.Flag) { toolsSet = toolsSet || f.Name == "tools" })
+	var tools []runnerenv.ID
+	if toolsSet {
+		var err error
+		if tools, err = envsetup.ParseTools(*toolsFlag); err != nil {
+			return usageError("--tools: %v", err)
+		}
 	}
 	if deps.goos != "darwin" {
 		fmt.Fprintln(stderr, "pochi setup: macOS でだけ使えます")
@@ -188,6 +223,12 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 	initialized := err == nil
 	switch {
 	case err == nil:
+		if !toolsSet {
+			// 前に選んだ道具を使う。選べなくなった ID (pochi の版を変えたなど) は、黙って外さずに止まる
+			if tools, err = envsetup.ParseTools(strings.Join(saved.Tools, ",")); err != nil {
+				return fail(fmt.Errorf("マシン側の設定の選んだ道具 (%s): %v。--tools で選び直してください", strings.Join(saved.Tools, ","), err))
+			}
+		}
 		if *org == "" {
 			*org = saved.Org
 		} else if !strings.EqualFold(*org, saved.Org) {
@@ -226,23 +267,51 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 		}
 	})
 
+	envReq := envRequest{tools: tools, cltTimeout: *cltTimeout}
 	if *dryRun || deps.euid != 0 {
-		return setupPlan(ctx, deps, initArgs, *dryRun, stdout, stderr)
+		envReq.plan = true
+		return setupPlan(ctx, deps, initArgs, envReq, *dryRun, stdout, stderr)
 	}
 
-	fmt.Fprintf(stdout, "== setup 1/3. pochi を %s に置く\n", layout.BinPath)
+	// 同じ Mac の setup を重ねない (Homebrew の導入や brew install を二重に走らせない)。init は自分の鍵を持つので、別の鍵にする
+	release, err := deps.lock(layout.SetupLockFile)
+	if errors.Is(err, errInitBusy) {
+		fmt.Fprintf(stderr, `pochi setup: この Mac で、ほかの pochi setup が動いています (%s の鍵を持っています)。何もせずに止めます。
+先の setup が終わってから、同じコマンドをやり直してください (済んだ段は飛ばします)
+`, layout.SetupLockFile)
+		return exitError
+	}
+	if err != nil {
+		return fail(err)
+	}
+	defer release()
+
+	fmt.Fprintf(stdout, "== setup 1/4. pochi を %s に置く\n", layout.BinPath)
 	if code := deps.install(ctx, nil, stdout, stderr); code != exitOK {
 		fmt.Fprintln(stderr, "\npochi setup: 置く段で止まりました。上の表示に従って直してから、同じコマンドをやり直してください")
 		return code
 	}
 
-	fmt.Fprintf(stdout, "\n== setup 2/3. 初期設定 (%s %s)\n", layout.BinPath, strings.Join(initArgs, " "))
+	fmt.Fprintln(stdout, "\n== setup 2/4. ランナーの標準環境を揃える")
+	if err := deps.environ(ctx, envReq, stdout); err != nil {
+		fmt.Fprint(stderr, envIncompleteMessage(err))
+		return exitError
+	}
+
+	fmt.Fprintf(stdout, "\n== setup 3/4. 初期設定 (%s %s)\n", layout.BinPath, strings.Join(initArgs, " "))
 	if err := deps.runBinary(ctx, append([]string{layout.BinPath}, initArgs...), stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "\npochi setup: 初期設定の段で止まりました (%v)。上の表示に従って直してから、同じコマンドをやり直してください (済んだ段は飛ばします)\n", err)
 		return exitError
 	}
+	// 選んだ道具は、マシン側の設定ができてから残す (初めての Mac では、初期設定の段で作られる)
+	if toolsSet {
+		if err := saveTools(deps, tools); err != nil {
+			fmt.Fprintf(stderr, "\npochi setup: 選んだ道具をマシン側の設定に残せませんでした (%v)。同じコマンドをやり直してください\n", err)
+			return exitError
+		}
+	}
 
-	fmt.Fprintf(stdout, "\n== setup 3/3. 動作を確かめる (%s として。最長 %s)\n", layout.User, *verifyTimeout)
+	fmt.Fprintf(stdout, "\n== setup 4/4. 動作を確かめる (%s として。最長 %s)\n", layout.User, *verifyTimeout)
 	checkArgs := []string{layout.BinPath, "setup", "--verify-timeout", verifyTimeout.String()}
 	if err := deps.runAs(ctx, layout.User, checkArgs, stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "\npochi setup: 動作を確かめられませんでした (%v)。上の表示に従って直してから、同じコマンドをやり直してください\n", err)
@@ -256,22 +325,43 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 	return exitOK
 }
 
-// setupPlan は、1 と 2 の段で行う操作を表示する (何も変えない)。
+// saveTools は、選んだ道具をマシン側の設定に残す。同じなら書かない。
+func saveTools(deps setupDeps, tools []runnerenv.ID) error {
+	m, err := deps.loadMachine(deps.layout.MachineFile)
+	if err != nil {
+		return err
+	}
+	if sameTools(tools, m.Tools) {
+		return nil
+	}
+	m.Tools = nil
+	for _, id := range tools {
+		m.Tools = append(m.Tools, string(id))
+	}
+	return deps.saveMachine(deps.layout.MachineFile, m)
+}
+
+// setupPlan は、1〜3 の段で行う操作を表示する (何も変えない)。
 //
 // init の計画は、置き場の pochi (/usr/local/bin/pochi) から実行しているときだけ、init 自身に表示させる。
 // init は計画の表示でも、sudoers に書く自分自身が root の所有の置き場にあるかを確かめるので、展開しただけの ./pochi では
 // 「置けない」で止まる (実際の実行では、1 の段で置いてから、置いた pochi で init を起こすので起きない)。
-func setupPlan(ctx context.Context, deps setupDeps, initArgs []string, dryRun bool, stdout, stderr io.Writer) int {
+func setupPlan(ctx context.Context, deps setupDeps, initArgs []string, envReq envRequest, dryRun bool, stdout, stderr io.Writer) int {
 	bin, err := deps.executable()
 	if err != nil {
 		fmt.Fprintf(stderr, "pochi setup: pochi 自身の場所が分からない: %v\n", err)
 		return exitError
 	}
-	fmt.Fprintf(stdout, "== setup 1/3. pochi を %s に置く (計画)\n", deps.layout.BinPath)
+	fmt.Fprintf(stdout, "== setup 1/4. pochi を %s に置く (計画)\n", deps.layout.BinPath)
 	if code := deps.install(ctx, []string{"--dry-run"}, stdout, stderr); code != exitOK {
 		return code
 	}
-	fmt.Fprintln(stdout, "\n== setup 2/3. 初期設定 (計画)")
+	fmt.Fprintln(stdout, "\n== setup 2/4. ランナーの標準環境を揃える (計画)")
+	if err := deps.environ(ctx, envReq, stdout); err != nil {
+		fmt.Fprintf(stderr, "pochi setup: ランナーの標準環境を調べられません (%v)\n", err)
+		return exitError
+	}
+	fmt.Fprintln(stdout, "\n== setup 3/4. 初期設定 (計画)")
 	if resolvePath(bin) != resolvePath(deps.layout.BinPath) {
 		fmt.Fprintf(stdout, `置いた %s で %s を行います (GitHub App・設定リポジトリ・%s ユーザー・ランナー・LaunchDaemon。済んでいるものは飛ばします)。
 初期設定の詳しい計画は、置いたあとの pochi で表示します (sudo pochi setup --dry-run)
@@ -280,7 +370,7 @@ func setupPlan(ctx context.Context, deps setupDeps, initArgs []string, dryRun bo
 		fmt.Fprintf(stderr, "pochi setup: 初期設定の計画を表示できません (%v)\n", err)
 		return exitError
 	}
-	fmt.Fprintf(stdout, "\n== setup 3/3. 動作を確かめる\n%s として、エージェントの応答・設定の同期・ランナーが GitHub に接続したことを確かめます\n", deps.layout.User)
+	fmt.Fprintf(stdout, "\n== setup 4/4. 動作を確かめる\n%s として、エージェントの応答・設定の同期・ランナーが GitHub に接続したことを確かめます\n", deps.layout.User)
 	if dryRun {
 		return exitOK
 	}

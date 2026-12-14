@@ -47,13 +47,14 @@ private リポジトリの Settings > Actions > General の **"Run workflows fro
 ## 5. Mac に道具を入れておく
 
 ジョブは隠しユーザー `_pochirunner` で動き、`sudo` はできません ([ADR-0036](../decisions/0036-separate-runner-user.md))。
-ジョブが使う道具は、管理者が先に Mac に入れておきます。
+ジョブが使う道具は、ジョブの前に Mac に入っている必要があります。
 
 何を Mac に入れ、何をワークフローに任せるかは、[ランナーの標準環境](../design/runner-environment.md) の表にまとめてあります
 (GitHub 公式の macOS ランナーとの比較と、「標準で提供」「管理者が選択」「ワークフローで準備」「非対応」の分類)。
-「標準で提供」のもの (Command Line Tools・Homebrew・gh・git-lfs・GNU tar・jq) は、どの Mac にも入れておきます。主なものは次のとおりです。
+「標準で提供」のもの (Command Line Tools・Homebrew・gh・git-lfs・GNU tar・jq) は、`sudo pochi setup` が無いものだけを入れます
+([install.md の「標準環境を揃える段」](install.md#標準環境を揃える段))。「管理者が選択」のもの (FFmpeg・Chrome など) は `sudo pochi setup --tools ffmpeg` の形で選びます。主なものは次のとおりです。
 
-- **Xcode Command Line Tools** (`xcode-select --install`。画面にログインした状態で行う)。無いと、`git`・`python3`・`clang`・`make` がジョブから使えず、
+- **Xcode Command Line Tools** (setup が Apple のインストール画面を出す。画面にログインした状態で行う)。無いと、`git`・`python3`・`clang`・`make` がジョブから使えず、
   `actions/checkout` は REST API で取るので `.git` がありません (`git diff` やコミットの SHA を git から取る処理が動かない)。
   `sudo pochi doctor` の「Xcode Command Line Tools」の項目 (id は `command-line-tools`) が、入っていないことを知らせます ([doctor.md](doctor.md))
 - **Homebrew と、その道具**。ジョブの `PATH` には `/opt/homebrew/bin` が入っているので、`brew install` したものはジョブから使えます

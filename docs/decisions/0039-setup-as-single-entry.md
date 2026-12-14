@@ -5,6 +5,7 @@
 採用 (2026-12-14)。経緯は #126。[0028](0028-distribution-and-uninstall.md) の「導入は 3 手」と、
 [0025](0025-init-and-machine-settings.md) の「初期設定は `sudo pochi init` の 1 つ」を、利用者の手順としては改める
 (`install`・`init` はコマンドとして残す)。配布物の取得と `--version` は #137 で、取得用スクリプトは #138 で入れた。
+置くと初期設定の間に「標準環境を揃える」段を足し、段は 4 つになった ([0044](0044-runner-environment-provisioning.md))。
 **実機ではまだ確かめていない** (「まだ確かめていないこと」)
 
 ## 文脈

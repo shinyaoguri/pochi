@@ -32,6 +32,10 @@ const runnerPrefix = "runner."
 // Homebrew が入らず、ジョブが brew で入れた道具を見つけられないので足す。
 const daemonPath = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
+// JobPath は、ランナー (= ジョブ) とエージェントの LaunchDaemon に渡す PATH。ジョブから見える道具の正本で、
+// setup が「入っているか」を探すとき (internal/envsetup) と、ジョブのユーザーで確かめるときも、この値を使う。
+func JobPath() string { return daemonPath }
+
 // Layout は pochi がマシンに置くものの場所と、それを持つユーザー。
 // テストでは LaunchDaemonsDir を一時ディレクトリに向ける。
 type Layout struct {
@@ -84,6 +88,9 @@ type Layout struct {
 	// InitStageLockFile は、User として動く init の段 (root が起こしたものも、直接呼ばれたものも) が持つ鍵。
 	// root の鍵とは分ける (root が鍵を持ったまま、同じコマンドを User として起こすため)
 	InitStageLockFile string
+	// SetupLockFile は、root として動く `pochi setup` が、標準環境を揃える段から終わりまで持つ鍵 (docs/decisions/0044)。
+	// init の鍵とは分ける (setup が鍵を持ったまま、init を子プロセスとして起こすため)
+	SetupLockFile string
 }
 
 // PreviousBinPath は、`pochi install` が置き換える前の pochi を残す場所 (BinPath の隣。docs/decisions/0028)。
@@ -117,6 +124,7 @@ func DefaultLayout() Layout {
 		// /var/run は起動のたびに空になる。鍵が意味を持つのは動いている間だけなので、それでよい
 		InitLockFile:      "/var/run/pochi-init.lock",
 		InitStageLockFile: "/var/pochi/home/init.lock",
+		SetupLockFile:     "/var/run/pochi-setup.lock",
 	}
 }
 

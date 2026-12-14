@@ -4,7 +4,7 @@
 #102・#103 では、Git や GNU tar が無いことに実際のジョブを流してから気付いた。方針は [ADR-0041](../decisions/0041-runner-standard-environment.md)。
 
 この表の項目は `internal/runnerenv` の定義と一致させる (ID・分類・順。`go test ./internal/runnerenv/` が確かめる)。
-セットアップ (#132) と、移す前のワークフローの診断 (`pochi doctor --workflows`。[ADR-0042](../decisions/0042-workflow-static-diagnosis.md)) は、この定義を使う。使う人向けの手順は [using-runners.md](../guide/using-runners.md)。
+セットアップ (`pochi setup`。[ADR-0044](../decisions/0044-runner-environment-provisioning.md)) と、移す前のワークフローの診断 (`pochi doctor --workflows`。[ADR-0042](../decisions/0042-workflow-static-diagnosis.md)) は、この定義を使う。使う人向けの手順は [using-runners.md](../guide/using-runners.md)。
 
 ## 比べたもの
 
@@ -33,8 +33,8 @@
 
 | 分類 | 意味 | ワークフローを書く人から見て |
 |---|---|---|
-| 標準で提供 | pochi が揃える前提にするもの。いまは管理者が入れる (自動で揃えるのは #132)。`pochi doctor` は Command Line Tools だけを確かめる | あるものとして使ってよい |
-| 管理者が選択 | 用途で要否が分かれる・大きい・入れるのに管理者の権限やライセンスの同意が要るもの。管理者がその Mac に入れる | その Mac に入っているかを管理者に確かめる。無いときに止まるよう、使う前に確かめるステップを置く |
+| 標準で提供 | pochi が揃えるもの。`sudo pochi setup` が、無いものだけを入れる ([揃え方](#セットアップが揃えるもの))。`pochi doctor` は Command Line Tools だけを確かめる | あるものとして使ってよい |
+| 管理者が選択 | 用途で要否が分かれる・大きい・入れるのに管理者の権限やライセンスの同意が要るもの。管理者が `sudo pochi setup --tools` で選ぶと setup が揃え、選ばなければ入れない | その Mac に入っているかを管理者に確かめる。無いときに止まるよう、使う前に確かめるステップを置く |
 | ワークフローで準備 | ジョブごとに版を指定して入れるもの。sudo 無しで、ジョブの `HOME` か tool cache (`<ランナーのディレクトリ>/_work/_tool`) に入る | ワークフローに入れるステップを書く |
 | 非対応 | pochi のランナーでは動かないもの | GitHub ホストで動かすか、書き換える |
 
@@ -85,6 +85,27 @@ job() { sudo -u _pochirunner -H env PATH=/opt/homebrew/bin:/opt/homebrew/sbin:/u
 | `apt` | apt-get | 無い (Linux のもの) | 無い | ubuntu のランナーから移すときに残りやすい。`if: runner.os == 'Linux'` を付けるか、管理者が Homebrew で入れておく | — |
 | `brew-install-in-job` | ジョブの中での `brew install` | 動く (`runner` が Homebrew の持ち主) | — | pochi では Homebrew は管理者の持ち物で、ジョブから書けない。要るものは管理者が入れる (この表の「管理者が選択」) | — |
 | `setup-python` | actions/setup-python | 動く | — | macOS では Python を sudo の installer で入れる (using-runners.md の 6)。代わりに `astral-sh/setup-uv` を使う (`python`) | — |
+
+## セットアップが揃えるもの
+
+`sudo pochi setup` は、「標準で提供」の項目と、`--tools` で選んだ「管理者が選択」の項目のうち、ジョブの `PATH` に無いものだけを、次の手段で入れる
+([ADR-0044](../decisions/0044-runner-environment-provisioning.md))。入っているものは、出どころを問わず使い、版も設定も変えない。
+この表は `internal/runnerenv` の `Provision` と一致させる (`go test ./internal/runnerenv/` が確かめる)。
+
+| ID | 揃え方 | Homebrew の名前 |
+|---|---|---|
+| `command-line-tools` | `clt` (sudo した管理者の画面に Apple のインストール画面を出し、入るのを待つ) | |
+| `homebrew` | `homebrew-pkg` (公式の署名付き pkg。署名者を確かめてから入れ、持ち主は sudo した管理者) | |
+| `gh` | `brew` | `gh` |
+| `git-lfs` | `brew` | `git-lfs` |
+| `gnu-tar` | `brew` | `gnu-tar` |
+| `jq` | `brew` (macOS 15 以降は `/usr/bin/jq` があるので入れない) | `jq` |
+| `xcode` | `manual` (pochi は入れない。選ぶと、入るまで setup を完了にしない) | |
+| `ffmpeg` | `brew` | `ffmpeg` |
+| `google-chrome` | `brew-cask` | `google-chrome` |
+| `tex` | `manual` | |
+
+`brew` と `brew-cask` は、Homebrew の持ち主 (sudo した管理者) として動かし、root では動かさない。Homebrew の持ち主が別の管理者なら、その人が打つコマンドを示して止まる。
 
 ## Node.js・Python・Go を事前に入れるか
 
