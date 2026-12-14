@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/shinyaoguri/pochi/internal/jobclean"
 	"github.com/shinyaoguri/pochi/internal/runner"
@@ -25,6 +26,8 @@ type jobCleanDeps struct {
 	// managed は、name が pochi の作ったランナー (印がある) かを確かめる。
 	managed func(name string) error
 	reset   func(jobclean.Target) error
+	// now は、道具のキャッシュの期限を判断する時刻。
+	now func() time.Time
 }
 
 // runJobClean は隠しサブコマンド `pochi job-clean` の入口。job hooks (hook.sh) が、ジョブのユーザーとして、
@@ -45,6 +48,7 @@ func runJobClean(args []string, stdout io.Writer) int {
 			return err
 		},
 		reset: jobclean.Reset,
+		now:   time.Now,
 	}
 	return jobCleanMain(deps, args, stdout)
 }
@@ -81,6 +85,9 @@ func jobCleanMain(deps jobCleanDeps, args []string, out io.Writer) int {
 	if err != nil {
 		return fail("", err)
 	}
+	// 道具のキャッシュ (_work/_tool) は、開始・終了のどちらでも上限に収める (docs/decisions/0040)
+	policy := jobclean.DefaultToolCache(deps.now())
+	target.ToolCache = &policy
 	if err := deps.reset(target); err != nil {
 		return fail(target.Root, err)
 	}

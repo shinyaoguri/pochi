@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -345,12 +346,43 @@ func TestServeClosesEventStreamsOnShutdown(t *testing.T) {
 	}
 }
 
-// 読まないクライアントがいても、ほかのクライアントへの配信と、状態の更新は止まらない。読まない接続は切られる。
+// 読まないクライアントがいても、ほかのクライアントへの配信と、状態の更新は止まらない。読まない接続だけが切られる。
+//
+// 書き込みの期限は接続ごとに掛かる。正常に読んでいる側も、送りかけの量がソケットのバッファーを超えたまま期限を過ぎれば切られる
+// (#172: 1 回 256 KiB・期限 100 ms で、CI の macOS では正常側が unexpected EOF になった)。そこで 1 回の snapshot を
+// バッファーに収まる大きさにする。読むほうは毎回読み切ってから次を変えるので、書き込みはいつもバッファーに収まり、
+// 読み手が少し止まっても期限に掛からない。読まないほうには毎回溜まるので、いずれ書き込みが詰まり、期限で切られる。
 func TestSlowClientDoesNotBlockOthers(t *testing.T) {
-	r := start(t, Options{WriteTimeout: 100 * time.Millisecond})
+	const (
+		writeTimeout = 2 * time.Second
+		// 1 回の snapshot の大きさ。受け手の既定の受信バッファー (Linux・macOS とも 128 KiB) に収まる
+		payload = 32 << 10
+		// 読むほうの 1 回の受信の上限。遅い接続のせいで配信が止まる (例えば、全接続で 1 つのロックを持って書く) と、
+		// 読まない接続の期限 (writeTimeout) まで待たされて、これを超える
+		receiveLimit = writeTimeout / 2
+		// 接続数の変化を待つ上限
+		waitLimit = time.Minute
+	)
+	// keep-alive はここでは確かめない (長く待つ間に、読むほうへ snapshot でないものが届かないように)
+	r := start(t, Options{WriteTimeout: writeTimeout, KeepAlive: time.Hour})
 
 	healthy := r.events(nil)
 	healthy.snapshot()
+
+	began := time.Now()
+	round := 0
+	var lastID string
+	var slowest time.Duration
+	diag := func() string {
+		return fmt.Sprintf("%d 回目・%s 経過・数えている接続 %d 本・読むほうが最後に受け取った ID %q・最も遅かった受信 %s",
+			round, time.Since(began).Round(time.Millisecond), r.srv.eventClients.Load(), lastID, slowest)
+	}
+	// 途中で落ちたとき (読めない・時間切れ) にも、どこまで進んだかを残す
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(diag())
+		}
+	})
 
 	// 読まないクライアント: リクエストだけ送って、応答を読まない
 	stuck, err := net.Dial("tcp", r.addr)
@@ -359,30 +391,57 @@ func TestSlowClientDoesNotBlockOthers(t *testing.T) {
 	}
 	defer stuck.Close()
 	fmt.Fprintf(stuck, "GET %s HTTP/1.1\r\nHost: %s\r\n\r\n", eventsPath, r.addr)
-	// サーバーが 2 本目の接続を数えるまで、状態を変えながら待つ
-	round := 0
+
+	// change は状態を変え、読むほうがそれを受け取るまで待つ
 	change := func() {
+		t.Helper()
 		round++
 		id := fmt.Sprintf("m%d", round)
-		// 送り先のバッファーがすぐあふれるよう、1 回ぶんを大きくする
-		r.model.SetMachine(id, strings.Repeat("あ", 256<<10/3))
-		// 読むほうのクライアントには、読まないクライアントがいても届き続ける
-		for healthy.snapshot().Machine.ID != id {
+		changed := time.Now()
+		r.model.SetMachine(id, strings.Repeat("あ", payload/3))
+		// 期限を過ぎて読めなければ、snapshot が i/o timeout で落ちる
+		if err := healthy.conn.SetReadDeadline(changed.Add(receiveLimit)); err != nil {
+			t.Fatal(err)
+		}
+		for lastID != id {
+			lastID = healthy.snapshot().Machine.ID
+		}
+		took := time.Since(changed)
+		slowest = max(slowest, took)
+		if took > receiveLimit {
+			t.Fatalf("読むほうへの配信が %s 止まった (上限 %s)", took.Round(time.Millisecond), receiveLimit)
 		}
 	}
-	for r.srv.eventClients.Load() < 2 {
-		change()
+	// waitClients は、サーバーが数えている接続の本数が done を満たすまで、状態を変えながら待つ
+	waitClients := func(what string, done func(n int64) bool) {
+		t.Helper()
+		deadline := time.Now().Add(waitLimit)
+		for !done(r.srv.eventClients.Load()) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s を %s 待っても変わらない", what, waitLimit)
+			}
+			change()
+		}
 	}
 
-	// 読まない接続への書き込みが詰まり、WriteTimeout で切られるまで流し続ける。
-	// 切られなければ、ここで回り続けてテストが時間切れになる
-	for r.srv.eventClients.Load() > 1 {
-		change()
-	}
-	t.Logf("%d 回目で、読まない接続が切られた", round)
+	waitClients("読まない接続が数えられる", func(n int64) bool { return n >= 2 })
+	// 読まない接続への書き込みが詰まり、期限で切られるまで流し続ける。その間も読むほうには届き続ける
+	waitClients("読まない接続が切られる", func(n int64) bool { return n <= 1 })
+	t.Logf("読まない接続が切られた (%s)", diag())
 
-	// 切られたあとも配信は続く
+	// 切られたのは読まない接続のほう: 溜まった分を読み終えると、閉じられている (EOF か reset。期限を過ぎて読めるままなら、閉じていない)
+	if err := stuck.SetReadDeadline(time.Now().Add(waitLimit)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(io.Discard, stuck); errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("読まない接続が閉じられていない: %v", err)
+	}
+
+	// 切られたあとも、読むほうには最新の状態が届く
 	change()
+	if n := r.srv.eventClients.Load(); n != 1 {
+		t.Errorf("数えている接続 = %d 本 (読むほうの 1 本のはず)", n)
+	}
 }
 
 func TestTooManyEventStreams(t *testing.T) {

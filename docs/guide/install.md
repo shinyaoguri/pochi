@@ -156,6 +156,20 @@ Homebrew (`/opt/homebrew/bin`) や `go install` で入れた pochi では、初�
 何を入れるかは pochi の中の表で決まっていて、設定リポジトリやワークフローに書かれたものは読みません。
 初期設定の段の詳しい動きは `pochi init --help`・[ADR-0025](../decisions/0025-init-and-machine-settings.md)・[ADR-0038](../decisions/0038-init-prepares-config-repo-with-admin-gh.md)。
 
+### GitHub App の作成
+
+初期設定の段は、ブラウザを開く前に、対象の organization・App の名前・求める権限 (Self-hosted runners (organization): Read and write・Actions: Read-only・Contents: Read-only) を表示します。
+作成とインストールは、**この Mac のブラウザ**で、organization の owner (か、owner から GitHub App の管理を任された人) のアカウントで行います。
+作成のあと、ブラウザがこの Mac の pochi に戻ってくるためです。owner でなければ、作成画面が開かないか、インストールが owner の承認待ちになることがあります。
+そのときは owner に、この Mac のブラウザでログインして操作してもらいます。
+
+待つのは `--timeout` (既定 15 分) までです。作成を見届けられないまま期限が切れたときは、`https://github.com/organizations/<org>/settings/apps` で同じ名前の App ができているかを確かめます。
+
+- 無ければ、同じコマンドをやり直します (済んだ段は飛ばし、App の作成から続けます)
+- あれば、秘密鍵が pochi に届いていません。App の設定画面で秘密鍵を発行し直してインストールし、`--app-id <App ID> --key <PEM>` を付けてやり直すか、App を削除してやり直します
+
+作成のあとでインストールが済まなかったとき (owner の承認待ちを含む) は、インストールの URL が表示されます。インストールが済んでから同じコマンドをやり直すと、App を作り直さずに続きから進みます。
+
 ### 設定リポジトリ
 
 `gh` 本体は標準環境の段が入れるので、初期設定の段 (init) に進んだときには入っています。
@@ -168,8 +182,20 @@ Homebrew (`/opt/homebrew/bin`) や `go install` で入れた pochi では、初�
    既にこの Mac の設定になっていれば書かず、別のマシンの設定なら書き換えません
 3. App を "Only select repositories" でインストールしていれば、設定リポジトリをインストール先に入れます
 
-`gh` が無い・ログインしていない・organization にリポジトリを作る権限が無いときは、その理由を表示して、作り方を表示する流れに戻ります。
-表示に従ってブラウザで作り、表示された `pochi.yaml` を置き、App のインストール先に足すと、そのまま続きから進みます。
+`gh` が無い・ログインしていない・作れなかったときは、その理由を表示して、作り方を表示する流れに戻ります。
+作れなかった理由は、GitHub の応答 (403 など) だけでは 1 つに決まりません。organization でリポジトリを作る権限が無い・gh のトークンの scope が足りない・
+organization の SAML SSO でトークンが承認されていない、などの候補が表示されるので、直せるものがあれば直してやり直します。
+
+自分で作れるときは、表示に従ってブラウザで作り、表示された `pochi.yaml` を置き、App のインストール先に足します。
+自分で作れないときは、organization の owner など作れる人に、表示された次の内容を頼みます。トークンや秘密鍵を渡す必要はありません。
+
+- organization と、リポジトリの名前 (private。template から作ってよい)
+- 見るブランチと、その直下に置く `pochi.yaml` (表示された内容)
+- App のインストール先にそのリポジトリを足すこと (表示されたインストールの設定画面)
+
+init は、用意されるのを `--timeout` (既定 15 分) まで、10 秒ごとに確かめながら待ちます。待っている間に用意されれば、そのまま続きから進みます。
+時間切れや Ctrl-C で止まったときは、用意してから (頼んだときは用意されてから) 同じコマンドをやり直すと、済んだ段は飛ばして続きから進みます。
+`--timeout` は、setup の最後の確認で待つ時間 (`--verify-timeout`) とは別です。
 
 同じ名前のリポジトリがあるのに管理者の認証で読めないときは、init は止まります。アクセス権を確かめるか、`--config-repo <名前>` で別の名前を指してやり直してください。
 
@@ -182,7 +208,7 @@ App のインストール画面では、"All repositories" でなく **"Only sel
 
 設定リポジトリを手で作る流れになったときは、作ったあとで、init が表示するインストールの設定画面
 (`https://github.com/organizations/<org>/settings/installations/<番号>`) で、インストール先に足してください。
-足すまで、init は設定リポジトリを読めずに待ち続けます。足せば、そのまま続きから進みます。
+足すまで、init は設定リポジトリを読めずに待ちます (`--timeout` まで)。待っている間に足せば、そのまま続きから進みます。
 
 App の権限 (Contents: read・Actions: read) は、インストールしたすべてのリポジトリに効きます。秘密鍵はこの Mac のエージェント (`_pochi`) だけが読め、
 ジョブ (`_pochirunner`) からは読めませんが ([ADR-0036](../decisions/0036-separate-runner-user.md))、鍵が漏れたときに読まれる範囲を狭めるため、要るものだけにします。

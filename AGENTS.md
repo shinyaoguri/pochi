@@ -112,7 +112,8 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `internal/jobhook/` — job hooks でジョブの開始・終了を受け取る。hook スクリプト (`hook.sh`。バイナリに埋め込む) と、受け口の読み取り ([0018](docs/decisions/0018-job-hook-inbox.md))。
   hook は追記のあとで `pochi job-clean` を呼び、開始 hook だけは片付けられなければ 0 以外で終わる ([0040](docs/decisions/0040-per-runner-job-area.md))
 - `internal/jobclean/` — ジョブの前後に、ランナー 1 つの作業領域 (HOME・TMPDIR) と作業ディレクトリ (`_work`) を初期状態に戻す ([0040](docs/decisions/0040-per-runner-job-area.md))。
-  `os.Root` の上で消し、リンクをたどらず、mount 先に降りない。`_work` の直下で残すもの (`RunnerManaged`) は actions/runner が管理するもの
+  `os.Root` の上で消し、リンクをたどらず、mount 先に降りない。`_work` の直下で残すもの (`RunnerManaged`) は actions/runner が管理するもの。
+  そのうち道具のキャッシュ (`_work/_tool`) は、容量と期限 (`CachePolicy`。既定は 5 GiB・7 日) で回収する (`toolcache.go`)。上限の数字を変えるときは ADR の表と一緒に直す
 - `cmd/pochi/job_clean.go` — 隠しサブコマンド `pochi job-clean started|completed`。job hooks から `_pochirunner` として呼ばれ、`RUNNER_NAME` と `GITHUB_WORKSPACE` で
   片付けるランナーを確かめてから `jobclean.Reset` を呼ぶ。出力はジョブのログに載る
 - `internal/jobinfo/` — hook で拾ったジョブのジョブ名・URL・結果と、ランナーの idle / busy / offline を GitHub API で補う
