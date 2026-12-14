@@ -636,6 +636,7 @@ App の設定画面で秘密鍵を発行し直し ("Generate a private key")、-
 // (App ID はこのときにしか分からない。保存の前に止まると、鍵がどの App のものかを失う)。
 func (c *initCmd) createApp(ctx context.Context) (code int, ok bool) {
 	keyPath := c.keyPath()
+	c.printAppBriefing()
 	ctx, cancel := context.WithTimeout(ctx, c.o.timeout)
 	defer cancel()
 	res, err := c.deps.createApp(ctx, ghapp.Options{
@@ -663,6 +664,10 @@ func (c *initCmd) createApp(ctx context.Context) (code int, ok bool) {
 
 	case errors.Is(err, ghapp.ErrInvalidInput):
 		return c.usageError("%v", err), false
+
+	case errors.Is(err, ghapp.ErrNotCreated):
+		c.printAppNotCreated(err)
+		return exitError, false
 
 	case errors.Is(err, ghapp.ErrKeyNotSaved):
 		if _, serr := os.Lstat(keyPath); serr == nil {
