@@ -861,6 +861,12 @@ func (c *initCmd) runnerUserStage(ctx context.Context) int {
 		return exitError
 	}
 	m := c.saved
+	// job hooks のスクリプトを、この版のものに置き直す。今までは Add のときにしか書かれず、前の版で足したランナーは
+	// 古い hook (片付けを呼ばない) のまま動き続けた。.env が指すパスは変わらないので、ランナーを起こし直さなくても次のジョブから効く
+	// (docs/decisions/0040)
+	if err := runner.InstallHooks(c.layout); err != nil {
+		return c.fail(fmt.Errorf("job hooks を置けない: %w", err))
+	}
 	gh, err := c.deps.github(ctx, m)
 	if errors.Is(err, ghauth.ErrNotInstalled) {
 		fmt.Fprintf(c.stderr, `pochi init: %v

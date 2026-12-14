@@ -92,6 +92,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case service.RunnerUserCommand:
 		// 隠しサブコマンド。エージェントが sudo でランナーのユーザーとして呼ぶ (docs/decisions/0036)。使い方には載せない
 		return runRunnerUser(fs.Args()[1:], os.Stdin, stdout, stderr)
+	case jobCleanCommand:
+		// 隠しサブコマンド。job hooks がジョブのユーザーとして呼ぶ (docs/decisions/0040)。使い方には載せない。
+		// 出力はジョブのログに載るので、標準出力にまとめる
+		return runJobClean(fs.Args()[1:], stdout)
 	case "setup":
 		return runSetup(fs.Args()[1:], stdout, stderr)
 	case "init":
