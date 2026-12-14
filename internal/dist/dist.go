@@ -4,6 +4,8 @@
 // それに付けた署名 `SHA256SUMS.sig` (scripts/sign-release.sh。docs/decisions/0045)。署名は、pochi に埋め込んだ公開鍵
 // (allowed_signers) で確かめるので、リリースそのものを差し替えられても、鍵を持たない人の配布物は置かない。
 //
+// 表示アプリの配布物 `pochi-app-macos-arm64.zip` も、同じ SHA256SUMS で照合してから取り出す (FetchApp。docs/decisions/0047)。
+//
 // 公開リポジトリの情報なので認証は付けない。GitHub の外へは何も送らない。
 package dist
 
@@ -35,6 +37,10 @@ const (
 	SigName = "SHA256SUMS.sig"
 	// BinaryName は、配布物の中の pochi のバイナリの名前。
 	BinaryName = "pochi"
+	// AppArchiveName は、表示アプリの配布物の名前 (scripts/build-release.sh)。docs/decisions/0047
+	AppArchiveName = "pochi-app-macos-arm64.zip"
+	// AppBundleName は、AppArchiveName の中の表示アプリのバンドルの名前。
+	AppBundleName = "pochi.app"
 )
 
 const (
@@ -48,7 +54,11 @@ const (
 	maxSigSize = 16 << 10
 	// maxArchiveSize は配布物と、中の pochi の上限。いまはどちらも 10 MB ほど。
 	maxArchiveSize = 256 << 20
-	userAgent      = "pochi"
+	// maxAppSize は表示アプリの配布物と、展開したあとの中身の合計の上限。いまは zip で数 MB ほど。
+	maxAppSize = 256 << 20
+	// maxAppEntries は表示アプリの配布物に入っていてよい項目の数の上限。いまは renderer を含めて 200 ほど。
+	maxAppEntries = 10000
+	userAgent     = "pochi"
 )
 
 var (
@@ -119,6 +129,9 @@ type Release struct {
 	SumsURL string
 	// SigURL は SHA256SUMS.sig の取得元。
 	SigURL string
+	// AppURL と AppSize は、表示アプリの配布物 (AppArchiveName) の取得元と大きさ。
+	AppURL  string
+	AppSize int64
 }
 
 // Client は GitHub Releases から pochi の配布物を取る。ゼロ値で使える。
@@ -232,6 +245,8 @@ func parseRelease(body []byte) (Release, error) {
 			rel.SumsURL = a.URL
 		case SigName:
 			rel.SigURL = a.URL
+		case AppArchiveName:
+			rel.AppURL, rel.AppSize = a.URL, a.Size
 		}
 	}
 	return rel, nil
@@ -249,6 +264,19 @@ func (r Release) Check() error {
 		return fmt.Errorf("dist: リリース v%s に %s の署名 (%s) が無い: %w", r.Version, SumsName, SigName, ErrBroken)
 	case r.ArchiveSize <= 0 || r.ArchiveSize > maxArchiveSize:
 		return fmt.Errorf("dist: リリース v%s の %s の大きさ (%d バイト) が扱えない: %w", r.Version, ArchiveName, r.ArchiveSize, ErrBroken)
+	}
+	return nil
+}
+
+// CheckApp は、表示アプリの取得に要るもの (表示アプリの配布物・SHA256SUMS・その署名) がリリースにそろっているかを確かめる。FetchApp も最初に確かめる。
+func (r Release) CheckApp() error {
+	switch {
+	case r.AppURL == "" || r.SumsURL == "":
+		return fmt.Errorf("dist: リリース v%s に %s か %s が無い: %w", r.Version, AppArchiveName, SumsName, ErrNotFound)
+	case r.SigURL == "":
+		return fmt.Errorf("dist: リリース v%s に %s の署名 (%s) が無い: %w", r.Version, SumsName, SigName, ErrBroken)
+	case r.AppSize <= 0 || r.AppSize > maxAppSize:
+		return fmt.Errorf("dist: リリース v%s の %s の大きさ (%d バイト) が扱えない: %w", r.Version, AppArchiveName, r.AppSize, ErrBroken)
 	}
 	return nil
 }

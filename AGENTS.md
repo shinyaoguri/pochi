@@ -88,6 +88,7 @@ cd website && npm ci && npm test && npm run build && npm run check
   確かめる段は、置いたランナーごとに `_pochirunner` として `pochi runner-user probe` を起こしてから、`_pochi` として同じコマンドを起こし直す (エージェントの版・同期のリビジョン・ランナーの台数・GitHub での online)。新しい判定は持たず、段の判定は install と init に任せる。
   その前の「版を確かめる」段 (`setup_fetch.go`) は、適用する版が自分と違えば、その版の配布物を取って確かめ、その版の `pochi setup` に `--version` を付けて引き継ぐ
 - `internal/dist/` — pochi 自身の配布物 (GitHub Releases の `pochi-macos-arm64.tar.gz` と `SHA256SUMS`) を調べ、取って照合し、`pochi` を取り出す ([0039](docs/decisions/0039-setup-as-single-entry.md))。
+  表示アプリの配布物 (`pochi-app-macos-arm64.zip`) も同じ署名で照合し、`pochi.app` の下のディレクトリと通常ファイルだけを `os.Root` の上で取り出す (`FetchApp`。[0047](docs/decisions/0047-managed-display-app.md))。
   失敗は `ErrUnavailable`・`ErrNotFound`・`ErrBroken` で見分ける。配布物の名前は `scripts/build-release.sh` と一致させる。
   `SHA256SUMS` の署名 (`SHA256SUMS.sig`) を、埋め込んだ公開鍵 (`allowed_signers`) で確かめてから使う (`sshsig.go`。[0045](docs/decisions/0045-managed-update.md))。名前空間は `scripts/sign-release.sh` と一致させる
 - `cmd/pochi/update.go` — `pochi update start|run|status` ([0045](docs/decisions/0045-managed-update.md))。`start` はエージェントが sudoers の規則で root として呼び、要求を書いて更新ジョブ

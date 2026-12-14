@@ -42,6 +42,10 @@ expect "pochi の最低の macOS" "13.0" "$(minimum_macos "$pochi")"
 codesign --verify --strict --all-architectures "$pochi"
 expect "pochi --version" "pochi $version" "$("$pochi" --version)"
 
+# pochi (internal/dist の FetchApp) は、pochi.app の下のディレクトリと通常ファイルだけを取り出し、ほかの種類と名前を弾く (docs/decisions/0047)。
+# zipinfo の 1・2 行目は見出し、最後の行は合計なので外し、各行の最初の文字 (種類) を集める
+expect "pochi-app-macos-arm64.zip の項目の種類" "-d" "$(zipinfo pochi-app-macos-arm64.zip | sed '1,2d;$d' | cut -c1 | sort -u | tr -d '\n')"
+expect "pochi-app-macos-arm64.zip の pochi.app の外の項目" "0" "$(zipinfo -1 pochi-app-macos-arm64.zip | grep -cv '^pochi\.app/' || true)"
 ditto -x -k pochi-app-macos-arm64.zip "$work"
 app="$work/pochi.app"
 expect "pochi.app の CPU" "arm64" "$(lipo -archs "$app/Contents/MacOS/PochiDisplay")"
