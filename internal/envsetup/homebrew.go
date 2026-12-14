@@ -155,7 +155,7 @@ func (s *Setup) brewInstall(ctx context.Context, it runnerenv.Item, inv Inventor
 			Reason: fmt.Sprintf("%s を入れるには Homebrew の持ち主として brew を動かしますが、%s の持ち主 (%s) が %s ではありません", it.Name, inv.Brew, owner, admin.Name),
 			Next: []string{
 				fmt.Sprintf("Homebrew の持ち主 (%s) が、自分のアカウントで %s を実行する", owner, shown),
-				"または、Homebrew の持ち主のアカウントで sudo pochi setup をやり直す",
+				"または、Homebrew の持ち主のアカウントで " + s.resume() + " をやり直す",
 			},
 		}
 	}
