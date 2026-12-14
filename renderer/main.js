@@ -3,6 +3,7 @@
 import { Host } from "./runtime/host.js";
 import { buildView } from "./runtime/view.js";
 import { loadConfig, httpFetchJSON, describeFallbacks } from "./runtime/display.js";
+import { createDisplayLoader } from "./runtime/display-loader.js";
 import { connectSSE } from "./runtime/source-sse.js";
 import { playScenario } from "./runtime/source-mock.js";
 import { registry } from "./plugins/registry.js";
@@ -22,38 +23,34 @@ window.addEventListener("resize", resize);
 resize();
 let snapshot = null;
 let connected = false;
-let revision; // 読み込んだ display/ のリビジョン (undefined はまだ読んでいない)
-let loading = false;
-let loaded = false;
+let shown = false; // 何かしらの設定を host に渡したか
 let fallbackNote = ""; // 名前のパックが無く、標準で代えたもの (?debug にも出す)
 
-async function reload(rev) {
-  if (loading) return;
-  loading = true;
-  try {
-    const config = await loadConfig({ fetchJSON: httpFetchJSON, displayBase, builtinBase });
-    revision = rev;
+// 読めなかったら直前の表示を保ち、一時的な失敗なら同じリビジョンを待ってから読み直す (runtime/display-loader.js)
+const loader = createDisplayLoader({
+  load: () => loadConfig({ fetchJSON: httpFetchJSON, displayBase, builtinBase }),
+  async apply(config) {
     fallbackNote = describeFallbacks(config.fallbacks);
     if (fallbackNote) console.warn(`[pochi] 名前のパックが display/ にも同梱にも無いので、標準のもので代えます: ${fallbackNote}`);
     await host.apply(config);
-    loaded = true;
-  } catch (err) {
+    shown = true;
+  },
+  async onError(err) {
     console.error("[pochi] display/ を読めませんでした。直前のものを使い続けます:", err);
-    revision = rev; // 同じリビジョンで読み直し続けない
-    if (!loaded) {
-      // 1 度も読めていなければ、同梱の素材で描く
+    if (shown) return;
+    // 1 度も読めていなければ、同梱の素材で描く
+    try {
       await host.apply(await loadConfig({ fetchJSON: httpFetchJSON, displayBase: null, builtinBase }));
-      loaded = true;
+      shown = true;
+    } catch (e) {
+      console.error("[pochi] 同梱の素材も読めませんでした:", e);
     }
-  } finally {
-    loading = false;
-  }
-}
+  },
+});
 
 function onSnapshot(s) {
   snapshot = s;
-  const rev = s.sync?.revision ?? null;
-  if (rev !== revision) reload(rev);
+  loader.want(s.sync?.revision ?? null);
 }
 
 if (mock) {
@@ -67,7 +64,7 @@ if (mock) {
   const onDenied = agent.origin === location.origin ? () => location.replace(new URL("login", agent)) : null;
   connectSSE(agent, { onSnapshot, onConnected: (c) => (connected = c), onDenied });
 }
-if (revision === undefined) await reload(null);
+if (loader.wanted === undefined) await loader.want(null);
 
 
 let lastFrame = performance.now();
@@ -76,7 +73,7 @@ function frame(t) {
   lastFrame = t;
   const view = buildView(snapshot, { connected, now: Date.now() });
   host.update(view, dt);
-  if (debug) debug.textContent = `${view.state}  jobs=${view.jobs}  cpu=${view.host?.cpu ?? "-"}  rev=${revision}${fallbackNote ? `  fallback: ${fallbackNote}` : ""}`;
+  if (debug) debug.textContent = `${view.state}  jobs=${view.jobs}  cpu=${view.host?.cpu ?? "-"}  rev=${loader.loaded}${fallbackNote ? `  fallback: ${fallbackNote}` : ""}`;
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
