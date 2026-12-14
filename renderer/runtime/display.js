@@ -1,5 +1,5 @@
 // display/ の読み込み (docs/design/renderer.md の「ホストがすること」の 3)。
-// 検査に落ちたら例外にし、呼ぶ側 (main.js) が直前のものを使い続ける。
+// 検査に落ちたら例外 (ConfigError) にし、呼ぶ側 (display-loader.js) が直前のものを使い続ける。
 
 import { normalizeDisplay, validateCharacter, validateScene, DEFAULT_CHARACTER, DEFAULT_SCENE } from "./packs.js";
 
