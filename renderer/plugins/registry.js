@@ -8,4 +8,5 @@ export const registry = {
   cards: () => import("./cards/index.js"),
   usage: () => import("./usage/index.js"),
   doctor: () => import("./doctor/index.js"),
+  lottie: () => import("./lottie/index.js"),
 };

@@ -19,11 +19,12 @@ renderer/
 ├── runtime/            ホスト (依存ゼロ)
 ├── plugins/
 │   ├── registry.js     読み込んでよいプラグインの登録表
-│   └── <id>/index.js   プラグイン (ライブラリを使うなら、ここに同梱する)
+│   └── <id>/index.js   プラグイン (ライブラリを使うなら、ここに同梱する。例: lottie/vendor/)
 ├── builtin/            同梱の標準素材 (display/ が無いときに使う)
 │   ├── characters/<name>/
 │   └── scenes/<name>/
 ├── dev/scenarios/      モックで流す状態の筋書き
+├── dev/displays/       モックで読む display/ の例 (?display=)
 └── test/               node --test で回すテスト
 ```
 
@@ -33,6 +34,7 @@ renderer/
 |---|---|
 | `?agent=<URL>` | 状態とファイルを読むエージェント。省略すると `http://127.0.0.1:27624`。別の端末に見せるときは、エージェントが `?agent=/` (同じオリジン) を付けて開かせる |
 | `?mock=<名前>` | エージェントにつながず、`dev/scenarios/<名前>.json` の筋書きを流す (開発用) |
+| `?display=<名前>` | `?mock` と一緒に使う。`dev/displays/<名前>/` を `display/` として読む (開発用。無ければ同梱の標準素材) |
 
 ## ホストがすること
 
@@ -114,6 +116,34 @@ export default {
 | `cards` | 吹き出し ([ジョブの見せ方](character-pack.md#ジョブの見せ方)) | DOM (文字列は `textContent` で描く) |
 | `usage` | Mac 全体の CPU 使用率・メモリ使用量と直近 60 秒の推移を右下に表示 ([ADR-0048](../decisions/0048-host-usage.md)) | DOM と SVG |
 | `doctor` | 設定の抜け (`pochi doctor` の警告) を件数で知らせる、左下の小さな印 ([ADR-0032](../decisions/0032-doctor.md#結果は警告の-id-だけを状態プロトコルに載せる)) | DOM と Canvas 2D (ドット絵の札) |
+| `lottie` | Lottie のアニメーションで描くキャラクター ([Lottie](#lottie)・[ADR-0049](../decisions/0049-lottie-plugin.md))。既定のレイヤーには入らない | SVG (同梱の lottie-web の light 版) |
+
+### Lottie
+
+`sprite` の代わりに `lottie` を重ねると、キャラクターを Lottie (After Effects の Bodymovin などで書き出した JSON) で動かせます。
+
+```json
+{ "use": "lottie", "with": {
+    "animations": {
+      "idle": [
+        { "file": "blob.json", "marker": "idle", "weight": 3 },
+        { "file": "blob.json", "marker": "blink", "loop": false }
+      ],
+      "working": { "file": "blob.json", "marker": "work", "speedBy": { "metric": "cpu", "range": [0.8, 1.6] } },
+      "failure": { "file": "blob.json", "marker": "droop", "loop": false }
+    },
+    "scale": 0.375,
+    "anchor": { "x": 0.5, "y": 1 }
+} }
+```
+
+- Lottie の JSON は、このレイヤーのキャラクターパック (`display/characters/<name>/`。`with.character` で選べる) に置き、`file` にパックの中のファイル名を書く
+- `animations` のキーは状態の語彙で、値は 1 つか配列。`weight`・`loop`・`speedBy` と選び直しは [`character.json` の `animations`](character-pack.md#キャラクターパック) と同じ
+- `marker` は Lottie のマーカーの名前 (`cm`。`{"name": ...}` の JSON でもよい)。その区間だけを再生する。省くと合成の全体 (`ip`〜`op`)
+- 大きさは合成の `w` × `h` に `scale` (既定 1) を掛けた stage の座標。シーンの `character` の位置に、合成の `anchor` (既定は足元の中央) を合わせる
+- キャラクターパックには `character.json` も要る (名前と口調の `lines` を `cards` が使う。`animations` は Lottie を読めない renderer で描く絵を兼ねる。1 枚絵でよい)
+- 描く前に誤りにして、そのレイヤーだけを止めるもの: `with` の知らないキー・式 (expressions)・埋め込みでない素材 (画像は PNG・JPEG・WebP を JSON に埋め込む)・
+  フォントのファイル (`fPath`。文字はグリフとして書き出す)・無いマーカー。`pochi validate` はこれらを見ないので、表示とコンソールで確かめる
 
 ## view model
 
@@ -151,7 +181,8 @@ export default {
 ランナーも organization も無い手元の Mac で、表示側だけを動かせます。
 
 - `renderer/` を静的に配り (例: `python3 -m http.server 5173 --directory renderer`。Claude Code の `.claude/launch.json` の `renderer` も同じ)、
-  `http://localhost:5173/?mock=demo` を開く。筋書きは `dev/scenarios/` にあり (`demo`・`four-jobs`・`offline`・`doctor`。公式サイトのデモが使う状態ごとの `idle`・`working`・`busy`・`success`・`failure`)、`?debug` で隅に状態を出す
+  `http://localhost:5173/?mock=demo` を開く。`&display=lottie` を足すと、`dev/displays/lottie/` を `display/` として読み、Lottie のキャラクターで描く
+  (例の素材は `dev/displays/lottie/make-blob.mjs` で作り直せる)。筋書きは `dev/scenarios/` にあり (`demo`・`four-jobs`・`offline`・`doctor`。公式サイトのデモが使う状態ごとの `idle`・`working`・`busy`・`success`・`failure`)、`?debug` で隅に状態を出す
 - 実際のエージェントにつなぐなら、手元の設定リポジトリを渡して起動する。`display/` を書き換えて試せる
   (`--config-dir` のときは `sync.revision` が変わらないので、書き換えたらページを読み直す)
 

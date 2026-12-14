@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "scene": "room",
+  "character": "blob",
+  "layers": [
+    { "use": "backdrop", "with": { "part": "back" } },
+    {
+      "use": "lottie",
+      "with": {
+        "animations": {
+          "idle": [
+            { "file": "blob.json", "marker": "idle", "weight": 3 },
+            { "file": "blob.json", "marker": "blink", "loop": false }
+          ],
+          "working": { "file": "blob.json", "marker": "work", "speedBy": { "metric": "cpu", "range": [0.8, 1.6] } },
+          "success": { "file": "blob.json", "marker": "jump" },
+          "failure": { "file": "blob.json", "marker": "droop", "loop": false }
+        },
+        "scale": 0.375
+      }
+    },
+    { "use": "backdrop", "with": { "part": "front" } },
+    { "use": "cards" },
+    { "use": "usage" },
+    { "use": "doctor" }
+  ]
+}
