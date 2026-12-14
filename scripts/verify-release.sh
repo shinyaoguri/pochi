@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # dist/ の配布物を、受け取る人と同じように展開して確かめる (docs/decisions/0031)。macOS の上で動かす。
+# SHA256SUMS の署名 (scripts/sign-release.sh。docs/decisions/0045) も、pochi が確かめるのと同じ一覧で確かめる。
 #
-#   ./scripts/verify-release.sh X.Y.Z
+#   ./scripts/verify-release.sh X.Y.Z [<allowed_signers>]   … 一覧の既定は internal/dist/allowed_signers
 set -euo pipefail
 export LC_ALL=C # ファイルの並びを、動かす人の言語の設定に依らせない
 
-version="${1:?使い方: verify-release.sh X.Y.Z}"
+version="${1:?使い方: verify-release.sh X.Y.Z [<allowed_signers>]}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+signers="${2:-$root/internal/dist/allowed_signers}"
 dist="$root/dist"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -27,7 +29,8 @@ minimum_macos() {
 
 cd "$dist"
 files=(*)
-expect "配布物" "SHA256SUMS pochi-app-macos-arm64.zip pochi-macos-arm64.tar.gz setup.sh" "${files[*]}"
+expect "配布物" "SHA256SUMS SHA256SUMS.sig pochi-app-macos-arm64.zip pochi-macos-arm64.tar.gz setup.sh" "${files[*]}"
+ssh-keygen -Y verify -f "$signers" -I pochi-release -n pochi-release -s SHA256SUMS.sig < SHA256SUMS
 shasum -a 256 -c SHA256SUMS
 expect "SHA256SUMS の行数" 3 "$(wc -l < SHA256SUMS | xargs)"
 

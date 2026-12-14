@@ -42,7 +42,7 @@ func (r *fakeReleases) release(v string) dist.Release {
 	if slices.Contains(r.old, v) {
 		return dist.Release{Version: v}
 	}
-	return dist.Release{Version: v, ArchiveURL: "https://example.invalid/a", ArchiveSize: 10, SumsURL: "https://example.invalid/s"}
+	return dist.Release{Version: v, ArchiveURL: "https://example.invalid/a", ArchiveSize: 10, SumsURL: "https://example.invalid/s", SigURL: "https://example.invalid/sig"}
 }
 
 func (r *fakeReleases) Tag(_ context.Context, v string) (dist.Release, error) {
