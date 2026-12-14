@@ -34,7 +34,8 @@ curl -fsSL https://github.com/shinyaoguri/pochi/releases/latest/download/setup.s
    ここからの進み方と表示は「2. セットアップする」と同じです。終わると一時ディレクトリは消えます
 
 `sh -s --` のあとに書いた引数は、そのまま `pochi setup` に渡ります (`--app-id`・`--key` なども同じ。`pochi setup --help`)。
-途中で止まったときは、表示に従って直してから、同じ 1 行か `sudo pochi setup` (置く段まで済んでいれば) をやり直します。
+途中で止まったときは、表示に従って直してから、同じ 1 行をやり直します。置く段まで済んでいれば、表示された `sudo pochi setup` のコマンドでも続きから進みます
+(初期設定が済むまでは organization も選んだものも残っていないので、表示には `--org` などの元の引数が付きます)。
 
 特定の版を入れるときは、URL の `latest/download` を `download/v0.4.0` の形に替えます。`setup.sh` は自分と同じリリースの版だけを取ります。
 `setup.sh` が添付されていない古いリリースは、次の「配布物を取る」のとおりに用意します。

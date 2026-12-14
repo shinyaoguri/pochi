@@ -118,6 +118,17 @@ type Setup struct {
 	CLTTimeout time.Duration
 	// Out は進み具合の表示先。
 	Out io.Writer
+	// Resume は、揃え終わらずに止まったとき、やり直すよう案内するコマンド (#179)。空なら sudo pochi setup。
+	// 初期設定の前は organization も選んだ道具もまだどこにも残っていないので、呼ぶ側が元の引数を付けて渡す。
+	Resume string
+}
+
+// resume は、やり直すよう案内するコマンド。
+func (s *Setup) resume() string {
+	if s.Resume != "" {
+		return s.Resume
+	}
+	return "sudo pochi setup"
 }
 
 // Inspect は、揃える対象を調べる。何も変えない。
@@ -234,7 +245,7 @@ func (s *Setup) Apply(ctx context.Context, inv Inventory, admin Admin) error {
 		}
 		if admin.Name == "" {
 			return &Incomplete{Reason: fmt.Sprintf("%s を入れるには、sudo した管理者が要ります (SUDO_USER が無い)", it.Name),
-				Next: []string{"root のシェルからでなく、管理者のアカウントで sudo pochi setup を実行する"}}
+				Next: []string{"root のシェルからでなく、管理者のアカウントで " + s.resume() + " を実行する"}}
 		}
 		var err error
 		switch it.Provision.Kind {
