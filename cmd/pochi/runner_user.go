@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"os/user"
 	"strconv"
+	"syscall"
 
 	"github.com/shinyaoguri/pochi/internal/runner"
 	"github.com/shinyaoguri/pochi/internal/service"
@@ -32,6 +33,7 @@ type runnerUserDeps struct {
 //
 // エージェントのユーザーが、sudoers の規則で、ランナーのユーザーとして呼ぶ。ランナーのディレクトリを触る操作だけを行い、
 // トークンは標準入力で受け取る (App の秘密鍵は読まない。読めない)。人が直接使うものではないので、使い方は表示しない。
+// SIGINT・SIGTERM で終わる。
 func runRunnerUser(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	layout := service.DefaultLayout()
 	deps := runnerUserDeps{
@@ -46,7 +48,9 @@ func runRunnerUser(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 		layout: layout,
 		ops:    &runner.Manager{Layout: layout, Cmd: runner.ExecCommander{}},
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	// エージェントは取り消すときに SIGTERM を送り、sudo がここへ中継する (internal/reconcile の ExecRunnerUser)。
+	// 受けたら ctx を取り消し、取得の一時ファイルを片付けて終わる
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return runnerUserMain(ctx, deps, args, stdin, stdout, stderr)
 }

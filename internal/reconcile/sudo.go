@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/shinyaoguri/pochi/internal/service"
 )
@@ -103,17 +105,27 @@ func (s *SudoServices) sudo(ctx context.Context, verb, name string) error {
 	return nil
 }
 
+// runnerUserWaitDelay は、取り消したあと runner-user (と sudo) が終わるのを待つ長さ。過ぎたら SIGKILL で打ち切り、出力も閉じる。
+// テストで縮める。
+var runnerUserWaitDelay = 10 * time.Second
+
 // RunnerUserExec は、argv を実行し、stdin を標準入力に渡して、標準出力と標準エラーを分けて返す。
 // 0 以外で終わったときは誤りを返す。実物は ExecRunnerUser。
 type RunnerUserExec func(ctx context.Context, argv []string, stdin []byte) (stdout, stderr []byte, err error)
 
 // ExecRunnerUser は os/exec で実行する RunnerUserExec。呼んだプロセスの環境は引き継がない
 // (sudo は env_reset で、ランナーのユーザーの環境を作り直す)。
+//
+// ctx が取り消されたら、SIGKILL ではなく SIGTERM を送る。sudo は SIGTERM を子 (runner-user) へ中継するので、
+// 子は取得を取り消して一時ファイルを片付けて終わる。SIGKILL だと sudo だけが死に、子が残って出力を握り、戻らなくなる。
+// runnerUserWaitDelay のうちに終わらなければ、SIGKILL で打ち切り、出力も閉じて戻る (#147)。
 func ExecRunnerUser(ctx context.Context, argv []string, stdin []byte) (stdout, stderr []byte, err error) {
 	if len(argv) == 0 {
 		return nil, nil, errors.New("reconcile: 実行するコマンドが空")
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = runnerUserWaitDelay
 	cmd.Env = []string{}
 	cmd.Stdin = bytes.NewReader(stdin)
 	var out, errOut bytes.Buffer
