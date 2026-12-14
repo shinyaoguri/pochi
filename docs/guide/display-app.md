@@ -11,6 +11,16 @@
 ## 入れる
 
 配布物を取るか、手元でビルドして、`/Applications` に置きます。
+置くにも、あとで更新や取り除きをするにも、`/Applications` への書き込みが要ります。管理者のアカウントなら書き込めます。
+先に確かめます。
+
+```bash
+test -w /Applications && echo 書き込めます
+```
+
+`書き込めます` と出なければ、この Mac の管理者に、管理者のアカウントでこの節の手順どおりに置いてもらいます。
+置いてもらったあとは「[管理者に置いてもらったあと](#管理者に置いてもらったあと)」へ進みます。
+
 [Releases](https://github.com/shinyaoguri/pochi/releases) に版が 1 つも無い間は、配布物はまだありません。「手元でビルドする」へ進んでください。
 
 ### 配布物を取る
@@ -64,6 +74,17 @@ open /Applications/pochi.app
 
 Apple の公証が無いので、ブラウザや AirDrop で受け取ったものは Gatekeeper に止められます。`curl` で取るか、
 チェックサムを確かめて `/Applications` に置いたあとに `xattr -dr com.apple.quarantine /Applications/pochi.app` で印を外します。
+印を外すのにも書き込みが要るので、置いた人が行います。
+
+### 管理者に置いてもらったあと
+
+表示する人が、自分のアカウントで次のことを行います。
+
+1. `open /Applications/pochi.app` で開き、全画面にキャラクターが出ることを確かめる
+2. 常時表示にするなら、メニューの「ログイン時に起動」をオンにする。ログイン項目はアカウントごとの設定です。管理者が自分のアカウントでオンにしても、表示する人のログインでは起動しません
+3. 「[メニューに無い設定](#メニューに無い設定)」の `defaults write` も、アカウントごとの設定です。表示する人のアカウントで行います
+
+その Mac を表示する人のアカウントで自動ログインにする設定 (システム設定の「ユーザとグループ」) は、管理者の権限が要ります。管理者に頼みます。
 
 ## メニュー
 
@@ -95,10 +116,61 @@ Apple の公証が無いので、ブラウザや AirDrop で受け取ったも�
 open /Applications/pochi.app --args -mock demo
 ```
 
-## 更新する・取り除く
+## 更新する
 
-更新は、メニューの「pochi を終了」で終わらせ、`/Applications/pochi.app` を捨ててから、「入れる」のとおりに新しい版を置きます。
-取り除くときは「ログイン時に起動」をオフにしてから終わらせ、`/Applications/pochi.app` を捨てます。
+新しい版を置けると確かめるまで、古い版は消しません。途中で止まっても、古い版はそのまま使えます。
+
+1. 新しい版を手元にそろえます。配布物なら、「[配布物を取る](#配布物を取る)」のとおりに空のディレクトリへ取り、チェックサムを確かめます。
+   `/Applications` には直接展開せず、そのディレクトリの中の `new` に展開して、`new/pochi.app` ができたことを確かめます。
+
+   ```bash
+   ditto -x -k pochi-app-macos-arm64.zip new
+   ```
+
+   ```bash
+   ls -d new/pochi.app
+   ```
+
+   手元でビルドするなら、`./scripts/build-app.sh` で `app/build/pochi.app` を作ります。以下の `new/pochi.app` は `app/build/pochi.app` に読み替えます。
+2. `/Applications` に書き込めることを確かめます。`書き込めます` と出なければ、ここから先を管理者に頼みます。古い版はそのまま動き続けます。
+
+   ```bash
+   test -w /Applications && echo 書き込めます
+   ```
+
+3. メニューの「pochi を終了」で終わらせます。古い版を捨てずに `pochi-old.app` へ名前を変えて退け、新しい版を置きます。
+
+   ```bash
+   mv /Applications/pochi.app /Applications/pochi-old.app
+   ```
+
+   ```bash
+   ditto new/pochi.app /Applications/pochi.app
+   ```
+
+4. `open /Applications/pochi.app` で開き、表示を確かめます。メニューの「ログイン時に起動」がオンのままかも確かめ、外れていたらオンにし直します
+   (置き換えたあとに登録が残るかは、まだ確かめていません。[ADR-0029](../decisions/0029-display-app-shell.md))。
+   「ログイン時に起動」は表示する人の設定なので、管理者に置き換えてもらったときは、表示する人が自分のアカウントで確かめます。
+   確かめられたら、古い版を捨てます。
+
+   ```bash
+   rm -rf /Applications/pochi-old.app
+   ```
+
+新しい版を置けなかったとき (`ditto` が失敗した・開けなかった) は、作りかけの `/Applications/pochi.app` を捨ててから、古い版の名前を戻します。
+
+```bash
+rm -rf /Applications/pochi.app
+```
+
+```bash
+mv /Applications/pochi-old.app /Applications/pochi.app
+```
+
+## 取り除く
+
+表示する人が、自分のアカウントでメニューの「ログイン時に起動」をオフにしてから、「pochi を終了」で終わらせます。
+そのあと `/Applications/pochi.app` を捨てます。`/Applications` に書き込めなければ、捨てるのは管理者に頼みます。
 
 ## うまくいかないとき
 

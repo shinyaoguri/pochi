@@ -68,7 +68,9 @@ id は安定した名前で、表示の文面を変えても変えない (状態
 - **所有者と権限**: 期待値を doctor に写さず、用意する側と同じ値を使う。想定より緩いものだけを警告にし、厳しいものは警告にしない
 - **sudoers**: root なら文面を読み、pochi が置く文面と同じかを確かめてから、許しているバイナリを `CheckSudoersBinary` に通す。
   読めないときは既定の置き場 (`/usr/local/bin/pochi`) を調べる。エージェントが入っているのに sudoers が無いのも警告にする
-  (設定を変えるたびに、人が `sudo pochi service install` を打つことになる)
+  (設定を変えるたびに、人が `sudo pochi service install` を打つことになる)。
+  直し方は `pochi init` と同じに原因で分ける (#191): 置き場の上のディレクトリ (`/usr/local/bin`) が通らないときは、置き直しを案内せず、
+  共有のディレクトリなので pochi は変えないことと、管理者が直すコマンド (`UntrustedPathError.FixCommand`) を示す。sudo を呼ばないので、sudo の版は見ない
 - **ランナーの版**: 印 ([0020](0020-runner-install-and-registration.md)) の版は導入したときのもので、ランナーは自分で更新する。
   更新すると `bin` が `bin.<版>` へのリンクに替わる (actions/runner の `update.sh.template`) ので、リンクならその名前、
   展開したままのディレクトリなら印の版を使う。文書化されていない作りなので、知らない形なら「調べられない」にする。
