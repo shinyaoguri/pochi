@@ -61,6 +61,7 @@ display/
 - `use` は renderer に入っているプラグインの id ([標準プラグイン](renderer.md#標準プラグイン))。知らない id のレイヤーは飛ばす
 - `with` はそのプラグインに渡すデータ。`scene`・`character` を `with` に書くと、そのレイヤーだけ別のパックを使う。
   `when` は[表示条件](#表示条件-when)。この 3 つは全プラグインで同じ意味を持ち、ほかのキーはプラグインが決める
+  (標準プラグインの書き方は、それぞれの `renderer/plugins/<id>/with.schema.json`)
 - URL やコードは書けない。プラグインのコードは renderer に同梱したものだけが動く ([ADR-0027](../decisions/0027-renderer-host-and-layer-plugins.md))
 
 ## 表現を広げたいとき
@@ -249,6 +250,7 @@ Lottie はこの形で入っています (標準の `lottie` プラグイン。[
 | 構造 (必須のキー・型・範囲・語彙・`when`・`lines` の差し込み) | 見る | 見る (同じ判定) |
 | 知らないキー | 読み飛ばす | 誤りにする (綴りの間違いを見つける) |
 | 参照する画像・Aseprite の JSON・タグがあるか、フレームの数と画像の大きさが合うか | 見ない (読み込めなければ、そのレイヤーだけが止まる) | 見る |
+| 標準プラグインの `with` (`scene`・`character`・`when` のほか) と、`lottie` が指す Lottie の JSON | プラグインが見る (読めなければ、そのレイヤーだけが止まる) | 見る (知らない `use` の id は見ない) |
 
 エージェントはどちらの検査もしません。パックが誤っていても、ランナーの構成は反映されます ([ADR-0030](../decisions/0030-pack-format-v1.md))。
 
@@ -257,6 +259,8 @@ Lottie はこの形で入っています (標準の `lottie` プラグイン。[
 - `cases/display.json`・`character.json`・`scene.json` は、`doc` (中身) と `result` を並べる。`valid` はどの検査でも通り、`invalid` はどの検査でも落ちる。
   `unknown_key` は知らないキーだけが誤りの例で、`pochi validate` だけが落とす。落ちる例は、問題を 1 つだけにして、その項目を `at` に書く
 - `cases/files.json` は、スキーマでは表せない検査の例。`files` に `display/` の中身 (`json`・`text`・`png` の大きさ)、`problems`・`notes` に `pochi validate` が指摘する場所を書く
+- 標準プラグインの `with` の例は `renderer/test/plugin-cases/<id>.json` (`with` と `result`・`at`。意味は上と同じ)、
+  Lottie の JSON の例は `renderer/test/plugin-cases/lottie-files.json` (`problems` に問題の場所、`markers` に再生できるマーカーかどうか) に書く ([プラグインを足す](renderer.md#プラグインを足す))
 
 ### 互換性
 

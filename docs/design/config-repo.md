@@ -127,6 +127,8 @@ GitHub にもマシンの状態にも触れないので、設定リポジトリ�
 - `pochi.yaml` があり、上のスキーマに沿っていること
 - `display/` の `display.json`・キャラクターパック・シーンパックが[標準 renderer の書式](character-pack.md#書式の検査)に沿い、
   参照する画像・Aseprite の JSON・タグがパックの中にそろっていること。`display.json` が指していないパックも見る ([ADR-0030](../decisions/0030-pack-format-v1.md))
+- `layers[].use` が標準 renderer のプラグインなら、その `with` がプラグインの書き方 (`renderer/plugins/<id>/with.schema.json`) に沿っていること。
+  `lottie` なら、指す Lottie の JSON がキャラクターパックの中にあり、標準 renderer が描けること (式・埋め込みでない素材・フォントのファイルを使わず、`marker` があること)
 - `pochi.yaml` と `display/` 配下のすべてのファイルに、秘密情報らしき文字列が無いこと ([秘密情報の扱い](#秘密情報の扱い))
 - `display/` 配下が通常のファイルとディレクトリだけであること (シンボリックリンクは、リンク先を検査も配信もできないので弾く)
 - `--org` を渡したときは、`runners[].scope` がどれもその organization を指していること (大文字と小文字は区別しない)。
@@ -137,7 +139,7 @@ GitHub にもマシンの状態にも触れないので、設定リポジトリ�
 
 検査しないもの:
 
-- `layers[].use` の id が renderer に入っているかと、`with` に書くプラグインごとのデータ (renderer ごとに違う)
+- `layers[].use` の id が renderer に入っているかと、標準 renderer に無いプラグインの `with` (renderer ごとに違う)
 - パックの書式と関係の無い名前のファイルの中身 (秘密情報だけを見る)。別の renderer で独自の書式を使うなら、
   `display.json`・`character.json`・`scene.json` とは違う名前にする
 - GitHub の側の状態 (organization や runner group が実在するか、App の ID が正しいか)
