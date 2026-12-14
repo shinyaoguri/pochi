@@ -61,7 +61,17 @@ private リポジトリの Settings > Actions > General の **"Run workflows fro
 sudo -u _pochirunner -H git --version
 ```
 
-ジョブのホームは `/var/pochi/runner-home` です。ふつうのホームと違い、`pochi init` が作る `Documents`・`Library` のほかには何もありません。
+ジョブの `HOME` はランナーごとの `/var/pochi/jobs/<ランナー名>/home`、一時ファイルの置き場 (`TMPDIR`) は `/var/pochi/jobs/<ランナー名>/tmp` です
+([ADR-0040](../decisions/0040-per-runner-job-area.md))。同じ Mac のほかのランナーのジョブとは共有しません。
+ふつうのホームと違い、最初はランナーを足したときに作る `Documents`・`Library` のほかには何もありません。上の `sudo -u _pochirunner -H` が使う
+`/var/pochi/runner-home` は `_pochirunner` のアカウントのホームで、ジョブには渡しません。
+
+前の版から更新した Mac では、これまでのジョブが `/var/pochi/runner-home` に残したもの (`~/.npm`・`Library/Caches` など) がそのまま残っています。
+pochi はもう使わず、自動では消しません。中身を確かめてから、要らなければ消してください。
+
+```bash
+sudo ls -A /var/pochi/runner-home
+```
 
 ## 6. ubuntu-latest から移すときの注意
 
@@ -73,9 +83,9 @@ GitHub ホストの `ubuntu-latest` で動いていたワークフローを、�
 | `sudo apt-get install …` で道具を入れる | 使えない。Homebrew で Mac に先に入れておき、ステップに `if: runner.os == 'Linux'` を付ける |
 | `actions/setup-python` が使える | 使えない (macOS では `sudo installer` で入れるため)。`astral-sh/setup-uv` で Python を入れるなど、ユーザーの権限で入るものを使う |
 | `gh`・Node.js・`ffmpeg`・`git-lfs`・GNU tar・Chrome などが最初からある | 入れたものしか無い。`cloudflare/wrangler-action` は Node.js を、`actions/upload-pages-artifact` は GNU tar (`gtar`) を、`actions/checkout` の `lfs: true` は `git-lfs` を使う |
-| ジョブごとに新しいマシン | 作業ディレクトリやホームがジョブをまたいで残る。secrets を使うデプロイのジョブを移すかは、そのことを踏まえて決める |
+| ジョブごとに新しいマシン | 作業ディレクトリと `HOME`・`TMPDIR` が、同じランナーのジョブをまたいで残る (ほかのランナーとは分かれている。片付けは #135 で進めている)。secrets を使うデプロイのジョブを移すかは、そのことを踏まえて決める |
 
-`actions/setup-node`・Playwright のブラウザの取得 (`npx playwright install`) は、そのまま動きます (ブラウザはジョブのホームの `Library/Caches` に入ります)。
+`actions/setup-node`・Playwright のブラウザの取得 (`npx playwright install`) は、そのまま動きます (ブラウザはジョブの `HOME` の `Library/Caches` に入るので、ランナーごとに取ります)。
 時間に頼るテストは、遅い Mac で落ちることがあります。
 
 ## 7. GitHub ホストとの切り替えを 1 か所にする

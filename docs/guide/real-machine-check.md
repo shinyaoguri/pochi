@@ -59,7 +59,7 @@ sudo ./pochi setup --org <試験用の org>
 - [ ] 同じコマンドをやり直しても、設定リポジトリに新しいコミットが入らない `[0038]`
 - [ ] `gh auth logout` した状態 (か、`--template ""`・既にあるリポジトリを `--config-repo` で指す場合) でも、作り方が表示され、作ると先へ進む
 - [ ] ランナーが 1 つ登録される。`_pochi` の段から `sudo -n -u _pochirunner /usr/local/bin/pochi runner-user add` に切り替え、
-  `_pochirunner` の環境 (ログインシェルが `/usr/bin/false`・ホームが `/var/pochi/runner-home`) で `config.sh` が登録を終える `[0020]`・`[0036]`
+  `_pochirunner` の環境 (ログインシェルが `/usr/bin/false`・`HOME` がそのランナーの作業領域 `/var/pochi/jobs/<マシン ID>-1/home`) で `config.sh` が登録を終える `[0020]`・`[0036]`・`[0040]`
 - [ ] organization の Settings > Actions > Runners で、`<マシン ID>-1` がオンラインになる `[0020]`
 
 ## 3. 置き場とログ
@@ -67,12 +67,12 @@ sudo ./pochi setup --org <試験用の org>
 `/var/pochi` は 751 で、管理者でも一覧できない。`*` を打った人のシェルが展開すると `no matches found` になるので、`sudo sh -c` で root に展開させる。
 
 ```bash
-sudo sh -c 'ls -ld /var/pochi /var/pochi/* /var/pochi/runner-home/* /var/pochi/runners/* /var/pochi/hooks/inbox /Library/Logs/pochi; ls -l /Library/Logs/pochi /var/pochi/runners/*/.pochi-runner.json'
+sudo sh -c 'ls -ld /var/pochi /var/pochi/* /var/pochi/jobs/* /var/pochi/jobs/*/* /var/pochi/jobs/*/home/* /var/pochi/runners/* /var/pochi/hooks/inbox /Library/Logs/pochi; ls -l /Library/Logs/pochi /var/pochi/runners/*/.pochi-runner.json'
 ```
 
 - [ ] 置き場の所有者と mode が [ADR-0036](../decisions/0036-separate-runner-user.md) の表のとおり: `/var/pochi` は `_pochi:_pochirunner` で 751、`home`・`secrets`・`config` は `_pochi:_pochi` で 700 (`config` のグループは #98 が直るまで `_pochirunner` になる)、
-  `runner-home` とその中の `Documents`・`Library` は `_pochirunner` で 700 (#105)、`runners` と各ランナーは `_pochirunner:_pochirunner` で 750 (印 `.pochi-runner.json` は 640)、
-  `hooks` は `_pochi` で 755、`hooks/inbox` は `_pochi:_pochirunner` で 770 `[0036]`
+  `runner-home` は `_pochirunner` で 700、`jobs` と各ランナーの作業領域 (`<名前>`・`home`・`home/Documents`・`home/Library`・`tmp`) は `_pochirunner` で 700 (#105・[ADR-0040](../decisions/0040-per-runner-job-area.md))、`runners` と各ランナーは `_pochirunner:_pochirunner` で 750 (印 `.pochi-runner.json` は 640)、
+  `hooks` は `_pochi` で 755、`hooks/inbox` は `_pochi:_pochirunner` で 770 `[0036]`・`[0040]`
 - [ ] `/Library/Logs/pochi` が `root wheel` で 755、中のログファイルがエージェントは `_pochi`・ランナーは `_pochirunner` の所有で 644 `[0017]`・#54
 - [ ] ログファイルに追記されている (`tail /Library/Logs/pochi/agent.log`) `[0017]`
 - [ ] ログファイルを消して `sudo launchctl kickstart -k system/io.github.shinyaoguri.pochi.agent` すると、ファイルは作られず、
@@ -154,6 +154,25 @@ curl -sN http://127.0.0.1:27624/v1/events
 - [ ] LaunchDaemon のエージェントに補助グループ `_pochirunner` が付き、`_pochirunner` の持ち物の受け口と印を読める
   (上の `busy` と、`runners[]` にランナーが出れば足りる)。読めなければ ACL に替える `[0036]`
 - [ ] 受け口のファイルが `_pochirunner:_pochirunner` で 660 になり、エージェントによる回転 (`.1` への rename) のあとも追記が続く `[0036]`
+
+### ランナーごとの作業領域
+
+`pochi.yaml` のランナーを 2 つにし、次のワークフローを 2 回続けて (同時に動くように) 起こす。
+
+```yaml
+name: pochi-job-area
+on: workflow_dispatch
+jobs:
+  area:
+    runs-on: [self-hosted, macOS]
+    steps:
+      - run: echo "$RUNNER_NAME $HOME $TMPDIR"; ls -A "$HOME"; ls "$HOME/.." ; echo "$RUNNER_NAME" > "$HOME/written-by"; sleep 30
+```
+
+- [ ] `HOME` が `/var/pochi/jobs/<ランナー名>/home`、`TMPDIR` が `/var/pochi/jobs/<ランナー名>/tmp` で、ランナーごとに違う `[0040]`
+- [ ] 1 回目の `ls -A "$HOME"` に、別のランナーが書いた `written-by` が出ない。`ls "$HOME/.."` は `home` と `tmp` だけ `[0040]`
+- [ ] 前の版から更新した Mac では、既にあるランナーが新しい `HOME`・`TMPDIR` で起動する (更新の前に無かった作業領域が、`sudo pochi setup` で作られている) `[0040]`
+- [ ] Playwright など `TMPDIR` を使うはずの道具の一時ファイルが、`/tmp` や `/var/folders` ではなく `tmp` に入るか。入らない道具を記録する `[0040]`
 
 ### ジョブから届かないこと
 
