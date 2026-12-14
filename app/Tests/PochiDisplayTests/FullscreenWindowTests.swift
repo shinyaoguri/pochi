@@ -1,6 +1,7 @@
 import AppKit
 import Testing
 
+import PochiDisplayCore
 @testable import PochiDisplay
 
 /// 画面には出さずに、ウィンドウがキーをどう扱うかだけを確かめる。
@@ -43,5 +44,24 @@ import Testing
         #expect(window.level > .mainMenu)
         let frame = NSRect(x: 0, y: 0, width: 1800, height: 1169)
         #expect(window.constrainFrameRect(frame, to: NSScreen.screens.first) == frame)
+    }
+}
+
+/// PochiDisplayCore の見せ方を、AppKit の値へ取りこぼさずに写す (docs/decisions/0046)。
+@Suite struct PresentationOptionsTests {
+    @Test func mapsNormal() {
+        #expect(NSApplication.PresentationOptions(.normal) == [.hideDock, .hideMenuBar])
+    }
+
+    @Test func mapsKiosk() {
+        #expect(
+            NSApplication.PresentationOptions(.kiosk) == [
+                .hideDock, .hideMenuBar, .disableProcessSwitching, .disableForceQuit, .disableSessionTermination,
+                .disableHideApplication, .disableAppleMenu,
+            ])
+    }
+
+    @Test func mapsNothing() {
+        #expect(NSApplication.PresentationOptions(Presentation()) == [])
     }
 }
