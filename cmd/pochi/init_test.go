@@ -558,6 +558,9 @@ func TestInitResumeAfterNotInstalled(t *testing.T) {
 		t.Fatalf("終了コード = %d", code)
 	}
 	checkAll(t, "stderr", errOut, "インストールを確認できませんでした", testApp.InstallURL)
+	if strings.Contains(errOut, "権限が足りないとは限りません") {
+		t.Errorf("作成後の承認待ちを、作成前の期限切れとして案内した:\n%s", errOut)
+	}
 	if f.machine().AppID != testApp.ID || len(f.ranAs) != 0 {
 		t.Errorf("machine.json が無いか、先の段へ進んだ (ranAs %d)", len(f.ranAs))
 	}
@@ -580,6 +583,74 @@ func TestInitResumeAfterNotInstalled(t *testing.T) {
 	}
 	if len(f.created) != 1 || len(f.gh.added) != 1 {
 		t.Errorf("createApp %d 回、AddRunner %d 回", len(f.created), len(f.gh.added))
+	}
+}
+
+// ブラウザを開く前に、どの organization に・どのアカウントで・何を求めて App を作るかを見せる (#181)。
+func TestInitBriefsBeforeOpeningBrowser(t *testing.T) {
+	f := newInitFixture(t)
+	create := f.deps.createApp
+	var before string
+	f.deps.createApp = func(ctx context.Context, opts ghapp.Options) (ghapp.Result, error) {
+		// ここからブラウザを開く。それより前に出ている分だけを見る
+		before = opts.Out.(*bytes.Buffer).String()
+		return create(ctx, opts)
+	}
+	if code, _, errOut := f.run("--org", "mylab", "--timeout", "20m"); code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, errOut)
+	}
+	checkAll(t, "ブラウザを開く前の出力", before,
+		"organization: mylab", "この Mac のブラウザで操作します", "mylab の owner", `App "pochi-mylab-mac-mini" が求める権限`,
+		"Self-hosted runners (organization): Read and write・Actions: Read-only・Contents: Read-only",
+		"インストールが owner の承認待ち", "最長 20m0s", "--timeout")
+	// 求める権限は、manifest の権限から作る (表示と実際がずれない)
+	for name := range ghapp.Permissions() {
+		if _, ok := appPermissionLabels[name]; !ok {
+			t.Errorf("権限 %s の表記が無い", name)
+		}
+	}
+}
+
+// App の作成を見届ける前に期限が切れたら、権限不足と決めつけず、確かめる先と、App があるかで分かれるやり直し方を示す。
+// 作成後の承認待ち (ErrNotInstalled) とは案内を分ける。何も作られていないので、やり直しで App の作成から続ける (#181)。
+func TestInitAppNotCreated(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		cause error
+		want  string
+	}{
+		{"期限切れ", context.DeadlineExceeded, "15m0s 待っても見届けられませんでした"},
+		{"中断", context.Canceled, "見届ける前に止めました"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newInitFixture(t)
+			create := f.deps.createApp
+			f.deps.createApp = func(_ context.Context, opts ghapp.Options) (ghapp.Result, error) {
+				f.created = append(f.created, opts)
+				return ghapp.Result{}, fmt.Errorf("%w (待つのをやめた): %w", ghapp.ErrNotCreated, tt.cause)
+			}
+			code, _, errOut := f.run("--org", "mylab")
+			if code != exitError {
+				t.Fatalf("終了コード = %d", code)
+			}
+			checkAll(t, "stderr", errOut, tt.want, "権限が足りないとは限りません", "この Mac 以外",
+				"https://github.com/organizations/mylab/settings/apps\n", `"pochi-mylab-mac-mini"`,
+				"無ければ: そのまま同じコマンドをやり直してください", "--app-id <App ID> --key <取得した PEM>", "App を削除して")
+			if strings.Contains(errOut, "インストールを確認できませんでした") {
+				t.Errorf("作成前の期限切れを、作成後の承認待ちとして案内した:\n%s", errOut)
+			}
+			if _, err := os.Stat(f.layout.MachineFile); err == nil || len(f.ranAs) != 0 {
+				t.Errorf("machine.json があるか、先の段へ進んだ (ranAs %d)", len(f.ranAs))
+			}
+
+			f.deps.createApp = create
+			if code, _, errOut := f.run("--org", "mylab"); code != exitOK {
+				t.Fatalf("やり直しの終了コード = %d (stderr: %s)", code, errOut)
+			}
+			if len(f.created) != 2 || len(f.gh.added) != 1 {
+				t.Errorf("createApp %d 回、AddRunner %d 回", len(f.created), len(f.gh.added))
+			}
+		})
 	}
 }
 

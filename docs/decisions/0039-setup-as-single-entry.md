@@ -41,7 +41,10 @@ init は LaunchDaemon の登録で終わるので、ランナーが GitHub に�
    確かめられなければ、確かめられた項目・未確認の項目と最後に見た理由・同じコマンドでやり直せることを表示して、終了コード 1 で終える。成功扱いにしない
 
 `--org` は、マシン側の設定 (`/var/pochi/machine.json`) が無いときだけ要る。あれば読み、違う organization を渡されたら何も変えずに止まる。
-init のフラグ (`--id`・`--app-id` など) は、そのまま init に渡す。`--dry-run` と、sudo を付けない実行は、置く段と初期設定の段の計画を見せるだけで何も変えない。
+init のフラグ (`--id`・`--app-id` など) は、そのまま init に渡す。GitHub に問い合わせずに分かる誤り (フラグの書式・organization 名・マシン ID・設定リポジトリの名前・App の名前の長さ) は、
+setup が init と同じ関数 (`parseInitArgs`・`initTarget`) で、取得・置く・標準環境を揃えるより前に確かめて止まる (#180。計画の表示でも同じ)。
+organization が GitHub にあるか・App や設定リポジトリを作れるかは、置いたあとの init でしか分からないので、初めての Mac の計画ではそれを分けて表示する。
+`--dry-run` と、sudo を付けない実行は、置く段と初期設定の段の計画を見せるだけで何も変えない。
 
 **ランナーのオンラインは、エージェントの状態ではなく GitHub で確かめる。** snapshot のランナーは、API の状態がまだ無いときも `idle` と出る
 ([state-protocol.md](../design/state-protocol.md)。表示は hook で分かる範囲を出すため)。root は App の秘密鍵を読めない ([0015](0015-app-key-storage-and-token-source.md)) ので、

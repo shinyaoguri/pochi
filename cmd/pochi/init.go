@@ -139,7 +139,7 @@ sudo を付けずに実行するか --dry-run を付けると、行う操作を�
 GitHub App の作成とインストールは、この Mac のブラウザで行う (GitHub の画面を 2 回進める)。
 設定リポジトリは、sudo した管理者の gh の認証 (gh auth token) で、App を作る前に organization に作り、
 App ID が決まったら pochi.yaml を書いて、App のインストール先に入れる。認証は init の間だけ使い、どこにも保存しない。
-gh が無い・ログインしていない・権限が足りないときは、作り方を表示して、用意されるのを待つ。
+gh が無い・ログインしていない・作れないときは、作り方と、作れる人に頼む内容を表示して、用意されるのを待つ (--timeout まで)。
 管理者権限の要らない段 (GitHub への問い合わせ・ランナーの導入と登録) は、_pochi に切り替えて行う。
 ランナーのディレクトリを触る部分は、さらに sudoers の規則で _pochirunner に切り替える。そのため pochi は、
 root の所有で管理者以外が書き換えられない場所 (sudo ./pochi install で置く /usr/local/bin/pochi) から実行する。
@@ -190,10 +190,19 @@ type initCmd struct {
 
 var templateRE = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100})$`)
 
-func initMain(ctx context.Context, deps initDeps, args []string, stdout, stderr io.Writer) int {
+// initSyntaxError は、フラグの書式の誤り (flag が誤りの文を、parseInitArgs の out に書いてある)。
+type initSyntaxError struct{ err error }
+
+func (e *initSyntaxError) Error() string { return e.err.Error() }
+
+// parseInitArgs は、init の引数を解析し、外への問い合わせもマシンの状態も要らない誤りを返す。
+// `pochi setup` も、何かを変える前に、init に渡す引数を同じ関数に通す (#180)。
+// --help なら flag.ErrHelp、フラグの書式の誤りなら *initSyntaxError (flag の文は out に書く)、
+// 値の誤りなら、そのまま利用者に見せる文の誤りを返す。
+func parseInitArgs(args []string, out io.Writer) (initOptions, error) {
 	var o initOptions
 	flags := flag.NewFlagSet("pochi init", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	flags.SetOutput(out)
 	flags.Usage = func() {}
 	flags.StringVar(&o.org, "org", "", "")
 	flags.StringVar(&o.id, "id", "", "")
@@ -208,25 +217,81 @@ func initMain(ctx context.Context, deps initDeps, args []string, stdout, stderr 
 	flags.BoolVar(&o.dryRun, "dry-run", false, "")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			fmt.Fprint(stdout, initUsage)
-			return exitOK
+			return o, err
 		}
-		fmt.Fprint(stderr, "\n"+initUsage)
-		return exitUsage
+		return o, &initSyntaxError{err}
 	}
-	c := &initCmd{deps: deps, o: o, args: args, stdout: stdout, stderr: stderr, layout: deps.service.Layout}
 	switch {
 	case flags.NArg() > 0:
-		return c.usageError("余分な引数 %q", flags.Args())
+		return o, fmt.Errorf("余分な引数 %q", flags.Args())
 	case o.org == "":
-		return c.usageError("--org は必須です")
+		return o, errors.New("--org は必須です")
 	case o.timeout <= 0:
-		return c.usageError("--timeout は正の時間にしてください")
+		return o, errors.New("--timeout は正の時間にしてください")
 	case o.appID < 0:
-		return c.usageError("--app-id は正の整数にしてください")
+		return o, errors.New("--app-id は正の整数にしてください")
+	case o.template != "" && !templateRE.MatchString(o.template):
+		return o, fmt.Errorf("--template %q は <owner>/<repo> の形にしてください", o.template)
 	}
-	if o.template != "" && !templateRE.MatchString(o.template) {
-		return c.usageError("--template %q は <owner>/<repo> の形にしてください", o.template)
+	return o, nil
+}
+
+// initTarget は、フラグと保存済みのマシン側の設定 (無ければ nil) から、このマシンの ID・organization・設定リポジトリと
+// GitHub App の名前を決め、その書式を確かめる。外へは問い合わせない。`pochi setup` も、何かを変える前に使う (#180)。
+// 保存済みの設定との食い違いは見ない (init の resolve が見る)。
+func initTarget(o initOptions, saved *machine.Machine, hostname func() (string, error)) (want machine.Machine, appName string, err error) {
+	id := o.id
+	if id == "" && saved != nil {
+		id = saved.ID
+	}
+	if id == "" {
+		host, err := hostname()
+		if err != nil {
+			return want, "", fmt.Errorf("ホスト名を取れません (--id でマシン ID を指定してください): %v", err)
+		}
+		var made bool
+		if id, made = machine.IDFromHostname(host); !made {
+			return want, "", fmt.Errorf("ホスト名 %q からマシン ID を作れません。--id で指定してください", host)
+		}
+	}
+	if err := machine.CheckID(id); err != nil {
+		return want, "", fmt.Errorf("--id: %v", err)
+	}
+	want = machine.Machine{ID: id, Org: o.org, AppID: o.appID, ConfigRepo: machine.DefaultConfigRepo(o.org, id)}
+	if saved != nil {
+		// フラグを省いたら、保存済みの値を使う
+		want.ConfigRepo = saved.ConfigRepo
+	}
+	if o.configRepo != "" {
+		want.ConfigRepo.Name = o.configRepo
+	}
+	if o.branch != "" {
+		want.ConfigRepo.Branch = o.branch
+	}
+	// organization の名前と、App の名前 (34 文字まで) を、GitHub へ行く前に確かめる。設定リポジトリの持ち主も
+	// organization なので、こちらを先に見る (どの引数を直せばよいかを、組織名の誤りとして伝える)
+	if appName, err = ghapp.AppName(o.org, id, o.appName); err != nil {
+		return want, "", fmt.Errorf("%w (--org は GitHub の organization 名、--app-name はマシン ID を含む 34 文字までの名前にしてください)", err)
+	}
+	if err := configsync.CheckTarget(want.ConfigRepo.Owner, want.ConfigRepo.Name, want.ConfigRepo.Branch); err != nil {
+		return want, "", fmt.Errorf("%w (--config-repo と --config-branch を確かめてください)", err)
+	}
+	return want, appName, nil
+}
+
+func initMain(ctx context.Context, deps initDeps, args []string, stdout, stderr io.Writer) int {
+	o, err := parseInitArgs(args, stderr)
+	c := &initCmd{deps: deps, o: o, args: args, stdout: stdout, stderr: stderr, layout: deps.service.Layout}
+	var syntax *initSyntaxError
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+		fmt.Fprint(stdout, initUsage)
+		return exitOK
+	case errors.As(err, &syntax):
+		fmt.Fprint(stderr, "\n"+initUsage)
+		return exitUsage
+	case err != nil:
+		return c.usageError("%v", err)
 	}
 	// 使い方の誤りは OS を問わず先に返す。そのあとで、macOS でなければ何もせずに断る
 	if deps.goos != "darwin" {
@@ -343,41 +408,15 @@ func (c *initCmd) resolve() (code int, ok bool) {
 		return c.fail(fmt.Errorf("%w\n直せないときは、%s を消してから --app-id <App ID> を付けてやり直してください", err, c.layout.MachineFile)), false
 	}
 
-	id := c.o.id
-	if id == "" && c.found {
-		id = c.saved.ID
-	}
-	if id == "" {
-		host, err := c.deps.hostname()
-		if err != nil {
-			return c.usageError("ホスト名を取れません (--id でマシン ID を指定してください): %v", err), false
-		}
-		var made bool
-		if id, made = machine.IDFromHostname(host); !made {
-			return c.usageError("ホスト名 %q からマシン ID を作れません。--id で指定してください", host), false
-		}
-	}
-	if err := machine.CheckID(id); err != nil {
-		return c.usageError("--id: %v", err), false
-	}
-	c.want = machine.Machine{ID: id, Org: c.o.org, AppID: c.o.appID, ConfigRepo: machine.DefaultConfigRepo(c.o.org, id)}
+	var known *machine.Machine
 	if c.found {
-		// フラグを省いたら、保存済みの値を使う
-		c.want.ConfigRepo = c.saved.ConfigRepo
+		known = &c.saved
 	}
-	if c.o.configRepo != "" {
-		c.want.ConfigRepo.Name = c.o.configRepo
-	}
-	if c.o.branch != "" {
-		c.want.ConfigRepo.Branch = c.o.branch
-	}
-	if err := configsync.CheckTarget(c.want.ConfigRepo.Owner, c.want.ConfigRepo.Name, c.want.ConfigRepo.Branch); err != nil {
+	want, appName, err := initTarget(c.o, known, c.deps.hostname)
+	if err != nil {
 		return c.usageError("%v", err), false
 	}
-	// organization の名前と、App の名前 (34 文字まで) を、GitHub へ行く前に確かめる
-	if c.appName, err = ghapp.AppName(c.o.org, id, c.o.appName); err != nil {
-		return c.usageError("%v", err), false
-	}
+	c.want, c.appName = want, appName
 
 	if c.found {
 		var diffs []string
@@ -636,6 +675,7 @@ App の設定画面で秘密鍵を発行し直し ("Generate a private key")、-
 // (App ID はこのときにしか分からない。保存の前に止まると、鍵がどの App のものかを失う)。
 func (c *initCmd) createApp(ctx context.Context) (code int, ok bool) {
 	keyPath := c.keyPath()
+	c.printAppBriefing()
 	ctx, cancel := context.WithTimeout(ctx, c.o.timeout)
 	defer cancel()
 	res, err := c.deps.createApp(ctx, ghapp.Options{
@@ -663,6 +703,10 @@ func (c *initCmd) createApp(ctx context.Context) (code int, ok bool) {
 
 	case errors.Is(err, ghapp.ErrInvalidInput):
 		return c.usageError("%v", err), false
+
+	case errors.Is(err, ghapp.ErrNotCreated):
+		c.printAppNotCreated(err)
+		return exitError, false
 
 	case errors.Is(err, ghapp.ErrKeyNotSaved):
 		if _, serr := os.Lstat(keyPath); serr == nil {
@@ -970,8 +1014,10 @@ func (c *initCmd) waitConfig(ctx context.Context, gh initGitHub, m machine.Machi
 		}
 		break
 	}
-	return nil, fmt.Errorf("設定リポジトリ %s が用意されるのを待つのをやめました (%w)。用意してから、同じコマンドをやり直してください",
-		repoString(m.ConfigRepo), context.Cause(ctx))
+	return nil, fmt.Errorf(`設定リポジトリ %s が用意されるのを待つのをやめました (%w)。
+用意してから (作れる人に頼んだときは、用意されてから)、同じコマンドをやり直してください。済んだ段は飛ばし、この確認から続けます。
+待つ時間を延ばすなら、--timeout 1h の形で指定します (いまは %s)`,
+		repoString(m.ConfigRepo), context.Cause(ctx), c.o.timeout)
 }
 
 // initialConfig は、このマシンの pochi.yaml の雛形を返す (organization にランナーを 1 つ置く)。
@@ -1037,35 +1083,53 @@ func (c *initCmd) configHelp(m machine.Machine, installationID int64, cause erro
 		fmt.Fprintf(&b, `
 4. 設定リポジトリ %s を読めません:
      %v
-   2 の段で作れなかったときは (管理者の gh の認証を使えない・権限が足りない)、ブラウザで、
-   次のどちらかの方法で private なリポジトリを作ってください (GitHub App には、リポジトリを作る権限を持たせていません)。
+   2 の段で用意できなかったときは (管理者の gh の認証を使えない・作れなかった)、次のどちらかで用意してください。
+   GitHub App には、リポジトリを作る権限を持たせていません。
+
+   自分で作れるとき: ブラウザで、次のどちらかの方法で private なリポジトリを作ってください。
 `, repoString(repo), cause)
 		newURL := fmt.Sprintf("https://github.com/new?owner=%s&name=%s&visibility=private", repo.Owner, repo.Name)
+		installURL := fmt.Sprintf("https://github.com/organizations/%s/settings/installations/%d", m.Org, installationID)
+		template := ""
 		if owner, name, ok := strings.Cut(c.o.template, "/"); ok {
-			fmt.Fprintf(&b, `
-   A. template から作る (README と、pochi validate を回す CI が付く):
-        %s&template_owner=%s&template_name=%s
-      作ったら、pochi.yaml を下の内容に書き換える
-   B. 空のリポジトリを作り、下の pochi.yaml を置く (template がまだ無い・使えないとき):
-        %s
-      README と CI の雛形は https://github.com/shinyaoguri/pochi/tree/main/templates/config にある
+			template = fmt.Sprintf("。template %s から作ってよい", c.o.template)
+			fmt.Fprintf(&b, `     A. template から作る (README と、pochi validate を回す CI が付く):
+          %s&template_owner=%s&template_name=%s
+        作ったら、pochi.yaml を下の内容に書き換える
+     B. 空のリポジトリを作り、下の pochi.yaml を置く (template がまだ無い・使えないとき):
+          %s
+        README と CI の雛形は https://github.com/shinyaoguri/pochi/tree/main/templates/config にある
 `, newURL, owner, name, newURL)
 		} else {
-			fmt.Fprintf(&b, `
-   空のリポジトリを作り、下の pochi.yaml を置く:
-        %s
-      README と CI の雛形は https://github.com/shinyaoguri/pochi/tree/main/templates/config にある
+			fmt.Fprintf(&b, `     空のリポジトリを作り、下の pochi.yaml を置く:
+          %s
+        README と CI の雛形は https://github.com/shinyaoguri/pochi/tree/main/templates/config にある
 `, newURL)
 		}
-		fmt.Fprintf(&b, `
+		app := "GitHub App"
+		if m.AppSlug != "" {
+			app = "GitHub App " + m.AppSlug
+		}
+		fmt.Fprintf(&b, `     作ったあとで、%s のインストール先にこのリポジトリを足す ("Only select repositories" のとき):
+          %s
+
+   自分で作れないとき: %s にリポジトリを作れる人 (organization の owner など) に、次を頼んでください。
+   トークンや秘密鍵を渡す必要はありません:
+     - organization %s に、private なリポジトリ %s を作る%s
+     - ブランチ %s の直下に、下の %s を置く
+     - %s のインストール先に、このリポジトリを足す ("Only select repositories" のとき):
+         %s
+
    既にあるのに読めないときは、次を確かめてください:
-     - GitHub App のインストール先に、このリポジトリが入っている ("Only select repositories" にしたときは追加する):
-         https://github.com/organizations/%s/settings/installations/%d
+     - %s のインストール先に、このリポジトリが入っている (上の画面)
      - ブランチ %s がある (空のリポジトリには、まだブランチが無い)
-`, m.Org, installationID, repo.Branch)
+`, app, installURL, m.Org, m.Org, repo.Name, template, repo.Branch, config.FileName, app, installURL, app, repo.Branch)
 		printYAML()
 	}
-	fmt.Fprintf(&b, "\n用意できるまで待ちます (%s ごとに確かめます。Ctrl-C で止めても、やり直せば続きから進みます)\n", configPollInterval)
+	fmt.Fprintf(&b, `
+用意されるまで、最長 %s 待ちます (%s ごとに確かめます。--timeout で変えられます。setup の最後の確認の --verify-timeout とは別です)。
+待っている間に用意されれば、そのまま続きから進みます。時間切れや Ctrl-C で止まったときは、用意してから同じコマンドをやり直してください (済んだ段は飛ばします)。
+`, c.o.timeout, configPollInterval)
 	return b.String()
 }
 

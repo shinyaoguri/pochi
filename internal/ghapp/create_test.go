@@ -386,8 +386,8 @@ func TestCreateCanceledBeforeCallback(t *testing.T) {
 	keys := &keyRecorder{}
 	ctx, cancel := context.WithCancel(context.Background())
 	res, err, _ := runCreate(t, ctx, g, keys, func(*browser) { cancel() })
-	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrNotInstalled) {
-		t.Fatalf("err = %v, want context.Canceled", err)
+	if !errors.Is(err, context.Canceled) || !errors.Is(err, ErrNotCreated) || errors.Is(err, ErrNotInstalled) {
+		t.Fatalf("err = %v, want ErrNotCreated と context.Canceled", err)
 	}
 	if res != (Result{}) || keys.calls != 0 {
 		t.Errorf("Result = %+v, SaveKey = %d 回", res, keys.calls)
@@ -419,8 +419,9 @@ func TestCreateNotInstalled(t *testing.T) {
 				}
 				tt.script(b, cancel)
 			})
-			if !errors.Is(err, ErrNotInstalled) {
-				t.Fatalf("err = %v, want ErrNotInstalled", err)
+			// 作成後の期限切れ・承認待ちは、作成前の期限切れ (ErrNotCreated) と混ぜない。呼ぶ側の案内が違う
+			if !errors.Is(err, ErrNotInstalled) || errors.Is(err, ErrNotCreated) {
+				t.Fatalf("err = %v, want ErrNotInstalled だけ", err)
 			}
 			if res.App.ID != 123456 || res.App.InstallURL == "" || res.InstallationID != 0 || keys.calls != 1 {
 				t.Errorf("Result = %+v, SaveKey = %d 回", res, keys.calls)
