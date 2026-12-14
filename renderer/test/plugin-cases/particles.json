@@ -1,0 +1,17 @@
+[
+  { "name": "kind だけ", "result": "valid", "at": "", "with": { "kind": "steam" } },
+  {
+    "name": "すべてのキー", "result": "valid", "at": "",
+    "with": { "kind": "sweat", "offset": { "x": 0, "y": -10.5 }, "rate": 0, "when": { "state": ["working"], "metric": "cpu", "above": 0.8 } }
+  },
+  { "name": "rate の綴りの間違い", "result": "unknown_key", "at": "with.rat", "with": { "kind": "steam", "rat": 3 } },
+  { "name": "offset の知らないキー", "result": "unknown_key", "at": "with.offset.z", "with": { "kind": "steam", "offset": { "x": 0, "y": 0, "z": 1 } } },
+  { "name": "kind が無い", "result": "invalid", "at": "with.kind", "with": { "rate": 3 } },
+  { "name": "kind が語彙に無い", "result": "invalid", "at": "with.kind", "with": { "kind": "smoke" } },
+  { "name": "kind が配列", "result": "invalid", "at": "with.kind", "with": { "kind": ["steam"] } },
+  { "name": "offset に y が無い", "result": "invalid", "at": "with.offset.y", "with": { "kind": "steam", "offset": { "x": 0 } } },
+  { "name": "offset が配列", "result": "invalid", "at": "with.offset", "with": { "kind": "steam", "offset": [0, 0] } },
+  { "name": "rate が負", "result": "invalid", "at": "with.rate", "with": { "kind": "steam", "rate": -1 } },
+  { "name": "rate が文字列", "result": "invalid", "at": "with.rate", "with": { "kind": "steam", "rate": "3" } },
+  { "name": "with がオブジェクトでない", "result": "invalid", "at": "with", "with": null }
+]

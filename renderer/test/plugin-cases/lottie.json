@@ -1,0 +1,65 @@
+[
+  { "name": "最小", "result": "valid", "at": "", "with": { "animations": { "idle": { "file": "blob.json" } } } },
+  {
+    "name": "すべてのキー", "result": "valid", "at": "",
+    "with": {
+      "animations": {
+        "idle": [
+          { "file": "blob.json", "marker": "idle", "weight": 3 },
+          { "file": "blob.json", "marker": "blink", "loop": false }
+        ],
+        "working": { "file": "anim/work.json", "marker": "work", "speedBy": { "metric": "cpu", "range": [0.8, 1.6] } }
+      },
+      "scale": 0.375,
+      "anchor": { "x": 0.5, "y": 0.9 },
+      "scene": "room",
+      "character": "blob",
+      "when": { "state": ["idle", "working"] }
+    }
+  },
+  {
+    "name": "anchor の知らないキー (標準 renderer は読み飛ばす)", "result": "unknown_key", "at": "with.anchor.z",
+    "with": { "animations": { "idle": { "file": "blob.json" } }, "anchor": { "x": 0.5, "y": 1, "z": 0 } }
+  },
+  {
+    "name": "speedBy の知らないキー (標準 renderer は読み飛ばす)", "result": "unknown_key", "at": "with.animations.idle.speedBy.curve",
+    "with": { "animations": { "idle": { "file": "blob.json", "speedBy": { "metric": "mem", "range": [1, 2], "curve": "ease" } } } }
+  },
+  {
+    "name": "with の知らないキー", "result": "invalid", "at": "with.scael",
+    "with": { "animations": { "idle": { "file": "blob.json" } }, "scael": 2 }
+  },
+  { "name": "animations が無い", "result": "invalid", "at": "with.animations", "with": { "scale": 2 } },
+  { "name": "animations が空", "result": "invalid", "at": "with.animations", "with": { "animations": {} } },
+  { "name": "animations が配列", "result": "invalid", "at": "with.animations", "with": { "animations": [{ "file": "blob.json" }] } },
+  { "name": "状態の語彙に無い", "result": "invalid", "at": "with.animations.busy", "with": { "animations": { "busy": { "file": "blob.json" } } } },
+  { "name": "空の配列", "result": "invalid", "at": "with.animations.idle", "with": { "animations": { "idle": [] } } },
+  { "name": "宣言がオブジェクトでない", "result": "invalid", "at": "with.animations.idle", "with": { "animations": { "idle": "blob.json" } } },
+  {
+    "name": "配列の中の宣言がオブジェクトでない", "result": "invalid", "at": "with.animations.idle[1]",
+    "with": { "animations": { "idle": [{ "file": "blob.json" }, "blob.json"] } }
+  },
+  {
+    "name": "宣言の知らないキー", "result": "invalid", "at": "with.animations.idle.makrer",
+    "with": { "animations": { "idle": { "file": "blob.json", "makrer": "idle" } } }
+  },
+  { "name": "file が無い", "result": "invalid", "at": "with.animations.idle.file", "with": { "animations": { "idle": { "marker": "idle" } } } },
+  { "name": "file が .json でない", "result": "invalid", "at": "with.animations.idle.file", "with": { "animations": { "idle": { "file": "blob.lottie" } } } },
+  { "name": "file がパックの外", "result": "invalid", "at": "with.animations.idle.file", "with": { "animations": { "idle": { "file": "../blob.json" } } } },
+  { "name": "file が URL", "result": "invalid", "at": "with.animations.idle.file", "with": { "animations": { "idle": { "file": "https://example.com/a.json" } } } },
+  { "name": "marker が空", "result": "invalid", "at": "with.animations.idle.marker", "with": { "animations": { "idle": { "file": "blob.json", "marker": "" } } } },
+  { "name": "marker が数", "result": "invalid", "at": "with.animations.idle.marker", "with": { "animations": { "idle": { "file": "blob.json", "marker": 1 } } } },
+  { "name": "weight が 0", "result": "invalid", "at": "with.animations.idle.weight", "with": { "animations": { "idle": { "file": "blob.json", "weight": 0 } } } },
+  { "name": "loop が文字列", "result": "invalid", "at": "with.animations.idle.loop", "with": { "animations": { "idle": { "file": "blob.json", "loop": "yes" } } } },
+  {
+    "name": "speedBy の metric が語彙に無い", "result": "invalid", "at": "with.animations.idle.speedBy.metric",
+    "with": { "animations": { "idle": { "file": "blob.json", "speedBy": { "metric": "gpu", "range": [1, 2] } } } }
+  },
+  {
+    "name": "speedBy の range が 1 つ", "result": "invalid", "at": "with.animations.idle.speedBy.range",
+    "with": { "animations": { "idle": { "file": "blob.json", "speedBy": { "metric": "cpu", "range": [1] } } } }
+  },
+  { "name": "scale が 0", "result": "invalid", "at": "with.scale", "with": { "animations": { "idle": { "file": "blob.json" } }, "scale": 0 } },
+  { "name": "anchor に y が無い", "result": "invalid", "at": "with.anchor.y", "with": { "animations": { "idle": { "file": "blob.json" } }, "anchor": { "x": 0.5 } } },
+  { "name": "with がオブジェクトでない", "result": "invalid", "at": "with", "with": [] }
+]

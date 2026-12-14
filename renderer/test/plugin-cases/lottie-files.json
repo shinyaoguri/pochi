@@ -1,0 +1,58 @@
+[
+  {
+    "name": "描ける", "problems": [],
+    "json": {
+      "v": "5.7.4", "fr": 30, "ip": 0, "op": 60, "w": 100, "h": 80,
+      "layers": [{ "ty": 4, "ks": { "p": { "s": true, "x": { "a": 0, "k": 10 }, "y": { "a": 0, "k": 20 } } } }],
+      "assets": [
+        { "id": "comp", "layers": [] },
+        { "id": "img", "e": 1, "p": "data:image/png;base64,iVBORw0KGgo=" }
+      ],
+      "fonts": { "list": [{ "fName": "A", "fPath": "" }] },
+      "markers": [
+        { "tm": 0, "cm": "idle", "dr": 30 },
+        { "tm": 30, "cm": "{\"name\":\"wave\"}", "dr": 30 },
+        { "tm": 50, "cm": "outside", "dr": 20 },
+        { "tm": 0, "cm": "zero", "dr": 0 },
+        { "tm": 0, "cm": "idle", "dr": 90 }
+      ]
+    },
+    "markers": { "idle": true, "wave": true, "nope": false, "outside": false, "zero": false, "{\"name\":\"wave\"}": false }
+  },
+  { "name": "オブジェクトでない", "problems": [""], "json": [] },
+  { "name": "合成の数が無い", "problems": ["fr", "ip・op", "w", "h", "layers"], "json": { "v": "5.7.4" } },
+  {
+    "name": "合成の数が正しくない", "problems": ["fr", "ip・op", "w", "h", "layers"],
+    "json": { "fr": 0, "ip": 10, "op": 10, "w": -1, "h": "80", "layers": {} }
+  },
+  {
+    "name": "埋め込みでない素材", "problems": ["assets[0]", "assets[2]", "assets[3]"],
+    "json": {
+      "fr": 30, "ip": 0, "op": 60, "w": 100, "h": 80, "layers": [],
+      "assets": [
+        { "id": "img", "u": "images/", "p": "img_0.png" },
+        { "id": "ok", "e": true, "p": "data:image/webp;base64,AAAA" },
+        { "id": "svg", "e": 1, "p": "data:image/svg+xml;base64,AAAA" },
+        { "id": "url", "e": 0, "p": "data:image/png;base64,AAAA" }
+      ]
+    }
+  },
+  { "name": "assets が配列でない", "problems": ["assets"], "json": { "fr": 30, "ip": 0, "op": 60, "w": 100, "h": 80, "layers": [], "assets": {} } },
+  {
+    "name": "フォントのファイル", "problems": ["fonts.list[1].fPath"],
+    "json": {
+      "fr": 30, "ip": 0, "op": 60, "w": 100, "h": 80, "layers": [],
+      "fonts": { "list": [{ "fName": "A", "fPath": "" }, { "fName": "B", "fPath": "https://example.com/b.ttf" }] }
+    }
+  },
+  {
+    "name": "式は書かれた順に並べる", "problems": ["x", "layers[0].ks.o.x", "layers[0].ks.r.x", "layers[1].ef[0].ef[0].v.x"],
+    "json": {
+      "fr": 30, "ip": 0, "op": 60, "w": 100, "h": 80, "x": "time",
+      "layers": [
+        { "ks": { "o": { "a": 0, "k": 100, "x": "var $bm_rt = 50;" }, "r": { "a": 0, "k": 0, "x": "wiggle(1, 5)" } } },
+        { "ef": [{ "ef": [{ "v": { "a": 0, "k": 1, "x": "loopOut()" } }] }] }
+      ]
+    }
+  }
+]

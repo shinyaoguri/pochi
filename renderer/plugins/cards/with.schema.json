@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/shinyaoguri/pochi/renderer/plugins/cards/with.schema.json",
+  "title": "標準プラグイン cards の with",
+  "description": "実行中のジョブを吹き出しで描く。共通のキー (scene・character・when) のほかは読まない。知らないキーは標準 renderer が読み飛ばすので誤りにしないが、pochi validate は綴りの間違いとして指摘する。",
+  "type": "object",
+  "properties": {
+    "scene": { "description": "共通のキー。display.schema.json が見る" },
+    "character": { "description": "共通のキー。display.schema.json が見る" },
+    "when": { "description": "共通のキー。display.schema.json が見る" }
+  }
+}
