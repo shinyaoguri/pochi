@@ -106,7 +106,7 @@ func (d *decoder) integer(n *node, path string) (int64, bool) {
 
 func (d *decoder) decodeRoot(root *node) {
 	c := d.cfg
-	f := d.fields(root, "", "version", "id", "display_name", "sync", "github", "runners")
+	f := d.fields(root, "", "version", "id", "display_name", "sync", "github", "update", "runners")
 	if f == nil {
 		return
 	}
@@ -135,6 +135,16 @@ func (d *decoder) decodeRoot(root *node) {
 		if gf := d.fields(n, "github", "app_id"); gf != nil {
 			if an, ok := gf["app_id"]; ok {
 				c.GitHub.AppID, _ = d.integer(an, "github.app_id")
+			}
+		}
+	}
+
+	if n, ok := f["update"]; ok {
+		if uf := d.fields(n, "update", "version"); uf != nil {
+			if vn, ok := uf["version"]; ok {
+				c.Update.Version, _ = d.str(vn, "update.version")
+			} else {
+				d.fail("update.version", n.line, "どの版にするかを書いてください (%s・%s・v<版>)", UpdateManual, UpdateLatest)
 			}
 		}
 	}

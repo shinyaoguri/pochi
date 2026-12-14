@@ -20,6 +20,11 @@ sync:
 github:
   app_id: 1
 
+# pochi 本体の版 (省略すると手動: 新しい版が公開されても、この Mac は変わらない)。
+# 書く前に、この Mac の pochi を自動更新に対応した版へ上げておく (古い pochi はこのキーを知らず、設定全体を受け付けない)。
+# update:
+#   version: latest              # 最新の版に追従する。v0.3.1 のように書くとその版に固定、manual で手動
+
 # この Mac に置くランナー。置かないあいだは空の列 (runners: []) にしておく。
 runners: []
 # runners:

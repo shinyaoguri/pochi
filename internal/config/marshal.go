@@ -25,6 +25,9 @@ func (c *Config) Marshal() ([]byte, error) {
 	}
 	fmt.Fprintf(&b, "sync:\n  interval: %s\n", formatInterval(c.Sync.Interval))
 	fmt.Fprintf(&b, "github:\n  app_id: %d\n", c.GitHub.AppID)
+	if c.Update.Version != "" {
+		fmt.Fprintf(&b, "update:\n  version: %s\n", yamlString(c.Update.Version))
+	}
 	if len(c.Runners) == 0 {
 		// キーごと省くことは許していない (空の列は「pochi が作ったランナーをすべて外す」の意味)
 		b.WriteString("runners: []\n")

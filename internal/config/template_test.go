@@ -60,3 +60,24 @@ func TestTemplateRunnerExampleIsValid(t *testing.T) {
 		t.Errorf("雛形の例から読めた設定がおかしい: %+v", cfg.Runners)
 	}
 }
+
+// 雛形の pochi.yaml にコメントで載せた update の例も、コメントを外せばそのまま読める (docs/decisions/0045)。
+func TestTemplateUpdateExampleIsValid(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "templates", "config", FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, rest, found := strings.Cut(string(data), "# update:\n")
+	if !found {
+		t.Fatal("雛形に、コメントの update の例が無い")
+	}
+	example, after, _ := strings.Cut("update:\n"+rest, "\n\n")
+	uncommented := strings.ReplaceAll(example, "\n#   ", "\n  ")
+	cfg, problems := Parse([]byte(before + uncommented + "\n\n" + after))
+	if problems != nil {
+		t.Fatalf("雛形の例が読めない:\n%v\n%s", problems, uncommented)
+	}
+	if !cfg.Update.Latest() {
+		t.Errorf("雛形の例から読めた update がおかしい: %+v", cfg.Update)
+	}
+}
