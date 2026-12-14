@@ -23,6 +23,7 @@ type Job struct {
 	// ProgramArguments は実行するコマンド。先頭は絶対パス。
 	ProgramArguments []string
 	// UserName は実行するユーザー。root は受け付けない (docs/decisions/0005)。
+	// ただ 1 つの例外は、pochi 本体の更新ジョブ (UpdateLabel。docs/decisions/0045)。
 	UserName string
 	// GroupName は実行するグループ。空なら出さない。
 	GroupName string
@@ -41,6 +42,8 @@ type Job struct {
 	ProcessType string
 	// Umask はプロセスの umask。0 なら出さない。
 	Umask fs.FileMode
+	// OnDemand なら RunAtLoad・KeepAlive を出さない (読み込んでも起動せず、kickstart されたときだけ 1 回動く)。
+	OnDemand bool
 }
 
 // labelRE はラベルに使える文字。ファイル名と launchctl の引数に入るので絞る。
@@ -61,7 +64,10 @@ func (j Job) Validate() error {
 	case "":
 		errs = append(errs, errors.New("UserName が空"))
 	case "root":
-		errs = append(errs, errors.New("root では動かさない"))
+		// 更新ジョブだけは root で動かす。中身は固定で、kickstart されたときだけ動く (docs/decisions/0045)
+		if j.Label != UpdateLabel() || !j.OnDemand {
+			errs = append(errs, errors.New("root では動かさない"))
+		}
 	}
 	if !filepath.IsAbs(j.LogPath) {
 		errs = append(errs, fmt.Errorf("ログの出力先 %q が絶対パスでない", j.LogPath))
@@ -140,10 +146,12 @@ func (j Job) Plist() ([]byte, error) {
 		}
 		w.line(1, "</dict>")
 	}
-	w.key(1, "RunAtLoad")
-	w.line(1, "<true/>")
-	w.key(1, "KeepAlive")
-	w.line(1, "<true/>")
+	if !j.OnDemand {
+		w.key(1, "RunAtLoad")
+		w.line(1, "<true/>")
+		w.key(1, "KeepAlive")
+		w.line(1, "<true/>")
+	}
 	if j.ThrottleInterval > 0 {
 		w.key(1, "ThrottleInterval")
 		w.value(1, "integer", strconv.Itoa(j.ThrottleInterval))

@@ -258,8 +258,11 @@ func (l Layout) LogPath(label string) string {
 // 管理者が sudo なしで読めるよう、誰でも読める。
 func (l Layout) LogPlacement(label string) Placement {
 	owner, group := l.User, l.Group
-	if strings.HasPrefix(label, LabelPrefix+runnerPrefix) {
+	switch {
+	case strings.HasPrefix(label, LabelPrefix+runnerPrefix):
 		owner, group = l.RunnerUser, l.RunnerGroup
+	case label == UpdateLabel():
+		owner, group = "root", "wheel"
 	}
 	return Placement{Desc: "ログファイルを用意する", Path: l.LogPath(label), Owner: owner, Group: group, Mode: 0o644}
 }
@@ -283,6 +286,49 @@ func (l Layout) InstalledLabels() ([]string, error) {
 	sort.Strings(labels)
 	return labels, nil
 }
+
+// updateName は、pochi 本体の更新ジョブのラベルの末尾 (docs/decisions/0045)。
+const updateName = "update"
+
+// UpdateLabel は、pochi 本体の更新ジョブ (`pochi update run`) の LaunchDaemon のラベル。
+func UpdateLabel() string {
+	return LabelPrefix + updateName
+}
+
+// UpdateEnvironment は、更新ジョブの中で動いていることを、子のプロセス (取り出した版の `pochi install`) に伝える環境変数。
+// install は、これがあれば更新ジョブ自身の LaunchDaemon を入れ直さない (動いている自分を launchd が止めるため)。
+const UpdateEnvironment = "POCHI_UPDATE_JOB"
+
+// UpdateJob は、pochi 本体の更新ジョブの LaunchDaemon の定義を返す (docs/decisions/0045)。bin は pochi のバイナリの絶対パス。
+// root で動く、pochi の唯一の LaunchDaemon。中身は固定で、_pochi から渡るのは要求の版 (UpdateRequestPath) だけ。
+// RunAtLoad も KeepAlive も付けず、`pochi update start` が kickstart したときだけ 1 回動く (動いている間の kickstart は何もしない)。
+func (l Layout) UpdateJob(bin string) Job {
+	label := UpdateLabel()
+	return Job{
+		Label:            label,
+		ProgramArguments: []string{bin, updateName, "run"},
+		UserName:         "root",
+		GroupName:        "wheel",
+		WorkingDirectory: "/",
+		Environment:      l.environment("root", "/var/root", map[string]string{UpdateEnvironment: "1"}),
+		LogPath:          l.LogPath(label),
+		Umask:            0o022,
+		OnDemand:         true,
+	}
+}
+
+// UpdateRequestPath は、`pochi update start` が要求の版を書き、更新ジョブが読むファイル。
+// UpdateResultPath は、更新ジョブが結果を書き、エージェントと `pochi update status` が読むファイル。
+// UpdateLockPath は、更新ジョブが重ならないよう握るファイル。
+// どれもログの置き場 (LogDir) に置く。root の所有で、隠しユーザーもジョブも中の名前を差し替えられない
+// (docs/decisions/0028 の更新中の印と同じ理由)。誰でも読めるので、結果は sudo なしで見られる。
+func (l Layout) UpdateRequestPath() string { return filepath.Join(l.LogDir, "update-request") }
+
+// UpdateResultPath は UpdateRequestPath を参照。
+func (l Layout) UpdateResultPath() string { return filepath.Join(l.LogDir, "update-result.json") }
+
+// UpdateLockPath は UpdateRequestPath を参照。
+func (l Layout) UpdateLockPath() string { return filepath.Join(l.LogDir, "update.lock") }
 
 // AgentLabel はエージェントの LaunchDaemon のラベル。
 func AgentLabel() string {

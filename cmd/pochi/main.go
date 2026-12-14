@@ -104,6 +104,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runInstall(fs.Args()[1:], stdout, stderr)
 	case "uninstall":
 		return runUninstall(fs.Args()[1:], stdout, stderr)
+	case "update":
+		return runUpdate(fs.Args()[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "pochi: 未知のサブコマンド %q\n", cmd)
 		usage(stderr, fs)
@@ -122,6 +124,7 @@ func usage(w io.Writer, fs *flag.FlagSet) {
   install   pochi を /usr/local/bin に root の所有で置く (setup の段の 1 つ。sudo ./pochi install)
   init      この Mac を初期設定する (setup の段の 1 つ。pochi init --help)
   uninstall pochi init と pochi install の逆を行う (pochi uninstall --help)
+  update    設定リポジトリで選んだ版への、pochi 本体の更新の結果を見る (pochi update status)
   agent     常駐エージェントを起動し、状態を配る (pochi agent --help)
   validate  設定リポジトリを検査する (pochi validate --help)
   doctor    この Mac の設定の抜けを調べる (警告だけで、何も変えない。--workflows で移す前のワークフローを診断する)

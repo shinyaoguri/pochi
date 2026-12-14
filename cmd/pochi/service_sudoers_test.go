@@ -47,8 +47,9 @@ func TestServiceInstallAgentPlacesSudoers(t *testing.T) {
 		t.Errorf("計画に sudoers の文面が出ない:\n%s", stdout)
 	}
 
-	// 入れ終えたあとは何もしない
+	// 入れ終えたあとは何もしない (更新ジョブも一緒に入っている。docs/decisions/0045)
 	cmd.loaded[agentLabel] = ""
+	cmd.loaded[service.UpdateLabel()] = ""
 	cmd.calls = nil
 	code, stdout, _ = svcRun(deps, "install", "agent")
 	if code != exitOK || !strings.Contains(stdout, "変更はありません") || len(cmd.mutations()) != 0 {

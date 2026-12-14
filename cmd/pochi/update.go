@@ -1,0 +1,449 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+	"unicode"
+
+	"github.com/shinyaoguri/pochi/internal/dist"
+	"github.com/shinyaoguri/pochi/internal/selfupdate"
+	"github.com/shinyaoguri/pochi/internal/service"
+)
+
+// 設定リポジトリから pochi 本体を更新する仕組みの root の側 (docs/decisions/0045)。
+//
+//   - `pochi update start v<版>`: エージェントが sudoers の規則で root として呼ぶ。要求を書いて更新ジョブを kickstart するだけ
+//   - `pochi update run`: 更新ジョブ (root の LaunchDaemon) の中身。取得・署名と照合の確認・install --dry-run・busy の確認・install
+//   - `pochi update status`: 最後の結果を表示する。sudo は要らない
+
+const updateUsage = `pochi update — 設定リポジトリで選んだ版へ、pochi 本体を更新する仕組みの root の側 (docs/decisions/0045)
+
+使い方:
+  pochi update status
+
+  sudo pochi update start v<版>   … 更新を要求する (ふつうはエージェントが呼ぶ。人が打ってもよい)
+  sudo pochi update run           … 更新ジョブの中身 (LaunchDaemon が動かす)
+
+どの版にするかは、この Mac の設定リポジトリの pochi.yaml の update.version に書く。
+取得元は pochi のリリースに固定で、署名と SHA256SUMS を確かめた版だけを置く。
+結果は /Library/Logs/pochi/update-result.json に、更新ジョブの出力は /Library/Logs/pochi/update.log に残る。
+`
+
+// updateDetailMax は、結果の detail に残す文字数の上限。
+const updateDetailMax = 300
+
+// updateDeps は `pochi update` がマシンに触るところ。テストで差し替える。
+type updateDeps struct {
+	goos    string
+	euid    int
+	layout  service.Layout
+	version string
+	now     func() time.Time
+	// releases は取得元 (dist.Client。取得元のリポジトリは dist が固定で持つ)。
+	releases    setupReleases
+	busyRunners func(ctx context.Context) ([]string, error)
+	mkdirTemp   func() (string, error)
+	removeAll   func(path string) error
+	// output は argv を実行し、標準出力を返す (取り出した版の --version と update --help)。
+	output func(ctx context.Context, argv []string) (string, error)
+	// runStep は argv を実行し、出力を stdout・stderr へつなぐ (install --dry-run と install)。
+	runStep func(ctx context.Context, argv []string, stdout, stderr io.Writer) error
+	// kickstart は、更新ジョブの LaunchDaemon を起こす (動いていれば何もしない)。
+	kickstart func(ctx context.Context) error
+	// lock は、更新ジョブが重ならないよう握る。握れなければ ok が false。
+	lock func(path string) (unlock func(), ok bool, err error)
+	// exists は、path にファイルがあるかを返す (更新中の印)。
+	exists func(path string) (bool, error)
+}
+
+func newUpdateDeps() updateDeps {
+	return updateDeps{
+		goos:        runtime.GOOS,
+		euid:        os.Geteuid(),
+		layout:      service.DefaultLayout(),
+		version:     version,
+		now:         time.Now,
+		releases:    &dist.Client{},
+		busyRunners: agentBusyRunners,
+		mkdirTemp:   func() (string, error) { return os.MkdirTemp("", "pochi-update-") },
+		removeAll:   os.RemoveAll,
+		output: func(ctx context.Context, argv []string) (string, error) {
+			out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).Output()
+			return string(out), err
+		},
+		runStep: func(ctx context.Context, argv []string, stdout, stderr io.Writer) error {
+			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+			cmd.Stdout, cmd.Stderr = stdout, stderr
+			return cmd.Run()
+		},
+		kickstart: func(ctx context.Context) error {
+			out, err := exec.CommandContext(ctx, "/bin/launchctl", "kickstart", "system/"+service.UpdateLabel()).CombinedOutput()
+			if err != nil {
+				return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+			}
+			return nil
+		},
+		lock:   flockFile,
+		exists: fileExists,
+	}
+}
+
+// runUpdate は `pochi update` の入口。
+func runUpdate(args []string, stdout, stderr io.Writer) int {
+	return updateMain(context.Background(), newUpdateDeps(), args, stdout, stderr)
+}
+
+func updateMain(ctx context.Context, deps updateDeps, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		w := stdout
+		if len(args) == 0 {
+			w = stderr
+		}
+		fmt.Fprint(w, updateUsage)
+		if len(args) == 0 {
+			return exitUsage
+		}
+		return exitOK
+	}
+	sub, rest := args[0], args[1:]
+	flags := flag.NewFlagSet("pochi update "+sub, flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() {}
+	if err := flags.Parse(rest); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprint(stdout, updateUsage)
+			return exitOK
+		}
+		return exitUsage
+	}
+	switch sub {
+	case "status":
+		if flags.NArg() > 0 {
+			fmt.Fprintf(stderr, "pochi update status: 余分な引数 %q\n", flags.Args())
+			return exitUsage
+		}
+		return updateStatus(deps, stdout, stderr)
+	case "start":
+		if flags.NArg() != 1 {
+			fmt.Fprintf(stderr, "pochi update start: 版を 1 つ渡してください (例: v0.3.1)\n\n%s", updateUsage)
+			return exitUsage
+		}
+		return updateStart(ctx, deps, flags.Arg(0), stdout, stderr)
+	case "run":
+		if flags.NArg() > 0 {
+			fmt.Fprintf(stderr, "pochi update run: 余分な引数 %q\n", flags.Args())
+			return exitUsage
+		}
+		return updateRun(ctx, deps, stdout, stderr)
+	}
+	fmt.Fprintf(stderr, "pochi update: 未知のサブコマンド %q\n\n%s", sub, updateUsage)
+	return exitUsage
+}
+
+// parseStartVersion は、`update start` の版を読む。sudoers の規則 (service.UpdateStartPattern) と同じく、v を付けた 3 桁だけを受け付ける。
+func parseStartVersion(s string) (string, error) {
+	v, ok := strings.CutPrefix(s, "v")
+	if !ok || !dist.IsRelease(v) {
+		return "", fmt.Errorf("版 %q を読めません (v を付けた 3 桁にする。例: v0.3.1)", s)
+	}
+	return v, nil
+}
+
+// updateStart は、要求を書いて更新ジョブを起こし、すぐ返る。取得も検証もしない (更新ジョブが行う)。
+func updateStart(ctx context.Context, deps updateDeps, arg string, stdout, stderr io.Writer) int {
+	target, err := parseStartVersion(arg)
+	if err != nil {
+		fmt.Fprintf(stderr, "pochi update start: %v\n", err)
+		return exitUsage
+	}
+	if deps.goos != "darwin" {
+		fmt.Fprintln(stderr, "pochi update start: macOS でだけ使えます")
+		return exitError
+	}
+	if deps.euid != 0 {
+		fmt.Fprintln(stderr, "pochi update start: root で実行してください (sudo pochi update start …)")
+		return exitError
+	}
+	req := selfupdate.Request{Version: target, RequestedAt: deps.now().UTC()}
+	if err := selfupdate.WriteRequest(deps.layout.UpdateRequestPath(), req); err != nil {
+		fmt.Fprintf(stderr, "pochi update start: %v\n", err)
+		return exitError
+	}
+	if err := deps.kickstart(ctx); err != nil {
+		fmt.Fprintf(stderr, "pochi update start: 更新ジョブ (%s) を起こせません: %v\n更新ジョブが入っていなければ、sudo pochi setup で入れ直してください\n", service.UpdateLabel(), err)
+		return exitError
+	}
+	fmt.Fprintf(stdout, "v%s への更新を要求しました。結果は pochi update status で確かめられます\n", target)
+	return exitOK
+}
+
+// updateRun は更新ジョブの中身 (docs/decisions/0045 の「更新ジョブが行うこと」)。
+// 結果は結果のファイルに書く。Applied・Deferred なら 0、Failed なら 1 で終わる (終了コードはログのためだけのもの)。
+func updateRun(ctx context.Context, deps updateDeps, stdout, stderr io.Writer) int {
+	if deps.euid != 0 {
+		fmt.Fprintln(stderr, "pochi update run: root で実行してください")
+		return exitError
+	}
+	l := deps.layout
+	unlock, ok, err := deps.lock(l.UpdateLockPath())
+	if err != nil {
+		fmt.Fprintf(stderr, "pochi update run: %v\n", err)
+		return exitError
+	}
+	if !ok {
+		fmt.Fprintln(stdout, "pochi update run: 別の更新ジョブが動いているので、何もせずに終わります")
+		return exitOK
+	}
+	defer unlock()
+
+	req, err := selfupdate.ReadRequest(l.UpdateRequestPath())
+	if err != nil {
+		fmt.Fprintf(stderr, "pochi update run: 要求を読めません: %v\n", err)
+		return exitError
+	}
+	prev, _, err := selfupdate.ReadResult(l.UpdateResultPath())
+	if err != nil {
+		// 壊れた結果は、無いものとして上書きする (回数は数え直しになる)
+		fmt.Fprintf(stderr, "pochi update run: 前の結果を読めません (上書きします): %v\n", err)
+	}
+	res := selfupdate.Result{Target: req.Version, From: deps.version, Outcome: selfupdate.Running, StartedAt: deps.now().UTC()}
+	write := func() {
+		if err := selfupdate.WriteResult(l.UpdateResultPath(), res); err != nil {
+			fmt.Fprintf(stderr, "pochi update run: 結果を書けません: %v\n", err)
+		}
+	}
+	// 回数は、同じ版で続けて失敗・見送りになった数。running のまま止まったものも 1 回と数える
+	attempts := 0
+	if prev.Target == req.Version && prev.Outcome != selfupdate.Applied {
+		attempts = prev.Attempts
+	}
+	res.Attempts = attempts
+	write()
+
+	fmt.Fprintf(stdout, "== pochi update run: v%s へ (いまは %s) %s\n", req.Version, displayVersion(deps.version), res.StartedAt.Format(time.RFC3339))
+	outcome, reason, detail := applyUpdate(ctx, deps, req.Version, stdout, stderr)
+	res.Outcome, res.Reason, res.Detail = outcome, reason, oneLine(detail)
+	res.FinishedAt = deps.now().UTC()
+	if outcome == selfupdate.Applied {
+		res.Attempts = 0
+	} else {
+		res.Attempts = attempts + 1
+	}
+	write()
+	switch outcome {
+	case selfupdate.Applied:
+		fmt.Fprintf(stdout, "v%s が動いています\n", req.Version)
+		return exitOK
+	case selfupdate.Deferred:
+		fmt.Fprintf(stdout, "見送りました (%s): %s\n", reason, res.Detail)
+		return exitOK
+	}
+	fmt.Fprintf(stderr, "更新できませんでした (%s): %s\n", reason, res.Detail)
+	return exitError
+}
+
+// applyUpdate は、target を取得して確かめ、置く。何を返しても、置かなかったか戻したなら、動いている版は変わっていない。
+func applyUpdate(ctx context.Context, deps updateDeps, target string, stdout, stderr io.Writer) (selfupdate.Outcome, selfupdate.Reason, string) {
+	failed := func(reason selfupdate.Reason, format string, a ...any) (selfupdate.Outcome, selfupdate.Reason, string) {
+		return selfupdate.Failed, reason, fmt.Sprintf(format, a...)
+	}
+	if target == deps.version {
+		return selfupdate.Applied, "", "もともとその版"
+	}
+
+	// 1. 取得元は dist が固定で持つ pochi のリリース。署名と SHA256SUMS を確かめてから取り出す
+	// 配布物がそろっているか (Release.Check) は、Fetch が最初に確かめる
+	rel, err := deps.releases.Tag(ctx, target)
+	var bin string
+	if err == nil {
+		var dir string
+		if dir, err = deps.mkdirTemp(); err != nil {
+			return failed(selfupdate.ReasonUnavailable, "配布物を置く一時ディレクトリを作れない: %v", err)
+		}
+		defer deps.removeAll(dir)
+		fmt.Fprintf(stdout, "v%s の配布物を取り、署名と %s を確かめます\n", target, dist.SumsName)
+		bin, err = deps.releases.Fetch(ctx, rel, dir)
+	}
+	if err != nil {
+		return failed(fetchReason(err), "%v", err)
+	}
+
+	// 2. 取り出したものが求めた版で、この Mac で動き、update を持つこと (持たない版へ移ると、自動更新で戻れなくなる)
+	out, err := deps.output(ctx, []string{bin, "--version"})
+	if err != nil {
+		return failed(selfupdate.ReasonUnsupported, "取り出した v%s の pochi をこの Mac で起動できない: %v", target, err)
+	}
+	if got := strings.TrimSpace(out); got != "pochi "+target {
+		return failed(selfupdate.ReasonBroken, "取り出した pochi の版が %q で、v%s ではない (配布物の取り違え)", got, target)
+	}
+	if _, err := deps.output(ctx, []string{bin, "update", "--help"}); err != nil {
+		return failed(selfupdate.ReasonUnsupported, "v%s の pochi は自動更新 (pochi update) を持たないので移らない (移ると、この Mac は手でしか戻せない)", target)
+	}
+
+	// 3. install でできない移行が要る版 (旧構成など) は、ここで止まる (docs/decisions/0028)
+	var errBuf bytes.Buffer
+	if err := deps.runStep(ctx, []string{bin, "install", "--dry-run"}, stdout, io.MultiWriter(stderr, &errBuf)); err != nil {
+		return failed(selfupdate.ReasonNeedsSetup, "v%s の pochi install --dry-run が止まった (この Mac で sudo pochi setup が要る): %s", target, lastLine(errBuf.String(), err))
+	}
+
+	// 4. 置き換える直前に、ジョブを実行中のランナーが無いことを確かめ直す。確かめられなければ見送る
+	busy, err := deps.busyRunners(ctx)
+	switch {
+	case err != nil:
+		return selfupdate.Deferred, selfupdate.ReasonBusy, fmt.Sprintf("エージェントの状態を読めないので、ジョブを実行中か確かめられない: %v", err)
+	case len(busy) > 0:
+		return selfupdate.Deferred, selfupdate.ReasonBusy, "ジョブを実行中のランナーがある: " + strings.Join(busy, ", ")
+	}
+
+	// 5. 取り出した版の install が、置く・エージェントを起こし直す・確かめる・だめなら戻す (#124)
+	fmt.Fprintf(stdout, "\n確かめました。v%s の pochi install で置きます\n", target)
+	errBuf.Reset()
+	installErr := deps.runStep(ctx, []string{bin, "install"}, stdout, io.MultiWriter(stderr, &errBuf))
+
+	// 6. 置いた結果を、置き場のバイナリの版と更新中の印で見分ける
+	l := deps.layout
+	pending, perr := deps.exists(installPendingPath(l))
+	now, verr := deps.output(ctx, []string{l.BinPath, "--version"})
+	now = strings.TrimPrefix(strings.TrimSpace(now), "pochi ")
+	switch {
+	case installErr == nil && verr == nil && now == target && perr == nil && !pending:
+		return selfupdate.Applied, "", ""
+	case perr != nil || pending:
+		return failed(selfupdate.ReasonStuck, "更新中の印 %s が残っている (エージェントが止まっていることがある。sudo pochi setup で直す): %s", installPendingPath(l), lastLine(errBuf.String(), installErr))
+	case verr == nil && now == deps.version:
+		return failed(selfupdate.ReasonRolledBack, "v%s のエージェントが動かず、v%s に戻した: %s", target, deps.version, lastLine(errBuf.String(), installErr))
+	}
+	return failed(selfupdate.ReasonStuck, "置いたあとの版が分からない (%q, %v): %s", now, verr, lastLine(errBuf.String(), installErr))
+}
+
+// fetchReason は、取得の誤りを結果の理由にする。
+func fetchReason(err error) selfupdate.Reason {
+	switch {
+	case errors.Is(err, dist.ErrNotFound):
+		return selfupdate.ReasonNotFound
+	case errors.Is(err, dist.ErrBroken):
+		return selfupdate.ReasonBroken
+	}
+	// GitHub に届かない・想定外の応答は、待てば通りうるものとして扱う
+	return selfupdate.ReasonUnavailable
+}
+
+// lastLine は、出力の最後の空でない行を返す。無ければ err を文にする。
+func lastLine(out string, err error) string {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if line := strings.TrimSpace(lines[i]); line != "" {
+			return line
+		}
+	}
+	if err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+// oneLine は、結果に残す detail を 1 行の、長さの上限までの文にする (制御文字は空白に替える)。
+func oneLine(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, strings.TrimSpace(s))
+	if r := []rune(s); len(r) > updateDetailMax {
+		s = string(r[:updateDetailMax]) + "…"
+	}
+	return s
+}
+
+// updateStatus は、最後の要求と結果を表示する。
+func updateStatus(deps updateDeps, stdout, stderr io.Writer) int {
+	l := deps.layout
+	fmt.Fprintf(stdout, "この pochi の版: %s\n", displayVersion(deps.version))
+	res, ok, err := selfupdate.ReadResult(l.UpdateResultPath())
+	if err != nil {
+		fmt.Fprintf(stderr, "pochi update status: %v\n", err)
+		return exitError
+	}
+	if req, err := selfupdate.ReadRequest(l.UpdateRequestPath()); err == nil && (!ok || req.RequestedAt.After(res.StartedAt)) {
+		fmt.Fprintf(stdout, "要求: v%s (%s。更新ジョブがまだ結果を書いていない)\n", req.Version, req.RequestedAt.Local().Format(time.DateTime))
+	}
+	if !ok {
+		fmt.Fprintln(stdout, "結果: まだ更新したことがありません (設定リポジトリの pochi.yaml の update.version で版を選ぶ)")
+		return exitOK
+	}
+	fmt.Fprintf(stdout, "最後の結果: v%s へ %s", res.Target, outcomeText(res.Outcome))
+	if res.Reason != "" {
+		fmt.Fprintf(stdout, " (%s)", res.Reason)
+	}
+	fmt.Fprintf(stdout, "。%s から。開始 %s", displayVersion(res.From), res.StartedAt.Local().Format(time.DateTime))
+	if !res.FinishedAt.IsZero() {
+		fmt.Fprintf(stdout, "、終了 %s", res.FinishedAt.Local().Format(time.DateTime))
+	}
+	fmt.Fprintln(stdout)
+	if res.Detail != "" {
+		fmt.Fprintf(stdout, "  %s\n", res.Detail)
+	}
+	if res.Attempts > 0 {
+		fmt.Fprintf(stdout, "  同じ版で続けて %d 回\n", res.Attempts)
+	}
+	switch {
+	case res.Outcome == selfupdate.Failed && !res.Reason.Retryable():
+		fmt.Fprintf(stdout, "この版はもう自動では試しません。設定で別の版を選ぶか、この Mac で sudo pochi setup を実行してください。ログ: %s\n", l.LogPath(service.UpdateLabel()))
+	case res.Outcome == selfupdate.Failed || res.Outcome == selfupdate.Deferred:
+		fmt.Fprintln(stdout, "時間をおいて、エージェントがもう一度要求します")
+	}
+	return exitOK
+}
+
+func outcomeText(o selfupdate.Outcome) string {
+	switch o {
+	case selfupdate.Running:
+		return "更新中"
+	case selfupdate.Applied:
+		return "適用済み"
+	case selfupdate.Deferred:
+		return "見送り"
+	case selfupdate.Failed:
+		return "失敗"
+	}
+	return string(o)
+}
+
+// flockFile は path を作って排他ロックを握る。ほかが握っていれば ok が false。
+func flockFile(path string) (unlock func(), ok bool, err error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		return nil, false, fmt.Errorf("ロック %s を開けない: %w", path, err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, false, nil
+		}
+		return nil, false, fmt.Errorf("ロック %s を握れない: %w", path, err)
+	}
+	return func() { f.Close() }, true, nil
+}
+
+// fileExists は path があるかを返す。確かめられなければ誤り。
+func fileExists(path string) (bool, error) {
+	_, err := os.Lstat(path)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, os.ErrNotExist):
+		return false, nil
+	}
+	return false, err
+}
