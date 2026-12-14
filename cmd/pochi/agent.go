@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -132,6 +133,7 @@ func runAgent(args []string, stdout, stderr io.Writer) int {
 //
 // マシン側の設定 (pochi init が書く machine.json) があれば、設定リポジトリとの同期・API による補完・リコンサイルもつなぐ
 // (agent_wiring.go。docs/decisions/0026)。無ければ hook と負荷だけを配る (開発と、表示側の作業に使う)。
+// あるのに読めない・配線を作れないときは、hook と負荷を配りながら 30 秒ごとに読み直し、直ったら同期を始める。
 // `--config-dir` を渡したときは、マシン側の設定があっても読まず、手元のディレクトリだけを使う。
 func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("pochi agent", flag.ContinueOnError)
@@ -178,11 +180,26 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 		stateOptions.Agent = &protocol.Agent{Version: version, StartedAt: deps.clock.now()}
 	}
 	model := state.New(stateOptions)
-	displayDir := func() string { return "" }
-	var wire *wiring
+	// wire は、設定の同期・API の補完・リコンサイルの配線。作れるまで nil。起動時に作れなかったときは、
+	// 読み直しのゴルーチンがあとで 1 度だけ入れるので、読む側は毎回 Load する (#148)
+	var wire atomic.Pointer[wiring]
+	displayDir := func() string {
+		if w := wire.Load(); w != nil {
+			return w.displayDir()
+		}
+		return ""
+	}
 	// initialized は、pochi init が済んだマシンか。設定の抜けを調べるのはこのときだけ
 	initialized := false
 	lanPort := 0 // マシン側の設定が、別の端末から見せることにしているポート
+	// retry は、マシン側の設定を読み直すか。起動時に読めなかった・配線を作れなかったときだけ読み直す
+	// (machine.json が無いときは、pochi init がエージェントを起こし直す。docs/decisions/0026)
+	retry := false
+	wireProblems := newRepeated(logger, "", "マシン側の設定を読み直し、設定の同期を始めます")
+	announce := func(m machine.Machine) {
+		logger.Printf("マシン %s (organization %s) として、設定リポジトリ %s/%s の %s と同期します",
+			m.ID, m.Org, m.ConfigRepo.Owner, m.ConfigRepo.Name, m.ConfigRepo.Branch)
+	}
 	switch {
 	case *configDir != "":
 		cfg, err := config.LoadDir(*configDir)
@@ -199,26 +216,20 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 	case deps.layout.MachineFile == "":
 		// マシン側の設定の場所が渡されていない (テスト)。hook と負荷だけを配る
 	default:
-		m, err := machine.Load(deps.layout.MachineFile)
+		w, m, err := loadWiring(deps, model, logger)
 		initialized = !errors.Is(err, machine.ErrNotInitialized)
+		lanPort = m.LANPort
 		switch {
 		case errors.Is(err, machine.ErrNotInitialized):
 			logger.Printf("マシン側の設定がありません (pochi init が済んでいません)。job hook と負荷だけを配ります")
 		case err != nil:
-			// 落ちると launchd が起こし直し続けるだけなので、状態に出して hook と負荷を配り続ける
-			logger.Printf("マシン側の設定を読めません。job hook と負荷だけを配ります: %v", err)
+			// 落ちると launchd が起こし直し続けるだけなので、状態に出して hook と負荷を配り続け、直るのを待つ
+			wireProblems.report(err)
 			model.SetSync(protocol.Sync{Status: protocol.SyncError})
+			retry = true
 		default:
-			lanPort = m.LANPort
-			if wire, err = newWiring(deps, m, model, logger); err != nil {
-				logger.Printf("設定の同期を始められません。job hook と負荷だけを配ります: %v", err)
-				model.SetSync(protocol.Sync{Status: protocol.SyncError})
-				wire = nil
-			} else {
-				displayDir = wire.displayDir
-				logger.Printf("マシン %s (organization %s) として、設定リポジトリ %s/%s の %s と同期します",
-					m.ID, m.Org, m.ConfigRepo.Owner, m.ConfigRepo.Name, m.ConfigRepo.Branch)
-			}
+			wire.Store(w)
+			announce(m)
 		}
 	}
 
@@ -294,8 +305,25 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 		})
 	}
 	run(func() { model.Run(ctx) })
-	if wire != nil {
-		wire.start(ctx, run)
+	if w := wire.Load(); w != nil {
+		w.start(ctx, run)
+	}
+	if retry {
+		run(func() {
+			w, m, ok := retryWiring(ctx, deps.clock, func() (*wiring, machine.Machine, error) {
+				return loadWiring(deps, model, logger)
+			}, wireProblems)
+			if !ok {
+				return
+			}
+			// 部品を動かしてから見せる (動く前の部品へ、hook のイベントを渡さない)
+			w.start(ctx, run)
+			wire.Store(w)
+			announce(m)
+			if m.LANPort != 0 && m.LANPort != lanPort {
+				logger.Printf("別の端末からの閲覧 (ポート %d) は、エージェントを起こし直すと有効になります", m.LANPort)
+			}
+		})
 	}
 	if initialized && deps.doctor != nil {
 		run(func() { watchDoctor(ctx, deps.doctor, deps.clock, model, logger) })
@@ -320,11 +348,11 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 			events, err := reader.Poll()
 			hookErrors.report(err)
 			model.ApplyHookEvents(events)
-			if wire != nil {
-				wire.observe(events)
+			if w := wire.Load(); w != nil {
+				w.observe(events)
 				// 部品は値が変わると合図を出す (確かめた時刻だけが進んだときも)。ここでの読み直しは、
 				// 合図を出さない値が混じっても写し漏らさないための安全網 (docs/decisions/0026)
-				wire.refresh()
+				w.refresh()
 			}
 			latest := sampler.Latest()
 			if latest != nil {

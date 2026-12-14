@@ -29,6 +29,10 @@ import (
 // (状態モデルが表示に使う 10 分より短い。こちらはランナーを止める根拠なので、厳しくする)。
 const activityFreshFor = 2 * time.Minute
 
+// machineRetryInterval は、起動時にマシン側の設定を読めなかった・配線を作れなかったときに、読み直す間隔。
+// トークンの取得元を作り直す間隔 (authRetryInterval) に合わせる (docs/decisions/0026)。
+const machineRetryInterval = authRetryInterval
+
 // agentClock は、配線する部品に渡す時計。ゼロ値の項目は、それぞれの部品の既定 (実時間) になる。
 // テストで実時間を待たないために差し替える。
 type agentClock struct {
@@ -42,6 +46,45 @@ func (c agentClock) now() time.Time {
 		return c.Now()
 	}
 	return time.Now()
+}
+
+func (c agentClock) after(d time.Duration) <-chan time.Time {
+	if c.After != nil {
+		return c.After(d)
+	}
+	return time.After(d)
+}
+
+// loadWiring は、マシン側の設定を読み、配線を作る。誤りは、どちらで止まったかと、その間どう動くかを添えた 1 文にする
+// (そのままログに出す)。machine.json が無ければ、誤りは machine.ErrNotInitialized を包む。
+// m は、読めたマシン側の設定 (配線を作れなかったときも入る)。
+func loadWiring(deps agentDeps, model *state.Model, logger *log.Logger) (w *wiring, m machine.Machine, err error) {
+	m, err = machine.Load(deps.layout.MachineFile)
+	if err != nil {
+		return nil, machine.Machine{}, fmt.Errorf("マシン側の設定を読めません。job hook と負荷だけを配り、%d 秒ごとに読み直します: %w", int(machineRetryInterval/time.Second), err)
+	}
+	if w, err = newWiring(deps, m, model, logger); err != nil {
+		return nil, m, fmt.Errorf("設定の同期を始められません。job hook と負荷だけを配り、%d 秒ごとに読み直します: %w", int(machineRetryInterval/time.Second), err)
+	}
+	return w, m, nil
+}
+
+// retryWiring は、配線を作れるまで machineRetryInterval ごとに try を呼び直し、作れた配線を返す
+// (起動時にマシン側の設定を読めなかった・配線を作れなかったときに使う。#148)。
+// 同じ失敗が続く間は problems に 1 度だけ記録し、直ったらそのことも記録する。ctx が終わると ok が false で戻る。
+func retryWiring(ctx context.Context, clock agentClock, try func() (*wiring, machine.Machine, error), problems *repeated) (w *wiring, m machine.Machine, ok bool) {
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, machine.Machine{}, false
+		case <-clock.after(machineRetryInterval):
+		}
+		w, m, err := try()
+		problems.report(err)
+		if err == nil {
+			return w, m, true
+		}
+	}
 }
 
 // wiring は、設定の同期 (configsync)・API の補完 (jobinfo)・リコンサイル (reconcile) を、状態モデルへつなぐ
