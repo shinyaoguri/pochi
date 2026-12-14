@@ -128,6 +128,8 @@ sudo ./pochi setup --org <org>
 pochi を `/usr/local/bin` に root の所有で置くのは、ランナーの導入とエージェントによる増減に使う sudo の許可 (`/etc/sudoers.d/pochi`) が、
 pochi が root の所有で、途中のディレクトリも管理者以外が書けない場所にあるときにだけ置けるためです。
 Homebrew (`/opt/homebrew/bin`) や `go install` で入れた pochi では、初期設定が何も変えずに止まります。
+`/usr/local/bin` そのものの所有者や権限が変えられているとき (管理者の所有・グループが書ける) と、sudo が 1.9.10 より古いときも止まります。
+これらは pochi を置き直しても直りません。pochi は共有のディレクトリを変えないので、表示された対象のパスと確かめる条件に従い、この Mac の管理者が直すかを決めます。
 
 同じ Mac で setup や init が動いている間に重ねて実行すると、後から実行した方は何もせずに止まります。
 
