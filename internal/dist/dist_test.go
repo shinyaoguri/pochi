@@ -83,10 +83,14 @@ type fakeGitHub struct {
 	// key は、SHA256SUMS に署名する鍵。sig が空でなければ、署名の代わりにそれを配る。
 	key ed25519.PrivateKey
 	sig string
+	// app は、配る表示アプリの配布物。appSizeOverride が 0 でなければ、リリースの情報に載せる大きさ。omitApp は、リリースに載せない。
+	app             []byte
+	appSizeOverride int64
+	omitApp         bool
 }
 
 func newFakeGitHub(t *testing.T, tags ...string) *fakeGitHub {
-	f := &fakeGitHub{tags: tags, archive: makeArchive(t, tarEntry{name: "pochi", body: "binary"}), key: newKey(t)}
+	f := &fakeGitHub{tags: tags, archive: makeArchive(t, tarEntry{name: "pochi", body: "binary"}), key: newKey(t), app: makeAppZip(t, validApp()...)}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.Close)
 	return f
@@ -98,8 +102,14 @@ func (f *fakeGitHub) release(tag string) map[string]any {
 		size = f.sizeOverride
 	}
 	assets := []map[string]any{
-		{"name": "pochi-app-macos-arm64.zip", "size": 10, "browser_download_url": f.URL + "/dl/app.zip"},
 		{"name": ArchiveName, "size": size, "browser_download_url": f.URL + "/dl/" + tag + "/" + ArchiveName},
+	}
+	if !f.omitApp {
+		appSize := int64(len(f.app))
+		if f.appSizeOverride != 0 {
+			appSize = f.appSizeOverride
+		}
+		assets = append(assets, map[string]any{"name": AppArchiveName, "size": appSize, "browser_download_url": f.URL + "/dl/" + tag + "/" + AppArchiveName})
 	}
 	if !f.omitSums {
 		assets = append(assets, map[string]any{"name": SumsName, "size": 100, "browser_download_url": f.URL + "/dl/" + tag + "/" + SumsName})
@@ -143,6 +153,8 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		switch filepath.Base(r.URL.Path) {
 		case ArchiveName:
 			w.Write(f.archive)
+		case AppArchiveName:
+			w.Write(f.app)
 		case SumsName:
 			fmt.Fprint(w, f.sumsBody())
 		case SigName:
@@ -164,7 +176,7 @@ func (f *fakeGitHub) sumsBody() string {
 	if f.sums != "" {
 		return f.sums
 	}
-	return sha(f.archive) + "  " + ArchiveName + "\n" + strings.Repeat("0", 64) + "  pochi-app-macos-arm64.zip\n"
+	return sha(f.archive) + "  " + ArchiveName + "\n" + sha(f.app) + "  " + AppArchiveName + "\n"
 }
 
 // client は、偽の GitHub を指し、その署名の鍵を信頼する Client。

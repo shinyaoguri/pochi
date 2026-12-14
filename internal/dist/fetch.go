@@ -29,25 +29,7 @@ func (c *Client) Fetch(ctx context.Context, rel Release, dir string) (string, er
 	if err := rel.Check(); err != nil {
 		return "", err
 	}
-	var sums bytes.Buffer
-	if _, err := c.download(ctx, rel.SumsURL, SumsName, &sums, maxSumsSize, -1); err != nil {
-		return "", err
-	}
-	var sig bytes.Buffer
-	if _, err := c.download(ctx, rel.SigURL, SigName, &sig, maxSigSize, -1); err != nil {
-		return "", err
-	}
-	keys := c.Keys
-	if keys == nil {
-		var err error
-		if keys, err = TrustedKeys(); err != nil {
-			return "", fmt.Errorf("%w: %w", err, ErrBroken)
-		}
-	}
-	if err := VerifySSHSignature(keys, SignatureNamespace, sums.Bytes(), sig.Bytes()); err != nil {
-		return "", err
-	}
-	want, err := sumFor(sums.Bytes(), ArchiveName)
+	want, err := c.verifiedSum(ctx, rel, ArchiveName)
 	if err != nil {
 		return "", err
 	}
@@ -68,6 +50,30 @@ func (c *Client) Fetch(ctx context.Context, rel Release, dir string) (string, er
 		return "", fmt.Errorf("dist: %s の SHA-256 が %s (%s では %s): %w", ArchiveName, got, SumsName, want, ErrBroken)
 	}
 	return extract(archive, dir)
+}
+
+// verifiedSum は rel の SHA256SUMS とその署名を取り、署名を確かめてから、name の行の SHA-256 を返す。
+// 署名を確かめる前の SHA256SUMS は使わない。
+func (c *Client) verifiedSum(ctx context.Context, rel Release, name string) (string, error) {
+	var sums bytes.Buffer
+	if _, err := c.download(ctx, rel.SumsURL, SumsName, &sums, maxSumsSize, -1); err != nil {
+		return "", err
+	}
+	var sig bytes.Buffer
+	if _, err := c.download(ctx, rel.SigURL, SigName, &sig, maxSigSize, -1); err != nil {
+		return "", err
+	}
+	keys := c.Keys
+	if keys == nil {
+		var err error
+		if keys, err = TrustedKeys(); err != nil {
+			return "", fmt.Errorf("%w: %w", err, ErrBroken)
+		}
+	}
+	if err := VerifySSHSignature(keys, SignatureNamespace, sums.Bytes(), sig.Bytes()); err != nil {
+		return "", err
+	}
+	return sumFor(sums.Bytes(), name)
 }
 
 // download は u の中身を w に書き、SHA-256 (16 進) を返す。limit バイトより大きければ誤り。
