@@ -40,7 +40,13 @@ func fullSnapshot() protocol.Snapshot {
 		CheckedAt: ptr(time.Date(2026, 12, 2, 12, 35, 0, 0, time.UTC)),
 	}
 	s.Doctor = &protocol.Doctor{Warnings: []string{"filevault", "firewall"}}
-	s.Agent = &protocol.Agent{Version: "0.3.0", StartedAt: time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)}
+	s.Agent = &protocol.Agent{
+		Version: "0.3.0", StartedAt: time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC),
+		Update: &protocol.Update{
+			Mode: protocol.UpdatePinned, Target: ptr("0.3.1"), Status: protocol.UpdateHeld,
+			Last: &protocol.UpdateResult{Target: "0.3.1", Outcome: "failed", Reason: ptr("broken"), At: time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)},
+		},
+	}
 	return s
 }
 
@@ -168,6 +174,49 @@ func TestVocabularyMatchesSchema(t *testing.T) {
 		s := fullSnapshot()
 		s.Sync.Status = v
 		check("sync.status "+string(v), s)
+	}
+	for _, v := range protocol.UpdateModes() {
+		s := fullSnapshot()
+		s.Agent.Update.Mode = v
+		check("agent.update.mode "+string(v), s)
+	}
+	for _, v := range protocol.UpdateStatuses() {
+		s := fullSnapshot()
+		s.Agent.Update.Status = v
+		check("agent.update.status "+string(v), s)
+	}
+}
+
+// agent.update も v1 にあとから足したので、無くても null でもスキーマに合う。載せるなら、キーは省かない。
+func TestAgentUpdateInSchema(t *testing.T) {
+	schema := schematest.LoadSnapshot(t)
+	update := func(change func(u map[string]any)) func(snap map[string]any) {
+		return func(snap map[string]any) { change(snap["agent"].(map[string]any)["update"].(map[string]any)) }
+	}
+	for name, change := range map[string]func(map[string]any){
+		"古いエージェント (update が無い)": func(snap map[string]any) { delete(snap["agent"].(map[string]any), "update") },
+		"null": func(snap map[string]any) { snap["agent"].(map[string]any)["update"] = nil },
+		"手動":   update(func(u map[string]any) { u["mode"], u["target"], u["status"], u["last"] = "manual", nil, "idle", nil }),
+		"適用済み": update(func(u map[string]any) {
+			u["last"] = map[string]any{"target": "0.3.1", "outcome": "applied", "reason": nil, "at": "2026-12-02T08:00:00Z"}
+		}),
+		"知らない理由": update(func(u map[string]any) { u["last"].(map[string]any)["reason"] = "これから足される理由" }),
+	} {
+		if problems := schema.ValidateStrict(changedSnapshot(t, change)); len(problems) > 0 {
+			t.Errorf("%s: 弾かれた: %v", name, problems)
+		}
+	}
+	for name, change := range map[string]func(map[string]any){
+		"target を省いた":  update(func(u map[string]any) { delete(u, "target") }),
+		"知らない status":  update(func(u map[string]any) { u["status"] = "done" }),
+		"知らない mode":    update(func(u map[string]any) { u["mode"] = "v0.3.1" }),
+		"知らない outcome": update(func(u map[string]any) { u["last"].(map[string]any)["outcome"] = "ok" }),
+		"時刻が無い":        update(func(u map[string]any) { delete(u["last"].(map[string]any), "at") }),
+		"説明を載せた":       update(func(u map[string]any) { u["detail"] = "署名が合わない" }),
+	} {
+		if problems := schema.ValidateStrict(changedSnapshot(t, change)); len(problems) == 0 {
+			t.Errorf("%s: 通ってしまった", name)
+		}
 	}
 }
 

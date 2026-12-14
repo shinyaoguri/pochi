@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"runtime"
@@ -16,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/shinyaoguri/pochi/internal/dist"
+	"github.com/shinyaoguri/pochi/internal/protocol"
 	"github.com/shinyaoguri/pochi/internal/selfupdate"
 	"github.com/shinyaoguri/pochi/internal/service"
 )
@@ -64,6 +66,9 @@ type updateDeps struct {
 	lock func(path string) (unlock func(), ok bool, err error)
 	// exists は、path にファイルがあるかを返す (更新中の印)。
 	exists func(path string) (bool, error)
+	// agentUpdate は、エージェントの状態の配信 (/v1/state) の agent.update を読む (pochi update status)。
+	// エージェントが更新を扱っていなければ nil で、誤りも nil。
+	agentUpdate func(ctx context.Context) (*protocol.Update, error)
 }
 
 func newUpdateDeps() updateDeps {
@@ -95,6 +100,13 @@ func newUpdateDeps() updateDeps {
 		},
 		lock:   flockFile,
 		exists: fileExists,
+		agentUpdate: func(ctx context.Context) (*protocol.Update, error) {
+			snap, err := fetchSnapshot(ctx, &http.Client{Timeout: 2 * time.Second}, "http://"+defaultListen+"/v1/state")
+			if err != nil || snap.Agent == nil {
+				return nil, err
+			}
+			return snap.Agent.Update, nil
+		},
 	}
 }
 
@@ -132,7 +144,7 @@ func updateMain(ctx context.Context, deps updateDeps, args []string, stdout, std
 			fmt.Fprintf(stderr, "pochi update status: 余分な引数 %q\n", flags.Args())
 			return exitUsage
 		}
-		return updateStatus(deps, stdout, stderr)
+		return updateStatus(ctx, deps, stdout, stderr)
 	case "start":
 		if flags.NArg() != 1 {
 			fmt.Fprintf(stderr, "pochi update start: 版を 1 つ渡してください (例: v0.3.1)\n\n%s", updateUsage)
@@ -367,9 +379,17 @@ func oneLine(s string) string {
 }
 
 // updateStatus は、最後の要求と結果を表示する。
-func updateStatus(deps updateDeps, stdout, stderr io.Writer) int {
+func updateStatus(ctx context.Context, deps updateDeps, stdout, stderr io.Writer) int {
 	l := deps.layout
 	fmt.Fprintf(stdout, "この pochi の版: %s\n", displayVersion(deps.version))
+	switch u, err := deps.agentUpdate(ctx); {
+	case err != nil:
+		fmt.Fprintf(stdout, "エージェント: 状態を読めません (動いていないかもしれません): %v\n", err)
+	case u == nil:
+		fmt.Fprintln(stdout, "エージェント: 更新を扱っていません (pochi init が済んでいないか、自動更新を持たない版)")
+	default:
+		fmt.Fprintf(stdout, "エージェント: %s。%s\n", updateModeText(u), updateStatusText(u.Status))
+	}
 	res, ok, err := selfupdate.ReadResult(l.UpdateResultPath())
 	if err != nil {
 		fmt.Fprintf(stderr, "pochi update status: %v\n", err)
@@ -404,6 +424,41 @@ func updateStatus(deps updateDeps, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "時間をおいて、エージェントがもう一度要求します")
 	}
 	return exitOK
+}
+
+// updateModeText は、設定で選んだ更新のしかたを人が読む形にする。
+func updateModeText(u *protocol.Update) string {
+	switch u.Mode {
+	case protocol.UpdatePinned:
+		if u.Target != nil {
+			return "設定で v" + *u.Target + " に固定"
+		}
+	case protocol.UpdateLatest:
+		if u.Target != nil {
+			return "設定で最新に追従 (いまの最新は v" + *u.Target + ")"
+		}
+		return "設定で最新に追従 (最新の版をまだ調べられていない)"
+	case protocol.UpdateManual:
+		return "手動 (設定リポジトリの pochi.yaml に update.version が無いか manual)"
+	}
+	return string(u.Mode)
+}
+
+// updateStatusText は、エージェントがいま更新をどう扱っているかを人が読む形にする。
+func updateStatusText(s protocol.UpdateStatus) string {
+	switch s {
+	case protocol.UpdateIdle:
+		return "することはありません"
+	case protocol.UpdateWaiting:
+		return "ジョブを実行中のランナーが空くか、やり直しの待ち時間が過ぎるのを待っています"
+	case protocol.UpdateApplying:
+		return "更新を要求しました。更新ジョブの結果を待っています"
+	case protocol.UpdateHeld:
+		return "この版では自動で更新しません (下の結果か、手元でビルドした pochi であることが理由です)"
+	case protocol.UpdateUnknown:
+		return "適用する版か前の結果がまだ分かりません"
+	}
+	return string(s)
 }
 
 func outcomeText(o selfupdate.Outcome) string {

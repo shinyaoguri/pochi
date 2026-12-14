@@ -8,5 +8,9 @@
   "host": null,
   "sync": { "status": "syncing", "revision": null, "checkedAt": null },
   "doctor": null,
-  "agent": { "version": "0.3.0", "startedAt": "2026-12-02T09:00:00Z" }
+  "agent": {
+    "version": "0.3.0",
+    "startedAt": "2026-12-02T09:00:00Z",
+    "update": { "mode": "manual", "target": null, "status": "idle", "last": null }
+  }
 }

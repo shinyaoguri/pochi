@@ -130,7 +130,16 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
   "host": { "cpu": 0.82, "mem": 0.61, "thermal": "nominal" },
   "sync": { "status": "ok", "revision": "9b8e7d6", "checkedAt": "2026-12-02T12:35:00Z" },
   "doctor": { "warnings": ["filevault", "firewall"] },
-  "agent": { "version": "0.3.0", "startedAt": "2026-12-02T09:00:00Z" }
+  "agent": {
+    "version": "0.3.0",
+    "startedAt": "2026-12-02T09:00:00Z",
+    "update": {
+      "mode": "pinned",
+      "target": "0.3.0",
+      "status": "idle",
+      "last": { "target": "0.3.0", "outcome": "applied", "reason": null, "at": "2026-12-02T08:59:40Z" }
+    }
+  }
 }
 ```
 
@@ -181,6 +190,16 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
 - `agent` は、この snapshot を配っているエージェントのプロセス。`version` は pochi の版 (`pochi --version` と同じで、先頭の v は付けない。
   版の分からないビルドは `0.0.0`)、`startedAt` はプロセスが動き始めた時刻。`pochi install` が、起こし直したあとに目的の版が動き始めたかを
   確かめるのに使う ([ADR-0028](../decisions/0028-distribution-and-uninstall.md))。renderer は使わなくてよい。エージェントは必ず埋め、`null` になるのはエージェントの外で組み立てた snapshot (テストの fixture など) だけ。v1 にあとから足したので、古いエージェントの snapshot には無い
+- `agent.update` は、設定リポジトリの `update.version` による pochi 本体の更新の様子 ([ADR-0045](../decisions/0045-managed-update.md)・[設定リポジトリで更新する](../guide/update.md))。
+  renderer は使わなくてよい。マシン側の設定が無い・`--config-dir`・macOS 以外など、更新を扱わない動かし方では `null`。v1 にあとから足したので、古いエージェントの snapshot には無い。`null` でなければ、下のキーはどれも省かない
+  - `mode` は `manual` (`update` が無いか `manual`) / `pinned` (`vX.Y.Z`) / `latest`
+  - `target` は適用する版 (先頭の v は付けない)。手動のときと、`latest` で最新の版をまだ調べられていないときは `null`
+  - `status` はエージェントがいま更新をどう扱っているか: `idle` (することが無い: 手動・適用する版が動いている・最新がいまより古い) /
+    `waiting` (ジョブを実行中のランナーが空くのか、やり直しの待ち時間が過ぎるのを待っている) / `applying` (要求した・更新ジョブが動いている) /
+    `held` (この版では自動で要求しない: やり直さない失敗・手元のビルド) / `unknown` (適用する版か前の結果がまだ分からない)
+  - `last` は更新ジョブの最後の結果 (まだ 1 度も更新していなければ `null`)。`target` は要求された版、`outcome` は `running` / `applied` / `deferred` / `failed`、
+    `reason` は `deferred`・`failed` の種類 (ADR-0045 の表。それ以外は `null`。種類は増えることがある)、`at` は終わった時刻 (`running` の間は始まった時刻)。
+    エラーの文言は載せない (知りたい人がその Mac で `pochi update status` を打つ)
 
 ### 誰のジョブか
 

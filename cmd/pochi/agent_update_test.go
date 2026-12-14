@@ -1,0 +1,301 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shinyaoguri/pochi/internal/config"
+	"github.com/shinyaoguri/pochi/internal/protocol"
+	"github.com/shinyaoguri/pochi/internal/selfupdate"
+	"github.com/shinyaoguri/pochi/internal/service"
+	"github.com/shinyaoguri/pochi/internal/state"
+)
+
+// updaterFixture は、エージェントの更新の判断を、時計・設定・結果のファイル・GitHub・sudo を差し替えて動かす。
+type updaterFixture struct {
+	t        *testing.T
+	now      time.Time
+	version  string // update.version (空なら update を書かない)
+	noConfig bool
+	busy     bool
+
+	latest    string
+	latestErr error
+	latests   int
+
+	requestErr error
+	requests   []string
+
+	result    *selfupdate.Result
+	resultErr error
+	pending   *selfupdate.Request
+
+	model *state.Model
+	logs  bytes.Buffer
+	u     *selfUpdater
+}
+
+func newUpdaterFixture(t *testing.T, version string) *updaterFixture {
+	f := &updaterFixture{t: t, now: time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC), version: version, latest: "0.4.0"}
+	f.model = state.New(state.Options{Agent: &protocol.Agent{Version: "0.3.0", StartedAt: f.now}})
+	deps := &selfUpdateDeps{
+		current: "0.3.0",
+		latest: func(context.Context) (string, error) {
+			f.latests++
+			return f.latest, f.latestErr
+		},
+		request: func(_ context.Context, bin, v string) error {
+			f.requests = append(f.requests, bin+" "+v)
+			return f.requestErr
+		},
+		result:  func() (*selfupdate.Result, error) { return f.result, f.resultErr },
+		pending: func() (*selfupdate.Request, error) { return f.pending, nil },
+	}
+	cfg := func() *config.Config {
+		if f.noConfig {
+			return nil
+		}
+		return &config.Config{Update: config.Update{Version: f.version}}
+	}
+	f.u = newSelfUpdater(deps, "/usr/local/bin/pochi", cfg, f.model, agentClock{Now: func() time.Time { return f.now }}, log.New(&f.logs, "", 0))
+	f.u.busy = func() bool { return f.busy }
+	return f
+}
+
+func (f *updaterFixture) tick() *protocol.Update {
+	f.t.Helper()
+	f.u.tick(context.Background())
+	return f.model.Snapshot().Agent.Update
+}
+
+func (f *updaterFixture) wantUpdate(got *protocol.Update, mode protocol.UpdateMode, target string, status protocol.UpdateStatus) {
+	f.t.Helper()
+	if got == nil {
+		f.t.Fatal("agent.update が null")
+	}
+	gotTarget := ""
+	if got.Target != nil {
+		gotTarget = *got.Target
+	}
+	if got.Mode != mode || gotTarget != target || got.Status != status {
+		f.t.Errorf("agent.update = {%s %q %s}、want {%s %q %s}\nログ:\n%s", got.Mode, gotTarget, got.Status, mode, target, status, f.logs.String())
+	}
+}
+
+// 正常な更新: 固定した版を、sudoers の規則に書いたパスで要求する。
+func TestSelfUpdaterRequestsPinned(t *testing.T) {
+	f := newUpdaterFixture(t, "v0.3.1")
+	f.wantUpdate(f.tick(), protocol.UpdatePinned, "0.3.1", protocol.UpdateApplying)
+	if want := []string{"/usr/local/bin/pochi 0.3.1"}; !slices.Equal(f.requests, want) {
+		t.Errorf("要求 = %q、want %q", f.requests, want)
+	}
+	if !strings.Contains(f.logs.String(), "v0.3.1 へ更新するよう要求しました") {
+		t.Errorf("要求したことを記録しない:\n%s", f.logs.String())
+	}
+
+	// 更新ジョブが要求を書き取ったあとは、結果を待つ
+	f.pending = &selfupdate.Request{Version: "0.3.1", RequestedAt: f.now}
+	f.now = f.now.Add(time.Minute)
+	f.wantUpdate(f.tick(), protocol.UpdatePinned, "0.3.1", protocol.UpdateApplying)
+	if len(f.requests) != 1 {
+		t.Errorf("結果を待たずに要求し直した: %q", f.requests)
+	}
+}
+
+// 見送り: 手動・設定が無い・同じ版・busy では要求しない。
+func TestSelfUpdaterHolds(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(f *updaterFixture)
+		mode   protocol.UpdateMode
+		target string
+		status protocol.UpdateStatus
+	}{
+		"update を書かない": {change: func(f *updaterFixture) { f.version = "" }, mode: protocol.UpdateManual, status: protocol.UpdateIdle},
+		"manual":       {change: func(f *updaterFixture) { f.version = config.UpdateManual }, mode: protocol.UpdateManual, status: protocol.UpdateIdle},
+		"設定がまだ無い":      {change: func(f *updaterFixture) { f.noConfig = true }, mode: protocol.UpdateManual, status: protocol.UpdateIdle},
+		"同じ版":          {change: func(f *updaterFixture) { f.version = "v0.3.0" }, mode: protocol.UpdatePinned, target: "0.3.0", status: protocol.UpdateIdle},
+		"ランナーが busy":   {change: func(f *updaterFixture) { f.busy = true }, mode: protocol.UpdatePinned, target: "0.3.1", status: protocol.UpdateWaiting},
+		"最新が古い":        {change: func(f *updaterFixture) { f.version, f.latest = config.UpdateLatest, "0.2.9" }, mode: protocol.UpdateLatest, target: "0.2.9", status: protocol.UpdateIdle},
+		"やり直さない失敗": {
+			change: func(f *updaterFixture) {
+				f.result = &selfupdate.Result{Target: "0.3.1", Outcome: selfupdate.Failed, Reason: selfupdate.ReasonBroken, Attempts: 1, FinishedAt: f.now.Add(-24 * time.Hour)}
+			},
+			mode: protocol.UpdatePinned, target: "0.3.1", status: protocol.UpdateHeld,
+		},
+		"結果のファイルを読めない": {
+			change: func(f *updaterFixture) { f.resultErr = errors.New("壊れている") },
+			mode:   protocol.UpdatePinned, target: "0.3.1", status: protocol.UpdateUnknown,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newUpdaterFixture(t, "v0.3.1")
+			tc.change(f)
+			f.wantUpdate(f.tick(), tc.mode, tc.target, tc.status)
+			if len(f.requests) > 0 {
+				t.Errorf("要求した: %q", f.requests)
+			}
+		})
+	}
+}
+
+// 結果のファイルの中身を、detail を除いて snapshot に載せる。
+func TestSelfUpdaterShowsLastResult(t *testing.T) {
+	f := newUpdaterFixture(t, "v0.3.1")
+	f.result = &selfupdate.Result{Target: "0.3.1", From: "0.3.0", Outcome: selfupdate.Failed, Reason: selfupdate.ReasonRolledBack,
+		Detail: "起動しなかった", Attempts: 1, StartedAt: f.now.Add(-2 * time.Hour), FinishedAt: f.now.Add(-time.Hour)}
+	got := f.tick()
+	if got.Last == nil || got.Last.Target != "0.3.1" || got.Last.Outcome != "failed" || got.Last.Reason == nil || *got.Last.Reason != "rolled-back" ||
+		!got.Last.At.Equal(f.now.Add(-time.Hour)) {
+		t.Errorf("last = %+v", got.Last)
+	}
+
+	// 動いている間は、始まった時刻を載せる。理由は null
+	f.result = &selfupdate.Result{Target: "0.3.1", Outcome: selfupdate.Running, StartedAt: f.now.Add(-time.Minute)}
+	got = f.tick()
+	if got.Last == nil || got.Last.Reason != nil || !got.Last.At.Equal(f.now.Add(-time.Minute)) || got.Status != protocol.UpdateApplying {
+		t.Errorf("動いている間の update = %+v (last %+v)", got, got.Last)
+	}
+}
+
+// latest は、最新を 6 時間ごとに調べる。調べられなければ 30 分後に調べ直し、その間は unknown。
+func TestSelfUpdaterLatest(t *testing.T) {
+	f := newUpdaterFixture(t, config.UpdateLatest)
+	f.latestErr = errors.New("届かない")
+	f.wantUpdate(f.tick(), protocol.UpdateLatest, "", protocol.UpdateUnknown)
+	f.now = f.now.Add(29 * time.Minute)
+	f.tick()
+	if f.latests != 1 {
+		t.Errorf("30 分たつ前に調べ直した (%d 回)", f.latests)
+	}
+
+	f.latestErr = nil
+	f.now = f.now.Add(time.Minute)
+	f.wantUpdate(f.tick(), protocol.UpdateLatest, "0.4.0", protocol.UpdateApplying)
+	if f.latests != 2 || !slices.Equal(f.requests, []string{"/usr/local/bin/pochi 0.4.0"}) {
+		t.Errorf("調べた回数 %d、要求 %q", f.latests, f.requests)
+	}
+
+	f.latest = "0.5.0"
+	f.now = f.now.Add(updateLatestEvery - time.Minute)
+	f.tick()
+	if f.latests != 2 {
+		t.Errorf("6 時間たつ前に調べ直した (%d 回)", f.latests)
+	}
+	f.now = f.now.Add(time.Minute)
+	f.tick()
+	if f.latests != 3 || f.requests[len(f.requests)-1] != "/usr/local/bin/pochi 0.5.0" {
+		t.Errorf("6 時間後に調べ直さない (%d 回、要求 %q)", f.latests, f.requests)
+	}
+}
+
+// 要求 (sudo) に失敗したら、30 分は要求し直さない。
+func TestSelfUpdaterRequestFailure(t *testing.T) {
+	f := newUpdaterFixture(t, "v0.3.1")
+	f.requestErr = errors.New("sudo が許していない")
+	f.wantUpdate(f.tick(), protocol.UpdatePinned, "0.3.1", protocol.UpdateWaiting)
+	f.now = f.now.Add(updateRequestRetry - time.Minute)
+	f.wantUpdate(f.tick(), protocol.UpdatePinned, "0.3.1", protocol.UpdateWaiting)
+	if len(f.requests) != 1 {
+		t.Errorf("30 分たつ前に要求し直した: %q", f.requests)
+	}
+	if n := strings.Count(f.logs.String(), "sudo が許していない"); n != 1 {
+		t.Errorf("同じ失敗を %d 回記録した:\n%s", n, f.logs.String())
+	}
+	f.requestErr = nil
+	f.now = f.now.Add(time.Minute)
+	f.wantUpdate(f.tick(), protocol.UpdatePinned, "0.3.1", protocol.UpdateApplying)
+	if len(f.requests) != 2 {
+		t.Errorf("30 分たっても要求し直さない: %q", f.requests)
+	}
+}
+
+// 待っている間は、毎分は記録しない。
+func TestSelfUpdaterLogsChangesOnly(t *testing.T) {
+	f := newUpdaterFixture(t, "v0.3.1")
+	f.busy = true
+	for range 5 {
+		f.tick()
+		f.now = f.now.Add(updateTick)
+	}
+	if n := strings.Count(f.logs.String(), "\n"); n != 1 {
+		t.Errorf("%d 行記録した:\n%s", n, f.logs.String())
+	}
+}
+
+// エージェントとしてつなぐと、snapshot の agent.update が埋まる。つながなければ null。
+func TestAgentWiresSelfUpdate(t *testing.T) {
+	f := newUpdaterFixture(t, "v0.3.1")
+	ctx, cancel := context.WithCancel(context.Background())
+	changed, stop := f.model.Subscribe()
+	defer stop()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.u.run(ctx)
+	}()
+	select {
+	case <-changed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("agent.update が埋まらない")
+	}
+	cancel()
+	<-done
+	if u := f.model.Snapshot().Agent.Update; u == nil || u.Mode != protocol.UpdatePinned {
+		t.Errorf("agent.update = %+v", u)
+	}
+}
+
+// sudo は、許されているかを確かめてから、規則と同じ形で呼ぶ。
+func TestSudoUpdateStart(t *testing.T) {
+	cmd := &updateCommander{}
+	if err := sudoUpdateStart(context.Background(), cmd, "/usr/bin/sudo", "/usr/local/bin/pochi", "0.3.1"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"/usr/bin/sudo -n -l /usr/local/bin/pochi update start v0.3.1",
+		"/usr/bin/sudo -n /usr/local/bin/pochi update start v0.3.1",
+	}
+	if !slices.Equal(cmd.calls, want) {
+		t.Errorf("呼んだもの = %q、want %q", cmd.calls, want)
+	}
+	if !regexp.MustCompile(`^` + service.UpdateStartPattern + `$`).MatchString(strings.TrimPrefix(want[1], "/usr/bin/sudo -n /usr/local/bin/pochi ")) {
+		t.Error("呼ぶ引数が sudoers の規則に合わない")
+	}
+
+	cmd = &updateCommander{fail: "-l"}
+	if err := sudoUpdateStart(context.Background(), cmd, "/usr/bin/sudo", "/usr/local/bin/pochi", "0.3.1"); err == nil || !strings.Contains(err.Error(), "許していない") {
+		t.Errorf("断られたのに %v", err)
+	}
+	if len(cmd.calls) != 1 {
+		t.Errorf("断られたのに実行した: %q", cmd.calls)
+	}
+
+	for _, tc := range []struct{ bin, version string }{
+		{"pochi", "0.3.1"}, {"/usr/local/bin/../bin/pochi", "0.3.1"}, {"/usr/local/bin/pochi", "0.0.0"}, {"/usr/local/bin/pochi", "0.3.1 run"},
+	} {
+		cmd := &updateCommander{}
+		if err := sudoUpdateStart(context.Background(), cmd, "/usr/bin/sudo", tc.bin, tc.version); err == nil || len(cmd.calls) > 0 {
+			t.Errorf("%q %q: 誤り %v、呼んだもの %q", tc.bin, tc.version, err, cmd.calls)
+		}
+	}
+}
+
+type updateCommander struct {
+	calls []string
+	fail  string
+}
+
+func (c *updateCommander) Run(_ context.Context, argv []string) ([]byte, error) {
+	c.calls = append(c.calls, strings.Join(argv, " "))
+	if c.fail != "" && slices.Contains(argv, c.fail) {
+		return nil, &service.ExitError{Argv: argv, Code: 1}
+	}
+	return nil, nil
+}

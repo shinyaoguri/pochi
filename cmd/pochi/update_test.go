@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/shinyaoguri/pochi/internal/dist"
+	"github.com/shinyaoguri/pochi/internal/protocol"
 	"github.com/shinyaoguri/pochi/internal/selfupdate"
 	"github.com/shinyaoguri/pochi/internal/service"
 )
@@ -49,6 +50,9 @@ type updateFixture struct {
 	deps   updateDeps
 	layout service.Layout
 	rel    *updateReleases
+	// agentUpdate と agentErr は、エージェントの状態の配信が返す agent.update。
+	agentUpdate *protocol.Update
+	agentErr    error
 	// fetchedVersion は取り出した pochi が名乗る版 (空なら求めた版)。noUpdate は update を持たない。startErr は起動できない。
 	fetchedVersion string
 	noUpdate       bool
@@ -120,7 +124,8 @@ func newUpdateFixture(t *testing.T) *updateFixture {
 			}
 			return f.installErr
 		},
-		kickstart: func(context.Context) error { f.kicked++; return f.kickErr },
+		kickstart:   func(context.Context) error { f.kicked++; return f.kickErr },
+		agentUpdate: func(context.Context) (*protocol.Update, error) { return f.agentUpdate, f.agentErr },
 		lock: func(string) (func(), bool, error) {
 			if f.locked {
 				return nil, false, nil
@@ -380,6 +385,34 @@ func TestUpdateStatus(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("%q が無い:\n%s", want, out.String())
 		}
+	}
+}
+
+// status は、エージェントの見立て (agent.update) も出す。届かなくても、結果のファイルは出す。
+func TestUpdateStatusShowsAgent(t *testing.T) {
+	target := "0.3.1"
+	for name, tc := range map[string]struct {
+		update *protocol.Update
+		err    error
+		want   string
+	}{
+		"固定":     {update: &protocol.Update{Mode: protocol.UpdatePinned, Target: &target, Status: protocol.UpdateWaiting}, want: "エージェント: 設定で v0.3.1 に固定。ジョブを実行中のランナーが空くか"},
+		"最新":     {update: &protocol.Update{Mode: protocol.UpdateLatest, Status: protocol.UpdateUnknown}, want: "最新の版をまだ調べられていない)。適用する版か前の結果がまだ分かりません"},
+		"手動":     {update: &protocol.Update{Mode: protocol.UpdateManual, Status: protocol.UpdateIdle}, want: "エージェント: 手動 ("},
+		"扱っていない": {want: "エージェント: 更新を扱っていません"},
+		"届かない":   {err: errors.New("connection refused"), want: "エージェント: 状態を読めません (動いていないかもしれません): connection refused"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newUpdateFixture(t)
+			f.agentUpdate, f.agentErr = tc.update, tc.err
+			var out bytes.Buffer
+			if code := updateMain(context.Background(), f.deps, []string{"status"}, &out, &out); code != exitOK {
+				t.Errorf("code %d", code)
+			}
+			if !strings.Contains(out.String(), tc.want) || !strings.Contains(out.String(), "まだ更新したことがありません") {
+				t.Errorf("%q が無い:\n%s", tc.want, out.String())
+			}
+		})
 	}
 }
 

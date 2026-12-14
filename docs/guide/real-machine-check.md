@@ -417,6 +417,21 @@ sudo pochi setup
 - [ ] ランナーがジョブを実行している間の `sudo pochi setup` が、ランナーの名前を出して何も変えずに止まる `[0039]`
 - [ ] ネットワークを切った状態で、「GitHub に届かないか、一時的に応答しません」と出て、何も変えずに止まる。`--version <いまの版>` なら、ネットワークが無くても取得の段を飛ばす `[0039]`
 
+### 設定リポジトリからの更新
+
+署名付きで、`pochi update` を持つ版が 2 つ以上リリースされてから行う (古い方を入れておく)。手順は [update.md](update.md)。
+
+- [ ] `sudo cat /etc/sudoers.d/pochi` に `update start` の規則がある。`sudo launchctl print system/io.github.shinyaoguri.pochi.update` が root で、起動していない (`RunAtLoad` なし) `[0045]`
+- [ ] `sudo -u _pochi sudo -n -l /usr/local/bin/pochi update start v9.9.9` が許され (終了コード 0。`-l` なので実行はしない)、`update start latest`・`update run`・`update start v1.2.3 x` は断られる `[0045]`
+- [ ] 設定の `update.version` を新しい版にすると、1〜2 分で `pochi update status` が「適用済み」になり、`pochi --version` と `/v1/state` の `agent.version` がその版になる。
+  `agent.update` が `pinned`・その版・`idle` になる。`/Library/Logs/pochi/update.log` に取得から確かめるまでが残る `[0045]`
+- [ ] 更新ジョブの中の `pochi install` がエージェントを起こし直しても、更新ジョブ自身は止まらずに結果を書き終える (`update-result.json` が `applied` で、`finishedAt` がある) `[0045]`
+- [ ] ランナーがジョブを実行している間に版を変えると、エージェントは要求せず `agent.update.status` が `waiting` のまま。ジョブが終わってから 1〜2 分で更新される。ジョブは止まらない `[0045]`
+- [ ] `update.version` を古い版に固定すると、その版へ戻る。`latest` にすると最新の版へ上がり、最新がいまより古ければ下げない `[0045]`
+- [ ] 存在しない版 (`v9.9.9`) に固定すると、`not-found` で失敗し、30 分あけて要求し直す (`update.log` の時刻)。`agent.update.status` は待っている間 `waiting` `[0045]`
+- [ ] `agent` の起動直後に `os.Exit(1)` するように書き換えた版 (署名は試験用の鍵。`allowed_signers` にその鍵を足してビルドした pochi で試す) へは、`rolled-back` で前の版へ戻り、その版をもう要求しない (`held`) `[0045]`
+- [ ] ネットワークを切った状態では、`unavailable` で何も置かずに今の版のまま動き続ける `[0045]`
+
 ## 9. 取り除く
 
 ```bash

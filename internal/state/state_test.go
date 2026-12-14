@@ -134,6 +134,55 @@ func TestAgent(t *testing.T) {
 	}
 }
 
+// 更新の様子は agent に載せる。同じ値では知らせず、snapshot を書き換えてもモデルの値は変わらない。agent が無ければ載らない。
+func TestSetUpdate(t *testing.T) {
+	jst := time.FixedZone("JST", 9*60*60)
+	m := New(Options{Agent: &protocol.Agent{Version: "0.3.0", StartedAt: time.Date(2026, 12, 2, 18, 0, 0, 0, jst),
+		Update: &protocol.Update{Mode: protocol.UpdateLatest}}})
+	if u := m.Snapshot().Agent.Update; u != nil {
+		t.Fatalf("SetUpdate の前に update = %+v (Options の値は使わない)", u)
+	}
+	changed, cancel := m.Subscribe()
+	defer cancel()
+	target, reason := "0.3.1", "broken"
+	in := &protocol.Update{Mode: protocol.UpdatePinned, Target: &target, Status: protocol.UpdateHeld,
+		Last: &protocol.UpdateResult{Target: "0.3.1", Outcome: "failed", Reason: &reason, At: time.Date(2026, 12, 2, 19, 0, 0, 500_000_000, jst)}}
+	m.SetUpdate(in)
+	select {
+	case <-changed:
+	default:
+		t.Fatal("SetUpdate で知らせない")
+	}
+	target, reason = "書き換え", "書き換え"
+	got := m.Snapshot().Agent.Update
+	if got == nil || *got.Target != "0.3.1" || *got.Last.Reason != "broken" || !got.Last.At.Equal(time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)) || got.Last.At.Location() != time.UTC {
+		t.Fatalf("update = %+v (last %+v)", got, got.Last)
+	}
+	*got.Target = "書き換え"
+	if v := *m.Snapshot().Agent.Update.Target; v != "0.3.1" {
+		t.Errorf("snapshot を書き換えるとモデルの値が変わった: %q", v)
+	}
+
+	again, broken := "0.3.1", "broken"
+	m.SetUpdate(&protocol.Update{Mode: protocol.UpdatePinned, Target: &again, Status: protocol.UpdateHeld,
+		Last: &protocol.UpdateResult{Target: "0.3.1", Outcome: "failed", Reason: &broken, At: time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)}})
+	select {
+	case <-changed:
+		t.Error("同じ値でも知らせた")
+	default:
+	}
+	m.SetUpdate(nil)
+	if u := m.Snapshot().Agent.Update; u != nil {
+		t.Errorf("nil にしても update = %+v", u)
+	}
+
+	noAgent := New(Options{})
+	noAgent.SetUpdate(in)
+	if a := noAgent.Snapshot().Agent; a != nil {
+		t.Errorf("agent が無いのに agent = %+v", a)
+	}
+}
+
 func TestMachineAndSyncAndHost(t *testing.T) {
 	f := newFixture(t)
 	f.m.SetMachine("mac-mini-1", "")
