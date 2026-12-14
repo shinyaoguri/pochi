@@ -5,6 +5,7 @@
 採用 (2026-12-14)。#136。[0005](0005-security-baseline.md) の採らない対策「表示専用のユーザーを分ける」「キオスクの厳しいロック」を、
 専用ユーザーのセッションに限って改める。[0029](0029-display-app-shell.md) の「終了は Esc」は、ほかのユーザーではそのまま。
 アプリの側 (キオスクの動き) と、アカウント・LaunchAgent を置く側 (`pochi display-user`) は別の PR で入れる。
+「pochi.app は置かない」と LaunchAgent の起動先は [0047](0047-managed-display-app.md) で改めた。
 実機での確かめは「まだ確かめていないこと」に残す
 
 ## 文脈
@@ -29,11 +30,11 @@
 
 ### 起動と復帰は、全ユーザー向けの LaunchAgent。アプリがユーザーを見分ける
 
-`/Library/LaunchAgents/io.github.shinyaoguri.pochi.display.plist` (root:wheel・644) を置く。
+`/Library/LaunchAgents/io.github.shinyaoguri.pochi.display-user.plist` (root:wheel・644) を置く。
 
 | キー | 値 | 理由 |
 |---|---|---|
-| `ProgramArguments` | `/Applications/pochi.app/Contents/MacOS/PochiDisplay --kiosk-user pochi-display` | |
+| `ProgramArguments` | `/Library/Application Support/pochi/pochi.app/Contents/MacOS/PochiDisplay --kiosk-user pochi-display` | pochi が置いた表示アプリ ([0047](0047-managed-display-app.md))。はじめは `/Applications/pochi.app` を指していた |
 | `LimitLoadToSessionType` | `Aqua` | ログイン画面と SSH のセッションでは動かさない |
 | `RunAtLoad` | true | ログインのたびに、人の操作なしで始める |
 | `KeepAlive` | `{SuccessfulExit: false}` | 異常終了 (クラッシュ・強制終了) だけ起こし直す |
@@ -56,10 +57,11 @@
   (kAEReallyLogOut)。デスクトップには戻さない。認証の間は全画面のウィンドウをふつうの重なり順に下げ、認証の画面を隠さない
 - `.app` の Info.plist の `PochiKioskUser` が、この動きを知る版の印。`pochi display-user on` はこれが無い `.app` では止まる
 
-### pochi.app は置かない
+### pochi.app は置かない (0047 で改めた)
 
-`pochi display-user on` は `/Applications/pochi.app` を置かず、あるか (と印) を確かめるだけにする。`.app` の取得と更新を setup に含めるかは、
-表示アプリの更新 ([0045](0045-managed-update.md) の範囲外) と合わせて別に決める (#220)。
+はじめは、`pochi display-user on` は `/Applications/pochi.app` を置かず、あるか (と印) を確かめるだけにしていた。
+[0047](0047-managed-display-app.md) で、表示専用ユーザーを使う Mac では、pochi が本体と同じ版の表示アプリを
+`/Library/Application Support/pochi/pochi.app` に置き、本体の更新に合わせて入れ替えることにした。
 
 ### 解除とアンインストールでは、アカウントを消さない
 
