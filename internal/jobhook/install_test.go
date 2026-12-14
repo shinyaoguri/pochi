@@ -12,7 +12,8 @@ func TestInstall(t *testing.T) {
 	dir := filepath.Join(root, "new", "hooks")
 	inbox := filepath.Join(root, "inbox")
 
-	scripts, err := Install(dir, inbox)
+	cleaner := "/usr/local/bin/pochi"
+	scripts, err := Install(dir, inbox, cleaner)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,6 +37,7 @@ func TestInstall(t *testing.T) {
 		if !strings.HasPrefix(got, "#!/bin/sh\n") ||
 			!strings.Contains(got, "\nPOCHI_JOBHOOK_KIND='"+kind+"'\n") ||
 			!strings.Contains(got, "\nPOCHI_JOBHOOK_INBOX='"+inbox+"'\n") ||
+			!strings.Contains(got, "\nPOCHI_JOBHOOK_CLEANER='"+cleaner+"'\n") ||
 			!strings.HasSuffix(got, hookBody) {
 			t.Errorf("%s の中身が想定と違う:\n%s", path, got[:min(len(got), 300)])
 		}
@@ -45,14 +47,14 @@ func TestInstall(t *testing.T) {
 	if err := os.WriteFile(scripts.Started, []byte("exit 1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Install(dir, inbox); err != nil {
+	if _, err := Install(dir, inbox, cleaner); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(scripts.Started)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(data) != render(Started, inbox) {
+	if string(data) != render(Started, inbox, cleaner) {
 		t.Error("配置し直しても中身が戻っていない")
 	}
 	entries, err := os.ReadDir(dir)
@@ -71,18 +73,20 @@ func TestInstallRejectsBadPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	tests := []struct {
-		name, dir, inbox string
+		name, dir, inbox, cleaner string
 	}{
-		{"置き場が相対パス", "hooks", filepath.Join(root, "events.jsonl")},
-		{"受け口が相対パス", filepath.Join(root, "hooks"), "events.jsonl"},
-		{"受け口が空", filepath.Join(root, "hooks"), ""},
-		{"置き場に改行", filepath.Join(root, "ho\noks"), filepath.Join(root, "events.jsonl")},
-		{"受け口に改行", filepath.Join(root, "hooks"), filepath.Join(root, "events\n.jsonl")},
-		{"置き場を作れない", filepath.Join(file, "hooks"), filepath.Join(root, "events.jsonl")},
+		{"片付けの pochi が相対パス", filepath.Join(root, "hooks"), filepath.Join(root, "events.jsonl"), "pochi"},
+		{"片付けの pochi に改行", filepath.Join(root, "hooks"), filepath.Join(root, "events.jsonl"), "/usr/local/bin/po\nchi"},
+		{"置き場が相対パス", "hooks", filepath.Join(root, "events.jsonl"), ""},
+		{"受け口が相対パス", filepath.Join(root, "hooks"), "events.jsonl", ""},
+		{"受け口が空", filepath.Join(root, "hooks"), "", ""},
+		{"置き場に改行", filepath.Join(root, "ho\noks"), filepath.Join(root, "events.jsonl"), ""},
+		{"受け口に改行", filepath.Join(root, "hooks"), filepath.Join(root, "events\n.jsonl"), ""},
+		{"置き場を作れない", filepath.Join(file, "hooks"), filepath.Join(root, "events.jsonl"), ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := Install(tt.dir, tt.inbox); err == nil {
+			if _, err := Install(tt.dir, tt.inbox, tt.cleaner); err == nil {
 				t.Error("エラーにならない")
 			}
 		})
@@ -96,7 +100,7 @@ func TestInstallQuotesInboxPath(t *testing.T) {
 	if err := EnsureInbox(inboxDir, -1); err != nil {
 		t.Fatal(err)
 	}
-	scripts, err := Install(filepath.Join(root, "hooks dir"), inboxDir)
+	scripts, err := Install(filepath.Join(root, "hooks dir"), inboxDir, "")
 	if err != nil {
 		t.Fatal(err)
 	}

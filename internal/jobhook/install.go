@@ -52,14 +52,22 @@ func ScriptPaths(dir string) Scripts {
 // スクリプトは受け口のディレクトリ inbox (EnsureInbox・NewReader に渡すのと同じもの) の中の、
 // ランナーのインスタンスごとのファイルへ追記する。同じ引数で何度呼んでも同じ結果になる。
 //
+// cleaner が空でなければ、追記のあとで `<cleaner> job-clean started|completed` を呼び、ジョブの作業領域を片付ける
+// (docs/decisions/0040)。開始用のスクリプトは、片付けられなければ 0 以外で終わり、そのジョブのステップを始めさせない。
+//
 // dir は無ければ作る。ランナーのディレクトリの中には置かない (actions/runner の文書が避けるよう求めている)。
-// 複数のランナーインスタンスで同じスクリプトを共有してよい (書き先は RUNNER_NAME で分かれる)。
-func Install(dir, inbox string) (Scripts, error) {
+// 複数のランナーインスタンスで同じスクリプトを共有してよい (書き先と片付ける領域は RUNNER_NAME で分かれる)。
+func Install(dir, inbox, cleaner string) (Scripts, error) {
 	if err := checkPath(dir); err != nil {
 		return Scripts{}, fmt.Errorf("jobhook: スクリプトの置き場: %w", err)
 	}
 	if err := checkPath(inbox); err != nil {
 		return Scripts{}, fmt.Errorf("jobhook: 受け口: %w", err)
+	}
+	if cleaner != "" {
+		if err := checkPath(cleaner); err != nil {
+			return Scripts{}, fmt.Errorf("jobhook: 片付けに呼ぶ pochi: %w", err)
+		}
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Scripts{}, fmt.Errorf("jobhook: スクリプトの置き場を作れない: %w", err)
@@ -69,21 +77,22 @@ func Install(dir, inbox string) (Scripts, error) {
 		path string
 		kind Kind
 	}{{scripts.Started, Started}, {scripts.Completed, Completed}} {
-		if err := writeFileAtomic(s.path, []byte(render(s.kind, inbox)), 0o755); err != nil {
+		if err := writeFileAtomic(s.path, []byte(render(s.kind, inbox, cleaner)), 0o755); err != nil {
 			return Scripts{}, fmt.Errorf("jobhook: スクリプトを書けない: %w", err)
 		}
 	}
 	return scripts, nil
 }
 
-// render は、種別と受け口を先頭で代入してから本体を続けたスクリプトを返す。
+// render は、種別と受け口と片付けに呼ぶ pochi を先頭で代入してから本体を続けたスクリプトを返す。
 // ジョブの環境に同じ名前の変数があっても、スクリプトの中の代入が勝つ。
-func render(kind Kind, inbox string) string {
+func render(kind Kind, inbox, cleaner string) string {
 	var b strings.Builder
 	b.WriteString("#!/bin/sh\n")
 	b.WriteString("# pochi が生成したファイル。手で直しても、次の配置で上書きされる\n")
 	b.WriteString("POCHI_JOBHOOK_KIND=" + shellQuote(string(kind)) + "\n")
 	b.WriteString("POCHI_JOBHOOK_INBOX=" + shellQuote(inbox) + "\n")
+	b.WriteString("POCHI_JOBHOOK_CLEANER=" + shellQuote(cleaner) + "\n")
 	b.WriteString(hookBody)
 	return b.String()
 }

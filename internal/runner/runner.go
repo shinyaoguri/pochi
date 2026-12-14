@@ -160,8 +160,8 @@ func (m *Manager) Add(ctx context.Context, spec Spec) (Instance, error) {
 		return Instance{}, err
 	}
 	// hook のスクリプトは、エージェントのユーザーの持ち物として置く (ジョブから書き換えさせない)。
-	// 中身は受け口の場所だけで決まるので、何度書いても同じになる (pochi を更新したあとの Add で新しい版に替わる)
-	if _, err := jobhook.Install(m.Layout.HooksDir, m.Layout.HookInboxDir); err != nil {
+	// 中身は受け口と pochi の場所だけで決まるので、何度書いても同じになる (pochi init と、更新したあとの Add で新しい版に替わる)
+	if err := InstallHooks(m.Layout); err != nil {
 		return Instance{}, fmt.Errorf("runner: job hooks を置けない: %w", err)
 	}
 	if m.AsRunner == nil {
@@ -172,6 +172,14 @@ func (m *Manager) Add(ctx context.Context, spec Spec) (Instance, error) {
 		return Instance{}, err
 	}
 	return m.Get(name)
+}
+
+// InstallHooks は、job hooks のスクリプトを l.HooksDir に置く (docs/decisions/0018・0040)。エージェントのユーザーとして呼ぶ。
+// hook は受け口へ追記したあと、l.BinPath の pochi (`pochi job-clean`) でジョブの作業領域を片付ける。
+// l.BinPath が空なら片付けない (テスト用の配置)。
+func InstallHooks(l service.Layout) error {
+	_, err := jobhook.Install(l.HooksDir, l.HookInboxDir, l.BinPath)
+	return err
 }
 
 // AddLocal は Add のうち、ランナーのユーザーとして行う部分: 取得・展開・登録。token は登録トークン。
@@ -266,6 +274,15 @@ func (m *Manager) claimDir(machineID string) (name, dir string, err error) {
 		}
 	}
 	return "", "", fmt.Errorf("runner: %s-1 から %s-%d まで、すべて使われている", machineID, machineID, MaxIndex)
+}
+
+// WorkDirName は、ランナーの作業ディレクトリ (ソースの取得先・`RUNNER_TEMP`・`_tool` などを置く) の、ランナーのディレクトリの中での名前。
+// config.sh の `--work` の既定で、pochi は登録のときに変えない (RegisterCommand)。
+const WorkDirName = "_work"
+
+// WorkDir は、name のランナーの作業ディレクトリを返す。
+func WorkDir(l service.Layout, name string) string {
+	return filepath.Join(l.RunnerDir(name), WorkDirName)
 }
 
 // RegisterCommand は inst を登録する config.sh の呼び出しを返す。

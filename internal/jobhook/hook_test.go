@@ -56,7 +56,7 @@ func setup(t *testing.T) (inboxDir string, scripts Scripts) {
 	if err := EnsureInbox(inboxDir, -1); err != nil {
 		t.Fatal(err)
 	}
-	scripts, err := Install(filepath.Join(root, "hooks"), inboxDir)
+	scripts, err := Install(filepath.Join(root, "hooks"), inboxDir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestHookExitsZeroWhenInboxUnwritable(t *testing.T) {
 	for _, shell := range shells(t) {
 		for i, tt := range tests {
 			t.Run(shell[0]+"/"+tt.name, func(t *testing.T) {
-				scripts, err := Install(filepath.Join(hooks, shell[0], strings.Repeat("x", i+1)), tt.inboxDir)
+				scripts, err := Install(filepath.Join(hooks, shell[0], strings.Repeat("x", i+1)), tt.inboxDir, "")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -346,7 +346,7 @@ func TestHookOddRunnerNames(t *testing.T) {
 			if err := EnsureInbox(inboxDir, -1); err != nil {
 				t.Fatal(err)
 			}
-			scripts, err := Install(filepath.Join(root, "hooks"), inboxDir)
+			scripts, err := Install(filepath.Join(root, "hooks"), inboxDir, "")
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -4,6 +4,7 @@
 
 採用 (2026-12-14)。経緯は #135。[0036](0036-separate-runner-user.md) の「ジョブの `HOME` は `/var/pochi/runner-home`」を改める。
 #135 を 3 本の PR に分けた 1 本目で、この ADR はその決定と、残りの 2 本の向きを残す。2 本目・3 本目で決めたことは、ここへ書き足す。
+2 本目 (ジョブの前後の片付け) を「[ジョブの前後の片付け](#ジョブの前後の片付け-2-本目)」に書き足した (2026-12-14)。
 **実機ではまだ確かめていない** (「まだ確かめていないこと」)
 
 ## 文脈
@@ -57,17 +58,77 @@
 - **これまでのジョブが残した中身は、自動では消さない。** 何がどのジョブのものか分からないため (#135)。ガイドに、確かめてから消してよいことを書く
 - 中に `Documents`・`Library` を作るのもやめる (作業領域の `home` に移した)。既にあるものはそのまま
 
-### 2 本目・3 本目の向き (まだ決定ではない)
+### ジョブの前後の片付け (2 本目)
 
-- **清掃** (2 本目): ジョブの終了後に作業領域の `home`・`tmp` を初期状態に戻し、次のジョブの開始前 (job-started hook。[0018](0018-job-hook-inbox.md)) にも確かめる。
-  電源断などで清掃が途中で止まっても、次のジョブのステップの前にやり直し、戻せなければそのランナーでは次のステップを始めない。
-  job-completed hook はジョブの完了前に走るので、actions/runner の後処理と競合しない時機を実機で確かめてから決める
-- **キャッシュ** (3 本目): 再利用を明示したものだけを作業領域の外に置き、容量と保存期間で回収する
+#### 時機: 終了 hook と開始 hook の両方で、同じ片付けをする
+
+actions/runner (75697f7) のソースで、job hooks が走る時機と、その前後でランナーが何をするかを確かめた。
+
+| 時機 | ランナーがすること | 根拠 |
+|---|---|---|
+| 「Set up job」 | 作業ディレクトリ `_work/<p>/<w>` を無ければ作る。`_work/_actions` を丸ごと消して action を取り直す。`_work/_temp` の中身を消す | `PipelineDirectoryManager.PrepareDirectory`・`ActionManager.PrepareActionsAsync`・`TempDirectoryManager.InitializeTempDirectory` |
+| **開始 hook** | 最初の pre-job step (「Set up runner」)。条件は `always()` で、0 以外で終わると、既定の条件 `success()` のステップは走らない | `JobExtension.InitializeJob`・公式の文書 |
+| ステップ・action の post | ユーザーのステップのあと、action の post (checkout の後片付け・cache の保存) が走る | `StepsRunner` |
+| **終了 hook** | post-job step (「Complete runner」)。条件は `always()` で、成功・失敗・キャンセルのどれでも走る。post-job step は `Stack` で、hook は「Set up job」の中で積まれ、action の post はそのあとに積まれるので、**action の post がすべて終わったあとに走る** | `JobExtension.InitializeJob` の `RegisterPostJobStep`・`ExecutionContext.PostJobSteps` |
+| 「Complete job」 | job outputs の評価、**孤児プロセスの kill** (`RUNNER_TRACKING_ID` の付いたもの) | `JobExtension.FinalizeJob` |
+| 結果の送信 | `_work/_temp` の中身を消し、結果を送る。このあとで次のジョブを受け取る | `JobRunner.CompleteJobAsync` |
+
+- ランナー自身は、終了 hook のあとで `_work/<p>`・HOME・TMPDIR を使わない (`Path.GetTempPath` と `HOME` を使うのはコンテナの機能だけで、macOS では動かない)。
+  ランナーが自分のファイルを置くのは、`_work` の直下の `_temp`・`_actions`・`_tool`・`_PipelineMapping`・`_update` と、ランナーのディレクトリの `_diag` など。
+  **終了 hook で片付けても、ランナーの後処理とは競合しない**
+- ただし、終了 hook の時点では孤児プロセス (ジョブが裏で起こして残したもの) がまだ生きていて、片付けのあとに書き足すことがある。孤児は次のジョブの前に kill されている。
+  そこで、**開始 hook でも同じ片付けをする**。強制終了・電源断で終了 hook の片付けが途中で止まったときも、ここで済む
+- 片付けは「初期状態に戻す」だけで、印 (済んだかどうかのファイル) を持たない。何度やっても同じ状態になる
+- 終了 hook: 片付けに失敗しても `exit 0` で終える (成功したジョブを失敗にしない)。原因は `::warning::` でジョブのログに出す
+- 開始 hook: 受け口への `started` の追記を先に済ませ (状態の通知は今までどおり)、そのあと片付ける。片付けられなければ、原因と直し方を `::error::` でジョブのログに出し、
+  0 以外で終える。**そのランナーでは、片付くまでジョブのステップを始めない** (ジョブは「Set up runner」で失敗になる)
+- 再起動 (電源断) だけでは片付けない。次のジョブの開始 hook が片付ける。ジョブが来るまでは、中断したときのものが残る
+
+#### 片付けるもの
+
+ランナー `<名前>` について、パスはすべて `service.Layout` から決める (ジョブの指定したパスは使わない)。
+
+| 場所 | 扱い |
+|---|---|
+| 作業領域 `/var/pochi/jobs/<名前>` | 根の中は `home`・`tmp` だけにする。`home`・`tmp` の中身を消し、`home/Documents`・`home/Library` を作り直す (すべて 0700)。無い・リンク・ファイルなら、名前だけ消して作り直す |
+| 作業ディレクトリ `/var/pochi/runners/<名前>/_work` | 直下の、ランナーが管理するもの (`_actions`・`_temp`・`_tool`・`_PipelineMapping`・`_update`) のほかを消す (ソース・成果物・`node_modules`・仮想環境)。開始 hook では、いまのジョブの作業ディレクトリ `_work/<p>/<w>` とその親は残して中身を消す (ランナーが直前に作ったもので、消すとステップが作業ディレクトリを失う) |
+| 触らないもの | ランナー本体と登録情報 (ランナーのディレクトリの `_work` 以外)・ほかのランナーの作業領域と作業ディレクトリ・`/var/pochi/runner-home`・標準環境 (#131・#132)・`_work/_tool` (キャッシュとして 3 本目で扱う) |
+
+#### 外を消さない
+
+- 消すのは `jobclean.Reset` (`internal/jobclean`) で、木を `os.Root` で開いて辿る。シンボリックリンクはたどらずリンクそのものを消し、根の外へ出る名前は拒まれる
+  (リンクを差し替える競合があっても外へ出ない)
+- 降りる前にボリューム (デバイス番号) を比べ、別のボリュームの mount 先には降りない (誤りにする)
+- ジョブのユーザー (`_pochirunner`) として動き、root では動かない。ジョブが権限を絞ったディレクトリは、自分の持ち物なので 0700 に戻してから消す。
+  それでも消せないもの (`chflags uchg` など) は誤りにして、ほかのものは消し続ける
+
+#### どのランナーを片付けるか
+
+- 共有の hook スクリプトから、隠しサブコマンド `pochi job-clean started|completed` (`/usr/local/bin/pochi`。配置のときにスクリプトの先頭へ書き込む) を呼ぶ。
+  hook はもともと `_pochirunner` として走るので sudo は使わず、sudoers も変えない。`job-clean` は、`_pochirunner` として動いていなければ止まる
+- ランナーは `RUNNER_NAME` で決める。hook の環境は、空の辞書に `runner`・`github` の文脈 (`RUNNER_NAME`・`GITHUB_WORKSPACE` など) を最後に上書きして作られ、
+  ジョブの `GITHUB_ENV` は入らない (`JobHookProvider.RunHook`・`ScriptHandler`)。**ジョブは hook の `RUNNER_NAME`・`GITHUB_WORKSPACE` を変えられない**
+- そのうえで、名前が pochi の付ける形で、印 (`runner.Manager.Get`) があり、`GITHUB_WORKSPACE` がそのランナーの作業ディレクトリの 2 段下にあることを確かめる。
+  比べるのは作業ディレクトリ同士を、リンクを解いた形で行う (ランナーは自分の場所を `/private/var/...` で持つことがある)。合わなければ何も消さない
+
+#### 既にある Mac
+
+hook スクリプトは、これまでランナーを足すとき (`runner.Manager.Add`) にしか書き直されなかった。`pochi init` の隠しユーザーの段 (`pochi setup` から毎回通る) でも置き直す。
+`.env` が指すパスは変わらず、ランナーは hook をジョブのたびに読むので、ランナーを起こし直さなくても次のジョブから効く。
+
+### 3 本目の向き (まだ決定ではない)
+
+- **キャッシュ**: 再利用を明示したものだけを作業領域の外に置き、容量と保存期間で回収する。`_work/_tool` もここで扱う
 
 ## 影響
 
 - 並行して動く 2 つのランナーのジョブは、`HOME` と `TMPDIR` を共有しなくなる。片方の `~/` に書いたものは、もう片方から見えない
-- 1 つのランナーの中では、まだジョブをまたいで残る (2 本目で片付ける)
+- 1 つのランナーの中でも、ジョブをまたいで残らない (2 本目)。先のジョブが HOME に入れたコマンド・`git config --global`・ソース・一時ファイルは、次のジョブから見えない。
+  `_work/_tool` (setup-* の action のキャッシュ) だけはまだ残る (3 本目)
+- ジョブの前後に、作業領域と作業ディレクトリを消す時間がかかる (`node_modules` が大きいほど長い)。開始 hook は、ほぼ空のものを確かめるだけで済む
+- 片付けられない状態 (消せないファイル・mount) になると、管理者が直すまで、そのランナーのジョブは「Set up runner」で失敗し続ける。直し方はジョブのログに出る
+- ランナー (.NET) のプロセスが TMPDIR に置く診断用のソケット (`dotnet-diagnostic-*`・`clr-debug-pipe-*`) も消える。ランナーに診断の道具をつなげなくなるだけで、動作には響かない
+- pochi を、`job-clean` を持たない前の版へ手で戻すと、新しい hook が呼ぶコマンドが無く、ジョブが「Set up runner」で失敗する (`sudo pochi setup` をやり直すよう表示する)
 - 更新した Mac では、ランナーごとの `HOME` が空から始まる。これまで共有のホームに入っていたもの (Playwright のブラウザ・`~/.npm` など) は、
   ランナーごとに取り直しになる
 - `pochi doctor` の `data-permissions` は、`/var/pochi/jobs` も見る (`Dirs` に入れたので、項目の id は変えない)。`sudo pochi uninstall` は `/var/pochi` ごと消すので、作業領域も消える
@@ -77,8 +138,20 @@
 - 更新した Mac で、既にあるランナーが新しい `HOME`・`TMPDIR` で起動し、ジョブの `echo $HOME $TMPDIR` がランナーごとに違うこと
 - 2 つのランナーで同時に流したジョブで、片方が `~/` に書いたものがもう片方から見えないこと
 - `TMPDIR` を渡しても、道具が `/var/folders` の利用者ごとの一時ディレクトリ (`confstr(_CS_DARWIN_USER_TEMP_DIR)`) を使うことがある。どの道具がそうかは実機で見る
+  (そこは片付けの外。2 本目でも消さない)
+- 連続する 2 つのジョブで、先のジョブが `~/`・`$TMPDIR`・作業ディレクトリに置いたもの、`~/.local/bin` に入れたコマンド、`git config --global` が後のジョブから見えないこと
+- 失敗したジョブ・キャンセルしたジョブのあとも片付くこと
+- 終了 hook の片付けの途中でランナーを止めた (電源断の代わり) あと、次のジョブの開始 hook で片付き、ステップが始まること
+- 消せないファイル (`chflags uchg`) を置くと、次のジョブが「Set up runner」で止まり、表示された直し方で戻ること
+- ジョブが裏で残したプロセスが終了 hook のあとに書き足したものが、次のジョブの開始 hook で消えること
+- 実際のランナーで、`GITHUB_WORKSPACE` がどちらの形 (`/var/...`・`/private/var/...`) で届いても照合が通ること
 
 ## 根拠
+
+- GitHub の文書 [Running scripts before or after a job](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/run-scripts):
+  開始 hook が 0 以外で終わるとジョブは走らず失敗になる。終了 hook はワークフローのステップがすべて走ったあと、ジョブが完了する前に走る。時間制限は無い
+- actions/runner のソース (75697f7): `src/Runner.Worker/JobExtension.cs` (`InitializeJob`・`FinalizeJob`)・`JobHookProvider.cs`・`JobRunner.cs`・
+  `StepsRunner.cs`・`ExecutionContext.cs` (`PostJobSteps`)・`ActionManager.cs`・`PipelineDirectoryManager.cs`・`TempDirectoryManager.cs`・`Handlers/ScriptHandler.cs`
 
 - #135 の本文 (共有のホームを消すと並行ジョブを壊すので、先にランナーごとに書き込み先を分ける)
 - [0036](0036-separate-runner-user.md) の `Documents`・`Library` の扱い (ジョブの持ち物は、ジョブのユーザーとして無いものだけ作る)

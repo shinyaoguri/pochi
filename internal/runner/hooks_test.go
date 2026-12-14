@@ -33,6 +33,10 @@ func TestAddInstallsJobHooks(t *testing.T) {
 		if !strings.Contains(string(body), "POCHI_JOBHOOK_INBOX='"+m.Layout.HookInboxDir+"'") {
 			t.Errorf("%s が受け口 %s を指していない", script, m.Layout.HookInboxDir)
 		}
+		// 片付けには、置いた pochi を呼ぶ (docs/decisions/0040)
+		if !strings.Contains(string(body), "POCHI_JOBHOOK_CLEANER='"+m.Layout.BinPath+"'") {
+			t.Errorf("%s が片付けに %s を呼ばない", script, m.Layout.BinPath)
+		}
 		// 公式の文書が、ランナーのディレクトリの中に置かないよう求めている
 		for _, parent := range []string{inst.Dir, m.Layout.RunnersDir} {
 			if rel, err := filepath.Rel(parent, script); err != nil || !strings.HasPrefix(rel, "..") {

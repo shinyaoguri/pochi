@@ -37,22 +37,25 @@ type runnerUserDeps struct {
 func runRunnerUser(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	layout := service.DefaultLayout()
 	deps := runnerUserDeps{
-		euid: os.Geteuid(),
-		lookupUID: func(name string) (int, error) {
-			u, err := user.Lookup(name)
-			if err != nil {
-				return 0, err
-			}
-			return strconv.Atoi(u.Uid)
-		},
-		layout: layout,
-		ops:    &runner.Manager{Layout: layout, Cmd: runner.ExecCommander{}},
+		euid:      os.Geteuid(),
+		lookupUID: lookupUserID,
+		layout:    layout,
+		ops:       &runner.Manager{Layout: layout, Cmd: runner.ExecCommander{}},
 	}
 	// エージェントは取り消すときに SIGTERM を送り、sudo がここへ中継する (internal/reconcile の ExecRunnerUser)。
 	// 受けたら ctx を取り消し、取得の一時ファイルを片付けて終わる
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return runnerUserMain(ctx, deps, args, stdin, stdout, stderr)
+}
+
+// lookupUserID は、ユーザー name の uid を返す。
+func lookupUserID(name string) (int, error) {
+	u, err := user.Lookup(name)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(u.Uid)
 }
 
 func runnerUserMain(ctx context.Context, deps runnerUserDeps, args []string, stdin io.Reader, stdout, stderr io.Writer) int {

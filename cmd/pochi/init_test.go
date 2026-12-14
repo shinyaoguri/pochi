@@ -712,6 +712,29 @@ func TestInitDoesNotChownForeignKey(t *testing.T) {
 	}
 }
 
+// 隠しユーザーの段は、job hooks のスクリプトをこの版のものに置き直す。前の版で足したランナーにも片付けを効かせる (docs/decisions/0040)。
+func TestInitRewritesJobHooks(t *testing.T) {
+	f := newInitFixture(t)
+	started := filepath.Join(f.layout.HooksDir, "job-started.sh")
+	if err := os.MkdirAll(f.layout.HooksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// 前の版が置いた hook (片付けを呼ばない)
+	if err := os.WriteFile(started, []byte("#!/bin/sh\nPOCHI_JOBHOOK_KIND='started'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := f.run("--org", "mylab"); code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, errOut)
+	}
+	body, err := os.ReadFile(started)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "POCHI_JOBHOOK_CLEANER='"+f.layout.BinPath+"'") {
+		t.Errorf("hook が置き直されていない:\n%s", body)
+	}
+}
+
 // organization に、このマシンに無い <マシン ID>-<連番> のランナーがあれば止まる。
 func TestInitRunnerNameCollision(t *testing.T) {
 	f := newInitFixture(t)

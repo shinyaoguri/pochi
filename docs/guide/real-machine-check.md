@@ -174,6 +174,44 @@ jobs:
 - [ ] 前の版から更新した Mac では、既にあるランナーが新しい `HOME`・`TMPDIR` で起動する (更新の前に無かった作業領域が、`sudo pochi setup` で作られている) `[0040]`
 - [ ] Playwright など `TMPDIR` を使うはずの道具の一時ファイルが、`/tmp` や `/var/folders` ではなく `tmp` に入るか。入らない道具を記録する `[0040]`
 
+### ジョブの前後の片付け
+
+ランナーを 1 つにし (同じランナーで続けて動かすため)、次のワークフローを 2 回続けて起こす。2 回目の出力を記録する。
+
+```yaml
+name: pochi-job-cleanup
+on: workflow_dispatch
+jobs:
+  cleanup:
+    runs-on: [self-hosted, macOS]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          echo "$GITHUB_WORKSPACE"; ls -A "$HOME" "$TMPDIR" "$GITHUB_WORKSPACE/.." "$RUNNER_WORKSPACE/.."
+          git config --global --get user.name || echo "git config なし"
+          command -v left-by-previous || echo "コマンドなし"
+          ls "$HOME/left-by-previous" "$TMPDIR/left-by-previous" "$GITHUB_WORKSPACE/left-by-previous" 2>&1
+      - run: |
+          git config --global user.name previous-job
+          mkdir -p "$HOME/.local/bin" && printf '#!/bin/sh\necho hi\n' > "$HOME/.local/bin/left-by-previous" && chmod +x "$HOME/.local/bin/left-by-previous"
+          for d in "$HOME" "$TMPDIR" "$GITHUB_WORKSPACE"; do echo x > "$d/left-by-previous"; done
+          # 終了 hook のあとで書き足す、裏に残したプロセス
+          (sleep 20; echo x > "$HOME/left-by-orphan") &
+```
+
+- [ ] 2 回目の 1 つ目のステップで、`git config` も `left-by-previous` のコマンドもファイルも見えない。`ls -A "$HOME"` は `Documents`・`Library` だけ、`$TMPDIR` は空 `[0040]`
+- [ ] `GITHUB_WORKSPACE` の形 (`/var/pochi/...` か `/private/var/pochi/...` か) を記録する。どちらでも「Set up runner」が通る `[0040]`
+- [ ] 1 回目のあと (2 回目を起こす前) に `sudo ls -A /var/pochi/jobs/<ランナー名>/home /var/pochi/runners/<ランナー名>/_work` を見て、
+  `home` は `Documents`・`Library` (と、裏に残したプロセスが書いた `left-by-orphan` があるかもしれない)、`_work` は `_actions`・`_temp`・`_tool`・`_PipelineMapping` などのランナーのものだけ。
+  2 回目の開始のあとは `left-by-orphan` も無い `[0040]`
+- [ ] 「Complete runner」に何も出ていない (片付けがうまくいったときは出力しない)。終了 hook から次のジョブを受け取るまでの長さに、片付けがどれだけ足したかを記録する `[0040]`
+- [ ] `fail` のジョブ (失敗) と、`sleep` のジョブを途中でキャンセルしたあとも、上と同じく片付いている `[0040]`
+- [ ] 中断からの復旧: 1 回目の 2 つ目のステップに大きなファイル (`mkfile 2g "$GITHUB_WORKSPACE/big"` など) を足し、「Complete runner」の間に
+  `sudo launchctl kill SIGKILL system/io.github.shinyaoguri.pochi.runner.<ランナー名>` でランナーを止める。起き直したあと、2 回目が「Set up runner」で片付けてからステップを始める `[0040]`
+- [ ] 片付けられないとき: 1 つ目のジョブの最後に `chflags uchg "$HOME/locked"` を足す (先に `touch "$HOME/locked"`)。そのジョブの「Complete runner」に `::warning` が出て成功のまま終わり、
+  次のジョブが「Set up runner」で `::error` を出して失敗し、ステップが走らない。表示された直し方 (`sudo chflags -R nouchg <パス>`) のあとジョブを再実行すると通る `[0040]`
+- [ ] 更新した Mac で、`sudo pochi setup` のあと `/var/pochi/hooks/job-started.sh` に `POCHI_JOBHOOK_CLEANER='/usr/local/bin/pochi'` があり、ランナーを起こし直さなくても次のジョブから片付く `[0040]`
+
 ### ジョブから届かないこと
 
 `sleep` のジョブの代わりに次のステップを流す。`id` と `ls /var/pochi` のほかは**失敗する (拒否される) のが正しい**ので、`continue-on-error: true` を付け、出力を記録する。
