@@ -96,29 +96,99 @@ func CheckSudoersBinary(bin string) error {
 	return checkTrustedPath(bin, "/", 0)
 }
 
+// PathProblem は、sudoers で許すバイナリの検査 (CheckSudoersBinary) に通らなかった理由。
+type PathProblem int
+
+const (
+	// PathNotClean は、正規化済みの絶対パスでないこと。
+	PathNotClean PathProblem = iota + 1
+	// PathUnreadable は、パスを確かめられないこと (無いか、読めない)。
+	PathUnreadable
+	// PathSymlink は、シンボリックリンクであること。
+	PathSymlink
+	// PathNotRegular は、バイナリが通常のファイルでないこと。
+	PathNotRegular
+	// PathNotDir は、途中がディレクトリでないこと。
+	PathNotDir
+	// PathWritable は、所有者以外 (group か other) が書けること。
+	PathWritable
+	// PathOwner は、所有者が求める uid でないこと。
+	PathOwner
+)
+
+// UntrustedPathError は、CheckSudoersBinary に通らなかったこと。どのパス (バイナリ自身か、途中のディレクトリか) の、
+// どの理由かを持つ。呼ぶ側は、それに合わせて直し方を案内する (バイナリなら置き直し、ディレクトリなら置き直しでは直らない)。
+type UntrustedPathError struct {
+	// Bin は確かめたバイナリ、Path は通らなかったパス (Bin か、その上のディレクトリ)。
+	Bin, Path string
+	Problem   PathProblem
+	// Perm は Path の権限 (PathWritable のとき)。
+	Perm fs.FileMode
+	// UID は Path の所有者 (PathOwner のとき。分からなければ -1)、WantUID は求める所有者。
+	UID, WantUID int
+	// Err は Path を確かめられなかった理由 (PathUnreadable のとき)。
+	Err error
+}
+
+func (e *UntrustedPathError) Error() string {
+	switch e.Problem {
+	case PathNotClean:
+		return fmt.Sprintf("service: %q は正規化済みの絶対パスでない", e.Path)
+	case PathUnreadable:
+		return fmt.Sprintf("service: %s を確かめられない: %v", e.Path, e.Err)
+	case PathSymlink:
+		return fmt.Sprintf("service: %s がシンボリックリンク (リンクでない実体のパスを --bin で指定する)", e.Path)
+	case PathNotRegular:
+		return fmt.Sprintf("service: %s が通常のファイルでない", e.Path)
+	case PathNotDir:
+		return fmt.Sprintf("service: %s がディレクトリでない", e.Path)
+	case PathWritable:
+		return fmt.Sprintf("service: %s を所有者以外が書ける (権限 %04o)", e.Path, e.Perm)
+	default:
+		return fmt.Sprintf("service: %s の所有者が uid %d でない", e.Path, e.WantUID)
+	}
+}
+
+func (e *UntrustedPathError) Unwrap() error { return e.Err }
+
+// InParent は、通らなかったのがバイナリ自身でなく、その上のディレクトリかを返す。
+// ディレクトリは置き直し (pochi install) では変わらない (既にあるディレクトリの所有者と権限は変えない)。
+func (e *UntrustedPathError) InParent() bool { return e.Path != e.Bin }
+
 // checkTrustedPath は CheckSudoersBinary の本体。テストできるよう、確かめる範囲の上端 (top) と、
-// 期待する所有者 (wantUID) を引数で受け取る。
+// 期待する所有者 (wantUID) を引数で受け取る。誤りは *UntrustedPathError。
 func checkTrustedPath(bin, top string, wantUID int) error {
+	fail := func(path string, problem PathProblem) *UntrustedPathError {
+		return &UntrustedPathError{Bin: bin, Path: path, Problem: problem, UID: -1, WantUID: wantUID}
+	}
 	if !filepath.IsAbs(bin) || filepath.Clean(bin) != bin {
-		return fmt.Errorf("service: %q は正規化済みの絶対パスでない", bin)
+		return fail(bin, PathNotClean)
 	}
 	for path := bin; ; path = filepath.Dir(path) {
 		info, err := os.Lstat(path)
 		if err != nil {
-			return fmt.Errorf("service: %s を確かめられない: %w", path, err)
+			e := fail(path, PathUnreadable)
+			e.Err = err
+			return e
 		}
 		switch {
 		case info.Mode()&fs.ModeSymlink != 0:
-			return fmt.Errorf("service: %s がシンボリックリンク (リンクでない実体のパスを --bin で指定する)", path)
+			return fail(path, PathSymlink)
 		case path == bin && !info.Mode().IsRegular():
-			return fmt.Errorf("service: %s が通常のファイルでない", path)
+			return fail(path, PathNotRegular)
 		case path != bin && !info.IsDir():
-			return fmt.Errorf("service: %s がディレクトリでない", path)
+			return fail(path, PathNotDir)
 		case info.Mode().Perm()&0o022 != 0:
-			return fmt.Errorf("service: %s を所有者以外が書ける (権限 %04o)", path, info.Mode().Perm())
+			e := fail(path, PathWritable)
+			e.Perm = info.Mode().Perm()
+			return e
 		}
 		if uid, ok := ownerUID(info); !ok || uid != wantUID {
-			return fmt.Errorf("service: %s の所有者が uid %d でない", path, wantUID)
+			e := fail(path, PathOwner)
+			if ok {
+				e.UID = uid
+			}
+			return e
 		}
 		if path == top || path == filepath.Dir(path) {
 			return nil
@@ -134,18 +204,39 @@ const minSudoMajor, minSudoMinor, minSudoPatch = 1, 9, 10
 
 var sudoVersionRE = regexp.MustCompile(`(?m)^Sudo version ([0-9]+)\.([0-9]+)\.([0-9]+)`)
 
+// ErrSudoVersionUnknown は、sudo の版が分からないこと (`sudo -V` が失敗したか、出力を読めない)。
+var ErrSudoVersionUnknown = errors.New("service: sudo の版が分からない")
+
+// SudoTooOldError は、sudo が引数の正規表現 (1.9.10 以降) に対応していないこと。
+type SudoTooOldError struct {
+	// Have は見つけた版、Want は要る版 (major・minor・patch)。
+	Have, Want [3]int
+}
+
+func (e *SudoTooOldError) Error() string {
+	return fmt.Sprintf("service: sudo %d.%d.%d は sudoers の引数の正規表現に対応していない (%d.%d.%d 以降が要る)",
+		e.Have[0], e.Have[1], e.Have[2], e.Want[0], e.Want[1], e.Want[2])
+}
+
+// MinSudoVersion は、sudoers を置くのに要る sudo の版 ("1.9.10" の形)。
+func MinSudoVersion() string {
+	return fmt.Sprintf("%d.%d.%d", minSudoMajor, minSudoMinor, minSudoPatch)
+}
+
 // CheckSudoVersion は、`sudo -V` の出力 out が、引数の正規表現に対応する版 (1.9.10 以降) かを確かめる。
 // 古い sudo では規則がどの引数にも合わず、置いても役に立たないので、置かない。
+// 古ければ *SudoTooOldError、読めなければ ErrSudoVersionUnknown を包んだ誤り。
 func CheckSudoVersion(out []byte) error {
+	unknown := fmt.Errorf("%w (sudo -V の出力を読めない)", ErrSudoVersionUnknown)
 	match := sudoVersionRE.FindSubmatch(out)
 	if match == nil {
-		return errors.New("service: sudo の版が分からない (sudo -V の出力を読めない)")
+		return unknown
 	}
 	var v [3]int
 	for i := range v {
 		n, err := strconv.Atoi(string(match[i+1]))
 		if err != nil {
-			return errors.New("service: sudo の版が分からない (sudo -V の出力を読めない)")
+			return unknown
 		}
 		v[i] = n
 	}
@@ -155,8 +246,7 @@ func CheckSudoVersion(out []byte) error {
 			if v[i] > want[i] {
 				return nil
 			}
-			return fmt.Errorf("service: sudo %d.%d.%d は sudoers の引数の正規表現に対応していない (%d.%d.%d 以降が要る)",
-				v[0], v[1], v[2], want[0], want[1], want[2])
+			return &SudoTooOldError{Have: v, Want: want}
 		}
 	}
 	return nil
@@ -171,7 +261,7 @@ func (m *Manager) PlanSudoers(ctx context.Context, bin string) ([]Step, error) {
 	}
 	out, err := m.Cmd.Run(ctx, []string{sudoPath, "-V"})
 	if err != nil {
-		return nil, fmt.Errorf("service: sudo の版を確かめられない: %w", err)
+		return nil, fmt.Errorf("%w (sudo -V が失敗した): %w", ErrSudoVersionUnknown, err)
 	}
 	if err := CheckSudoVersion(out); err != nil {
 		return nil, err
