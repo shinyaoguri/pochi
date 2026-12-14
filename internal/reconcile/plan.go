@@ -82,6 +82,10 @@ const (
 	KindAdd Kind = "add"
 	// KindWait は、Name のランナーを消したいが、ジョブを実行中 (か、様子が分からない) なので待つ。この周期では何もしない。
 	KindWait Kind = "wait"
+	// KindHold は、Name のランナーを消したい (設定に合わない・count を超えた) が、設定に反映できない項目があるので、
+	// 設定が直るまで消さずに残す (Options.HoldRemovals。#149)。この周期では何もしない。
+	// 作り直し (KindReplace) を置き換えたものは、Spec に埋めるはずだった枠の指定を残す。代わりは作らない。
+	KindHold Kind = "hold"
 )
 
 // Reason は、ランナーを消す理由。
@@ -104,9 +108,9 @@ type Action struct {
 	Kind Kind
 	// Name は対象のランナー。KindAdd では空 (名前は登録するときに、空いている最小の連番で決まる)。
 	Name string
-	// Spec は作るランナーの指定 (KindAdd・KindReplace)。KindWait では、このランナーが空くのを待っている枠があれば、その指定。
+	// Spec は作るランナーの指定 (KindAdd・KindReplace)。KindWait・KindHold では、このランナーが空くのを待っている枠があれば、その指定。
 	Spec *runner.Spec
-	// Reason は Name のランナーを消す理由 (KindRemove・KindReplace・KindWait)。
+	// Reason は Name のランナーを消す理由 (KindRemove・KindReplace・KindWait・KindHold)。
 	Reason Reason
 	// Activity は待っている理由 (KindWait)。ActivityBusy か ActivityUnknown。
 	Activity Activity
@@ -154,6 +158,8 @@ type Action struct {
 // KindAdd を KindReplace より先にするのは、登録できない状態 (権限の不足・runner group の間違い) を、動いているランナーを
 // 消す前に見つけるため (実行する側は、登録に失敗した organization への KindReplace を飛ばす)。
 // 足りない枠は、設定の項目の順に KindReplace・KindAdd・KindWait の順で割り当てる。
+//
+// Plan は KindHold を返さない。設定に反映できない項目がある間は、Reconciler が holdRemovals で置き換える。
 func Plan(cfg *config.Config, actual []Runner) []Action {
 	if cfg == nil {
 		return nil
@@ -366,4 +372,21 @@ func order(cfg *config.Config, actual []Runner) []Runner {
 		return nameLess(sorted[i].Name, sorted[j].Name)
 	})
 	return sorted
+}
+
+// holdRemovals は、actions のうち、ランナーの台数を減らす操作 (理由が unlisted・surplus の KindRemove と KindReplace) を
+// KindHold に置き換えて返す。ほかの操作 (start・add・片付けの remove と replace・wait) は、そのまま同じ順で残す。
+// actions は書き換えない。
+//
+// 設定に反映できない項目 (別の organization を指す scope など) がある間に使う (Options.HoldRemovals。#149)。
+// その項目の分のランナーは、Plan からは「設定に無い」ものに見える。誤記 1 つで動いているランナーを消さないため、
+// 設定が直るまで減らさない。add の数は Plan の計算 (空いている枠だけ) のままなので、台数は設定の合計を超えない。
+func holdRemovals(actions []Action) []Action {
+	held := slices.Clone(actions)
+	for i, a := range held {
+		if (a.Kind == KindRemove || a.Kind == KindReplace) && (a.Reason == ReasonUnlisted || a.Reason == ReasonSurplus) {
+			held[i].Kind = KindHold
+		}
+	}
+	return held
 }

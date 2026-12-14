@@ -62,8 +62,8 @@ func (r *Reconciler) apply(ctx context.Context, actions []Action, actual []Runne
 				continue
 			}
 			add(*a.Spec)
-		case KindWait:
-			// ジョブが終わるまで触らない
+		case KindWait, KindHold:
+			// ジョブが終わるまで (KindHold は設定が直るまで) 触らない
 		}
 	}
 	return failures

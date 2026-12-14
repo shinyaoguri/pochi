@@ -383,6 +383,61 @@ func TestPlan(t *testing.T) {
 	}
 }
 
+// 設定に反映できない項目がある間 (#149) は、台数を減らす操作 (unlisted・surplus の remove と replace) を hold に置き換える。
+// 片付け (incomplete・missing)・start・add と、待ち (wait) はそのまま残す。
+func TestHoldRemovals(t *testing.T) {
+	tests := []struct {
+		name   string
+		cfg    *config.Config
+		actual []Runner
+		want   []string
+	}{
+		{
+			name:   "項目がすべて除かれても、設定に無いランナーを消さない",
+			cfg:    cfgOf(),
+			actual: []Runner{rn("mac-1"), rn("mac-2", busy)},
+			want:   []string{"hold mac-1 unlisted", "wait mac-2 unlisted busy"},
+		},
+		{
+			name:   "count を超えたランナーも消さない",
+			cfg:    cfgOf(lab(1)),
+			actual: []Runner{rn("mac-1"), rn("mac-2")},
+			want:   []string{"hold mac-2 surplus"},
+		},
+		{
+			name:   "作り直しも保留し、代わりを足さない (数は設定の合計を超えない)",
+			cfg:    cfgOf(lab(1, "gpu")),
+			actual: []Runner{rn("mac-1")},
+			want:   []string{"hold mac-1 unlisted -> org:lab/Default[gpu]"},
+		},
+		{
+			name:   "正しい項目の空いた枠は足す",
+			cfg:    cfgOf(lab(2, "gpu")),
+			actual: []Runner{rn("mac-1")},
+			want:   []string{"add -> org:lab/Default[gpu]", "hold mac-1 unlisted -> org:lab/Default[gpu]"},
+		},
+		{
+			name:   "作りかけと、GitHub の側で登録が消えたものは片付ける",
+			cfg:    cfgOf(lab(1)),
+			actual: []Runner{rn("mac-1", missing), rn("mac-2", incomplete)},
+			want:   []string{"remove mac-2 incomplete", "replace mac-1 missing -> org:lab/Default[]"},
+		},
+		{
+			name:   "起動していないランナーは起こす",
+			cfg:    cfgOf(lab(1)),
+			actual: []Runner{rn("mac-1", noService), rn("mac-2", otherMachine)},
+			want:   []string{"start mac-1", "hold mac-2 unlisted"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := describeAll(holdRemovals(Plan(tt.cfg, tt.actual))); !slices.Equal(got, tt.want) {
+				t.Errorf("操作:\n got  %q\n want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 // Plan が返す Spec は設定の値の写しで、設定の slice とつながっていない。
 func TestPlanSpecDoesNotAliasConfig(t *testing.T) {
 	cfg := cfgOf(lab(2, "gpu"))

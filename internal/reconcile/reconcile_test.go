@@ -766,3 +766,47 @@ func TestStoppedRunnerIsLeftAlone(t *testing.T) {
 		wantState(t, f, StateOK)
 	}
 }
+
+// #149: HoldRemovals が保留を求める設定では、台数を減らす操作をせず (片付けと登録は進める)、error のまま待つ。
+// 保留は同じ内容につき 1 回だけ記録する。保留が解ければ、次の周期で反映する。
+func TestHoldRemovalsKeepsRunners(t *testing.T) {
+	cfg := cfgOf(lab(2, "gpu"))
+	f := newFixture(t, cfg, rn("mac-1"), rn("mac-3", incomplete))
+	f.setHold(true)
+	// 作りかけの mac-3 は片付けて、空いた枠に作る。設定に合わない mac-1 は残す
+	wantCalls(t, f.pass(), "unregister mac-3", "register mac-2 org:lab/Default[gpu]", "install mac-2")
+	wantNames(t, f, "mac-1", "mac-2")
+	st := wantState(t, f, StateError)
+	if got := describeAll(st.Pending); !slices.Equal(got, []string{"hold mac-1 unlisted -> org:lab/Default[gpu]"}) {
+		t.Errorf("Pending = %q", got)
+	}
+	for _, held := range f.held {
+		if held != cfg {
+			t.Errorf("HoldRemovals に別の設定を渡した: %p, want %p", held, cfg)
+		}
+	}
+	holds := func() int {
+		n := 0
+		for _, line := range f.logs {
+			if strings.Contains(line, "mac-1") && strings.Contains(line, "保留") {
+				n++
+			}
+		}
+		return n
+	}
+	if n := holds(); n != 1 {
+		t.Errorf("保留の記録 = %d 回 (%q)", n, f.logs)
+	}
+	// 保留している間は、周期を重ねても何もしない。記録も増やさない
+	for range 3 {
+		wantCalls(t, f.pass())
+		wantState(t, f, StateError)
+	}
+	if n := holds(); n != 1 {
+		t.Errorf("保留の記録 = %d 回 (%q)", n, f.logs)
+	}
+
+	f.setHold(false)
+	wantCalls(t, f.pass(), "uninstall mac-1", "unregister mac-1", "register mac-1 org:lab/Default[gpu]", "install mac-1")
+	wantState(t, f, StateOK)
+}
