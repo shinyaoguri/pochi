@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/shinyaoguri/pochi/internal/service"
@@ -24,6 +25,14 @@ type serviceDeps struct {
 	// executable は、エージェントとして登録する pochi 自身の場所を返す。
 	executable func() (string, error)
 	manager    *service.Manager
+	// insideUpdateJob は、pochi 本体の更新ジョブの中で動いているか (環境変数 service.UpdateEnvironment)。
+	// そのときは、更新ジョブ自身の LaunchDaemon を入れ直さない (docs/decisions/0045)。
+	insideUpdateJob bool
+}
+
+// insideUpdateJob は、この pochi が更新ジョブの中で (その子として) 動いているかを返す。
+func insideUpdateJob() bool {
+	return os.Getenv(service.UpdateEnvironment) == "1"
 }
 
 // runService は `pochi service` の入口。
@@ -34,6 +43,8 @@ func runService(args []string, stdout, stderr io.Writer) int {
 		sudoUser:   os.Getenv("SUDO_USER"),
 		executable: os.Executable,
 		manager:    &service.Manager{Layout: service.DefaultLayout(), Cmd: service.ExecCommander{}},
+		// 更新ジョブの中の install は planInstall を直接呼ぶので、ここは人が打った pochi service のとき
+		insideUpdateJob: insideUpdateJob(),
 	}
 	return serviceMain(context.Background(), deps, args, stdout, stderr)
 }
@@ -237,7 +248,7 @@ func planInstall(ctx context.Context, deps serviceDeps, target, bin, dir string,
 		return nil, legacyLayoutError(m.Layout)
 	}
 	var job service.Job
-	var sudoers, area []service.Step
+	var sudoers, area, update []service.Step
 	if name, ok := strings.CutPrefix(target, "runner/"); ok {
 		if bin != "" {
 			return nil, usageErr{errors.New("--bin は agent にだけ使える")}
@@ -278,6 +289,11 @@ func planInstall(ctx context.Context, deps serviceDeps, target, bin, dir string,
 		}
 		job = m.Layout.AgentJob(bin)
 		sudoers = planSudoers(ctx, m, bin, stderr)
+		// 更新ジョブはエージェントと一緒に置く (同じバイナリを指す。docs/decisions/0045)
+		var err error
+		if update, err = planUpdateJob(ctx, m, bin, deps.insideUpdateJob, stderr); err != nil {
+			return nil, err
+		}
 	}
 
 	steps, err := m.PlanSetup(ctx)
@@ -290,9 +306,24 @@ func planInstall(ctx context.Context, deps serviceDeps, target, bin, dir string,
 	}
 	if len(install) == 0 {
 		// サービスが入っていて変わりが無ければ、置き場の当て直しだけのために sudo を求めない
-		return sudoers, nil
+		return append(sudoers, update...), nil
 	}
-	return append(append(append(steps, sudoers...), area...), install...), nil
+	return slices.Concat(steps, sudoers, area, install, update), nil
+}
+
+// planUpdateJob は、pochi 本体の更新ジョブの LaunchDaemon を置く操作を返す (docs/decisions/0045)。
+// 更新ジョブの中から呼ばれ (inside)、読み込み済みの定義を入れ直すことになるなら、何もしない:
+// 入れ直すと launchd が動いている更新ジョブ (= 自分を起こした親) を止めるため。定義が変わった版では、次の sudo pochi setup が入れ直す。
+func planUpdateJob(ctx context.Context, m *service.Manager, bin string, inside bool, stderr io.Writer) ([]service.Step, error) {
+	steps, err := m.PlanInstall(ctx, m.Layout.UpdateJob(bin))
+	if err != nil {
+		return nil, err
+	}
+	if inside && service.Reloads(steps) {
+		fmt.Fprintf(stderr, "注意: 更新ジョブ (%s) の定義が変わっていますが、更新ジョブの中なので入れ直しません。次に sudo pochi setup を実行したときに入れ直します\n", service.UpdateLabel())
+		return nil, nil
+	}
+	return steps, nil
 }
 
 // planSudoers は、エージェントのための sudoers を置く操作を返す。bin が書き換えられる場所にあるなど、

@@ -27,9 +27,10 @@ func TestSudoersContent(t *testing.T) {
 			rules = append(rules, line)
 		}
 	}
-	// 規則は 2 行だけ。足すときは ADR を書く (docs/decisions/0024・0036)
+	// 規則は 3 行だけ。足すときは ADR を書く (docs/decisions/0024・0036・0045)
 	want := []string{
 		`_pochi ALL = (root) NOPASSWD: /usr/local/bin/pochi ^service (install|uninstall) runner/[a-z0-9]([a-z0-9-]{0,22}[a-z0-9])?-[1-9][0-9]{0,2}$`,
+		`_pochi ALL = (root) NOPASSWD: /usr/local/bin/pochi ^update start v[0-9]+[.][0-9]+[.][0-9]+$`,
 		`_pochi ALL = (_pochirunner) NOPASSWD: /usr/local/bin/pochi ^runner-user (add|(remove|forget) [a-z0-9]([a-z0-9-]{0,22}[a-z0-9])?-[1-9][0-9]{0,2})$`,
 	}
 	if !slices.Equal(rules, want) {
@@ -89,8 +90,40 @@ func TestSudoersContent(t *testing.T) {
 		}
 	}
 
+	// 更新の要求 (docs/decisions/0045)。渡せるのは版の文字列だけ。`.` は文字の集まり [.] にして、sudoers の `\` のエスケープに頼らない
+	args = strings.TrimPrefix(rules[1], "_pochi ALL = (root) NOPASSWD: /usr/local/bin/pochi ")
+	if !strings.HasPrefix(args, "^") || !strings.HasSuffix(args, "$") || strings.Contains(strings.ReplaceAll(args, "[.]", ""), ".") ||
+		strings.Contains(args, `\`) {
+		t.Errorf("引数が正規表現で縛られていない: %q", args)
+	}
+	re = regexp.MustCompile(args)
+	for _, ok := range []string{"update start v0.3.1", "update start v10.0.12"} {
+		if !re.MatchString(ok) {
+			t.Errorf("%q を通さない", ok)
+		}
+	}
+	for _, ng := range []string{
+		"update start 0.3.1",
+		"update start v0.3",
+		"update start v0x3x1",
+		"update start v0.3.1-rc1",
+		"update start v0.3.1 --base-url http://evil",
+		"update start --base-url http://evil v0.3.1",
+		"update start latest",
+		"update run",
+		"update start v0.3.1\nrun",
+		"update start  v0.3.1",
+		"update start v0.3.1 ",
+		"update start ../v0.3.1",
+		"",
+	} {
+		if re.MatchString(ng) {
+			t.Errorf("%q を通す", ng)
+		}
+	}
+
 	// ランナーのユーザーとしての規則
-	args = strings.TrimPrefix(rules[1], "_pochi ALL = (_pochirunner) NOPASSWD: /usr/local/bin/pochi ")
+	args = strings.TrimPrefix(rules[2], "_pochi ALL = (_pochirunner) NOPASSWD: /usr/local/bin/pochi ")
 	if !strings.HasPrefix(args, "^") || !strings.HasSuffix(args, "$") || strings.Contains(args, ".") {
 		t.Errorf("引数が正規表現で縛られていない: %q", args)
 	}

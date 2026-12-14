@@ -90,6 +90,10 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `internal/dist/` — pochi 自身の配布物 (GitHub Releases の `pochi-macos-arm64.tar.gz` と `SHA256SUMS`) を調べ、取って照合し、`pochi` を取り出す ([0039](docs/decisions/0039-setup-as-single-entry.md))。
   失敗は `ErrUnavailable`・`ErrNotFound`・`ErrBroken` で見分ける。配布物の名前は `scripts/build-release.sh` と一致させる。
   `SHA256SUMS` の署名 (`SHA256SUMS.sig`) を、埋め込んだ公開鍵 (`allowed_signers`) で確かめてから使う (`sshsig.go`。[0045](docs/decisions/0045-managed-update.md))。名前空間は `scripts/sign-release.sh` と一致させる
+- `cmd/pochi/update.go` — `pochi update start|run|status` ([0045](docs/decisions/0045-managed-update.md))。`start` はエージェントが sudoers の規則で root として呼び、要求を書いて更新ジョブ
+  (`service.UpdateJob`。root で動く唯一の LaunchDaemon) を kickstart するだけ。`run` が取得・署名と照合の確認・取り出した版の `install --dry-run`・busy の確認・`install` を行い、
+  結果を `internal/selfupdate` の形で `/Library/Logs/pochi/update-result.json` に書く。更新ジョブの中の `install` は、更新ジョブ自身の LaunchDaemon を入れ直さない
+- `internal/selfupdate/` — 更新の要求と結果のファイルの形と、理由ごとのやり直しの可否 (`Reason.Retryable`)。書くのは root、読むのはエージェントと人
 - `cmd/pochi/install.go` — `pochi install` (自分を `service.Layout.BinPath` へ置く) と `pochi uninstall` (`pochi init` の逆) ([0028](docs/decisions/0028-distribution-and-uninstall.md))
 - `cmd/pochi/doctor.go` — `pochi doctor` の表示と終了コード。検査は `internal/doctor`
 - `internal/doctor/` — 設定の抜けの検査 ([0032](docs/decisions/0032-doctor.md))。読むだけで、`sudo` を呼ばない。分からないものは「問題なし」にせず `Unknown` にする。
@@ -137,7 +141,8 @@ cd website && npm ci && npm test && npm run build && npm run check
   中のワークフローはこのリポジトリの CI としては動かない。`go test` が、雛形が `pochi validate` を通ることを確かめる
 - `internal/ghapp/` — GitHub App を manifest フローで作る (`pochi app create`。[0016](docs/decisions/0016-app-manifest-flow.md))。秘密鍵は `KeySaver` に渡すだけで、保管は持たない
 - `internal/service/` — `_pochi`・`_pochirunner` ユーザーと置き場、LaunchDaemon ([0017](docs/decisions/0017-launchdaemon-service-layout.md)・[0036](docs/decisions/0036-separate-runner-user.md))。操作の組み立てと実行を分け、マシンに触るのは `Commander` の向こうだけ。
-  sudoers の文面 (`sudoers.go`) のランナー名の正規表現は、`internal/reconcile` の `RunnerNamePattern` と一致させる ([0025](docs/decisions/0025-init-and-machine-settings.md))
+  sudoers の文面 (`sudoers.go`) のランナー名の正規表現は、`internal/reconcile` の `RunnerNamePattern` と一致させる ([0025](docs/decisions/0025-init-and-machine-settings.md))。
+  更新の要求の規則 (`UpdateStartPattern`) は、`cmd/pochi/update.go` の `parseStartVersion` と一致させる ([0045](docs/decisions/0045-managed-update.md))
   ジョブの `HOME`・`TMPDIR` はランナーごとの作業領域 (`Layout.JobArea`。`/var/pochi/jobs/<名前>`) で、中はジョブの持ち物として root が辿らない。
   作るのは `_pochirunner` 自身 (`internal/runner` の `AddLocal` と、置き直すときの `Layout.JobAreaSteps`) ([0040](docs/decisions/0040-per-runner-job-area.md))
 - `internal/machine/` — マシン側の設定 (`/var/pochi/machine.json`: マシン ID・organization・App ID・設定リポジトリ・別の端末に見せるポート) の読み書き。秘密は入れない

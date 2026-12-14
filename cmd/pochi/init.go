@@ -861,6 +861,12 @@ func (c *initCmd) planServices(ctx context.Context, warn io.Writer) (servicePlan
 	if plan.agent, err = m.PlanInstall(ctx, m.Layout.AgentJob(bin)); err != nil {
 		return plan, err
 	}
+	// 更新ジョブもエージェントと一緒に置く (docs/decisions/0045)
+	update, err := planUpdateJob(ctx, m, bin, insideUpdateJob(), warn)
+	if err != nil {
+		return plan, err
+	}
+	plan.agent = append(plan.agent, update...)
 
 	list, err := c.deps.local.List()
 	if err != nil {

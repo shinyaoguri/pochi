@@ -228,8 +228,12 @@ func TestInstallRefreshesAgent(t *testing.T) {
 			t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
 		}
 		got := f.cmd.mutations()
-		if !hasCall(got, "launchctl kickstart -k system/"+agentLabel) || hasCall(got, "launchctl bootstrap") {
+		if !hasCall(got, "launchctl kickstart -k system/"+agentLabel) || bootstraps(got, agentLabel) {
 			t.Errorf("起こし直していない: %q", got)
+		}
+		// 更新ジョブが無ければ、エージェントと一緒に置く (docs/decisions/0045)。置くだけで、起動はしない (RunAtLoad が無い)
+		if !bootstraps(got, service.UpdateLabel()) {
+			t.Errorf("更新ジョブを置いていない: %q", got)
 		}
 	})
 
@@ -596,4 +600,61 @@ func TestInstallFromSetupOmitsInitHint(t *testing.T) {
 	if len(f.cmd.mutations()) == 0 {
 		t.Error("バイナリを置いていない")
 	}
+}
+
+// 更新ジョブの中から起こした install は、更新ジョブ自身の定義を入れ直さない (入れ直すと、launchd が動いている自分を止める)。
+// 人が打った install なら入れ直す (docs/decisions/0045)。
+func TestInstallKeepsRunningUpdateJob(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		inside  bool
+		reloads bool
+	}{
+		{"更新ジョブの中", true, false},
+		{"人が打った", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newInstallFixture(t)
+			f.installAgent(t, f.layout.BinPath)
+			// 前の版が置いた、中身の違う更新ジョブの定義
+			job := f.layout.UpdateJob("/usr/local/bin/pochi-old")
+			data, err := job.Plist()
+			if err != nil {
+				t.Fatal(err)
+			}
+			label := service.UpdateLabel()
+			if err := os.WriteFile(f.layout.PlistPath(label), data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(f.layout.LogPath(label), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			f.cmd.loaded[label] = ""
+			f.deps.insideUpdateJob = tc.inside
+			code, _, stderr := f.install()
+			if code != exitOK {
+				t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+			}
+			got := f.cmd.mutations()
+			if hasCall(got, "launchctl bootout system/"+label) != tc.reloads {
+				t.Errorf("更新ジョブを外したか = %v (期待は %v): %q", !tc.reloads, tc.reloads, got)
+			}
+			if !hasCall(got, "launchctl kickstart -k system/"+agentLabel) {
+				t.Errorf("エージェントを起こし直していない: %q", got)
+			}
+			if tc.inside {
+				check(t, "stderr", stderr, "更新ジョブの中なので入れ直しません")
+			}
+		})
+	}
+}
+
+// bootstraps は、calls に label の plist を launchd に登録する呼び出しがあるかを返す (パスは引用符で囲まれて出る)。
+func bootstraps(calls []string, label string) bool {
+	for _, call := range calls {
+		if strings.Contains(call, "launchctl bootstrap system ") && strings.Contains(call, "/"+label+".plist") {
+			return true
+		}
+	}
+	return false
 }

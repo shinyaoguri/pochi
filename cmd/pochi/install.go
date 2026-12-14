@@ -48,6 +48,8 @@ type installDeps struct {
 	verify verifyDeps
 	// fromSetup は、`pochi setup` の段として呼ばれたか。そのときは、次に打つコマンドの案内を出さない (setup が続けて行う)。
 	fromSetup bool
+	// insideUpdateJob は、pochi 本体の更新ジョブの子として動いているか (serviceDeps の同名のもの)。
+	insideUpdateJob bool
 }
 
 func newInstallDeps() installDeps {
@@ -65,8 +67,9 @@ func newInstallDeps() installDeps {
 		legacyRunners: func() (bool, error) {
 			return legacyRunnersDir(layout)
 		},
-		stdin:  os.Stdin,
-		verify: newVerifyDeps(),
+		stdin:           os.Stdin,
+		verify:          newVerifyDeps(),
+		insideUpdateJob: insideUpdateJob(),
 	}
 }
 
@@ -250,12 +253,14 @@ func installMain(ctx context.Context, deps installDeps, args []string, stdout, s
 	// エージェントを、置いた場所のバイナリで入れ直す (Homebrew などから移したときは plist の場所が変わる)。
 	// sudoers は置いたバイナリを確かめてから置くので、置いたあとで計画する。
 	// 前回の bootout のあとで止まっていれば、plist は同じでも読み込まれていないので、ここで登録し直す
-	svc := serviceDeps{goos: deps.goos, euid: deps.euid, executable: func() (string, error) { return dst, nil }, manager: m}
+	svc := serviceDeps{goos: deps.goos, euid: deps.euid, executable: func() (string, error) { return dst, nil }, manager: m, insideUpdateJob: deps.insideUpdateJob}
 	refresh, err := planInstall(ctx, svc, "agent", dst, "", false, stderr)
 	if err != nil {
 		return fail(err)
 	}
-	if !slices.ContainsFunc(refresh, isBootstrap) {
+	// 計画には更新ジョブの LaunchDaemon も入る (docs/decisions/0045)。見るのはエージェントを登録し直すかだけ
+	agentPlist := m.Layout.PlistPath(service.AgentLabel())
+	if !slices.ContainsFunc(refresh, func(s service.Step) bool { return isBootstrap(s) && s.Argv[len(s.Argv)-1] == agentPlist }) {
 		// plist は同じまま。動いているエージェントは古いバイナリを開いたままなので、起こし直す
 		restart, err := m.PlanRestart(ctx, service.AgentLabel())
 		if err != nil {
