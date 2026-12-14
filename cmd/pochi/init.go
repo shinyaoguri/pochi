@@ -1049,6 +1049,16 @@ func initialConfig(m machine.Machine) ([]byte, error) {
 	return append([]byte(header), body...), nil
 }
 
+// validateRunnerHint は、pochi.yaml がこのマシンのものでないときの案内に添える。設定リポジトリの検査をこの Mac の
+// ランナーに向けていると (#224)、pochi.yaml を直す PR の検査は、この待ちのあとで登録されるランナーを待ったまま始まらない。
+// 検査が実際にこの Mac を待っているかは確かめず、条件を文で書いた固定の文にする (#231)。
+// 文言は docs/guide/using-runners.md の 7 と templates/config/README.md の「検査を動かすランナー」とそろえる。
+const validateRunnerHint = `
+   設定リポジトリの検査 (validate) をこの Mac のランナーに向けていると (変数 POCHI_VALIDATE_RUNS_ON)、
+   直す PR の検査は、ランナーが登録されるまで始まりません。中身を確かめてマージしてかまいません。
+   validate を必須のチェックにしていてマージできないときは、管理者が必須のチェックから一時的に外します
+`
+
 // configHelp は、設定リポジトリからこのマシンの設定が取れない理由 cause に合わせて、次に何をすればよいかを返す。
 // cfg は、設定リポジトリから読めて検査を通った設定 (読めなかったときは nil)。このマシンのものでないときの直し方に使う。
 func (c *initCmd) configHelp(m machine.Machine, installationID int64, cfg *config.Config, cause error) string {
@@ -1089,6 +1099,7 @@ func (c *initCmd) configHelp(m machine.Machine, installationID int64, cfg *confi
 				fmt.Fprintf(&b, "   ランナーがありません。runners を次のように書くと、%s にランナーを 1 つ置きます:\n\n%s", m.Org, runners)
 			}
 		}
+		b.WriteString(validateRunnerHint)
 
 	case errors.Is(cause, machine.ErrOtherMachine):
 		fmt.Fprintf(&b, `
@@ -1097,6 +1108,7 @@ func (c *initCmd) configHelp(m machine.Machine, installationID int64, cfg *confi
    %s の pochi.yaml を、次の内容に書き換えてください (template から作った直後は、id と github.app_id が仮の値です)。
 `, repoString(repo), cause, repoURL)
 		printYAML()
+		b.WriteString(validateRunnerHint)
 
 	case failure != nil && failure.Kind == configsync.FailureInvalid:
 		fmt.Fprintf(&b, `
