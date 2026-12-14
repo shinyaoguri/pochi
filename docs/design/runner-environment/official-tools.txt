@@ -1,0 +1,97 @@
+Android
+Browsers
+Browsers / ChromeDriver
+Browsers / Google Chrome
+Browsers / Google Chrome for Testing
+Browsers / Microsoft Edge
+Browsers / Microsoft Edge WebDriver
+Browsers / Mozilla Firefox
+Browsers / Safari
+Browsers / SafariDriver
+Browsers / Selenium server
+Browsers / geckodriver
+Cached Tools
+Cached Tools / Go
+Cached Tools / Node.js
+Cached Tools / Python
+Cached Tools / Ruby
+Java
+Language and Runtime
+Language and Runtime / .NET Core SDK
+Language and Runtime / Bash
+Language and Runtime / Clang/LLVM
+Language and Runtime / Clang/LLVM (Homebrew)
+Language and Runtime / GCC
+Language and Runtime / GNU Fortran
+Language and Runtime / Kotlin
+Language and Runtime / Node.js
+Language and Runtime / Perl
+Language and Runtime / Python3
+Language and Runtime / Ruby
+Miscellaneous
+Miscellaneous / Tcl/Tk
+Package Management
+Package Management / Bundler
+Package Management / Carthage
+Package Management / CocoaPods
+Package Management / Homebrew
+Package Management / NPM
+Package Management / Pip3
+Package Management / Pipx
+Package Management / RubyGems
+Package Management / Vcpkg
+Package Management / Yarn
+PowerShell Tools
+PowerShell Tools / PowerShell
+PowerShell Tools / PowerShell Modules / Az
+PowerShell Tools / PowerShell Modules / PSScriptAnalyzer
+PowerShell Tools / PowerShell Modules / Pester
+Project Management
+Project Management / Apache Ant
+Project Management / Apache Maven
+Project Management / Gradle
+Rust Tools
+Rust Tools / Cargo
+Rust Tools / Packages / Clippy
+Rust Tools / Packages / Rustfmt
+Rust Tools / Rust
+Rust Tools / Rustdoc
+Rust Tools / Rustup
+Tools
+Tools / AWS CLI
+Tools / AWS SAM CLI
+Tools / AWS Session Manager CLI
+Tools / Azure CLI
+Tools / Azure CLI (azure-devops)
+Tools / Bicep CLI
+Tools / Cmake
+Tools / CodeQL Action Bundle
+Tools / Fastlane
+Tools / SwiftFormat
+Tools / Xcbeautify
+Tools / Xcode Command Line Tools
+Tools / Xcodes
+Utilities
+Utilities / 7-Zip
+Utilities / Curl
+Utilities / GNU Tar
+Utilities / GNU Wget
+Utilities / Git
+Utilities / Git LFS
+Utilities / GitHub CLI
+Utilities / Ninja
+Utilities / OpenSSL
+Utilities / OpenSSL (openssl@3)
+Utilities / Packer
+Utilities / Unxip
+Utilities / aria2
+Utilities / azcopy
+Utilities / bazel
+Utilities / bazelisk
+Utilities / bsdtar
+Utilities / gpg (GnuPG)
+Utilities / jq
+Utilities / pkgconf
+Utilities / yq
+Utilities / zstd
+Xcode

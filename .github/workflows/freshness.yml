@@ -1,4 +1,4 @@
-# 週次の陳腐化検知: 全 Markdown のリンク切れと、設定リポジトリの雛形 (templates/config/) と
+# 週次の陳腐化検知: 全 Markdown のリンク切れ、公式の macOS ランナーのイメージの道具の増減 (ADR-0041)、設定リポジトリの雛形 (templates/config/) と
 # template リポジトリ pochi-config-template のずれ (#84) をチェックし、
 # 検知したら label:freshness の Issue へ起票する (open が既にあればコメント追記)。
 name: Freshness
@@ -44,14 +44,33 @@ jobs:
           echo "exit_code=$?" >> "$GITHUB_OUTPUT"
           cat template-drift.txt
 
+      # 公式の macOS ランナーのイメージに入っている道具の名前 (版は落とす) を、記録と比べる (ADR-0041)。
+      # 増減があれば、docs/design/runner-environment.md の「公式イメージが変わったとき」の手順で採否を決める。
+      - name: 公式の macOS ランナーのイメージの道具
+        id: image
+        env:
+          README_URL: https://raw.githubusercontent.com/actions/runner-images/main/images/macos/macos-26-arm64-Readme.md
+          RECORD: docs/design/runner-environment/official-tools.txt
+        run: |
+          set +e
+          {
+            curl -fsSL --retry 3 "$README_URL" -o runner-image-readme.md &&
+              node scripts/runner-image-tools.mjs runner-image-readme.md > runner-image-tools.txt
+          } || { echo "exit_code=2" >> "$GITHUB_OUTPUT"; echo "NG: 公式イメージの一覧を取れなかった" > runner-image-diff.txt; exit 0; }
+          diff -u "$RECORD" runner-image-tools.txt > runner-image-diff.txt
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          cat runner-image-diff.txt
+
       - name: ドリフトを Issue へ起票
-        if: steps.lychee.outputs.exit_code != '0' || steps.template.outputs.exit_code != '0'
+        if: steps.lychee.outputs.exit_code != '0' || steps.template.outputs.exit_code != '0' || steps.image.outputs.exit_code != '0'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DOC_URL: ${{ github.server_url }}/${{ github.repository }}/blob/main/docs/design/runner-environment.md#公式イメージが変わったとき
           TITLE: "freshness: 週次チェックがドリフトを検知"
           LYCHEE_EXIT: ${{ steps.lychee.outputs.exit_code }}
           TEMPLATE_EXIT: ${{ steps.template.outputs.exit_code }}
+          IMAGE_EXIT: ${{ steps.image.outputs.exit_code }}
         run: |
           {
             echo "週次 freshness チェックがドリフトを検知した。"
@@ -69,6 +88,17 @@ jobs:
               echo
               echo '```diff'
               cat template-drift.txt
+              echo '```'
+              echo
+            fi
+            if [ "$IMAGE_EXIT" != "0" ]; then
+              echo "## 公式の macOS ランナーのイメージ"
+              echo
+              echo "公式イメージ (actions/runner-images の macOS 26 arm64) の道具が、記録 \`docs/design/runner-environment/official-tools.txt\` から増減した (終了コード $IMAGE_EXIT。1 は増減、2 は比べられなかった)。"
+              echo "[runner-environment.md の「公式イメージが変わったとき」]($DOC_URL) の手順で採否を決め、表・\`internal/runnerenv\`・記録を同じ PR で直す (ADR-0041)。"
+              echo
+              echo '```diff'
+              cat runner-image-diff.txt
               echo '```'
               echo
             fi

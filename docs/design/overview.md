@@ -70,6 +70,7 @@ CLI とエージェントは 1 つのバイナリで、配るもの・版を合�
 管理者権限が要る操作の見せ方は [ADR-0017](../decisions/0017-launchdaemon-service-layout.md) にあります。
 ランナーの取得・登録・削除は `pochi runner` が `_pochi` の権限で行います。配布物の確かめ方、名前の決め方、
 pochi が作ったランナーを見分ける印は [ADR-0020](../decisions/0020-runner-install-and-registration.md) にあります。
+ジョブが当てにしてよい道具 (標準環境) は、GitHub 公式の macOS ランナーと比べて [runner-environment.md](runner-environment.md) で定義しています ([ADR-0041](../decisions/0041-runner-standard-environment.md))。
 `pochi doctor` は、FileVault・共有サービス・置き場の権限などの抜けを調べます。警告だけで、何も変えません ([ADR-0032](../decisions/0032-doctor.md))。
 
 ## データの流れ
