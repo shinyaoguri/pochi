@@ -102,7 +102,12 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
 - `internal/host/` — CPU・メモリ・熱状態と OS の起動時刻の取得 (darwin だけ cgo) と、定期的に取る sampler
 - `internal/ghauth/` — GitHub App の秘密鍵の保管と、インストールトークンの取得元 (`TokenSource`)。
   GitHub API を呼ぶパッケージは `TokenSource` を受け取る ([0015](docs/decisions/0015-app-key-storage-and-token-source.md))
-- `internal/jobhook/` — job hooks でジョブの開始・終了を受け取る。hook スクリプト (`hook.sh`。バイナリに埋め込む) と、受け口の読み取り ([0018](docs/decisions/0018-job-hook-inbox.md))
+- `internal/jobhook/` — job hooks でジョブの開始・終了を受け取る。hook スクリプト (`hook.sh`。バイナリに埋め込む) と、受け口の読み取り ([0018](docs/decisions/0018-job-hook-inbox.md))。
+  hook は追記のあとで `pochi job-clean` を呼び、開始 hook だけは片付けられなければ 0 以外で終わる ([0040](docs/decisions/0040-per-runner-job-area.md))
+- `internal/jobclean/` — ジョブの前後に、ランナー 1 つの作業領域 (HOME・TMPDIR) と作業ディレクトリ (`_work`) を初期状態に戻す ([0040](docs/decisions/0040-per-runner-job-area.md))。
+  `os.Root` の上で消し、リンクをたどらず、mount 先に降りない。`_work` の直下で残すもの (`RunnerManaged`) は actions/runner が管理するもの
+- `cmd/pochi/job_clean.go` — 隠しサブコマンド `pochi job-clean started|completed`。job hooks から `_pochirunner` として呼ばれ、`RUNNER_NAME` と `GITHUB_WORKSPACE` で
+  片付けるランナーを確かめてから `jobclean.Reset` を呼ぶ。出力はジョブのログに載る
 - `internal/jobinfo/` — hook で拾ったジョブのジョブ名・URL・結果と、ランナーの idle / busy / offline を GitHub API で補う
   ([0022](docs/decisions/0022-job-info-from-api.md))。間隔・やり直し・負のキャッシュの数字を変えるときは ADR の表と一緒に直す
 - `internal/config/` — `pochi.yaml` のパーサー (YAML の部分集合)・スキーマの検証・秘密情報の検査

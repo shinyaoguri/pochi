@@ -70,6 +70,20 @@ sudo -u _pochirunner -H git --version
 ふつうのホームと違い、最初はランナーを足したときに作る `Documents`・`Library` のほかには何もありません。上の `sudo -u _pochirunner -H` が使う
 `/var/pochi/runner-home` は `_pochirunner` のアカウントのホームで、ジョブには渡しません。
 
+ジョブが終わるたびに (成功・失敗・キャンセルのどれでも)、pochi が job hooks で片付けます。次のジョブの最初のステップの前にも、もう一度確かめます。
+
+| 場所 | ジョブをまたいで |
+|---|---|
+| ジョブの `HOME` (`~/.gitconfig`・`~/.local/bin` に入れたコマンド・`~/.npm`・`Library` の中身など) | 残らない。毎回 `Documents`・`Library` だけの状態から始まる |
+| `TMPDIR` | 残らない |
+| 作業ディレクトリ (`actions/checkout` の取得先・ビルドの成果物・`node_modules`・仮想環境) | 残らない |
+| `_work/_tool` (`actions/setup-node` などが入れる道具のキャッシュ) | まだ残る (容量と期限で回収するのは #135 で進めている) |
+| Homebrew などで Mac に入れた道具 | 残る (管理者が入れたもの) |
+
+Playwright のブラウザのように `HOME` に入るものは、ジョブのたびに取り直しになります。
+片付けられないもの (`chflags uchg` で消せなくしたファイルなど) が残ると、そのランナーのジョブは「Set up runner」で失敗します。
+ログに原因と直し方が出るので、この Mac の管理者が直してからジョブを再実行してください ([ADR-0040](../decisions/0040-per-runner-job-area.md))。
+
 前の版から更新した Mac では、これまでのジョブが `/var/pochi/runner-home` に残したもの (`~/.npm`・`Library/Caches` など) がそのまま残っています。
 pochi はもう使わず、自動では消しません。中身を確かめてから、要らなければ消してください。
 
@@ -89,9 +103,9 @@ GitHub ホストの macOS (`macos-latest` など) から移すときも、公式
 | `sudo apt-get install …` で道具を入れる | 使えない。Homebrew で Mac に先に入れておき、ステップに `if: runner.os == 'Linux'` を付ける |
 | `actions/setup-python` が使える | 使えない (macOS では `sudo installer` で入れるため)。`astral-sh/setup-uv` で Python を入れるなど、ユーザーの権限で入るものを使う |
 | `gh`・Node.js・`ffmpeg`・`git-lfs`・GNU tar・Chrome などが最初からある | 入れたものしか無い。`cloudflare/wrangler-action` は Node.js を、`actions/upload-pages-artifact` は GNU tar (`gtar`) を、`actions/checkout` の `lfs: true` は `git-lfs` を使う |
-| ジョブごとに新しいマシン | 作業ディレクトリと `HOME`・`TMPDIR` が、同じランナーのジョブをまたいで残る (ほかのランナーとは分かれている。片付けは #135 で進めている)。secrets を使うデプロイのジョブを移すかは、そのことを踏まえて決める |
+| ジョブごとに新しいマシン | 作業ディレクトリと `HOME`・`TMPDIR` は、ジョブのたびに片付ける。ただしマシンは同じで、Homebrew で入れた道具・`_work/_tool`・`/var/folders` の一時ディレクトリなどは残る。ジョブの間で Unix のユーザーも同じ。secrets を使うデプロイのジョブを移すかは、そのことを踏まえて決める |
 
-`actions/setup-node`・Playwright のブラウザの取得 (`npx playwright install`) は、そのまま動きます (ブラウザはジョブの `HOME` の `Library/Caches` に入るので、ランナーごとに取ります)。
+`actions/setup-node`・Playwright のブラウザの取得 (`npx playwright install`) は、そのまま動きます (ブラウザはジョブの `HOME` の `Library/Caches` に入るので、ジョブのたびに取ります)。
 時間に頼るテストは、遅い Mac で落ちることがあります。
 
 ## 7. GitHub ホストとの切り替えを 1 か所にする
