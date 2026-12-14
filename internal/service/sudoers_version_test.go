@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -28,8 +29,17 @@ func TestCheckSudoVersion(t *testing.T) {
 		"Sudoers policy plugin version 1.9.17": "版が分からない",
 		"Sudo version 1.9\n":                   "版が分からない",
 	} {
-		if err := CheckSudoVersion([]byte(out)); err == nil || !strings.Contains(err.Error(), want) {
+		err := CheckSudoVersion([]byte(out))
+		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: エラー %v が %q を含まない", out, err, want)
+		}
+		// 古いのか分からないのかを、呼ぶ側が見分けられる (直し方が違う)
+		var old *SudoTooOldError
+		if tooOld := errors.As(err, &old); tooOld != (want == "対応していない") || errors.Is(err, ErrSudoVersionUnknown) == tooOld {
+			t.Errorf("%q: 古い = %v、分からない = %v", out, tooOld, errors.Is(err, ErrSudoVersionUnknown))
+		}
+		if old != nil && (old.Want != [3]int{1, 9, 10} || old.Have == old.Want) {
+			t.Errorf("%q: 版 = %+v", out, old)
 		}
 	}
 }

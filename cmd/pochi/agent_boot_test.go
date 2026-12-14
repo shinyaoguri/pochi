@@ -62,6 +62,21 @@ func TestAgentWiredRecreatesRunnerAfterPowerLoss(t *testing.T) {
 	a.stopped()
 }
 
+// waitRunnerListings は、GitHub がランナーの一覧に n 回答えるまで待つ (一覧の確認は偽の時計で 1 分ごと、実時間で 0.3 秒ごと)。
+// 一覧の確認は 1 つのゴルーチンが順に行うので、n 回目の問い合わせが届いたときには、その前の回の答えはもう返してある。
+func (f *wiredFixture) waitRunnerListings(n int) {
+	f.t.Helper()
+	const request = "GET /orgs/mylab/actions/runners"
+	start := f.gh.requestsTo(request)
+	deadline := time.Now().Add(untilTimeout)
+	for f.gh.requestsTo(request) < start+n {
+		if time.Now().After(deadline) {
+			f.t.Fatalf("%s 待っても、ランナーの一覧の問い合わせが %d 回のまま (%d 回を待っていた)", untilTimeout, f.gh.requestsTo(request)-start, n)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // 対照: 起動より後に始まったジョブ (エージェントだけを起こし直した・通信が切れていた) は続いているので、
 // 登録が消えていても、ジョブが終わるまで作り直さない。
 func TestAgentWiredKeepsRunningJobAfterAgentRestart(t *testing.T) {
@@ -70,9 +85,17 @@ func TestAgentWiredKeepsRunningJobAfterAgentRestart(t *testing.T) {
 	f.stateOptions = state.Options{BootTime: boot}
 	f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
 	f.writeInbox("mac-mini-1-1", hookLine("started", "mac-mini-1-1", 1, f.clock.Now()))
+	// ジョブを実行しているランナーは、GitHub の一覧でも busy。idle で載せると、状態モデルは hook の猶予 (60 秒) を過ぎた一覧を信じて、
+	// 終了の hook を取りこぼしたものとしてジョブを片付けてしまう (#168。登録すると、この項目をそのまま使う)
+	f.gh.set(func() {
+		f.gh.runners = []map[string]any{{"id": 100, "name": "mac-mini-1-1", "os": "macOS", "status": "online", "busy": true}}
+	})
 	a := f.start()
 	s := a.events()
 	s.until("同期して構成が揃う", synced(commitSHA("a"), 1))
+	// 登録したあとの一覧を、少なくとも 1 回読ませてから消す。CI が遅いとこの順になり、偽の一覧が実物と食い違っていると
+	// ジョブが片付いて止まっていた (#168)。毎回この順を通す
+	f.waitRunnerListings(2)
 
 	cleared := f.clock.Now()
 	f.gh.set(func() { f.gh.runners = nil })
