@@ -871,6 +871,10 @@ func TestInitWaitsForConfigRepo(t *testing.T) {
 		"id: your-machine-id  →  id: mac-mini\n", "github.app_id: 1  →  github.app_id: 123456\n",
 		"検査を通りません", "     pochi.yaml:3: version が無い",
 		"pochi.yaml を確かめました")
+	// 検査がランナーを待つことの案内は、このマシンのものでないときだけ (読めない・検査を通らないときには出さない)
+	if n := strings.Count(out, "POCHI_VALIDATE_RUNS_ON"); n != 1 {
+		t.Errorf("検査を動かすランナーの案内を %d 回表示した", n)
+	}
 	// 同じ案内を繰り返し表示しない
 	if n := strings.Count(out, "を読めません"); n != 1 {
 		t.Errorf("読めない案内を %d 回表示した", n)
@@ -910,7 +914,10 @@ func TestInitConfigMismatchShowsOnlyLinesToFix(t *testing.T) {
 	checkAll(t, "stdout", out,
 		"このマシンのものになっていません",
 		"次の行だけを直してください",
-		"github.app_id: 6179880  →  github.app_id: 123456\n")
+		"github.app_id: 6179880  →  github.app_id: 123456\n",
+		// 検査がこの Mac のランナーを待っていても、直す PR をマージしてよいと添える (#231)
+		"変数 POCHI_VALIDATE_RUNS_ON", "ランナーが登録されるまで始まりません", "中身を確かめてマージしてかまいません",
+		"必須のチェック")
 	// 合っている id の行は直させない
 	if strings.Contains(out, "id: mac-mini  →") {
 		t.Errorf("合っている id の直し方を表示した:\n%s", out)
@@ -923,6 +930,20 @@ func TestInitConfigMismatchShowsOnlyLinesToFix(t *testing.T) {
 	if strings.Contains(out, string(yaml)) || strings.Contains(out, "group: "+config.DefaultRunnerGroup) {
 		t.Errorf("雛形を表示した:\n%s", out)
 	}
+}
+
+// 読めた設定が無いまま、このマシンのものでないと分かったときも (雛形を示す側)、直す PR の検査がこの Mac の
+// ランナーを待っていればマージしてよいと添える (#231)。
+func TestConfigHelpOtherMachineWithoutConfigMentionsValidateRunner(t *testing.T) {
+	m := machine.Machine{ID: "mac-mini", Org: "mylab", AppID: testApp.ID,
+		ConfigRepo: machine.Repo{Owner: "mylab", Name: "pochi-config-mac-mini", Branch: "main"}}
+	cause := fmt.Errorf("%w: pochi.yaml の id が \"your-machine-id\"", machine.ErrOtherMachine)
+	got := (&initCmd{}).configHelp(m, 777, nil, cause)
+	checkAll(t, "configHelp", got,
+		"このマシンのものになっていません",
+		"次の内容に書き換えてください",
+		"変数 POCHI_VALIDATE_RUNS_ON", "ランナーが登録されるまで始まりません", "中身を確かめてマージしてかまいません",
+		"必須のチェック")
 }
 
 // ランナーが空の列 (template の runners: [] のまま) なら、id・app_id の直し方に、ランナー 1 つの足し方を添える。
