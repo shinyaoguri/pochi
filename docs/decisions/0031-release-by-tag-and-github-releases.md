@@ -7,6 +7,8 @@
 
 **GitHub の上ではまだ 1 度も動かしていない** (「まだ確かめていないこと」)
 
+`SHA256SUMS` に ed25519 の署名 (`SHA256SUMS.sig`) を付けることを [0045](0045-managed-update.md) で足した (コードの署名は ad-hoc のまま)
+
 配布物を universal にすることは [0037](0037-apple-silicon-only.md) で改め、arm64 だけにした (`pochi-macos-arm64.tar.gz`・`pochi-app-macos-arm64.zip`)
 
 ## 文脈

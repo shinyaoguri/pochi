@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -222,6 +223,68 @@ func TestFind(t *testing.T) {
 	// stat が誤りを返す (権限が無いなど) ときは、無いとみなす
 	if _, ok := Find("gh", "/opt/homebrew/bin", func(string) (fs.FileInfo, error) { return nil, errors.New("denied") }); ok {
 		t.Error("stat が失敗したのに見つかった")
+	}
+}
+
+// Locate は、項目の Commands がこの Mac の PATH にあるかを、ある・無い・調べられないの 3 つで返す (#170)。
+func TestLocate(t *testing.T) {
+	item := func(id ID) Item {
+		for _, it := range Items {
+			if it.ID == id {
+				return it
+			}
+		}
+		t.Fatalf("項目 %s が無い", id)
+		return Item{}
+	}
+	denied := &fs.PathError{Op: "stat", Path: "/opt/homebrew/bin/ffprobe", Err: fs.ErrPermission}
+	const path = "/opt/homebrew/bin:/usr/bin"
+	for _, tc := range []struct {
+		name           string
+		item           Item
+		files          map[string]fs.FileMode
+		errs           map[string]error
+		want           Presence
+		found, missing []string
+	}{
+		{"すべてある", item("ffmpeg"), map[string]fs.FileMode{"/opt/homebrew/bin/ffmpeg": 0o755, "/usr/bin/ffprobe": 0o755}, nil,
+			Present, []string{"/opt/homebrew/bin/ffmpeg", "/usr/bin/ffprobe"}, nil},
+		{"どれも無い", item("ffmpeg"), nil, nil, Absent, nil, []string{"ffmpeg", "ffprobe"}},
+		{"一部だけある", item("ffmpeg"), map[string]fs.FileMode{"/opt/homebrew/bin/ffmpeg": 0o755}, nil,
+			Absent, []string{"/opt/homebrew/bin/ffmpeg"}, []string{"ffprobe"}},
+		{"実行できないファイルは無いとみなす", item("ffmpeg"), map[string]fs.FileMode{"/opt/homebrew/bin/ffmpeg": 0o644, "/opt/homebrew/bin/ffprobe": 0o755}, nil,
+			Absent, []string{"/opt/homebrew/bin/ffprobe"}, []string{"ffmpeg"}},
+		{"権限が無く調べられない", item("ffmpeg"), map[string]fs.FileMode{"/opt/homebrew/bin/ffmpeg": 0o755},
+			map[string]error{"/opt/homebrew/bin/ffprobe": denied}, PresenceUnknown, []string{"/opt/homebrew/bin/ffmpeg"}, []string{"ffprobe"}},
+		{"調べられない場所があっても、ほかで見つかればある", item("ffmpeg"), map[string]fs.FileMode{"/opt/homebrew/bin/ffmpeg": 0o755, "/usr/bin/ffprobe": 0o755},
+			map[string]error{"/opt/homebrew/bin/ffprobe": denied}, Present, []string{"/opt/homebrew/bin/ffmpeg", "/usr/bin/ffprobe"}, nil},
+		{"途中がディレクトリでないのは無いとみなす", item("jq"), nil, map[string]error{"/opt/homebrew/bin/jq": &fs.PathError{Op: "stat", Err: syscall.ENOTDIR}},
+			Absent, nil, []string{"jq"}},
+		// TeX は PATH の外にあり、絶対パスの場所だけを見る。PATH に同じ名前があっても、あるとはしない
+		{"PATH の外 (TeX) にある", item("tex"), map[string]fs.FileMode{"/Library/TeX/texbin/latexmk": 0o755, "/Library/TeX/texbin/lualatex": 0o755}, nil,
+			Present, []string{"/Library/TeX/texbin/latexmk", "/Library/TeX/texbin/lualatex"}, nil},
+		{"PATH の外 (TeX) に無い", item("tex"), map[string]fs.FileMode{"/opt/homebrew/bin/latexmk": 0o755, "/opt/homebrew/bin/lualatex": 0o755}, nil,
+			Absent, nil, []string{"/Library/TeX/texbin/latexmk", "/Library/TeX/texbin/lualatex"}},
+		{"Commands が無い", item("other-sdks"), nil, nil, PresenceUnknown, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stat := func(p string) (fs.FileInfo, error) {
+				if err, ok := tc.errs[p]; ok {
+					return nil, err
+				}
+				if m, ok := tc.files[p]; ok {
+					return fakeInfo{m}, nil
+				}
+				return nil, &fs.PathError{Op: "stat", Path: p, Err: syscall.ENOENT}
+			}
+			got := Locate(tc.item, path, stat)
+			if got.Status != tc.want || !slices.Equal(got.Found, tc.found) || !slices.Equal(got.Missing, tc.missing) {
+				t.Errorf("Locate = %+v; want %d, found %q, missing %q", got, tc.want, tc.found, tc.missing)
+			}
+			if (got.Status == PresenceUnknown && len(tc.item.Commands) > 0) != (len(got.Errs) > 0) {
+				t.Errorf("Errs = %v (Status %d)", got.Errs, got.Status)
+			}
+		})
 	}
 }
 
