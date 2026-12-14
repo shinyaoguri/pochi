@@ -24,8 +24,8 @@ import (
 	"github.com/shinyaoguri/pochi/internal/state"
 )
 
-// activityFreshFor は、API で見たランナーの一覧を「ジョブを実行していない」根拠に使ってよい長さ。
-// 一覧は 60 秒ごとに確かめ直される (docs/decisions/0022) ので、その 2 回ぶん。これより古ければ、様子は分からないものとする
+// activityFreshFor は、API で見たランナーの一覧を「ジョブを実行していない」根拠と、hook の猶予の間の busy の根拠 (#151) に使ってよい長さ。
+// 一覧は 60 秒ごと (busy を追う間は 15 秒ごと) に確かめ直される (docs/decisions/0022) ので、長いほうの 2 回ぶん。これより古ければ、様子は分からないものとする
 // (状態モデルが表示に使う 10 分より短い。こちらはランナーを止める根拠なので、厳しくする)。
 const activityFreshFor = 2 * time.Minute
 
@@ -304,18 +304,29 @@ func (w *wiring) reconcileConfig() (*config.Config, bool) {
 
 // activity は reconcile.Options.Activity に渡す (docs/decisions/0024 の「ジョブを実行中かどうか」)。
 //
-// snapshot で busy なら Busy。そうでなければ、API の一覧を確かめられている間だけ Idle、確かめられていなければ Unknown。
+// snapshot で busy なら Busy。activityFreshFor 以内に確かめた API の一覧で busy なら、これも Busy。
+// どちらでもなければ、API の一覧を確かめられている間だけ Idle、確かめられていなければ Unknown。
 // snapshot の idle をそのまま渡さないのは、状態モデルが「API でまだ見ていないランナー」も idle と出すため
 // (表示にはそれでよいが、実行中のジョブを止めてよい根拠にはならない)。
+//
+// API の一覧を snapshot と別に見るのは、状態モデルが最後の hook から猶予 (60 秒) の間に確かめた API の busy を、
+// 表示のために隠すため (docs/decisions/0023)。終了の hook の直後に次のジョブを受け取ったランナーは、表示では idle のままになる。
+// 前のジョブの busy が遅れて残っているだけなら、次に一覧を確かめて idle になるまで (最長で 1 周期) 消すのを待つだけで済む (#151)。
 func (w *wiring) activity(name string) reconcile.Activity {
 	for _, r := range w.model.Snapshot().Runners {
 		if r.Name == name && r.Status == protocol.RunnerBusy {
 			return reconcile.ActivityBusy
 		}
 	}
-	_, checkedAt := w.tracker.Runners()
+	runners, checkedAt := w.tracker.Runners()
 	if checkedAt.IsZero() || w.clock.now().Sub(checkedAt) > activityFreshFor {
 		return reconcile.ActivityUnknown
+	}
+	// 一覧に無い (登録が消えた) ランナーはジョブを受け取らないので、ここでは Busy にしない
+	for _, r := range runners {
+		if r.Name == name && r.State == jobinfo.RunnerBusy {
+			return reconcile.ActivityBusy
+		}
 	}
 	return reconcile.ActivityIdle
 }

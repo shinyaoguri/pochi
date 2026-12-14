@@ -1570,3 +1570,169 @@ func TestWiringActivity(t *testing.T) {
 		t.Errorf("ほかのランナー = %v", got)
 	}
 }
+
+// 終了の hook の直後に確かめた一覧が busy なら、状態モデルが hook を信じて idle と出している間も Busy を返す (#151)。
+// 終了の hook のあとに、同じランナーが次のジョブを受け取ったときにあたる。表示 (snapshot) は変えない。
+// 前のジョブの busy が遅れて残っているだけなら、次に一覧を確かめて idle になるまで (最長で 1 周期) 待つだけで済む。
+func TestWiringActivityBusyFromFreshList(t *testing.T) {
+	f := newWiredFixture(t)
+	now := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	deps := f.deps()
+	deps.clock = agentClock{Now: clock}
+	model := state.New(state.Options{Now: clock})
+	w, err := newWiring(deps, f.machine, model, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name = "mac-mini-1-1"
+	listed := func(runners ...map[string]any) {
+		f.gh.set(func() { f.gh.runners = runners })
+	}
+	online := func(name string, busy bool) map[string]any {
+		return map[string]any{"id": 1, "name": name, "os": "macOS", "status": "online", "busy": busy}
+	}
+	hook := func(runID int64) {
+		model.ApplyHookEvents([]jobhook.Event{
+			{Kind: jobhook.Started, At: now.Add(-10 * time.Minute), Runner: name, Repo: "mylab/paper", RunID: runID, RunAttempt: 1},
+			{Kind: jobhook.Completed, At: now, Runner: name, Repo: "mylab/paper", RunID: runID, RunAttempt: 1},
+		})
+	}
+	// poll は一覧を確かめ、状態モデルへも写す。一覧を確かめる間隔 (busy を追う間は 15 秒) が過ぎてから呼ぶ
+	poll := func() {
+		w.tracker.Poll(context.Background())
+		w.refresh()
+	}
+	shown := func() protocol.RunnerStatus {
+		for _, r := range model.Snapshot().Runners {
+			if r.Name == name {
+				return r.Status
+			}
+		}
+		return ""
+	}
+
+	// 終了の hook の 25 秒後に確かめた一覧が busy
+	hook(1)
+	now = now.Add(25 * time.Second)
+	listed(online(name, true))
+	poll()
+	if got := shown(); got != protocol.RunnerIdle {
+		t.Errorf("表示 = %q (hook の猶予の間は、hook を信じて idle と出す)", got)
+	}
+	if got := w.activity(name); got != reconcile.ActivityBusy {
+		t.Errorf("終了の hook の直後に一覧が busy = %v", got)
+	}
+	// hook の猶予 (60 秒) を過ぎても、次に確かめるまでは同じ一覧を使う
+	now = now.Add(40 * time.Second)
+	if got := w.activity(name); got != reconcile.ActivityBusy {
+		t.Errorf("hook の猶予を過ぎたあと = %v", got)
+	}
+
+	// 一覧が idle に戻ったら Idle
+	now = now.Add(time.Minute)
+	listed(online(name, false))
+	poll()
+	if got := w.activity(name); got != reconcile.ActivityIdle {
+		t.Errorf("一覧が idle に戻ったあと = %v", got)
+	}
+
+	// 境界: busy の一覧は、確かめてからちょうど activityFreshFor までは使い、過ぎたら使わない (従来どおり Unknown)
+	now = now.Add(time.Minute)
+	hook(2)
+	now = now.Add(25 * time.Second)
+	listed(online(name, true))
+	poll()
+	now = now.Add(activityFreshFor)
+	if got := shown(); got != protocol.RunnerIdle {
+		t.Errorf("表示 = %q", got)
+	}
+	if got := w.activity(name); got != reconcile.ActivityBusy {
+		t.Errorf("busy の一覧を確かめてからちょうど %v 後 = %v", activityFreshFor, got)
+	}
+	now = now.Add(time.Second)
+	if got := w.activity(name); got != reconcile.ActivityUnknown {
+		t.Errorf("busy の一覧が古くなったあと = %v", got)
+	}
+
+	// 一覧に無い (登録が消えた) ランナーには効かない。ほかのランナーが busy でも Idle のまま
+	listed(online("mac-mini-1-2", true))
+	poll()
+	if got := w.activity(name); got != reconcile.ActivityIdle {
+		t.Errorf("一覧に無いランナー = %v", got)
+	}
+}
+
+// 作り直しの対象になったランナーでも、終了の hook のあとに API が busy と返している間は、LaunchDaemon を外さずに待ち、
+// idle に戻ったら作り直す (#151)。
+func TestAgentWiredWaitsForBusyRunnerAfterHook(t *testing.T) {
+	f := newWiredFixture(t)
+	// 状態モデルが hook を信じて API の busy を隠す間 (既定は 60 秒。早送りの時計では一瞬) を、テストの間じゅう続ける
+	f.stateOptions = state.Options{HookGrace: 24 * time.Hour}
+	f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
+	a := f.start()
+	s := a.events()
+	s.until("同期して構成が揃う", synced(commitSHA("a"), 1))
+	const name = "mac-mini-1-1"
+
+	// ジョブを 1 つ終えたあと、API の一覧では busy (次のジョブを受け取った)
+	at := f.clock.Now()
+	a.appendHook(name, hookLine("started", name, 1, at))
+	a.appendHook(name, hookLine("completed", name, 1, at))
+	s.until("終了の hook が届く", func(snap protocol.Snapshot) bool { return len(snap.Recent) == 1 })
+	listRequests := func() int {
+		f.gh.mu.Lock()
+		defer f.gh.mu.Unlock()
+		n := 0
+		for _, r := range f.gh.requests {
+			if r == "GET /orgs/mylab/actions/runners" {
+				n++
+			}
+		}
+		return n
+	}
+	f.gh.set(func() {
+		f.gh.runners = []map[string]any{{"id": 1, "name": name, "os": "macOS", "status": "online", "busy": true}}
+	})
+	// 書き換えたあとの一覧を、少なくとも 1 度読み終える
+	for before, deadline := listRequests(), time.Now().Add(5*time.Second); listRequests() < before+2; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("ランナーの一覧を確かめ直さない")
+		}
+	}
+	snap, _ := a.getState(s)
+	if len(snap.Runners) != 1 || snap.Runners[0].Status != protocol.RunnerIdle {
+		t.Fatalf("表示は hook を信じて idle のはず: %+v", snap.Runners)
+	}
+
+	// labels を変え、作り直しの対象にする
+	labeled := "\n  - scope: org:mylab\n    count: 1\n    labels: [latex, tex]"
+	f.gh.push(t, commitSHA("b"), wiredConfig(labeled))
+	s.until("新しい設定を取り込む", func(snap protocol.Snapshot) bool {
+		return snap.Sync.Revision != nil && *snap.Sync.Revision == commitSHA("b")
+	})
+	// リコンサイルが何周か回るのを待つ (早送りの時計で 1 分)
+	time.Sleep(time.Minute / clockScale)
+	f.runners.mu.Lock()
+	removed, added := slices.Clone(f.runners.removed), len(f.runners.added)
+	f.runners.mu.Unlock()
+	if len(removed) != 0 || added != 1 {
+		t.Fatalf("API が busy の間に作り直した: 削除 %q、登録 %d 回", removed, added)
+	}
+	if state, _ := f.services.State(context.Background(), name); state != reconcile.ServiceLoaded {
+		t.Fatalf("API が busy の間に LaunchDaemon を外した: %v", state)
+	}
+
+	// idle に戻ると作り直す
+	f.gh.set(func() {
+		f.gh.runners = []map[string]any{{"id": 1, "name": name, "os": "macOS", "status": "online", "busy": false}}
+	})
+	s.until("作り直して揃う", func(snap protocol.Snapshot) bool {
+		return synced(commitSHA("b"), 1)(snap) && len(f.runners.addedSpecs()) == 2
+	})
+	if added := f.runners.addedSpecs(); !slices.Equal(added[1].Labels, []string{"latex", "tex"}) {
+		t.Errorf("作り直したランナー = %+v", added[1])
+	}
+	check(t, "stderr", a.stderr.String(), "ランナー mac-mini-1-1 を削除しました (unlisted)")
+	a.stopped()
+}
