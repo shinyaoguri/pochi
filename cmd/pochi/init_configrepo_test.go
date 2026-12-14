@@ -308,6 +308,98 @@ func TestInitAdminFailuresFallBack(t *testing.T) {
 	}
 }
 
+// writeLastKnownGood は、エージェントの設定の置き場 (last-known-good) に、pochi.yaml が content のリビジョンを置く
+// (configsync の置き場の形: current が指す revisions/<sha>/pochi.yaml)。
+func writeLastKnownGood(t *testing.T, dir string, content []byte) {
+	t.Helper()
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	rev := filepath.Join(dir, "revisions", sha)
+	if err := os.MkdirAll(rev, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rev, config.FileName), content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "current"), []byte(sha+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 設定リポジトリがあり、App から読めている Mac でやり直す (setup を修復の入口として打つ) と、管理者の gh を求めない (#226)。
+// gh が要るのは、作る・pochi.yaml を書く・App のインストール先に足すときだけ。
+func TestInitSkipsAdminAuthWhenConfigRepoIsReadable(t *testing.T) {
+	noAuth := func(calls *int) func(context.Context) (string, error) {
+		return func(context.Context) (string, error) {
+			*calls++
+			return "", fmt.Errorf("%w: admin として gh auth token が失敗した", errNoAdminAuth)
+		}
+	}
+	for _, tt := range []struct {
+		name string
+		// lkg は、1 回目のあとで last-known-good に置く pochi.yaml (nil なら置かない)
+		lkg     func(m machine.Machine) []byte
+		wantGh  bool
+		wantOut string
+	}{
+		{"このマシンの pochi.yaml を取り込み済み", func(m machine.Machine) []byte {
+			body, err := initialConfig(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return body
+		}, false, "管理者の gh の認証は使いません"},
+		// 境界: App から読めたことが分からない・このマシンのものでないなら、従来どおり gh を求める
+		{"last-known-good が無い", nil, true, "設定リポジトリは用意しません"},
+		{"別のマシンの pochi.yaml", func(m machine.Machine) []byte {
+			m.ID = "other-mac"
+			body, err := initialConfig(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return body
+		}, true, "設定リポジトリは用意しません"},
+		{"App ID が違う", func(m machine.Machine) []byte {
+			m.AppID++
+			body, err := initialConfig(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return body
+		}, true, "設定リポジトリは用意しません"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newInitFixture(t)
+			calls := 0
+			f.deps.adminToken = noAuth(&calls)
+			if code, out, errOut := f.run("--org", "mylab"); code != exitOK {
+				t.Fatalf("1 回目の終了コード %d\n%s\n%s", code, out, errOut)
+			}
+			if tt.lkg != nil {
+				writeLastKnownGood(t, f.layout.ConfigDir, tt.lkg(f.machine()))
+			}
+			f.markLoaded()
+			calls = 0
+			code, out, errOut := f.run("--org", "mylab")
+			if code != exitOK {
+				t.Fatalf("2 回目の終了コード %d\n%s\n%s", code, out, errOut)
+			}
+			if got := calls > 0; got != tt.wantGh {
+				t.Errorf("管理者の gh を求めた = %v, want %v", got, tt.wantGh)
+			}
+			if !strings.Contains(out, tt.wantOut) {
+				t.Errorf("出力に %q が無い:\n%s", tt.wantOut, out)
+			}
+			if !tt.wantGh && strings.Contains(out, "設定リポジトリは用意しません") {
+				t.Errorf("失敗のような表示が出た:\n%s", out)
+			}
+			// 4 の段 (App から読めるかの確認) は省かない
+			if !strings.Contains(out, "pochi.yaml を確かめました") {
+				t.Errorf("4 の段を飛ばした:\n%s", out)
+			}
+		})
+	}
+}
+
 // 設定リポジトリを作れなかったとき、理由に合わせて考えられることを示す (#182)。GitHub の状態だけで原因を決めつけない。
 func TestInitAdminFailureHints(t *testing.T) {
 	forbidden := &configrepo.APIError{Op: "リポジトリを作る", Status: "403 Forbidden", StatusCode: 403, Message: "You need admin access to the organization"}

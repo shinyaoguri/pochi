@@ -12,6 +12,7 @@ import (
 
 	"github.com/shinyaoguri/pochi/internal/config"
 	"github.com/shinyaoguri/pochi/internal/configrepo"
+	"github.com/shinyaoguri/pochi/internal/configsync"
 	"github.com/shinyaoguri/pochi/internal/ghauth"
 	"github.com/shinyaoguri/pochi/internal/machine"
 )
@@ -47,9 +48,15 @@ type adminStage struct {
 // prepareConfigRepo は、App を作る前に、設定リポジトリを用意する (無ければ作る)。App のインストール画面で、最初から選べるようにするため。
 // 管理者の認証を使えないときと、用意できなかったときは、理由を表示して nil を返す (4 の段が作り方を表示して待つ)。
 // 同じ名前のリポジトリがあるのに読めないときだけは、止まる (読めないことを「無い」と見なさない)。
+// 既に App から読めている (configRepoReadable) なら、管理者の認証を求めない (#226)。
 func (c *initCmd) prepareConfigRepo(ctx context.Context) (a *adminStage, code int, ok bool) {
 	repo := c.want.ConfigRepo
 	if c.deps.adminToken == nil {
+		return nil, exitOK, true
+	}
+	if c.configRepoReadable() {
+		fmt.Fprintf(c.stdout, "設定リポジトリ %s は App から読めていて、このマシンの pochi.yaml があります (エージェントが取り込み済み)。管理者の gh の認証は使いません\n",
+			repoString(repo))
 		return nil, exitOK, true
 	}
 	token, err := c.deps.adminToken(ctx)
@@ -92,6 +99,20 @@ func (c *initCmd) prepareConfigRepo(ctx context.Context) (a *adminStage, code in
 	}
 	a.repo, a.ready = got, true
 	return a, exitOK, true
+}
+
+// configRepoReadable は、管理者の認証で行うこと (作る・pochi.yaml を書く・App のインストール先に足す) がどれも要らないか、
+// つまり、エージェントが App の認証で設定リポジトリを取り込み、検査を通ったこのマシンの pochi.yaml を持っているかを返す (#226)。
+// last-known-good の置き場を読むだけで、GitHub へは問い合わせない。マシン側の設定が無ければ (App も未作成) false。
+// 置き場の last-known-good は、保存済みのマシン側の設定の設定リポジトリから取ったもの (エージェントはそこからしか同期せず、
+// resolve が設定リポジトリの付け替えを止める)。取り込んだ後に App のインストール先から外された・pochi.yaml が変わった、という変化は、
+// 4 の段 (App から読めるかの確認) が見つけて直し方を示す。
+func (c *initCmd) configRepoReadable() bool {
+	if !c.found {
+		return false
+	}
+	rev, ok := configsync.LoadCurrent(c.layout.ConfigDir)
+	return ok && c.saved.CheckConfig(rev.Config) == nil
 }
 
 // giveUp は、管理者の認証で行うことをやめた理由を表示する。返す nil は、以後の手順を飛ばすことを表す。
