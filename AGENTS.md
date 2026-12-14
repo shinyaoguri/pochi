@@ -142,7 +142,7 @@ cd website && npm ci && npm test && npm run build && npm run check
   作るのは `_pochirunner` 自身 (`internal/runner` の `AddLocal` と、置き直すときの `Layout.JobAreaSteps`) ([0040](docs/decisions/0040-per-runner-job-area.md))
 - `internal/machine/` — マシン側の設定 (`/var/pochi/machine.json`: マシン ID・organization・App ID・設定リポジトリ・別の端末に見せるポート) の読み書き。秘密は入れない
 - `internal/runnerenv/` — ランナーの標準環境の定義 (ジョブが当てにしてよい道具の分類。[0041](docs/decisions/0041-runner-standard-environment.md))。セットアップ (`internal/envsetup`) と診断 (#133) が読む。
-  表 [runner-environment.md](docs/design/runner-environment.md) と ID・分類・順・揃え方 (`Provision`) を一致させる (テストが確かめる)。実行ファイルをジョブの PATH (`service.JobPath`) から `stat` だけで探す `Find` も持つ。公式の macOS ランナーの道具の記録 (`docs/design/runner-environment/official-tools.txt`) は、
+  表 [runner-environment.md](docs/design/runner-environment.md) と ID・分類・順・揃え方 (`Provision`) を一致させる (テストが確かめる)。実行ファイルをジョブの PATH (`service.JobPath`) から `stat` だけで探す `Find` と、項目ごとに「ある・無い・調べられない」を返す `Locate` も持つ。公式の macOS ランナーの道具の記録 (`docs/design/runner-environment/official-tools.txt`) は、
   週次の freshness が `scripts/runner-image-tools.mjs` で取り直して比べる
 - `internal/envsetup/` — `pochi setup` の 2 の段で、標準環境の足りないものを揃える ([0044](docs/decisions/0044-runner-environment-provisioning.md))。調べる (`Inspect`・`Plan`) と揃える (`Apply`) を分け、マシンに触るのは `Machine` の向こうだけ
   (実物は `cmd/pochi/setup_env.go`)。インストール元は Apple のインストール画面・Homebrew の公式の署名付き pkg (`HomebrewTeamID` で署名者を確かめる)・`runnerenv` の表にある formula と cask だけ。
@@ -153,7 +153,8 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `internal/workflowcheck/` — 移す前のワークフローの静的な診断 (`pochi doctor --workflows`。[0042](docs/decisions/0042-workflow-static-diagnosis.md))。リポジトリのファイルを読むだけで、何も実行しない。
   ワークフローの YAML を読む部分集合のパーサー (`yaml.go`)・`run` からコマンドを取り出す部分 (`shell.go`)・`if:` を macOS・ARM64 として評価する部分 (`expr.go`)・アクションとコマンドの知識 (`rules.go`。分類の正本は `internal/runnerenv`) を持つ。
   YAML のパーサーは `internal/config` のものとは別で、ほかの用途には使わない。読む範囲を変えるときは、ADR の「読む」「誤りにする」とテストを一緒に直す。
-  結果に `run` の中身や `with` の値を出さない (テストが確かめる)。表示は `cmd/pochi/doctor_workflows.go`
+  結果に `run` の中身や `with` の値を出さない (テストが確かめる)。表示は `cmd/pochi/doctor_workflows.go` で、
+  `--this-mac` のときだけ、道具をこの Mac のジョブの PATH で探す (`runnerenv.Locate`。マシンに触るのは `thisMac` の向こうだけ。#170)
 - `internal/runner/` — actions/runner の取得・検証・展開と、organization への登録・削除 (`pochi runner`。[0020](docs/decisions/0020-runner-install-and-registration.md))。
   トークンは `_pochi` が取り、ディレクトリを触る部分 (`AddLocal`・`RemoveLocal`) は `Switcher` 越しに `_pochirunner` として動かす (`switch.go`。[0036](docs/decisions/0036-separate-runner-user.md))。
   pochi が作ったディレクトリには印を置く。`AddLocal` は、登録 (`config.sh`) の前に `Manager.Probe` (`envprobe`) で確かめ、通らなければ作りかけを消して登録しない。
