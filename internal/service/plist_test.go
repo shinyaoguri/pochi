@@ -119,8 +119,9 @@ func TestRunnerJobPlist(t *testing.T) {
 		{"UserName", "_pochirunner"},
 		{"GroupName", "_pochirunner"},
 		{"WorkingDirectory", "/var/pochi/runners/mac-01"},
-		// HOME と TMPDIR はランナーごとの作業領域 (docs/decisions/0040)
+		// HOME と TMPDIR はランナーごとの作業領域 (docs/decisions/0040)。NSHomeDirectory() も HOME と同じ場所にする (#240)
 		{"EnvironmentVariables", [][2]string{
+			{"CFFIXED_USER_HOME", "/var/pochi/jobs/mac-01/home"},
 			{"HOME", "/var/pochi/jobs/mac-01/home"},
 			{"LOGNAME", "_pochirunner"},
 			{"PATH", "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"},

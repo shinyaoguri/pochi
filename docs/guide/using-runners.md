@@ -72,6 +72,8 @@ sudo -u _pochirunner -H git --version
 ([ADR-0040](../decisions/0040-per-runner-job-area.md))。同じ Mac のほかのランナーのジョブとは共有しません。
 ふつうのホームと違い、最初はランナーを足したときに作る `Documents`・`Library` のほかには何もありません。上の `sudo -u _pochirunner -H` が使う
 `/var/pochi/runner-home` は `_pochirunner` のアカウントのホームで、ジョブには渡しません。
+`HOME` を見ずに macOS の `NSHomeDirectory()` でホームを決める道具 (Java の `user.home`・Swift や Objective-C で書いた道具) にも、
+同じ作業領域を返すよう、`CFFIXED_USER_HOME` を渡しています。
 
 ジョブが終わるたびに (成功・失敗・キャンセルのどれでも)、pochi が job hooks で片付けます。次のジョブの最初のステップの前にも、もう一度確かめます。
 

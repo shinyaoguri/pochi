@@ -25,7 +25,7 @@
 | OS の版 | イメージの版で決まる (macOS 15・26 を選べる) | その Mac の版。管理者が上げる |
 | マシン | ジョブごとに新しい VM | 常駐。作業ディレクトリと `HOME`・`TMPDIR` は同じランナーのジョブをまたいで残る (ほかのランナーとは分かれている。片付けは #135) |
 | ユーザーと権限 | `runner`。パスワード無しで `sudo` できる | `_pochirunner`。`sudo` できない。Homebrew (`/opt/homebrew`) は管理者の持ち物で、ジョブからは書けない |
-| `HOME` | `/Users/runner` | `/var/pochi/jobs/<ランナー名>/home` (最初は `Documents`・`Library` だけ) |
+| `HOME` | `/Users/runner` | `/var/pochi/jobs/<ランナー名>/home` (最初は `Documents`・`Library` だけ)。`NSHomeDirectory()` と Java の `user.home` も同じ場所 (`CFFIXED_USER_HOME`。#240) |
 | `PATH` | イメージが用意する多くの場所 | `/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin` だけ。ほかの場所の道具は、ワークフローで `$GITHUB_PATH` に足す |
 | コンテナ | 使えない (macOS のランナーにも Docker は無い) | 使えない |
 

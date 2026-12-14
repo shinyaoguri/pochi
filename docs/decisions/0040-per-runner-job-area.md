@@ -34,6 +34,9 @@
 | `…/<ランナー名>/tmp` | `_pochirunner` | 0700 | ジョブの `TMPDIR` |
 
 - ランナーの LaunchDaemon (と、同じ環境で動かす `config.sh`) に、その名前の `HOME` と `TMPDIR` を渡す
+- 同じ場所を `CFFIXED_USER_HOME` としても渡す (#240)。macOS の `NSHomeDirectory()` は `HOME` を見ずに、アカウントのホーム (`/var/pochi/runner-home`) を返す。
+  これを使う道具 (JDK の `user.home`・Swift や Objective-C の `FileManager`) は、渡さないと作業領域の外に書く。そこはランナーをまたいで共有され、片付けにも入らない。
+  Processing は `user.home` の下に `Documents` が無いとビルドできず、`/var/pochi` を作り直した Mac で落ちた
 - **ランナーのディレクトリ (`/var/pochi/runners/<名前>`) の中には置かない。** ランナー本体と登録情報 (`.credentials` など) を、2 本目で丸ごと消すものと同じ木に入れない
 - 作業領域の中はジョブの持ち物として扱い、[0036](0036-separate-runner-user.md) の `Documents`・`Library` と同じく、root は辿らず、doctor も見ない
   (ジョブがいつでも消したり、権限を変えたり、シンボリックリンクに差し替えたりできる。#90)
@@ -55,7 +58,7 @@
 ### `/var/pochi/runner-home` は残す
 
 - `_pochirunner` のアカウントのホーム (`NFSHomeDirectory`) として残す。`sudo -u _pochirunner -H` で道具を確かめるときに使う ([using-runners.md](../guide/using-runners.md))。
-  ジョブにはもう渡さない
+  ジョブにはもう渡さない。`CFFIXED_USER_HOME` を渡すので、`NSHomeDirectory()` でホームを決める道具も、ここではなく作業領域の `home` を使う (#240)
 - **これまでのジョブが残した中身は、自動では消さない。** 何がどのジョブのものか分からないため (#135)。ガイドに、確かめてから消してよいことを書く
 - 中に `Documents`・`Library` を作るのもやめる (作業領域の `home` に移した)。既にあるものはそのまま
 
@@ -189,6 +192,8 @@ hook スクリプトは、これまでランナーを足すとき (`runner.Manag
 ## まだ確かめていないこと
 
 - 更新した Mac で、既にあるランナーが新しい `HOME`・`TMPDIR` で起動し、ジョブの `echo $HOME $TMPDIR` がランナーごとに違うこと
+- `CFFIXED_USER_HOME` を渡したランナーで、Java の `user.home` (Processing のビルド) がジョブの `HOME` を指すこと。
+  `/var/pochi/runner-home` に `Documents` が無くても通ること (#240)
 - 2 つのランナーで同時に流したジョブで、片方が `~/` に書いたものがもう片方から見えないこと
 - `TMPDIR` を渡しても、道具が `/var/folders` の利用者ごとの一時ディレクトリ (`confstr(_CS_DARWIN_USER_TEMP_DIR)`) を使うことがある。どの道具がそうかは実機で見る
   (そこは片付けの外。2 本目でも消さない)

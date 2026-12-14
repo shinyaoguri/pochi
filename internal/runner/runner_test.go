@@ -110,6 +110,7 @@ func TestAddRegistersRunner(t *testing.T) {
 	}
 	// 環境は LaunchDaemon に渡すものにそろえる (config.sh が PATH を写し取るため)
 	wantEnv := []string{
+		"CFFIXED_USER_HOME=" + area.Home,
 		"HOME=" + area.Home,
 		"LOGNAME=_pochirunner",
 		"PATH=/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
