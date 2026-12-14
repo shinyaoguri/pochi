@@ -206,8 +206,12 @@ func TestAgentServesStateFromHooksAndHost(t *testing.T) {
 		t.Fatalf("最初の snapshot = %+v", first)
 	}
 
-	// 負荷が載る (最初の 1 回は差を取れないので、2 回目の計測から)
-	withHost := s.until("host", func(snap protocol.Snapshot) bool { return snap.Host != nil })
+	// 負荷が載る (最初の 1 回は差を取れないので、2 回目の計測から)。接続が遅れると、接続直後の snapshot に
+	// もう載っている。そのあと負荷は変わらず次の snapshot が来ないので、接続直後のものも確かめる (#161)
+	withHost := first
+	if withHost.Host == nil {
+		withHost = s.until("host", func(snap protocol.Snapshot) bool { return snap.Host != nil })
+	}
 	if withHost.Host.CPU != 0.25 || withHost.Host.Mem != 0.5 || withHost.Host.Thermal != protocol.ThermalNominal {
 		t.Errorf("host = %+v", withHost.Host)
 	}
