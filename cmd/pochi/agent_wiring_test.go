@@ -1009,6 +1009,146 @@ func TestAgentWithBrokenMachineFile(t *testing.T) {
 	}
 }
 
+// requestsTo は、GitHub へ request (「GET /orgs/mylab/installation」の形) を送った回数を返す。
+func (g *fakeAgentGitHub) requestsTo(request string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	n := 0
+	for _, r := range g.requests {
+		if r == request {
+			n++
+		}
+	}
+	return n
+}
+
+// retryCycles は、マシン側の設定の読み直しが何周期か回るのを待つ (読み直しの 30 秒は、scaledClock では 0.15 秒)。
+func retryCycles(n int) {
+	time.Sleep(time.Duration(n) * machineRetryInterval / clockScale)
+}
+
+// 起動時に読めなかったマシン側の設定は、30 秒ごとに読み直し、直ったら同期を始める (#148)。
+// 失敗している間も hook と負荷を配り、同じ失敗は 1 回だけ記録し、配線は 1 度しか起こさない。
+func TestAgentRetriesUnreadableMachineFile(t *testing.T) {
+	t.Run("壊れた machine.json を直す", func(t *testing.T) {
+		f := newWiredFixture(t)
+		if err := os.WriteFile(f.layout.MachineFile, []byte(`{"version":99}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
+		a := f.start()
+		s := a.events()
+		s.until("error", func(snap protocol.Snapshot) bool { return snap.Sync.Status == protocol.SyncError })
+		// 読み直している間も、hook は配る
+		a.appendHook("r1", hookLine("started", "r1", 1, f.clock.Now()))
+		s.until("busy", func(snap protocol.Snapshot) bool {
+			return len(snap.Runners) == 1 && snap.Runners[0].Status == protocol.RunnerBusy
+		})
+		retryCycles(4)
+		if got := f.gh.requestCount(); got != 0 {
+			t.Errorf("直す前に GitHub へ %d 回問い合わせた", got)
+		}
+		if got := strings.Count(a.stderr.String(), "マシン側の設定を読めません"); got != 1 {
+			t.Errorf("読めないことを %d 回記録した (stderr: %s)", got, a.stderr.String())
+		}
+
+		// 直すときに、別の端末から見せるポートも書く。待ち受けは起動時にしか開かないので、案内だけを出す
+		f.machine.LANPort = 27700
+		if err := machine.Save(f.layout.MachineFile, f.machine); err != nil {
+			t.Fatal(err)
+		}
+		s.until("ok", func(snap protocol.Snapshot) bool {
+			return snap.Sync.Status == protocol.SyncOK && snap.Sync.Revision != nil && *snap.Sync.Revision == commitSHA("a")
+		})
+		if code, body := a.getDisplay(); code != http.StatusOK || body != wiredDisplayJSON {
+			t.Errorf("display.json = %d %q", code, body)
+		}
+		retryCycles(4)
+		stderr := a.stderr.String()
+		if got := strings.Count(stderr, "として、設定リポジトリ mylab/pochi-config-mac-mini-1 の main と同期します"); got != 1 {
+			t.Errorf("同期を %d 回始めた (stderr: %s)", got, stderr)
+		}
+		if got := f.gh.requestsTo("GET /orgs/mylab/installation"); got != 1 {
+			t.Errorf("インストール ID を %d 回引いた (配線を作り直している)", got)
+		}
+		check(t, "stderr", stderr, "マシン側の設定を読み直し、設定の同期を始めます")
+		check(t, "stderr", stderr, "別の端末からの閲覧 (ポート 27700) は、エージェントを起こし直すと有効になります")
+		a.stopped()
+	})
+
+	t.Run("同期を始められない", func(t *testing.T) {
+		f := newWiredFixture(t)
+		// 設定の置き場を作れないので、配線を作れない
+		if err := os.WriteFile(f.layout.ConfigDir, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
+		a := f.start()
+		s := a.events()
+		s.until("error", func(snap protocol.Snapshot) bool { return snap.Sync.Status == protocol.SyncError })
+		retryCycles(4)
+		if got := strings.Count(a.stderr.String(), "設定の同期を始められません"); got != 1 {
+			t.Errorf("同期を始められないことを %d 回記録した (stderr: %s)", got, a.stderr.String())
+		}
+		if err := os.Remove(f.layout.ConfigDir); err != nil {
+			t.Fatal(err)
+		}
+		s.until("ok", synced(commitSHA("a"), 1))
+		a.stopped()
+	})
+}
+
+// 読み直すのは、読めなかったときだけ。--config-dir を付けたときと、machine.json が無い (pochi init の前) ときは、
+// あとで machine.json が置かれても読み直さず、GitHub へは行かない (docs/decisions/0026)。
+func TestAgentDoesNotRetryMachineFile(t *testing.T) {
+	t.Run("--config-dir", func(t *testing.T) {
+		f := newWiredFixture(t)
+		if err := os.WriteFile(f.layout.MachineFile, []byte(`{"version":99}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
+		configDir := filepath.Join(t.TempDir(), "config")
+		if err := os.MkdirAll(configDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		local := "version: 1\nid: dev-mac\ngithub:\n  app_id: 1\nrunners: []\n"
+		if err := os.WriteFile(filepath.Join(configDir, config.FileName), []byte(local), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		a := f.start("--config-dir", configDir)
+		retryCycles(2)
+		if err := machine.Save(f.layout.MachineFile, f.machine); err != nil {
+			t.Fatal(err)
+		}
+		retryCycles(4)
+		a.stopped()
+		if got := f.gh.requestCount(); got != 0 {
+			t.Errorf("GitHub へ %d 回問い合わせた", got)
+		}
+	})
+
+	t.Run("machine.json が無い", func(t *testing.T) {
+		f := newWiredFixture(t)
+		if err := os.Remove(f.layout.MachineFile); err != nil {
+			t.Fatal(err)
+		}
+		f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
+		a := f.start()
+		retryCycles(2)
+		if err := machine.Save(f.layout.MachineFile, f.machine); err != nil {
+			t.Fatal(err)
+		}
+		retryCycles(4)
+		a.stopped()
+		if got := f.gh.requestCount(); got != 0 {
+			t.Errorf("GitHub へ %d 回問い合わせた", got)
+		}
+		if stderr := a.stderr.String(); strings.Contains(stderr, "と同期します") {
+			t.Errorf("同期を始めた (stderr: %s)", stderr)
+		}
+	})
+}
+
 // --config-dir を渡すと、マシン側の設定があっても GitHub とは同期しない。
 func TestAgentConfigDirWinsOverMachineFile(t *testing.T) {
 	f := newWiredFixture(t)
