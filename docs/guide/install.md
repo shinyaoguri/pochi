@@ -9,8 +9,10 @@ pochi を Mac に入れて、organization のセルフホストランナーに�
   ランナーにする Mac ごとに 1 回ずつ行う。CI で確かめているのは macOS 26 だけ
 - その Mac の管理者アカウント (`sudo` を使う)
 - ランナーを登録する organization の管理者 (GitHub App を作ってインストールする)
-- (推奨) その管理者として、Mac の [GitHub CLI (`gh`)](https://cli.github.com/) にログインしていること (`gh auth login`)。
-  init が設定リポジトリを作り、`pochi.yaml` を書くのに使います。無くても導入できます (設定リポジトリを手で作る流れになります)
+- [GitHub CLI (`gh`)](https://cli.github.com/) は、前もって入れなくてかまいません。setup の標準環境の段が、ジョブの道具として入れます。
+  入れられないと (Homebrew の持ち主が別の人・`brew install gh` の失敗)、標準環境の段で止まり、初期設定へは進みません。表示された操作で入れてからやり直します
+- (推奨) その管理者として、`gh` にログインしていること (`gh auth login`)。ログインは任意で、init が設定リポジトリを作り、`pochi.yaml` を書くのに使います。
+  ログインしていなくても導入できます (設定リポジトリを手で用意する流れになります。[設定リポジトリ](#設定リポジトリ))。ログインせずに始めても、gh が入ったあとで `gh auth login` してから setup をやり直せば、init が作ります
 
 ## 1. pochi を用意する
 
@@ -170,7 +172,8 @@ Homebrew (`/opt/homebrew/bin`) や `go install` で入れた pochi では、初�
 
 ### 設定リポジトリ
 
-管理者が `gh` にログインしていれば、初期設定の段 (init) は sudo した管理者の認証 (`gh auth token`) を使って、次を行います。
+`gh` 本体は標準環境の段が入れるので、初期設定の段 (init) に進んだときには入っています。
+そのうえで管理者が `gh` にログインしていれば、init は sudo した管理者の認証 (`gh auth token`) を使って、次を行います。
 認証は init の間だけ使い、どこにも保存しません。
 
 1. App を作る前に、organization に private な設定リポジトリ (既定の名前は `pochi-config-<マシン ID>`) を、
@@ -179,7 +182,7 @@ Homebrew (`/opt/homebrew/bin`) や `go install` で入れた pochi では、初�
    既にこの Mac の設定になっていれば書かず、別のマシンの設定なら書き換えません
 3. App を "Only select repositories" でインストールしていれば、設定リポジトリをインストール先に入れます
 
-`gh` が無い・ログインしていない・作れなかったときは、その理由を表示して、作り方を表示する流れに戻ります。
+`gh` にログインしていない (単独の `pochi init` で gh が無いときも)・作れなかったときは、その理由を表示して、作り方を表示する流れに戻ります。
 作れなかった理由は、GitHub の応答 (403 など) だけでは 1 つに決まりません。organization でリポジトリを作る権限が無い・gh のトークンの scope が足りない・
 organization の SAML SSO でトークンが承認されていない、などの候補が表示されるので、直せるものがあれば直してやり直します。
 
@@ -276,7 +279,8 @@ setup の段は、それぞれ単独のコマンドとしても使えます。�
 
 - `sudo ./pochi install`: 置く段だけ (`pochi install --help`)
 - `sudo pochi setup --dry-run`: 標準環境の段で何を入れるかを確かめる (何も変えない)
-- `sudo pochi init --org <org>`: 初期設定の段だけ。`/usr/local/bin/pochi` で実行します (`pochi init --help`)
+- `sudo pochi init --org <org>`: 初期設定の段だけ。`/usr/local/bin/pochi` で実行します (`pochi init --help`)。
+  標準環境の段を通らないので、gh を入れません。gh が無い・ログインしていないときは、設定リポジトリを手で用意する流れになります
 - `sudo -u _pochi pochi setup`: 確かめる段だけ
 
 ## 取り除く
