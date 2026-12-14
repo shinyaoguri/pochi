@@ -41,6 +41,8 @@ sudo ./pochi setup --org <試験用の org>
 - [ ] (リリースが出ていれば) [install.md](install.md) の「配布物を取る」のとおりに取った `pochi` が、Gatekeeper に止められずに動き、`pochi --version` がその版を出す `[0031]`
 - [ ] (`setup.sh` を添付したリリースが出ていれば) pochi の入っていない Mac で、[install.md](install.md) の「1 行で導入する」の 1 行から、
   上と同じく 4/4 の段が ✓ で終わる。終わったあと `ls "${TMPDIR:-/tmp}" | grep pochi-setup` が何も出さない `[0039]`
+- [ ] (2 台目の Mac があれば) 1 台目に何も手を加えずに、2 台目で同じ `sudo ./pochi setup --org <試験用の org>` が 4/4 の段の ✓ まで進む。
+  2 台目は別の App と設定リポジトリを持ち、1 台目のランナー・App・設定リポジトリ・`pochi.yaml` は変わらない (#8)
 
 ### 標準環境を揃える段
 
@@ -134,6 +136,16 @@ curl -s http://127.0.0.1:27624/v1/state
 - [ ] 実際の GitHub で、App の JWT → インストール ID → インストールトークンの流れが通る (上と同じ) `[0026]`
 - [ ] 起動から 15 秒ほどで `doctor` が `null` でなくなり、`warnings` が、3 の `_pochi` での `pochi doctor` の警告と一致する。
   説明やパスは、`/v1/state` にもエージェントのログにも出ていない `[0032]`
+
+### 表示アプリ
+
+[display-app.md](display-app.md) の「入れる」のとおりに表示アプリを `/Applications` に置き、管理者のセッションで開く。
+
+- [ ] Esc で全画面が閉じ、`log show --predicate 'process == "PochiDisplay"' --last 5m` に「全画面表示を終えます (Esc)」と残る。Dock とメニューバーが戻る `[0029]`
+- [ ] メニューの「ログイン時に起動」をオンにしてログインし直すと、人の操作なしに全画面が始まる。`./scripts/build-app.sh` で作り直した `.app` に置き換えたあとも同じ `[0029]`
+- [ ] ディスプレイを選んでから抜くと主ディスプレイへ移り、つなぎ直すと選んだディスプレイへ戻る `[0029]`
+- [ ] 画面のロックやユーザーの切り替えから戻ると、全画面のまま描き続けている `[0029]`
+- [ ] メニューと全画面の見た目。記録には画面の証跡を添える (#16)
 
 ### 別の端末からの閲覧
 
@@ -355,6 +367,9 @@ jobs:
   ```bash
   sudo -u _pochi /usr/bin/sudo -n -l /usr/local/bin/pochi service install agent
   ```
+
+- [ ] 設定リポジトリの `display/` (キャラクターパックかシーンパック) を PR で変えてマージすると、`/v1/state` の `sync.revision` が変わり、
+  表示アプリの絵が 1 分程度で変わる。マージから `sync.revision` が変わるまでと、そこから絵が変わるまでの時間を記録する `[0027]` (#19)
 
 ### 止めたランナーと起動していないランナー
 
