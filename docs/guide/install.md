@@ -45,7 +45,8 @@ curl -fsSL -o pochi-setup.sh https://github.com/shinyaoguri/pochi/releases/lates
 
 `sh pochi-setup.sh` のあとに書いた引数は、そのまま `pochi setup` に渡ります (`--app-id`・`--key` なども同じ。`pochi setup --help`)。
 1 行の終了コードは、取れなかったときは `curl` の、取れたあとは `setup.sh` のもの (`sudo` で認証できなければ `sudo` の、認証のあとは `pochi setup` のもの) です。
-途中で止まったときは、表示に従って直してから、同じ 1 行か `sudo pochi setup` (置く段まで済んでいれば) をやり直します。
+途中で止まったときは、表示に従って直してから、同じ 1 行をやり直します。置く段まで済んでいれば、表示された `sudo pochi setup` のコマンドでも続きから進みます
+(初期設定が済むまでは organization も選んだものも残っていないので、表示には `--org` などの元の引数が付きます)。
 取った `pochi-setup.sh` は、終わったら消してかまいません (やり直すときは同じ 1 行が取り直します)。
 
 特定の版を入れるときは、URL の `latest/download` を `download/v0.4.0` の形に替えます。`setup.sh` は自分と同じリリースの版だけを取ります。

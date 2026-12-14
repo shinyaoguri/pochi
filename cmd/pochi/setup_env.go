@@ -24,6 +24,8 @@ type envRequest struct {
 	// plan なら、調べて行うことを表示するだけで、何も変えない。
 	plan       bool
 	cltTimeout time.Duration
+	// resume は、揃え終わらずに止まったときに案内する、やり直しのコマンド (resumeCommand)。
+	resume string
 }
 
 // setupEnvDeps は、標準環境を揃える段がマシンに触るところ。テストで差し替える。
@@ -39,7 +41,7 @@ func newSetupEnvDeps() setupEnvDeps {
 
 // setupEnv は、標準環境を調べて表示し、plan でなければ揃える。揃え終われば nil、足りなければ *envsetup.Incomplete か、ほかの誤り。
 func setupEnv(ctx context.Context, d setupEnvDeps, req envRequest, stdout io.Writer) error {
-	s := &envsetup.Setup{Machine: d.machine, Path: service.JobPath(), Tools: req.tools, CLTTimeout: req.cltTimeout, Out: stdout}
+	s := &envsetup.Setup{Machine: d.machine, Path: service.JobPath(), Tools: req.tools, CLTTimeout: req.cltTimeout, Out: stdout, Resume: req.resume}
 	inv, err := s.Inspect(ctx)
 	if err != nil {
 		return err

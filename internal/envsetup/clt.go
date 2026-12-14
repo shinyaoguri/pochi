@@ -61,7 +61,7 @@ func (s *Setup) inspectCLT(ctx context.Context, it runnerenv.Item) Status {
 // installCLT は、Apple のインストール画面を管理者の画面に出し、入り終わるまで待つ。
 // 画面を出せない (GUI でログインしているのが管理者でない)・閉じられた・時間切れ・中断のときは *Incomplete を返す。
 func (s *Setup) installCLT(ctx context.Context, it runnerenv.Item, admin Admin) error {
-	resume := "済んだら、同じコマンド (sudo pochi setup) をやり直す。済んだものは飛ばして続きから進む"
+	resume := "済んだら、" + s.resume() + " をやり直す。済んだものは飛ばして続きから進む"
 	console, err := s.Machine.Owner(consoleDevice)
 	if err != nil || console != admin.Name {
 		who := console
@@ -74,7 +74,7 @@ func (s *Setup) installCLT(ctx context.Context, it runnerenv.Item, admin Admin) 
 		return &Incomplete{
 			Reason: fmt.Sprintf("Command Line Tools が入っていません。Apple のインストール画面を出すには、%s が GUI でログインしている必要があります (いま GUI にいるのは: %s)", admin.Name, who),
 			Next: []string{
-				admin.Name + " で GUI にログインし、その画面のターミナルで sudo pochi setup をやり直す (インストール画面が出る)",
+				admin.Name + " で GUI にログインし、その画面のターミナルで " + s.resume() + " をやり直す (インストール画面が出る)",
 				"または、その画面のターミナルで xcode-select --install を実行して入れる",
 				resume,
 			},
@@ -113,7 +113,7 @@ func (s *Setup) installCLT(ctx context.Context, it runnerenv.Item, admin Admin) 
 		case !running && (seen || now.Sub(start) >= cltStartGrace):
 			return &Incomplete{
 				Reason: "Apple のインストール画面が閉じられましたが、Command Line Tools は入っていません (キャンセルか、入れるのに失敗した)",
-				Next:   []string{"もう一度 sudo pochi setup を実行し、画面の「インストール」を押す", resume},
+				Next:   []string{"もう一度 " + s.resume() + " を実行し、画面の「インストール」を押す", resume},
 			}
 		case !now.Before(deadline):
 			return &Incomplete{
