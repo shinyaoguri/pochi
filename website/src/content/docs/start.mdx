@@ -12,7 +12,7 @@ import { GITHUB_DOCS, RELEASE_URL, guideURL, release } from "../../lib/site";
 ## 用意するもの
 
 - **ランナーにする Mac** — 対応する機種と macOS は、導入の手順の<a href={guideURL("install", "#前提")}>「前提」</a>で確かめます
-- **その Mac の管理者アカウント** — 導入で `sudo` を使います
+- **その Mac で `sudo` を使えるアカウント** — 導入する人が自分のアカウントで `sudo` します。使えないときは、その Mac の管理者に導入を依頼します
 - **organization の管理者の権限** — Mac ごとの GitHub App を作ってインストールし、ランナーを登録します
 - **ランナーを使わせるリポジトリの範囲** — organization のどのリポジトリのジョブをこの Mac で流すかを決めておきます (runner group)。
   ジョブは Mac の上で動くので、信頼できるリポジトリだけに絞ります
