@@ -1,5 +1,5 @@
 // 取得用スクリプト scripts/setup.sh のテスト (docs/decisions/0039・#138)。
-// 雛形の版を build-release.sh と同じように置き換え、取得元を file:// の偽のリリースに、uname・sysctl・sudo を偽物に差し替えて動かす。
+// 雛形の版を build-release.sh と同じように置き換え、取得元を file:// の偽のリリースに、uname・sysctl・sw_vers・sudo を偽物に差し替えて動かす。
 // sudo は呼ばれた引数を書き出し、渡された pochi を動かすだけ。どの失敗でも sudo を呼ばず、一時ディレクトリを残さないことを確かめる。
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -44,6 +44,8 @@ function fixture({ version = VERSION, sums = "ok", archive = true } = {}) {
 
   writeExecutable(join(shim, "uname"), '#!/bin/sh\ncase $1 in -s) echo "$FAKE_OS" ;; -m) echo "$FAKE_ARCH" ;; esac\n');
   writeExecutable(join(shim, "sysctl"), '#!/bin/sh\necho "$FAKE_ARM64"\n');
+  // FAKE_MACOS が missing なら、sw_vers が動かない Mac を真似る
+  writeExecutable(join(shim, "sw_vers"), '#!/bin/sh\n[ "$1" = -productVersion ] || exit 2\n[ "$FAKE_MACOS" = missing ] && exit 1\necho "$FAKE_MACOS"\n');
   writeExecutable(join(shim, "sudo"), '#!/bin/sh\necho "sudo" >> "$RECORD"\nexec "$@"\n');
 
   const script = join(dir, "setup.sh");
@@ -51,7 +53,7 @@ function fixture({ version = VERSION, sums = "ok", archive = true } = {}) {
   return { dir, release, shim, tmp, script, record: join(dir, "record") };
 }
 
-function run(fx, args = ["--org", "acme"], { os = "Darwin", arch = "arm64", arm64 = "1" } = {}) {
+function run(fx, args = ["--org", "acme"], { os = "Darwin", arch = "arm64", arm64 = "1", macos = "15.0" } = {}) {
   const result = spawnSync("sh", [fx.script, ...args], {
     input: "",
     encoding: "utf8",
@@ -64,6 +66,7 @@ function run(fx, args = ["--org", "acme"], { os = "Darwin", arch = "arm64", arm6
       FAKE_OS: os,
       FAKE_ARCH: arch,
       FAKE_ARM64: arm64,
+      FAKE_MACOS: macos,
     },
   });
   const record = existsSync(fx.record) ? readFileSync(fx.record, "utf8").trim().split("\n") : [];
@@ -145,4 +148,50 @@ test("macOS 以外では何も取らずに止まる", () => {
 
 test("版を置き換えていない雛形のままでは止まる", () => {
   assertStopped(run(fixture({ version: null })), /リリースから取った setup\.sh で実行してください/);
+});
+
+// setup.sh の下限 (min_macos)。ビルドの下限・リリースの検査・導入ガイドと一致していなければならない (#183)
+const minMacos = template.match(/^min_macos=([0-9]+\.[0-9]+)$/m)?.[1];
+
+test("macOS の下限は、ビルド・リリースの検査・導入ガイドと同じ", () => {
+  assert.ok(minMacos, "setup.sh に min_macos=X.Y が無い");
+  const read = (p) => readFileSync(join(root, p), "utf8");
+  assert.equal(read("scripts/build-release.sh").match(/-mmacosx-version-min=([0-9.]+)/)?.[1], minMacos, "build-release.sh の下限が違う");
+  assert.equal(read("scripts/verify-release.sh").match(/expect "pochi の最低の macOS" "([0-9.]+)"/)?.[1], minMacos, "verify-release.sh の下限が違う");
+  const major = minMacos.replace(/\.0$/, "");
+  assert.match(read("docs/guide/install.md"), new RegExp(`^- macOS ${major.replace(".", "\\.")} 以上の Apple シリコン`, "m"), "install.md の前提の下限が違う");
+});
+
+test("macOS が下限より古ければ、何も取らずに版と次にすることを示して止まる", () => {
+  for (const macos of ["12.6", "12.7.6", "11.0", "10.15.7"]) {
+    const r = run(fixture(), undefined, { macos });
+    assertStopped(r, new RegExp(`macOS ${macos.replaceAll(".", "\\.")} では使えません`));
+    assert.match(r.stderr, new RegExp(`macOS ${minMacos.replace(/\.0$/, "")} 以上が要ります`));
+    assert.match(r.stderr, /macOS を更新するか/);
+  }
+});
+
+test("macOS が下限ちょうど・それより新しければ進む", () => {
+  for (const macos of [minMacos, "13", "13.0.1", "14.7", "15.0", "26.1"]) {
+    const fx = fixture();
+    const r = run(fx, undefined, { macos });
+    assert.equal(r.status, 0, `${macos}: ${r.stderr}`);
+    assert.deepEqual(r.record, ["sudo", "pochi setup --org acme --version v1.2.3"], macos);
+  }
+});
+
+test("macOS の版を読めなければ、何も取らずに確かめ方を示して止まる", () => {
+  for (const macos of ["missing", "", "abc", "13.x", ".13"]) {
+    const r = run(fixture(), undefined, { macos });
+    assertStopped(r, /macOS の版を確かめられませんでした/);
+    assert.match(r.stderr, /このMacについて/);
+  }
+});
+
+test("Rosetta の端末でも、macOS の版を見る", () => {
+  assertStopped(run(fixture(), undefined, { arch: "x86_64", arm64: "1", macos: "12.6" }), /macOS 12\.6 では使えません/);
+});
+
+test("下限を満たしても、配布物を取れなければ止まる", () => {
+  assertStopped(run(fixture({ archive: false }), undefined, { macos: "26.1" }), /pochi-macos-arm64\.tar\.gz を取れませんでした/);
 });

@@ -27,7 +27,7 @@ curl -fsSL https://github.com/shinyaoguri/pochi/releases/latest/download/setup.s
 
 リリースに添付した取得用スクリプト `setup.sh` が、次を順に行います ([ADR-0039](../decisions/0039-setup-as-single-entry.md))。
 
-1. Apple シリコンの Mac であることを確かめます。macOS 以外や Intel の Mac では、何も取らずに止まります
+1. macOS 13 以上の Apple シリコンの Mac であることを確かめます。macOS 以外・Intel の Mac・それより古い macOS では、何も取らずに止まります
 2. `setup.sh` と同じリリースの `pochi-macos-arm64.tar.gz` と `SHA256SUMS` を一時ディレクトリに取り、チェックサムを照合します。
    取れない・合わないときは、何も置かずに止まります
 3. 取り出した pochi で `sudo pochi setup --org <org> --version <その版>` を行います (管理者のパスワードを聞かれます)。

@@ -67,6 +67,7 @@ curl -fsSL https://github.com/shinyaoguri/pochi/releases/latest/download/setup.s
 - 利用者が `--version` を渡さなければ、`--version v<その版>` を足して `pochi setup` に渡す。足さないと、古い版の `setup.sh` で取った pochi が、
   0 の段で最新の版へ引き継いでしまう。渡していれば足さず、`pochi setup` の判定 (下げる確認など) に任せる
 - 何かを取る前に、macOS 以外と Intel の Mac を止める (Rosetta の端末は `hw.optional.arm64` で Apple シリコンと分かる)。
+  下限 (`build-release.sh` の `-mmacosx-version-min`。いまは 13.0) より古い macOS と、版を読めない Mac も止める (#183。古い macOS では pochi 自体が起動しないので、スクリプトが版と次にすることを示す)。
   取得・照合・展開のどれかに失敗したら、sudo を呼ばずに止まる。本体を関数にして最後の行で呼び、途中までしか届かなかったスクリプトは動かさない
 **限界**: チェックサムは同じ配布元から取るので、転送の破損や取り違えは防げるが、リリースそのものの差し替えは防げない。
 配布物の署名は、設定リポジトリからの自動更新 (#118) とあわせて決める。
