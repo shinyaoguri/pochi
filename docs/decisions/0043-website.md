@@ -71,6 +71,7 @@
 
 ## 影響
 
-- サイトの依存 (Astro・Starlight) の更新は `website/` の中で行う。renderer・監視側・表示アプリのツールチェーンは変わらない
+- サイトの依存 (Astro・Starlight) の更新は `website/` の中で行う。Dependabot に npm (`/website`) を足し、まとめて 1 本の PR にする。
+  renderer・監視側・表示アプリのツールチェーンは変わらない
 - ガイドの見出しを変えると、「はじめる」が指すページ内の位置 (`#前提` など) が切れて CI が落ちる。そのときは `website/src/content/docs/start.mdx` を直す
 - README はサイトへのリンクを持つ。サイトは公開版、README と `docs/guide/` は main の版を案内する

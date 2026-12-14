@@ -1,5 +1,5 @@
-# GitHub Actions と Go モジュールの依存を週次で監視する。
-# 標準 renderer は npm の依存を持たないので、エコシステムはこの 2 つだけ (docs/decisions/0008・0027)。
+# GitHub Actions・Go モジュール・公式サイト (website/) の npm の依存を週次で監視する。
+# 標準 renderer は npm の依存を持たない (docs/decisions/0008・0027)。npm の依存はサイトの中だけに置く (docs/decisions/0043)。
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -20,5 +20,17 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    commit-message:
+      prefix: build
+  # 公式サイト (docs/decisions/0043)。Astro と Starlight は minor でも互換性が崩れうるので、まとめて 1 本の PR にする
+  - package-ecosystem: npm
+    directory: "/website"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      website:
+        patterns: ["*"]
     commit-message:
       prefix: build
