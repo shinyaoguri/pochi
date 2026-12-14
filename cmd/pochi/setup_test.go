@@ -67,6 +67,7 @@ func newSetupFixture() *setupFixture {
 	f.deps = setupDeps{
 		goos: "darwin", goarch: "arm64", hostSupported: true, euid: 0,
 		username:      func() (string, error) { return "root", nil },
+		hostname:      func() (string, error) { return "mac-mini.local", nil },
 		executable:    func() (string, error) { return "/tmp/x/pochi", nil },
 		layout:        layout,
 		legacyRunners: func() (bool, error) { return f.legacy, nil },
@@ -141,7 +142,7 @@ func TestSetupFresh(t *testing.T) {
 // 導入済みの Mac: --org を省くと、マシン側の設定の organization で init を起こす。
 func TestSetupInstalledUsesSavedOrg(t *testing.T) {
 	f := newSetupFixture()
-	f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "MyLab"}, nil
+	f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "MyLab", ConfigRepo: machine.DefaultConfigRepo("MyLab", "mac-1")}, nil
 	code, _, stderr := f.setup()
 	if code != exitOK {
 		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
@@ -166,7 +167,7 @@ func TestSetupStopsBeforeChanging(t *testing.T) {
 		stderr string
 	}{
 		{"違う organization", func(f *setupFixture) {
-			f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab"}, nil
+			f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", ConfigRepo: machine.DefaultConfigRepo("mylab", "mac-1")}, nil
 		}, []string{"--org", "other"}, exitError, "organization mylab で初期設定されています (指定は other)"},
 		{"初めてなのに --org が無い", nil, nil, exitUsage, "初めての Mac では --org が要ります"},
 		{"旧構成", func(f *setupFixture) { f.legacy = true }, []string{"--org", "mylab"}, exitError, "sudo pochi uninstall"},
@@ -273,6 +274,90 @@ func TestSetupPlanOnly(t *testing.T) {
 	})
 }
 
+// #180: GitHub に問い合わせずに分かる init の引数の誤りは、計画でも本実行でも、取得・置く・標準環境を揃える・
+// 初期設定 (App の作成) のどれより前に、init と同じ文言と使い方を出して終了 2 で止まる。
+func TestSetupRejectsInvalidInitArgsBeforeChanges(t *testing.T) {
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--org", "invalid/org"}, `organization 名 "invalid/org"`},
+		{[]string{"--org", "example", "--timeout", "0"}, "--timeout は正の時間にしてください"},
+		{[]string{"--org", "example", "--app-id", "abc"}, "-app-id"},
+		{[]string{"--org", "example", "--app-id", "-1"}, "--app-id は正の整数にしてください"},
+		{[]string{"--org", "example", "--template", "nope"}, "--template \"nope\" は <owner>/<repo> の形"},
+		{[]string{"--org", "example", "--id", "Bad_ID"}, "--id:"},
+		{[]string{"--org", "example", "--config-branch", "a..b"}, "ブランチ名"},
+		{[]string{"--org", "example", "--app-name", "other-app"}, "マシン ID"},
+	}
+	modes := []struct {
+		name  string
+		euid  int
+		extra []string
+	}{
+		{"--dry-run", 0, []string{"--dry-run"}},
+		{"sudo なし", 501, nil},
+		{"本実行", 0, nil},
+	}
+	for _, tc := range cases {
+		for _, m := range modes {
+			t.Run(strings.Join(tc.args, " ")+"/"+m.name, func(t *testing.T) {
+				// リリースの版で、取得の段 (GitHub への問い合わせ) より前に止まることも見る
+				ff := newFetchFixture("0.3.0")
+				ff.saved, ff.savedErr = machine.Machine{}, fmt.Errorf("%w: machine.json", machine.ErrNotInitialized)
+				ff.trace = true
+				ff.deps.euid = m.euid
+				code, stdout, stderr := ff.setup(append(slices.Clone(tc.args), m.extra...)...)
+				if code != exitUsage {
+					t.Fatalf("終了コード = %d、want %d (stderr: %s)", code, exitUsage, stderr)
+				}
+				checkAll(t, "stderr", stderr, tc.want, "使い方:")
+				if len(ff.calls) > 0 {
+					t.Errorf("取得・置く・標準環境・初期設定のどれかを起こした: %q", ff.calls)
+				}
+				if stdout != "" {
+					t.Errorf("段の表示を出した:\n%s", stdout)
+				}
+			})
+		}
+	}
+}
+
+// まだ置いていないこと自体は誤りにしない。初めての Mac の計画は、確かめた引数 (マシン ID・設定リポジトリ・App の名前) と、
+// 置いたあとの初期設定でしか確かめられないもの (GitHub 側) を分けて見せる (#180)。
+func TestSetupFreshPlanShowsCheckedInitArgs(t *testing.T) {
+	f := newSetupFixture()
+	code, stdout, stderr := f.setup("--org", "mylab", "--config-branch", "prod", "--dry-run")
+	if code != exitOK || !slices.Equal(f.calls, []string{"install --dry-run"}) {
+		t.Fatalf("終了コード = %d (stderr: %s)、段 = %q", code, stderr, f.calls)
+	}
+	checkAll(t, "stdout", stdout,
+		"マシン ID:          mac-mini",
+		"設定リポジトリ:     mylab/pochi-config-mac-mini (prod)",
+		"GitHub App の名前:  pochi-mylab-mac-mini",
+		"置いたあとの初期設定で確かめるもの: organization が GitHub にあるか",
+		"同じ引数に --dry-run を付けて sudo pochi setup を実行する")
+}
+
+// 導入済みなら、マシン ID と設定リポジトリは保存済みの設定から決める (init と同じ)。ホスト名からは作らない。
+func TestSetupInstalledChecksInitArgsWithSavedMachine(t *testing.T) {
+	f := newSetupFixture()
+	f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", ConfigRepo: machine.Repo{Owner: "mylab", Name: "infra", Branch: "prod"}}, nil
+	f.deps.hostname = func() (string, error) { return "", errors.New("no hostname") }
+	f.deps.executable = func() (string, error) { return "/usr/local/bin/pochi", nil }
+	if code, _, stderr := f.setup("--dry-run"); code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+	}
+	// 保存済みのマシン ID を含まない App の名前は、置く前に止める
+	f = newSetupFixture()
+	f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", ConfigRepo: machine.DefaultConfigRepo("mylab", "mac-1")}, nil
+	code, _, stderr := f.setup("--app-name", "pochi-mylab-mac-mini")
+	if code != exitUsage || len(f.calls) > 0 {
+		t.Errorf("終了コード = %d、段 = %q (stderr: %s)", code, f.calls, stderr)
+	}
+	check(t, "stderr", stderr, `マシン ID "mac-1" が入っていない`)
+}
+
 // checkFixture は、確かめる段の偽の入力。
 type checkFixture struct {
 	snap      *protocol.Snapshot
@@ -331,7 +416,9 @@ func (c *checkFixture) run(t *testing.T, timeout time.Duration) (code int, stdou
 			}
 		},
 	}
-	load := func(string) (machine.Machine, error) { return machine.Machine{ID: "mac-1", Org: "mylab"}, nil }
+	load := func(string) (machine.Machine, error) {
+		return machine.Machine{ID: "mac-1", Org: "mylab", ConfigRepo: machine.DefaultConfigRepo("mylab", "mac-1")}, nil
+	}
 	var out, errOut bytes.Buffer
 	code = setupCheck(context.Background(), d, load, service.Layout{LogDir: "/Library/Logs/pochi"}, timeout, &out, &errOut)
 	return code, out.String(), errOut.String()
@@ -452,7 +539,7 @@ func TestSetupAsAgentUserOnlyChecks(t *testing.T) {
 	f := newSetupFixture()
 	f.deps.username = func() (string, error) { return "_pochi", nil }
 	f.deps.euid = 200
-	f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab"}, nil
+	f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", ConfigRepo: machine.DefaultConfigRepo("mylab", "mac-1")}, nil
 	c := newCheckFixture()
 	f.deps.check = setupCheckDeps{
 		fetchSnapshot: func(context.Context) (*protocol.Snapshot, error) { return c.snap, nil },
@@ -475,7 +562,7 @@ func TestSetupAsAgentUserOnlyChecks(t *testing.T) {
 func TestSetupEnvStageOrder(t *testing.T) {
 	f := newSetupFixture()
 	f.trace = true
-	f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab"}, nil
+	f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", ConfigRepo: machine.DefaultConfigRepo("mylab", "mac-1")}, nil
 	code, stdout, stderr := f.setup("--tools", "ffmpeg,tex")
 	if code != exitOK {
 		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
@@ -505,7 +592,7 @@ func TestSetupToolsSelection(t *testing.T) {
 	t.Run("省けば保存済みのもの", func(t *testing.T) {
 		f := newSetupFixture()
 		f.trace = true
-		f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", Tools: []string{"google-chrome"}}, nil
+		f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", ConfigRepo: machine.DefaultConfigRepo("mylab", "mac-1"), Tools: []string{"google-chrome"}}, nil
 		if code, _, stderr := f.setup("--clt-timeout", "1h"); code != exitOK {
 			t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
 		}
@@ -521,7 +608,7 @@ func TestSetupToolsSelection(t *testing.T) {
 	t.Run("同じなら書かない", func(t *testing.T) {
 		f := newSetupFixture()
 		f.trace = true
-		f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", Tools: []string{"ffmpeg"}}, nil
+		f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", ConfigRepo: machine.DefaultConfigRepo("mylab", "mac-1"), Tools: []string{"ffmpeg"}}, nil
 		f.setup("--tools", "ffmpeg")
 		for _, c := range f.calls {
 			if strings.HasPrefix(c, "save") {
@@ -532,7 +619,7 @@ func TestSetupToolsSelection(t *testing.T) {
 	t.Run("空で外す", func(t *testing.T) {
 		f := newSetupFixture()
 		f.trace = true
-		f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", Tools: []string{"ffmpeg"}}, nil
+		f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", ConfigRepo: machine.DefaultConfigRepo("mylab", "mac-1"), Tools: []string{"ffmpeg"}}, nil
 		if code, _, stderr := f.setup("--tools="); code != exitOK {
 			t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
 		}
@@ -550,7 +637,7 @@ func TestSetupToolsSelection(t *testing.T) {
 	})
 	t.Run("保存済みのものが選べなくなった", func(t *testing.T) {
 		f := newSetupFixture()
-		f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", Tools: []string{"retired"}}, nil
+		f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", ConfigRepo: machine.DefaultConfigRepo("mylab", "mac-1"), Tools: []string{"retired"}}, nil
 		code, _, stderr := f.setup()
 		if code != exitError || len(f.calls) != 0 {
 			t.Errorf("終了コード = %d、段 = %q", code, f.calls)
@@ -615,7 +702,7 @@ func TestSetupPlanShowsEnv(t *testing.T) {
 // 確かめる段: 置いてあるランナーごとに、ジョブのユーザーとして選んだ道具まで確かめてから、_pochi として確かめる。
 func TestSetupProbesRunners(t *testing.T) {
 	f := newSetupFixture()
-	f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", Tools: []string{"ffmpeg"}}, nil
+	f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", ConfigRepo: machine.DefaultConfigRepo("mylab", "mac-1"), Tools: []string{"ffmpeg"}}, nil
 	f.runnerNames = []string{"mac-1-1", "mac-1-2"}
 	code, stdout, stderr := f.setup()
 	if code != exitOK {
@@ -637,7 +724,7 @@ func TestSetupProbesRunners(t *testing.T) {
 // ジョブのユーザーとしての確認に通らなければ、完了にしない (_pochi の確認にも進まない)。全部のランナーを見てから止まる。
 func TestSetupStopsWhenProbeFails(t *testing.T) {
 	f := newSetupFixture()
-	f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab"}, nil
+	f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", ConfigRepo: machine.DefaultConfigRepo("mylab", "mac-1")}, nil
 	f.runnerNames = []string{"mac-1-1", "mac-1-2"}
 	f.probeErr = errors.New("exit status 1")
 	code, stdout, stderr := f.setup()
@@ -661,7 +748,7 @@ func TestSetupStopsWhenProbeFails(t *testing.T) {
 // ランナーの置き場を読めなければ、確かめられないので完了にしない。
 func TestSetupStopsWhenRunnersUnreadable(t *testing.T) {
 	f := newSetupFixture()
-	f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab"}, nil
+	f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", ConfigRepo: machine.DefaultConfigRepo("mylab", "mac-1")}, nil
 	f.deps.runners = func() ([]string, error) { return nil, errors.New("runner: ランナーの置き場を読めない") }
 	code, _, stderr := f.setup()
 	if code != exitError {
