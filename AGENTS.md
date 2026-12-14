@@ -37,13 +37,14 @@ pochi で作業する AI エージェント (Claude Code・Codex など) に共�
 
 ## 検証コマンド
 
-CI の `go-linux` / `go-macos` / `lint` / `pr-policy` / `renderer` / `app` ジョブと同じ (最後の 2 つは macOS でだけ動く):
+CI の `go-linux` / `go-macos` / `go-race` / `lint` / `pr-policy` / `renderer` / `app` ジョブと同じ (最後の 2 つは macOS でだけ動く):
 
 ```bash
 gofmt -l .
 go vet ./...
 go build ./...
 go test ./...
+go test -race ./...
 GOOS=linux go vet ./...
 CGO_ENABLED=0 go vet ./...
 shellcheck scripts/*.sh internal/jobhook/*.sh
@@ -59,6 +60,7 @@ swift test --package-path app
 `gofmt -l .` は何も出なければよい。`GOOS=linux go vet ./...` は、darwin 専用のファイルを外しても
 ビルドが通ること (CI の `go-linux` ジョブ) を手元で確かめる。
 `CGO_ENABLED=0 go vet ./...` は、C コンパイラの無い Mac でもビルドが通ること (CI の `go-macos` ジョブ。設定リポジトリの検査が使う) を確かめる。
+`go test -race ./...` はデータ競合の検査 (CI の `go-race` ジョブ。Linux で回す)。競合を見つけるとテストが落ち、`WARNING: DATA RACE` の下に競合した読み書きの場所が出る。
 Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で、CI はその minor の最新パッチを使う。
 CI の `go-coverage` ジョブは、Go の文カバレッジと比較元からの増減を run の Summary に出す。合否には使わない。手元での測り方と表の読み方は CONTRIBUTING.md の「カバレッジ」。
 

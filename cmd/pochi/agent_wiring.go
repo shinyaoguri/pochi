@@ -402,16 +402,21 @@ func ownRunners(cfg *config.Config, org string) (own *config.Config, foreign []s
 
 // refresh は、部品のいまの値を読み直して状態モデルへ写す。合図を受けたときと、周期ごとに呼ぶ。
 // 前に写した値と同じものは写さない (状態モデルに、変わっていないのに合図を出させない)。
+//
+// リコンサイルの状況は 1 回だけ読み、sync.status とランナーの一覧の両方をそこから写す。別々に読むと、その間に
+// 1 周が終わったとき、終わる前の sync.status (ok や syncing) と、終わったあとの一覧 (消えたランナーの offline) が
+// 1 つの snapshot に混ざる。
 func (w *wiring) refresh() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.refreshSync()
-	w.refreshRunners()
+	rec := w.rec.Status()
+	w.refreshSync(rec)
+	w.refreshRunners(rec)
 	w.refreshJobs()
 }
 
-// refreshSync は、マシンの名前と sync を写す。mu を持って呼ぶ。
-func (w *wiring) refreshSync() {
+// refreshSync は、マシンの名前と sync を写す。rec はリコンサイルの状況。mu を持って呼ぶ。
+func (w *wiring) refreshSync(rec reconcile.Status) {
 	st := w.syncer.Status()
 	a := w.adopt()
 	w.configProblems.report(a.problem)
@@ -432,7 +437,7 @@ func (w *wiring) refreshSync() {
 	}
 
 	// sync.status の決め方 (docs/decisions/0026): 人が直すまで進まないものを先に見て、どれでもなければリコンサイルの状況
-	next := protocol.Sync{Status: protocol.SyncStatus(w.rec.Status().State)}
+	next := protocol.Sync{Status: protocol.SyncStatus(rec.State)}
 	switch {
 	case w.auth.Blocked(), st.State == configsync.StateError, a.problem != nil:
 		next.Status = protocol.SyncError
@@ -463,9 +468,8 @@ func sameSync(a, b protocol.Sync) bool {
 	return a.CheckedAt == nil || a.CheckedAt.Equal(*b.CheckedAt)
 }
 
-// refreshRunners は、リコンサイルが読んだ実際のランナーを、snapshot に並べるランナーとして写す。mu を持って呼ぶ。
-func (w *wiring) refreshRunners() {
-	st := w.rec.Status()
+// refreshRunners は、リコンサイルが読んだ実際のランナー (st) を、snapshot に並べるランナーとして写す。mu を持って呼ぶ。
+func (w *wiring) refreshRunners(st reconcile.Status) {
 	if st.ObservedAt.IsZero() {
 		// まだ 1 度も読めていない。空の一覧を写すと、hook で見えているランナーまで消してしまう
 		return
