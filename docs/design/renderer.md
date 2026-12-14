@@ -173,4 +173,9 @@ export default {
   開発サーバーの renderer を殻に読み込ませるなら `--args -rendererURL 'http://localhost:5173/?mock=demo'`
 - パックの書式と、参照するファイルがそろっているかは `pochi validate ../pochi-config` で確かめられる。
   書式を変えるときは、`runtime/packs.js`・`conditions.js` と一緒に、JSON Schema・例・Go の検査も直す ([書式の検査](character-pack.md#書式の検査))
-- ロジックのテストは `node --test 'renderer/test/*.test.js'` (npm の依存は無い。`renderer/package.json` は ES modules にするためだけのもの)
+- ロジックのテストは `node --test 'renderer/test/*.test.js'` (npm の依存は無い。`renderer/package.json` は ES modules にするためだけのもの)。
+  このうち `builtin.test.js` は、同梱の素材 (`shiba`・`room`) を実際のホストと登録表の既定のレイヤーで描く結合テスト。
+  `document`・`fetch`・`Image` だけを偽物 (`test/fake-browser.js`) にし、素材はディスクの実ファイルを読む。どのレイヤーも失敗しないこと、
+  キャラクターが stage の内側にいること、状態を変えるとアニメーションとフレームが変わることを確かめる。
+  ホストは失敗したレイヤーを止めてほかを描き続けるので、ホスト単体のテストではキャラクターが消えても気付けない。
+  CSS が当たって画面に出るかは確かめられないので、それは表示アプリかモックで見る。単独で回すときは `node --test renderer/test/builtin.test.js`
