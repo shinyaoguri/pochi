@@ -1009,7 +1009,7 @@ func (c *initCmd) waitConfig(ctx context.Context, gh initGitHub, m machine.Machi
 			break
 		}
 		// 同じ内容を繰り返し表示しない
-		if msg := c.configHelp(m, gh.InstallationID(), err); msg != shown {
+		if msg := c.configHelp(m, gh.InstallationID(), cfg, err); msg != shown {
 			fmt.Fprint(c.stdout, msg)
 			shown = msg
 		}
@@ -1050,7 +1050,8 @@ func initialConfig(m machine.Machine) ([]byte, error) {
 }
 
 // configHelp は、設定リポジトリからこのマシンの設定が取れない理由 cause に合わせて、次に何をすればよいかを返す。
-func (c *initCmd) configHelp(m machine.Machine, installationID int64, cause error) string {
+// cfg は、設定リポジトリから読めて検査を通った設定 (読めなかったときは nil)。このマシンのものでないときの直し方に使う。
+func (c *initCmd) configHelp(m machine.Machine, installationID int64, cfg *config.Config, cause error) string {
 	repo := m.ConfigRepo
 	var b strings.Builder
 	var failure *configsync.Failure
@@ -1069,6 +1070,26 @@ func (c *initCmd) configHelp(m machine.Machine, installationID int64, cause erro
 	}
 
 	switch {
+	case errors.Is(cause, machine.ErrOtherMachine) && cfg != nil:
+		// 読めて検査も通った設定なので、雛形で上書きさせず、食い違う行だけを示す。
+		// 雛形を貼ると、ランナーの group・count・labels が既定に戻る (#223)
+		fmt.Fprintf(&b, `
+4. 設定リポジトリ %s の pochi.yaml が、このマシンのものになっていません:
+     %v
+   %s の pochi.yaml で、次の行だけを直してください。ほかの行 (ランナーの group・count・labels など) はそのまま残します:
+`, repoString(repo), cause, repoURL)
+		if cfg.ID != m.ID {
+			fmt.Fprintf(&b, "     id: %s  →  id: %s\n", cfg.ID, m.ID)
+		}
+		if cfg.GitHub.AppID != m.AppID {
+			fmt.Fprintf(&b, "     github.app_id: %d  →  github.app_id: %d\n", cfg.GitHub.AppID, m.AppID)
+		}
+		if len(cfg.Runners) == 0 {
+			if runners, err := initialRunners(m); err == nil {
+				fmt.Fprintf(&b, "   ランナーがありません。runners を次のように書くと、%s にランナーを 1 つ置きます:\n\n%s", m.Org, runners)
+			}
+		}
+
 	case errors.Is(cause, machine.ErrOtherMachine):
 		fmt.Fprintf(&b, `
 4. 設定リポジトリ %s の pochi.yaml が、このマシンのものになっていません:

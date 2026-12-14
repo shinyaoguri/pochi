@@ -228,19 +228,29 @@ func fillTemplate(content []byte, m machine.Machine) ([]byte, bool) {
 		if len(templateRunnersLine.FindAll(out, -1)) != 1 {
 			return nil, false
 		}
-		initial, err := initialConfig(m)
+		runners, err := initialRunners(m)
 		if err != nil {
 			return nil, false
 		}
-		i := bytes.Index(initial, []byte("\nrunners:\n"))
-		if i < 0 {
-			return nil, false
-		}
-		out = templateRunnersLine.ReplaceAllLiteral(out, bytes.TrimRight(initial[i+1:], "\n"))
+		out = templateRunnersLine.ReplaceAllLiteral(out, bytes.TrimRight(runners, "\n"))
 	}
 	got, problems := config.Parse(out)
 	if problems != nil || m.CheckConfig(got) != nil || len(got.CheckOrg(m.Org)) > 0 || len(got.Runners) == 0 {
 		return nil, false
 	}
 	return out, true
+}
+
+// initialRunners は、initialConfig の `runners:` から終わりまで (organization にランナーを 1 つ置く) を返す。
+// ランナーが空の pochi.yaml に、そのまま差し込める形 (末尾は改行)。
+func initialRunners(m machine.Machine) ([]byte, error) {
+	initial, err := initialConfig(m)
+	if err != nil {
+		return nil, err
+	}
+	i := bytes.Index(initial, []byte("\nrunners:\n"))
+	if i < 0 {
+		return nil, errors.New("pochi.yaml の雛形に runners が無い")
+	}
+	return initial[i+1:], nil
 }
