@@ -13,6 +13,8 @@
 set -eu
 
 version='@POCHI_VERSION@'
+# 対応する macOS の下限。scripts/build-release.sh の -mmacosx-version-min・verify-release.sh・導入ガイドと一致させる (テストが確かめる)
+min_macos=13.0
 archive='pochi-macos-arm64.tar.gz'
 sums=SHA256SUMS
 
@@ -30,6 +32,32 @@ check_platform() {
   if [ "$(uname -m)" != arm64 ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" != 1 ]; then
     # Rosetta の端末では uname -m が x86_64 になるが、hw.optional.arm64 は 1 で、arm64 の pochi は動く
     fail "Apple シリコン (M1 以上) の Mac でだけ使えます。Intel の Mac は対象にしていません。何も置いていません"
+  fi
+  check_macos_version
+}
+
+# 古い macOS では pochi が起動できないので、取る前に版を確かめる (#183)。
+# SYSTEM_VERSION_COMPAT=1 の環境では、macOS 11 以降でも 10.16 と答えるので外す
+check_macos_version() {
+  min_major=${min_macos%%.*}
+  min_minor=${min_macos#*.}
+  need="macOS $min_major"
+  [ "$min_minor" = 0 ] || need="macOS $min_macos"
+  current=$(SYSTEM_VERSION_COMPAT=0 sw_vers -productVersion 2>/dev/null || true)
+  case $current in
+    [0-9]* ) ;;
+    *) current= ;;
+  esac
+  case $current in
+    '' | *[!0-9.]* | *..* | *.) fail "macOS の版を確かめられませんでした (sw_vers -productVersion)。$need 以上が要ります。アップルメニューの「このMacについて」で版を確かめ、それより古ければ macOS を更新してください。新しければ、導入ガイドの「配布物を取る」の手順で入れてください。何も置いていません" ;;
+  esac
+  major=${current%%.*}
+  rest=${current#"$major"}
+  rest=${rest#.}
+  minor=${rest%%.*}
+  minor=${minor:-0}
+  if [ "$major" -lt "$min_major" ] || { [ "$major" -eq "$min_major" ] && [ "$minor" -lt "$min_minor" ]; }; then
+    fail "macOS $current では使えません。$need 以上が要ります。macOS を更新するか、$need 以上の Apple シリコンの Mac を用意してください。何も置いていません"
   fi
 }
 
