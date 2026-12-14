@@ -1,8 +1,9 @@
 // lottie プラグインの、DOM に触らない部分 (with の読み取り・Lottie の JSON の検査・再生の時計)。
 // node --test で確かめる (renderer/test/lottie.test.js)。考え方は docs/decisions/0049-lottie-plugin.md。
 //
-// pochi validate はプラグインの with も Lottie の JSON も見ない。誤りに気付けるのはここだけなので、
-// 知らないキーも読み飛ばさずに誤りにする (renderer.md の「with を読めないときは mount で例外にする」)。
+// with と再生の宣言の知らないキーは、読み飛ばさずに誤りにする (renderer.md の「with を読めないときは mount で例外にする」)。
+// pochi validate (internal/displaypack) も、with (正本は with.schema.json) と、参照する Lottie の JSON を同じ判定で見る。
+// 同じ例 (renderer/test/plugin-cases/) を両方のテストが読むので、ここを変えるときは Go の検査・スキーマ・例を一緒に直す。
 
 import { METRICS } from "../../runtime/conditions.js";
 import { isSafePath } from "../../runtime/packs.js";

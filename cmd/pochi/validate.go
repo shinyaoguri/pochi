@@ -90,6 +90,7 @@ func validateUsage(w io.Writer) {
   - pochi.yaml のスキーマ
   - display/ の display.json・キャラクターパック・シーンパックの書式と、参照する画像などがあるか
     (標準 renderer の書式。ここが誤っていても、エージェントはランナーの構成を反映し続ける)
+  - レイヤーの use が標準 renderer のプラグインなら、その with と、lottie が指す Lottie の JSON
   - pochi.yaml と display/ 配下の秘密情報らしき文字列
 
 display.json が display/ に無いパックを指しているときは、お知らせだけを出す
