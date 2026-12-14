@@ -269,6 +269,53 @@ func TestPlanInstallSameButNotLoaded(t *testing.T) {
 	}
 }
 
+// Reloads は、PlanInstall の操作が、読み込み済みのサービスを launchd から外す (動いているプロセスが止まる) ときだけ真。
+func TestReloads(t *testing.T) {
+	tests := []struct {
+		name   string
+		loaded bool
+		plist  []byte // nil なら置かれていない。
+		log    bool
+		want   bool
+	}{
+		{"初めて", false, nil, false, false},
+		{"止めてある (同じ定義で読み込まれていない)", false, []byte("same"), true, false},
+		{"変わっていない", true, []byte("same"), true, false},
+		{"読み込み済みで定義が変わる", true, []byte("古い内容"), true, true},
+		{"読み込み済みでログファイルが無い", true, []byte("same"), false, true},
+		{"読み込まれていないで定義が変わる", false, []byte("古い内容"), true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &fakeCommander{loaded: map[string]string{}}
+			if tt.loaded {
+				cmd.loaded[runnerLabel] = ""
+			}
+			m := newManager(t, cmd)
+			job := testJob(t, m)
+			if tt.log {
+				readyLog(t, job)
+			}
+			if tt.plist != nil {
+				data := tt.plist
+				if string(data) == "same" {
+					data, _ = job.Plist()
+				}
+				if err := os.WriteFile(m.Layout.PlistPath(runnerLabel), data, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			steps, err := m.PlanInstall(context.Background(), job)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := Reloads(steps); got != tt.want {
+				t.Errorf("Reloads = %v, want %v (操作: %q)", got, tt.want, stepLines(steps))
+			}
+		})
+	}
+}
+
 func TestPlanInstallRejectsInvalidJob(t *testing.T) {
 	m := newManager(t, &fakeCommander{})
 	job := testJob(t, m)
