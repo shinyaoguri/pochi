@@ -101,13 +101,16 @@ cd pochi && go build -o pochi ./cmd/pochi
 sudo ./pochi setup --org <org>
 ```
 
-次の 3 つの段を続けて行います ([ADR-0039](../decisions/0039-setup-as-single-entry.md))。どの段も、済んでいれば何もしません。
+次の 4 つの段を続けて行います ([ADR-0039](../decisions/0039-setup-as-single-entry.md))。どの段も、済んでいれば何もしません。
 途中で止まっても、表示に従って直してから同じコマンドをやり直せば続きから進みます。sudo を付けずに実行すると、行う操作を表示するだけです。
 
 1. **置く**: pochi を `/usr/local/bin/pochi` に root の所有で置きます
-2. **初期設定**: 置いた pochi で、この Mac 専用の GitHub App の作成 (ブラウザで 2 画面)、設定リポジトリの用意、
+2. **標準環境を揃える**: ジョブが当てにしてよい道具 (Command Line Tools・Homebrew・gh・git-lfs・GNU tar・jq) のうち、無いものだけを入れます
+   ([ランナーの標準環境](../design/runner-environment.md#セットアップが揃えるもの)・[ADR-0044](../decisions/0044-runner-environment-provisioning.md))。
+   入っているものは版も設定も変えません。揃わなければ、要る操作を表示して止まります (初期設定には進みません)
+3. **初期設定**: 置いた pochi で、この Mac 専用の GitHub App の作成 (ブラウザで 2 画面)、設定リポジトリの用意、
    `_pochi` (エージェント) と `_pochirunner` (ジョブ) のユーザー・ランナー・LaunchDaemon までを行います
-3. **確かめる**: エージェントが応答すること、設定リポジトリを同期したこと、設定どおりの台数のランナーが GitHub に接続した (online) ことを、最長 5 分待って確かめます
+4. **確かめる**: エージェントが応答すること、設定リポジトリを同期したこと、設定どおりの台数のランナーが GitHub に接続した (online) ことを、最長 5 分待って確かめます
 
 終わると、確かめた項目が並びます。
 
@@ -127,6 +130,19 @@ pochi が root の所有で、途中のディレクトリも管理者以外が�
 Homebrew (`/opt/homebrew/bin`) や `go install` で入れた pochi では、初期設定が何も変えずに止まります。
 
 同じ Mac で setup や init が動いている間に重ねて実行すると、後から実行した方は何もせずに止まります。
+
+### 標準環境を揃える段
+
+- **Command Line Tools**: 無ければ、sudo した管理者の画面に Apple のインストール画面を出します。「インストール」を押して使用許諾に同意すると、入り終わるのを待って (最長 30 分。`--clt-timeout 1h` の形で変えられる) 次へ進みます。
+  画面を出せるのは、sudo した管理者が GUI にログインしているときだけです。SSH から実行したときや、別の人がログインしているときは、画面を出さずに止まります。
+  GUI のターミナルで同じコマンドをやり直してください。画面を閉じたとき・時間切れ・Ctrl-C のときも、同じコマンドで続きから進みます
+- **Homebrew**: 無ければ、Homebrew の公式の pkg を取り、Homebrew のチームの署名と Apple の公証を確かめてから入れます。持ち主は sudo した管理者になります
+- **gh・git-lfs・GNU tar・jq**: 無いものだけを、Homebrew の持ち主として `brew install` します (root では動かしません)。Homebrew を別の管理者が入れていたときは、
+  その人が打つコマンドを表示して止まります
+- **選ぶ道具**: `--tools ffmpeg,google-chrome` の形で、「管理者が選択」の道具 (`xcode`・`ffmpeg`・`google-chrome`・`tex`) を足せます。選んだものはマシン側の設定に残り、
+  次からは省けます (`--tools=` で外す)。Xcode と TeX は大きく、ライセンスの同意も要るので pochi は入れません。選ぶと、管理者が入れるまで setup が止まり、入れ方を表示します
+
+何を入れるかは pochi の中の表で決まっていて、設定リポジトリやワークフローに書かれたものは読みません。
 初期設定の段の詳しい動きは `pochi init --help`・[ADR-0025](../decisions/0025-init-and-machine-settings.md)・[ADR-0038](../decisions/0038-init-prepares-config-repo-with-admin-gh.md)。
 
 ### 設定リポジトリ
@@ -224,6 +240,7 @@ v0.1.0 で入れた Mac は、ジョブを `_pochi` で動かしていました�
 setup の段は、それぞれ単独のコマンドとしても使えます。ふだんは setup を使い、調べるときや一部だけやり直すときに使います。
 
 - `sudo ./pochi install`: 置く段だけ (`pochi install --help`)
+- `sudo pochi setup --dry-run`: 標準環境の段で何を入れるかを確かめる (何も変えない)
 - `sudo pochi init --org <org>`: 初期設定の段だけ。`/usr/local/bin/pochi` で実行します (`pochi init --help`)
 - `sudo -u _pochi pochi setup`: 確かめる段だけ
 

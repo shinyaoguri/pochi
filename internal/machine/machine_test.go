@@ -34,7 +34,7 @@ func TestSaveAndLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("読み直した値が違う:\n got: %+v\nwant: %+v", got, want)
 	}
 	info, err := os.Stat(path)
@@ -55,7 +55,7 @@ func TestSaveAndLoad(t *testing.T) {
 	if err := Save(path, want); err != nil {
 		t.Fatal(err)
 	}
-	if got, err = Load(path); err != nil || got != want {
+	if got, err = Load(path); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("置き換えたあと: %+v, %v", got, err)
 	}
 }
@@ -114,7 +114,7 @@ func TestLANPort(t *testing.T) {
 	if err := Save(path, want); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := Load(path); err != nil || got != want {
+	if got, err := Load(path); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("読み直した値 = %+v, %v", got, err)
 	}
 	data, err := os.ReadFile(path)
@@ -159,6 +159,9 @@ func TestLoadRejects(t *testing.T) {
 		"LAN のポートが範囲外":      {strings.Replace(valid, `"org"`, `"lan":{"port":80},"org"`, 1), "ポート 80"},
 		"LAN にトークンを入れようとした": {strings.Replace(valid, `"org"`, `"lan":{"port":27625,"token":"x"},"org"`, 1), "token"},
 		"大きすぎる":             {valid + strings.Repeat(" ", maxFileSize), "大きすぎる"},
+		"道具の ID が正しくない":     {strings.Replace(valid, `"org"`, `"tools":["FFmpeg"],"org"`, 1), "選んだ道具"},
+		"道具が重なる":            {strings.Replace(valid, `"org"`, `"tools":["tex","tex"],"org"`, 1), "選んだ道具"},
+		"道具が文字列でない":         {strings.Replace(valid, `"org"`, `"tools":"tex","org"`, 1), "解釈できない"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -299,5 +302,29 @@ func TestDefaultConfigRepo(t *testing.T) {
 	got := DefaultConfigRepo("mylab", "mac-mini-1")
 	if want := (Repo{Owner: "mylab", Name: "pochi-config-mac-mini-1", Branch: "main"}); got != want {
 		t.Errorf("got %+v", got)
+	}
+}
+
+// 選んだ道具は往復で変わらない。選んでいなければキーを書かない (前の版の pochi でも読めるようにするため)。
+func TestTools(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "machine.json")
+	want := sample()
+	want.Tools = []string{"ffmpeg", "tex"}
+	if err := Save(path, want); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Load(path); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("読み直した値 = %+v, %v", got, err)
+	}
+	want.Tools = nil
+	if err := Save(path, want); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "tools") {
+		t.Errorf("選んでいないのに tools を書いた: %s", data)
 	}
 }

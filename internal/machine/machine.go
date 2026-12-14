@@ -62,6 +62,9 @@ type Machine struct {
 	// LANPort は、別の端末からの閲覧 (docs/decisions/0033) を待ち受けるポート。0 なら LAN には公開しない (既定)。
 	// `pochi lan on` が書き、`pochi lan off` が 0 に戻す。閲覧のトークンは秘密なので、ここには入れない (internal/lantoken)。
 	LANPort int
+	// Tools は、管理者が `pochi setup --tools` で選んだ道具 (internal/runnerenv の ID。docs/decisions/0044)。
+	// setup がこれを揃え、ジョブのユーザーで起動を確かめる。どの ID が選べるかは setup が確かめ、ここでは形だけを見る。
+	Tools []string
 }
 
 // Repo は設定リポジトリの場所。
@@ -82,6 +85,8 @@ type file struct {
 	ConfigRepo fileRepo `json:"config_repo"`
 	// LAN は、公開していなければキーごと書かない。知らないキーを誤りにする前の版の pochi に戻しても読めるようにするため。
 	LAN *fileLAN `json:"lan,omitempty"`
+	// Tools も、選んでいなければキーごと書かない (LAN と同じ理由)。
+	Tools []string `json:"tools,omitempty"`
 }
 
 type fileLAN struct {
@@ -111,6 +116,9 @@ func CheckLANPort(port int) error {
 func DefaultConfigRepo(org, id string) Repo {
 	return Repo{Owner: org, Name: ConfigRepoPrefix + id, Branch: configsync.DefaultBranch}
 }
+
+// toolPattern は、道具の ID (internal/runnerenv の ID) の形。
+var toolPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 
 var slugPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,98}[A-Za-z0-9])?$`)
 
@@ -145,6 +153,13 @@ func (m Machine) Validate() error {
 	}
 	if err := configsync.CheckTarget(m.ConfigRepo.Owner, m.ConfigRepo.Name, m.ConfigRepo.Branch); err != nil {
 		return fmt.Errorf("machine: 設定リポジトリ: %w", err)
+	}
+	seen := map[string]bool{}
+	for _, t := range m.Tools {
+		if !toolPattern.MatchString(t) || seen[t] {
+			return fmt.Errorf("machine: 選んだ道具 %q が正しくない (英小文字・数字・ハイフンの ID を、重ねずに並べる)", t)
+		}
+		seen[t] = true
 	}
 	if m.LANPort != 0 {
 		return CheckLANPort(m.LANPort)
@@ -217,6 +232,7 @@ func Load(path string) (Machine, error) {
 		AppID:      raw.App.ID,
 		AppSlug:    raw.App.Slug,
 		ConfigRepo: Repo{Owner: raw.ConfigRepo.Owner, Name: raw.ConfigRepo.Repo, Branch: raw.ConfigRepo.Branch},
+		Tools:      raw.Tools,
 	}
 	err = nil
 	if raw.LAN != nil {
@@ -250,6 +266,7 @@ func Save(path string, m Machine) error {
 		App:        fileApp{ID: m.AppID, Slug: m.AppSlug},
 		ConfigRepo: fileRepo{Owner: m.ConfigRepo.Owner, Repo: m.ConfigRepo.Name, Branch: m.ConfigRepo.Branch},
 		LAN:        lan,
+		Tools:      m.Tools,
 	}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("machine: マシン側の設定を書けない: %w", err)

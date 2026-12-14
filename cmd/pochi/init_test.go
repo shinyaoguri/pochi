@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -266,7 +267,7 @@ func TestInitFreshThenRerun(t *testing.T) {
 	// マシン ID はホスト名から作る
 	want := machine.Machine{ID: "mac-mini", Org: "mylab", AppID: testApp.ID, AppSlug: testApp.Slug,
 		ConfigRepo: machine.Repo{Owner: "mylab", Name: "pochi-config-mac-mini", Branch: "main"}}
-	if got := f.machine(); got != want {
+	if got := f.machine(); !reflect.DeepEqual(got, want) {
 		t.Errorf("machine.json = %+v, want %+v", got, want)
 	}
 	if _, err := ghauth.LoadPrivateKey(f.keyPath()); err != nil {

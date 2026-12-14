@@ -2,8 +2,14 @@
 // (docs/decisions/0041・docs/design/runner-environment.md)。
 //
 // セットアップ (揃える・ジョブのユーザーで確かめる。#132)・診断 (ワークフローが求めるものと照らす。internal/workflowcheck)・ガイドが、
-// 同じ一覧を見るために置く。マシンには触らず、値だけを持つ。表 (design doc) との一致はテストが確かめる。
+// 同じ一覧を見るために置く。値と、実行ファイルを stat だけで探す Find を持つ (何も実行しない)。表 (design doc) との一致はテストが確かめる。
 package runnerenv
+
+import (
+	"io/fs"
+	"path/filepath"
+	"strings"
+)
 
 // ID は項目の安定した名前。表示名を変えても変えない (診断の結果や設定から指すため)。
 type ID string
@@ -47,24 +53,99 @@ type Item struct {
 	Commands []string
 	// Actions は、その項目を入れる (か、それに頼る) アクション (`uses:` の owner/name)。
 	Actions []string
+	// Provision は、`pochi setup` がその項目をどう揃えるか (docs/decisions/0044)。「標準で提供」と「管理者が選択」だけが持つ。
+	Provision Provision
+}
+
+// ProvisionKind は、揃える手段の種類。
+type ProvisionKind string
+
+const (
+	// ProvisionCLT は Command Line Tools。Apple のインストール画面 (`xcode-select --install`) を出して、入るのを待つ。
+	ProvisionCLT ProvisionKind = "clt"
+	// ProvisionHomebrewPkg は Homebrew 自身。公式の署名付き pkg を確かめてから入れる。
+	ProvisionHomebrewPkg ProvisionKind = "homebrew-pkg"
+	// ProvisionBrew は Homebrew の formula。Homebrew の持ち主として `brew install <Package>` する。
+	ProvisionBrew ProvisionKind = "brew"
+	// ProvisionBrewCask は Homebrew の cask。Homebrew の持ち主として `brew install --cask <Package>` する。
+	ProvisionBrewCask ProvisionKind = "brew-cask"
+	// ProvisionManual は pochi が入れないもの (大きい・ライセンスの同意や管理者の権限が要る)。入れ方を示し、入るまで完了にしない。
+	ProvisionManual ProvisionKind = "manual"
+)
+
+// Provision は、項目を揃える手段。
+type Provision struct {
+	Kind ProvisionKind
+	// Package は Homebrew の formula か cask の名前 (ProvisionBrew・ProvisionBrewCask のときだけ)。
+	// 名前はこの表にだけ書き、設定やワークフローからは受け取らない。
+	Package string
+}
+
+// Selectable は、管理者が `pochi setup --tools` で選べる項目か (「管理者が選択」のうち、揃え方と確かめる実行ファイルがあるもの)。
+func (it Item) Selectable() bool {
+	return it.Class == AdminChoice && it.Provision.Kind != "" && len(it.Commands) > 0
+}
+
+// Lookup は id の項目を返す。
+func Lookup(id ID) (Item, bool) {
+	for _, it := range Items {
+		if it.ID == id {
+			return it, true
+		}
+	}
+	return Item{}, false
+}
+
+// Find は、実行ファイル command を、PATH の書き方 (`:` 区切り) の path から探し、見つけた場所を返す。
+// command が絶対パスならその場所だけを見る。stat はリンクをたどって調べる関数 (os.Stat) を渡す。
+// 調べるのは、通常のファイルで、誰かが実行できる権限があることだけ。何も実行しない
+// (`/usr/bin/git` のような、Command Line Tools が無いと導入を促すだけの代わりのものも、あるとみなす)。
+func Find(command, path string, stat func(string) (fs.FileInfo, error)) (string, bool) {
+	executable := func(p string) bool {
+		info, err := stat(p)
+		return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
+	}
+	if strings.HasPrefix(command, "/") {
+		return command, executable(command)
+	}
+	if command == "" || strings.Contains(command, "/") {
+		return "", false
+	}
+	for _, dir := range filepath.SplitList(path) {
+		// 空の要素 (カレントディレクトリ) と相対パスは見ない。ジョブの作業ディレクトリに置かれたものを、入っているとみなさない
+		if !strings.HasPrefix(dir, "/") {
+			continue
+		}
+		if p := filepath.Join(dir, command); executable(p) {
+			return p, true
+		}
+	}
+	return "", false
 }
 
 // Items は定義の一覧。順は design doc の表と同じ。
 var Items = []Item{
+	// 揃える順は、この並びの順 (Command Line Tools → Homebrew → Homebrew で入れるもの)
 	{ID: "command-line-tools", Name: "Xcode Command Line Tools (git・clang・make・python3)", Class: Standard,
-		Commands: []string{"git", "clang", "make"}},
-	{ID: "homebrew", Name: "Homebrew", Class: Standard, Commands: []string{"brew"}},
-	{ID: "gh", Name: "GitHub CLI", Class: Standard, Commands: []string{"gh"}},
-	{ID: "git-lfs", Name: "Git LFS", Class: Standard, Commands: []string{"git-lfs"}},
-	{ID: "gnu-tar", Name: "GNU tar", Class: Standard, Commands: []string{"gtar"}},
-	{ID: "jq", Name: "jq", Class: Standard, Commands: []string{"jq"}},
+		Commands: []string{"git", "clang", "make"}, Provision: Provision{Kind: ProvisionCLT}},
+	{ID: "homebrew", Name: "Homebrew", Class: Standard, Commands: []string{"brew"}, Provision: Provision{Kind: ProvisionHomebrewPkg}},
+	{ID: "gh", Name: "GitHub CLI", Class: Standard, Commands: []string{"gh"}, Provision: Provision{Kind: ProvisionBrew, Package: "gh"}},
+	{ID: "git-lfs", Name: "Git LFS", Class: Standard, Commands: []string{"git-lfs"},
+		Provision: Provision{Kind: ProvisionBrew, Package: "git-lfs"}},
+	{ID: "gnu-tar", Name: "GNU tar", Class: Standard, Commands: []string{"gtar"},
+		Provision: Provision{Kind: ProvisionBrew, Package: "gnu-tar"}},
+	{ID: "jq", Name: "jq", Class: Standard, Commands: []string{"jq"}, Provision: Provision{Kind: ProvisionBrew, Package: "jq"}},
 
-	{ID: "xcode", Name: "Xcode", Class: AdminChoice, Commands: []string{"xcodebuild", "xcrun"}},
-	{ID: "ffmpeg", Name: "FFmpeg", Class: AdminChoice, Commands: []string{"ffmpeg", "ffprobe"}},
+	{ID: "xcode", Name: "Xcode", Class: AdminChoice, Commands: []string{"xcodebuild", "xcrun"},
+		Provision: Provision{Kind: ProvisionManual}},
+	{ID: "ffmpeg", Name: "FFmpeg", Class: AdminChoice, Commands: []string{"ffmpeg", "ffprobe"},
+		Provision: Provision{Kind: ProvisionBrew, Package: "ffmpeg"}},
 	{ID: "google-chrome", Name: "Google Chrome", Class: AdminChoice,
-		Commands: []string{"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"}},
+		Commands:  []string{"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"},
+		Provision: Provision{Kind: ProvisionBrewCask, Package: "google-chrome"}},
 	{ID: "tex", Name: "TeX (MacTeX・BasicTeX)", Class: AdminChoice,
-		Commands: []string{"/Library/TeX/texbin/latexmk", "/Library/TeX/texbin/lualatex"}},
+		Commands:  []string{"/Library/TeX/texbin/latexmk", "/Library/TeX/texbin/lualatex"},
+		Provision: Provision{Kind: ProvisionManual}},
 	{ID: "other-sdks", Name: "そのほかの SDK・CLI (Java・.NET・Ruby・Rust・Android SDK・クラウドの CLI・CocoaPods・fastlane など)", Class: AdminChoice},
 
 	{ID: "nodejs", Name: "Node.js", Class: Workflow, Commands: []string{"node", "npm", "npx"},

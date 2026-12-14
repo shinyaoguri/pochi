@@ -14,6 +14,7 @@ import (
 
 	"github.com/shinyaoguri/pochi/internal/config"
 	"github.com/shinyaoguri/pochi/internal/configsync"
+	"github.com/shinyaoguri/pochi/internal/envsetup"
 	"github.com/shinyaoguri/pochi/internal/machine"
 	"github.com/shinyaoguri/pochi/internal/protocol"
 	"github.com/shinyaoguri/pochi/internal/runner"
@@ -33,16 +34,31 @@ type setupFixture struct {
 	installCode int
 	runErr      error
 	asErr       error
+	// envErr は標準環境の段の結果。lockErr は鍵の結果。
+	envErr  error
+	lockErr error
+	// released は鍵を外したか。
+	released bool
+	// envReqs は標準環境の段への指示。trace なら、鍵・標準環境・保存も calls に残す (段の並びを見るテスト用)。
+	envReqs []envRequest
+	trace   bool
+}
+
+func (f *setupFixture) record(call string) {
+	if f.trace {
+		f.calls = append(f.calls, call)
+	}
 }
 
 func newSetupFixture() *setupFixture {
 	f := &setupFixture{savedErr: fmt.Errorf("%w: machine.json", machine.ErrNotInitialized)}
 	layout := service.Layout{
-		User:        "_pochi",
-		BinPath:     "/usr/local/bin/pochi",
-		MachineFile: "/var/pochi/machine.json",
-		LogDir:      "/Library/Logs/pochi",
-		ConfigDir:   "/var/pochi/config",
+		User:          "_pochi",
+		BinPath:       "/usr/local/bin/pochi",
+		MachineFile:   "/var/pochi/machine.json",
+		SetupLockFile: "/var/run/pochi-setup.lock",
+		LogDir:        "/Library/Logs/pochi",
+		ConfigDir:     "/var/pochi/config",
 	}
 	f.deps = setupDeps{
 		goos: "darwin", goarch: "arm64", hostSupported: true, euid: 0,
@@ -52,6 +68,27 @@ func newSetupFixture() *setupFixture {
 		legacyRunners: func() (bool, error) { return f.legacy, nil },
 		loadMachine: func(string) (machine.Machine, error) {
 			return f.saved, f.savedErr
+		},
+		saveMachine: func(_ string, m machine.Machine) error {
+			f.record("save tools=" + strings.Join(m.Tools, ","))
+			f.saved = m
+			return nil
+		},
+		lock: func(path string) (func(), error) {
+			if f.lockErr != nil {
+				return nil, f.lockErr
+			}
+			f.record("lock " + path)
+			return func() { f.released = true }, nil
+		},
+		environ: func(_ context.Context, req envRequest, _ io.Writer) error {
+			var ids []string
+			for _, id := range req.tools {
+				ids = append(ids, string(id))
+			}
+			f.envReqs = append(f.envReqs, req)
+			f.record(fmt.Sprintf("env plan=%v tools=%s", req.plan, strings.Join(ids, ",")))
+			return f.envErr
 		},
 		install: func(_ context.Context, args []string, stdout, _ io.Writer) int {
 			f.calls = append(f.calls, strings.TrimSpace("install "+strings.Join(args, " ")))
@@ -424,4 +461,145 @@ func TestSetupAsAgentUserOnlyChecks(t *testing.T) {
 		t.Errorf("終了コード = %d、段 = %q (stderr: %s)", code, f.calls, stderr)
 	}
 	check(t, "stdout", stdout, "✓ GitHub への接続")
+}
+
+// 段の並び: 鍵 → 置く → 標準環境 → 初期設定 → 選んだ道具を残す → 確かめる。鍵は最後に外す。
+func TestSetupEnvStageOrder(t *testing.T) {
+	f := newSetupFixture()
+	f.trace = true
+	f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab"}, nil
+	code, stdout, stderr := f.setup("--tools", "ffmpeg,tex")
+	if code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+	}
+	want := []string{
+		"lock /var/run/pochi-setup.lock",
+		"install",
+		"env plan=false tools=ffmpeg,tex",
+		"run /usr/local/bin/pochi init --org mylab",
+		"save tools=ffmpeg,tex",
+		"as _pochi /usr/local/bin/pochi setup --verify-timeout 5m0s",
+	}
+	if !slices.Equal(f.calls, want) {
+		t.Errorf("段が違う:\n got %q\nwant %q", f.calls, want)
+	}
+	if !f.released {
+		t.Error("鍵を外していない")
+	}
+	check(t, "stdout", stdout, "== setup 2/4. ランナーの標準環境を揃える")
+	if f.envReqs[0].cltTimeout != envsetup.DefaultCLTTimeout {
+		t.Errorf("CLT の期限 = %s", f.envReqs[0].cltTimeout)
+	}
+}
+
+// 選んだ道具: 省けば保存済みのものを使い、同じなら書かない。--tools= で外す。
+func TestSetupToolsSelection(t *testing.T) {
+	t.Run("省けば保存済みのもの", func(t *testing.T) {
+		f := newSetupFixture()
+		f.trace = true
+		f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", Tools: []string{"google-chrome"}}, nil
+		if code, _, stderr := f.setup("--clt-timeout", "1h"); code != exitOK {
+			t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+		}
+		if got := f.envReqs[0]; len(got.tools) != 1 || got.tools[0] != "google-chrome" || got.cltTimeout != time.Hour {
+			t.Errorf("標準環境の段への指示 = %+v", got)
+		}
+		for _, c := range f.calls {
+			if strings.HasPrefix(c, "save") {
+				t.Errorf("--tools を渡していないのに書いた: %q", c)
+			}
+		}
+	})
+	t.Run("同じなら書かない", func(t *testing.T) {
+		f := newSetupFixture()
+		f.trace = true
+		f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", Tools: []string{"ffmpeg"}}, nil
+		f.setup("--tools", "ffmpeg")
+		for _, c := range f.calls {
+			if strings.HasPrefix(c, "save") {
+				t.Errorf("同じなのに書いた: %q", c)
+			}
+		}
+	})
+	t.Run("空で外す", func(t *testing.T) {
+		f := newSetupFixture()
+		f.trace = true
+		f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", Tools: []string{"ffmpeg"}}, nil
+		if code, _, stderr := f.setup("--tools="); code != exitOK {
+			t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+		}
+		if !slices.Contains(f.calls, "save tools=") || len(f.envReqs[0].tools) != 0 {
+			t.Errorf("外していない: %q", f.calls)
+		}
+	})
+	t.Run("選べない道具", func(t *testing.T) {
+		f := newSetupFixture()
+		code, _, stderr := f.setup("--org", "mylab", "--tools", "gh")
+		if code != exitUsage || len(f.calls) != 0 || len(f.envReqs) != 0 {
+			t.Errorf("終了コード = %d、段 = %q", code, f.calls)
+		}
+		check(t, "stderr", stderr, `--tools: 道具 "gh" は選べない`)
+	})
+	t.Run("保存済みのものが選べなくなった", func(t *testing.T) {
+		f := newSetupFixture()
+		f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", Tools: []string{"retired"}}, nil
+		code, _, stderr := f.setup()
+		if code != exitError || len(f.calls) != 0 {
+			t.Errorf("終了コード = %d、段 = %q", code, f.calls)
+		}
+		check(t, "stderr", stderr, "--tools で選び直してください")
+	})
+	t.Run("CLT の期限が 0", func(t *testing.T) {
+		f := newSetupFixture()
+		if code, _, _ := f.setup("--org", "mylab", "--clt-timeout", "0s"); code != exitUsage {
+			t.Errorf("終了コード = %d", code)
+		}
+	})
+}
+
+// 標準環境が揃わなければ、初期設定 (ランナーの登録) に進まない。
+func TestSetupStopsWhenEnvIncomplete(t *testing.T) {
+	f := newSetupFixture()
+	f.envErr = &envsetup.Incomplete{Reason: "Command Line Tools が入っていません", Next: []string{"GUI でログインする"}}
+	code, stdout, stderr := f.setup("--org", "mylab")
+	if code != exitError || !slices.Equal(f.calls, []string{"install"}) {
+		t.Errorf("終了コード = %d、段 = %q", code, f.calls)
+	}
+	check(t, "stderr", stderr, "Command Line Tools が入っていません")
+	check(t, "stderr", stderr, "  - GUI でログインする")
+	check(t, "stderr", stderr, "初期設定 (ランナーの登録) に進みません")
+	if strings.Contains(stdout, "3/4") || !f.released {
+		t.Errorf("初期設定に進んだか、鍵を外していない (released=%v)", f.released)
+	}
+	// 理由の分からない誤りも、同じく止まる
+	f = newSetupFixture()
+	f.envErr = errors.New("xcode-select を実行できない")
+	if code, _, stderr := f.setup("--org", "mylab"); code != exitError || len(f.calls) != 1 {
+		t.Errorf("終了コード = %d、段 = %q", code, f.calls)
+	} else {
+		check(t, "stderr", stderr, "揃えられませんでした (xcode-select を実行できない)")
+	}
+}
+
+// 二重実行: ほかの setup が鍵を持っていれば、何もせずに止まる。
+func TestSetupBusy(t *testing.T) {
+	f := newSetupFixture()
+	f.lockErr = errInitBusy
+	code, _, stderr := f.setup("--org", "mylab")
+	if code != exitError || len(f.calls) != 0 || len(f.envReqs) != 0 {
+		t.Errorf("終了コード = %d、段 = %q", code, f.calls)
+	}
+	check(t, "stderr", stderr, "ほかの pochi setup が動いています")
+}
+
+// 計画だけ: 標準環境も調べて見せるが、揃えない。鍵も取らない。
+func TestSetupPlanShowsEnv(t *testing.T) {
+	f := newSetupFixture()
+	f.trace = true
+	code, stdout, _ := f.setup("--org", "mylab", "--dry-run", "--tools", "tex")
+	want := []string{"install --dry-run", "env plan=true tools=tex"}
+	if code != exitOK || !slices.Equal(f.calls, want) {
+		t.Errorf("終了コード = %d、段 = %q", code, f.calls)
+	}
+	check(t, "stdout", stdout, "== setup 2/4. ランナーの標準環境を揃える (計画)")
 }
