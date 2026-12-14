@@ -302,7 +302,13 @@ func TestRunnerRemoveRefusesInstalledService(t *testing.T) {
 			if err := os.WriteFile(f.layout.PlistPath(label), []byte("<plist/>"), 0o644); err != nil {
 				t.Fatal(err)
 			}
+			f.cmd.disabled = map[string]bool{label: true}
 		}, "stopped"},
+		{"起動していないが plist が残っている", func(t *testing.T, f *runnerFixture) {
+			if err := os.WriteFile(f.layout.PlistPath(label), []byte("<plist/>"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, "not-started"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

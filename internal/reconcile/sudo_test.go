@@ -20,17 +20,38 @@ const testPochi = "/usr/local/bin/pochi"
 type fakeCommander struct {
 	mu    sync.Mutex
 	calls []string
-	// respond はコマンド (空白でつないだもの) を受けて結果を返す。nil なら成功。
+	// respond はコマンド (空白でつないだもの) を受けて結果を返す。nil なら成功。mu を持ったまま呼ぶ。
 	respond func(line string) error
+	// loaded は launchd に読み込まれているラベル。無いラベルは、読み込まれていない (plist の有無と無効の印で決まる)。
+	loaded map[string]bool
+	// disabled は launchd の無効の印が付いているラベル (`pochi service stop` で止めたもの)。
+	disabled map[string]bool
+	// printDisabledErr が nil でなければ、print-disabled はこれで失敗する。
+	printDisabledErr error
 }
 
 func (c *fakeCommander) Run(ctx context.Context, argv []string) ([]byte, error) {
 	line := strings.Join(argv, " ")
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if strings.HasPrefix(line, "/bin/launchctl print ") {
-		// 読み込まれていない (plist の有無だけで決まるようにする)
+	// 読むだけのコマンドは記録しない
+	if strings.HasPrefix(line, "/bin/launchctl print system/") {
+		if c.loaded[strings.TrimPrefix(argv[2], "system/")] {
+			return []byte("system/x = {\n\tstate = running\n}\n"), nil
+		}
 		return nil, &service.ExitError{Argv: argv, Code: 113}
+	}
+	if line == "/bin/launchctl print-disabled system" {
+		if c.printDisabledErr != nil {
+			return nil, c.printDisabledErr
+		}
+		out := "disabled services = {\n"
+		for label, disabled := range c.disabled {
+			if disabled {
+				out += "\t\"" + label + "\" => disabled\n"
+			}
+		}
+		return []byte(out + "}\n"), nil
 	}
 	c.calls = append(c.calls, line)
 	if c.respond != nil {
@@ -203,21 +224,35 @@ func TestSudoServicesRejectsBadPaths(t *testing.T) {
 	}
 }
 
-// Installed は読むだけで、sudo を使わない。plist があれば (止めてあるだけでも) 登録されているものとして扱う。
-func TestSudoServicesInstalled(t *testing.T) {
+// State は読むだけで、sudo を使わない。plist があって読み込まれていないものは、launchd の無効の印で
+// 止めてあるもの (stopped) と起動していないもの (not-started) を見分ける (#145)。
+func TestSudoServicesState(t *testing.T) {
 	s, cmd := newSudoServices(t)
 	ctx := context.Background()
-	if got, err := s.Installed(ctx, "mac-1"); err != nil || got {
-		t.Fatalf("Installed = %v, %v; want false", got, err)
-	}
 	label, _ := service.RunnerLabel("mac-1")
+	want := func(want ServiceState) {
+		t.Helper()
+		if got, err := s.State(ctx, "mac-1"); err != nil || got != want {
+			t.Fatalf("State = %v, %v; want %v", got, err, want)
+		}
+	}
+	want(ServiceNotInstalled)
 	if err := os.WriteFile(s.Manager.Layout.PlistPath(label), []byte("plist"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.Installed(ctx, "mac-1"); err != nil || !got {
-		t.Fatalf("Installed = %v, %v; want true", got, err)
+	want(ServiceNotStarted)
+	cmd.disabled = map[string]bool{label: true}
+	want(ServiceStopped)
+	cmd.loaded = map[string]bool{label: true}
+	want(ServiceLoaded)
+
+	// 無効の印を読めなければ、止めてあるとも起動していないとも決めつけない
+	cmd.loaded = nil
+	cmd.printDisabledErr = &service.ExitError{Argv: []string{"/bin/launchctl", "print-disabled", "system"}, Code: 1}
+	if got, err := s.State(ctx, "mac-1"); err == nil {
+		t.Errorf("無効の印を読めないのに State = %v", got)
 	}
-	if _, err := s.Installed(ctx, "bad/name"); err == nil {
+	if _, err := s.State(ctx, "bad/name"); err == nil {
 		t.Error("使えない名前を通した")
 	}
 	wantCalls(t, cmd.took())
@@ -251,6 +286,7 @@ func TestReconcilerWithSudoServicesNotAllowed(t *testing.T) {
 	label, _ := service.RunnerLabel("mac-1")
 	cmd.respond = func(line string) error {
 		if !strings.Contains(line, " -l ") {
+			cmd.loaded = map[string]bool{label: true}
 			return os.WriteFile(s.Manager.Layout.PlistPath(label), []byte("plist"), 0o644)
 		}
 		return nil

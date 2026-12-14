@@ -96,27 +96,30 @@ func (r *Reconciler) install(ctx context.Context, name, dir string) *Failure {
 // 消す直前に、LaunchDaemon とジョブの様子を読み直す。操作を決めてからここまでに、別のランナーの登録で
 // 数分たっていることがあり、その間に受け取ったジョブを止めないため。ジョブを実行中になっていたら何もせずに戻る
 // (失敗ではない。次の周期の Plan が KindWait にする)。それでも、読み直してから launchd が止めるまでの間に
-// ジョブを受け取ることはありうる (docs/decisions/0024 の「影響」)。
+// ジョブを受け取ることはありうる (docs/decisions/0024 の「影響」)。起動していない (ServiceNotStarted) ランナーは
+// ジョブを走らせていないので、Activity を待たずに外す (plist は残さない)。
 //
 // LaunchDaemon が登録されたままのランナーは消さない。動いたまま消すと、launchd が無くなったディレクトリの
 // run.sh を起こし続ける (docs/decisions/0020)。Uninstall が成功を返しても、登録が残っていれば消さない。
 func (r *Reconciler) remove(ctx context.Context, name string, reason Reason) (removed bool, failure *Failure) {
-	installed, err := r.opts.Services.Installed(ctx, name)
+	service, err := r.opts.Services.State(ctx, name)
 	if err != nil {
 		return false, &Failure{Step: StepObserve, Name: name, Message: err.Error()}
 	}
-	if installed {
-		if activity := r.opts.Activity(name); activity != ActivityIdle {
-			r.opts.Logf("ランナー %s は消さずに待ちます (%s)", name, activity)
-			return false, nil
+	if service.installed() {
+		if service != ServiceNotStarted {
+			if activity := r.opts.Activity(name); activity != ActivityIdle {
+				r.opts.Logf("ランナー %s は消さずに待ちます (%s)", name, activity)
+				return false, nil
+			}
 		}
 		if err := r.opts.Services.Uninstall(ctx, name); err != nil {
 			return false, serviceFailure(StepServiceUninstall, name, err)
 		}
-		if installed, err = r.opts.Services.Installed(ctx, name); err != nil {
+		if service, err = r.opts.Services.State(ctx, name); err != nil {
 			return false, &Failure{Step: StepObserve, Name: name, Message: err.Error()}
 		}
-		if installed {
+		if service.installed() {
 			return false, &Failure{Step: StepServiceUninstall, Name: name,
 				Message: "LaunchDaemon を外したはずなのに、まだ登録されている"}
 		}

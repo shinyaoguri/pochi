@@ -9,6 +9,9 @@
 GitHub の側で登録が消えたランナー (14 日つながらなかったものなど) を見つけて作り直すことは、[0035](0035-recreate-runners-missing-from-github.md) で足した
 (消す理由 `missing`。手元の印だけでは登録済みとみなさない)。
 
+plist は置かれたのに launchd に読み込まれていないランナーを、「止めたもの」と「起動していないもの」に分けることは、#145 で足した
+(下の「止めたものと起動していないものは、launchd の無効の印で見分ける」)。
+
 実機での確認 (実際の organization で count・scope・labels を変えて反映されること、sudoers の規則が意図どおりに効くこと) は、
 この ADR を書いた時点では済んでおらず、#66 で確かめた (下の「実機で確かめたこと」)。残りは「実機で確かめていないこと」に並べる。
 
@@ -47,7 +50,7 @@ pochi が作ったランナーは印 (`.pochi-runner.json`) で見分けられ�
 
 | 操作 | 中身 |
 |---|---|
-| `start` | ランナーはあるのに LaunchDaemon が登録されていない。登録して起動する |
+| `start` | ランナーはあるのに LaunchDaemon が登録されていないか、plist はあるのに起動していない。登録して起動する (GitHub への登録はし直さない) |
 | `remove` | LaunchDaemon を解除 → ランナーの登録を解除して消す |
 | `replace` (作り直し) | `remove` と同じ手順で消してから、空いた枠に新しい指定で `add` する |
 | `add` | ランナーを登録 → LaunchDaemon を登録して起動する |
@@ -111,7 +114,8 @@ pochi が作ったランナーは印 (`.pochi-runner.json`) で見分けられ�
 - 状態モデルは「API でまだ見ていないランナー」も `idle` と出す。表示にはそれでよいが、消してよい根拠にはならない
   (job hooks が置かれていないランナーでは、API が唯一の手がかりになる)。そこで、`busy` でないランナーは、
   **API の一覧を確かめられている間 (`jobinfo.Tracker.Runners` の確かめた時刻が古くない間) だけ `idle`** とし、そうでなければ `unknown` を返す
-- LaunchDaemon が登録されていないランナーは、プロセスが動いていないので、`Activity` を見ずに消してよい (作りかけも、人が先に LaunchDaemon を外したランナーも、これで片付く)
+- LaunchDaemon が登録されていないランナーは、プロセスが動いていないので、`Activity` を見ずに消してよい (作りかけも、人が先に LaunchDaemon を外したランナーも、これで片付く)。
+  起動していないランナー (下の `not-started`) も同じく待たない。ただし plist は残っているので、LaunchDaemon を外してから消す
 - 消す直前に、LaunchDaemon とジョブの様子をもう一度読む。操作を決めてから消すまでに、別のランナーの登録 (配布物の取得) で数分たっていることがあるため。
   ジョブを受け取っていたら何もせず、次の周期で `wait` になる
 
@@ -203,6 +207,30 @@ sudo の文言を読まずに見分けるため。`-n` なので、パスワー�
 - 状況は 1 回目から `error` にする (待っても直らず、人の操作が要る)。`Status().Failures` に、どのランナーのどの段階かと `NeedsAdmin` が載る
 - 周期は間隔を延ばさずに回り続け、人が打ったあとの周期で先へ進む。sudoers が置かれれば、同じ周期が自分で進める
 
+### 止めたものと起動していないものは、launchd の無効の印で見分ける
+
+plist が置かれていて launchd に読み込まれていないランナーには、2 つの場合がある。`Services.State` はこれを分けて返す。
+
+| 様子 | いつ | リコンサイル |
+|---|---|---|
+| `stopped` | 無効の印が付いている (`pochi service stop` が `launchctl disable` を付けた) | 止めた人の意図を残し、何もしない ([0017](0017-launchdaemon-service-layout.md)) |
+| `not-started` | 無効の印が付いていない (plist を書いたあと bootstrap だけが失敗した、`disable` を付けずに手で `bootout` した、など) | `start` で起こし直す |
+
+ほかに、plist の無い `not-installed` と、launchd に読み込まれている `loaded` (動いているか、起こし直しを待っている) がある。
+
+- **「管理者が止めた」の正本は、launchd の無効の印 (`launchctl print-disabled system`) に置く。** `Status` は、plist があって読み込まれていないときだけこれを読む。
+  印は launchd の側に残るので、エージェントを起こし直しても、OS を再起動しても同じ判定になる。
+  以前は plist があれば止めたものとして数えていたので、bootstrap だけが失敗したランナーが停止したまま残り、失敗した周期の中でしか見えなかった (#145)
+- `not-started` の `start` は、`sudo -n pochi service install runner/<名前>` を呼ぶだけで、GitHub への登録はし直さない (二重に登録しない)。
+  plist が同じ内容なら、`PlanInstall` は `enable` と `bootstrap` だけを返す ([0017](0017-launchdaemon-service-layout.md))
+- `disable` を付けない手動の `bootout` も `not-started` として起こし直す。OS を再起動したときに launchd が読み込むのと揃える。止めておきたいときは `pochi service stop` を使う
+- 起こし直せない間は、`start` が `Pending` に残り失敗も載るので、解消するまで `ok` にしない (失敗が続けば `error`)
+- **無効の印を読めないとき (コマンドが失敗した・出力の形が分からない) は、observe の失敗にする。** 止めたとも起動していないとも決めつけない。
+  読めない間はどの操作も決めないので、`sync.status` は `syncing` から `error` へ進む
+- 出力の値は、新しい macOS では `disabled` / `enabled`、古い macOS では `true` / `false` なので、どちらも受ける。一覧に無いラベルは印が付いていない
+  (pochi の plist は `Disabled` を書かないので、launchd の既定では有効)
+- `_pochi` が `print-disabled` を読めることは、実機では確かめていない (下の「実機で確かめていないこと」)。読めなければ、sudoers に読むだけの規則を足すか、別の読み方を決める
+
 ### 状況は ok / syncing / error で見せ、error にするのは人が要るものと、続いた失敗だけ
 
 `Status().State` は、snapshot の `sync.status` と同じ語彙にする。
@@ -249,7 +277,10 @@ sudo の文言を読まずに見分けるため。`-n` なので、パスワー�
 
 - **操作の途中経過をファイルに覚える**: 落ちたときに続きから始められるが、覚えた内容とマシンの実際がずれたときの扱いが要る。読み直せば同じことが分かる
 - **GitHub の API でランナーの一覧を取り、登録だけが残ったものも掃除する**: pochi が作ったものかどうかを印なしで決めることになる ([0020](0020-runner-install-and-registration.md) の「影響」のとおり、入れていない)
-- **`pochi service stop` で止めてあるランナーを起こし直す**: 止めた人の意図を消す ([0017](0017-launchdaemon-service-layout.md))。plist があれば登録済みとして数え、触らない
+- **`pochi service stop` で止めてあるランナーを起こし直す**: 止めた人の意図を消す ([0017](0017-launchdaemon-service-layout.md))。無効の印があれば `stopped` として数え、触らない
+- **plist があれば、止めたものとして数える**: bootstrap だけが失敗したランナーと、止めたランナーを見分けられない。前者が停止したまま `ok` に戻る (#145)
+- **「止めた」の印を pochi が別に置く (置き場のファイルなど)**: launchd の無効の印と二重の正本になる。手で `launchctl enable` / `disable` したときや、
+  印を置く途中で落ちたときに食い違い、どちらを信じるかを決める規則が要る。launchd の印は `pochi service stop` が既に付けており、OS の再起動でも同じに働く
 - **失敗したら、その周期の残りをすべてやめる**: 1 つのランナーの不具合で、関係の無い削除や登録まで止まる
 - **sudo の出力の文言で、拒否かどうかを見分ける**: 文言は版と言語の設定で変わる。`sudo -n -l` の終了コードで足りる
 
@@ -275,6 +306,7 @@ sudo の文言を読まずに見分けるため。`-n` なので、パスワー�
 - macOS で、所有していないファイルへのハードリンクを別のユーザーが作れるかどうか (上の `chown -R` の懸念の前提)。作れないとしても、root が `_pochi` の書ける木を再帰的に変える経路は外す
 - 消す直前に様子を読み直してから launchd がランナーを止めるまでの間にジョブを受け取ったとき、`run.sh` がジョブをどう畳むか
 - 実際の organization で、group の変更が反映されること。別の organization を指す `scope` が反映されず `error` になること ([0026](0026-agent-wiring.md))
+- `_pochi` が `launchctl print-disabled system` を読めること。その出力の値がいまの macOS で `disabled` / `enabled` のどちらの形か (#145。パーサーは `true` / `false` も受ける)
 
 ## 影響
 

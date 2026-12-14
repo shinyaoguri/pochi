@@ -21,6 +21,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -68,16 +69,54 @@ type Runners interface {
 
 // Services は、ランナーの LaunchDaemon を操作する境界。
 //
-// Installed は読むだけで、`_pochi` でもできる。Install と Uninstall は管理者権限が要るので、
+// State は読むだけで、`_pochi` でもできる。Install と Uninstall は管理者権限が要るので、
 // できないときは ErrNeedsAdmin (を包んだ誤り) を返す。実物は SudoServices (docs/decisions/0024)。
 type Services interface {
-	// Installed は、name のランナーの LaunchDaemon が登録されているかを返す
-	// (plist がある、または launchd に読み込まれている)。
-	Installed(ctx context.Context, name string) (bool, error)
+	// State は、name のランナーの LaunchDaemon の様子を返す。止めてあるのか起動していないだけなのかを
+	// 見分けられないときは、誤りを返す (どちらとも決めつけない)。
+	State(ctx context.Context, name string) (ServiceState, error)
 	// Install は、dir にある name のランナーを LaunchDaemon として登録して起動する。済んでいれば何もしない。
+	// plist が置かれていて起動していないだけなら、起動だけをし直す。
 	Install(ctx context.Context, name, dir string) error
 	// Uninstall は、name のランナーを止めて LaunchDaemon の登録を外す。外れ切ってから戻る。登録が無ければ何もしない。
 	Uninstall(ctx context.Context, name string) error
+}
+
+// ServiceState は、ランナーの LaunchDaemon の様子。
+type ServiceState int
+
+const (
+	// ServiceNotInstalled は、plist が無く、launchd にも読み込まれていない。
+	ServiceNotInstalled ServiceState = iota
+	// ServiceLoaded は、launchd に読み込まれている (動いているか、launchd が起こし直すのを待っている)。
+	ServiceLoaded
+	// ServiceStopped は、plist はあるが、管理者が止めた (`pochi service stop` が付ける launchd の無効の印がある)。
+	// 止めた人の意図を残すので、起こし直さない (docs/decisions/0017)。
+	ServiceStopped
+	// ServiceNotStarted は、plist はあるが、無効の印が無いのに launchd に読み込まれていない
+	// (plist を書いたあと bootstrap だけが失敗した・disable を付けずに手で bootout した、など)。
+	// OS を再起動すれば launchd が読み込むものなので、起こし直す (#145)。プロセスは動いていない。
+	ServiceNotStarted
+)
+
+// String は記録に出す名前を返す。
+func (s ServiceState) String() string {
+	switch s {
+	case ServiceNotInstalled:
+		return "not-installed"
+	case ServiceLoaded:
+		return "loaded"
+	case ServiceStopped:
+		return "stopped"
+	case ServiceNotStarted:
+		return "not-started"
+	}
+	return "ServiceState(" + strconv.Itoa(int(s)) + ")"
+}
+
+// installed は、plist があるか launchd に読み込まれているか (ランナーを消す前に、LaunchDaemon を外す必要があるか) を返す。
+func (s ServiceState) installed() bool {
+	return s != ServiceNotInstalled
 }
 
 // State は反映の状況。値は snapshot の sync.status と同じ語彙にしてある (docs/design/state-protocol.md)。
@@ -505,11 +544,11 @@ func (r *Reconciler) observe(ctx context.Context) ([]Runner, error) {
 	}
 	runners := make([]Runner, len(instances))
 	for i, inst := range instances {
-		installed, err := r.opts.Services.Installed(ctx, inst.Name)
+		service, err := r.opts.Services.State(ctx, inst.Name)
 		if err != nil {
 			return nil, err
 		}
-		runners[i] = Runner{Instance: inst, ServiceInstalled: installed, Activity: r.opts.Activity(inst.Name)}
+		runners[i] = Runner{Instance: inst, Service: service, Activity: r.opts.Activity(inst.Name)}
 	}
 	r.markMissing(runners)
 	return runners, nil

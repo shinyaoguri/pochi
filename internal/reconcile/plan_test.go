@@ -40,8 +40,8 @@ func rn(name string, opts ...func(*Runner)) Runner {
 			Name: name, MachineID: machine, Scope: "org:lab", Group: "Default",
 			Registered: true, Dir: "/runners/" + name,
 		},
-		ServiceInstalled: true,
-		Activity:         ActivityIdle,
+		Service:  ServiceLoaded,
+		Activity: ActivityIdle,
 	}
 	for _, opt := range opts {
 		opt(&r)
@@ -51,8 +51,10 @@ func rn(name string, opts ...func(*Runner)) Runner {
 
 func busy(r *Runner)         { r.Activity = ActivityBusy }
 func unknown(r *Runner)      { r.Activity = ActivityUnknown }
-func noService(r *Runner)    { r.ServiceInstalled = false }
-func incomplete(r *Runner)   { r.Registered = false; r.ServiceInstalled = false }
+func noService(r *Runner)    { r.Service = ServiceNotInstalled }
+func stopped(r *Runner)      { r.Service = ServiceStopped }
+func notStarted(r *Runner)   { r.Service = ServiceNotStarted }
+func incomplete(r *Runner)   { r.Registered = false; r.Service = ServiceNotInstalled }
 func otherMachine(r *Runner) { r.MachineID = "old" }
 func missing(r *Runner)      { r.Missing = true }
 
@@ -162,6 +164,25 @@ func TestPlan(t *testing.T) {
 			cfg:    cfgOf(),
 			actual: []Runner{rn("mac-1", unknown, noService), rn("mac-2", busy, noService)},
 			want:   []string{"remove mac-1 unlisted", "remove mac-2 unlisted"},
+		},
+		{
+			// #145: plist はあるが起動していないもの (bootstrap だけが失敗した) は、登録し直さずに起動だけをし直す
+			name:   "起動していないランナーは起こし直し、止めてあるランナーには触れない",
+			cfg:    cfgOf(lab(2)),
+			actual: []Runner{rn("mac-1", notStarted, unknown), rn("mac-2", stopped, unknown)},
+			want:   []string{"start mac-1"},
+		},
+		{
+			name:   "起動していないランナーは、様子が分からなくても消す (動いていない)",
+			cfg:    cfgOf(),
+			actual: []Runner{rn("mac-1", notStarted, unknown), rn("mac-2", stopped, unknown)},
+			want:   []string{"remove mac-1 unlisted", "wait mac-2 unlisted unknown"},
+		},
+		{
+			name:   "count を減らすとき、起動していないものを先に消す",
+			cfg:    cfgOf(lab(2)),
+			actual: []Runner{rn("mac-1"), rn("mac-2", notStarted), rn("mac-3", stopped)},
+			want:   []string{"remove mac-2 surplus"},
 		},
 		{
 			name:   "runners: [] は pochi のランナーをすべて外す",
@@ -396,8 +417,8 @@ func (w *world) add(spec runner.Spec) {
 					Name: name, MachineID: spec.MachineID, Scope: spec.Scope, Group: spec.Group,
 					Labels: spec.Labels, Registered: true,
 				},
-				ServiceInstalled: true,
-				Activity:         ActivityIdle,
+				Service:  ServiceLoaded,
+				Activity: ActivityIdle,
 			})
 			return
 		}
@@ -410,7 +431,7 @@ func (w *world) apply(actions []Action) {
 		case KindStart:
 			for i := range w.runners {
 				if w.runners[i].Name == a.Name {
-					w.runners[i].ServiceInstalled = true
+					w.runners[i].Service = ServiceLoaded
 				}
 			}
 		case KindRemove:
@@ -461,8 +482,9 @@ func TestPlanConverges(t *testing.T) {
 			rn("mac-1", busy), rn("mac-2", labels("gpu")), rn("mac-3", incomplete),
 			rn("mac-4", noService), rn("mac-5", unknown, labels("gpu")), rn("old-1", otherMachine, busy),
 		},
-		"多すぎる":     {rn("mac-1"), rn("mac-2", busy), rn("mac-3"), rn("mac-4", busy), rn("mac-7")},
-		"登録が消えたもの": {rn("mac-1", missing), rn("mac-2", missing, busy), rn("mac-3"), rn("mac-4", missing, noService)},
+		"多すぎる":        {rn("mac-1"), rn("mac-2", busy), rn("mac-3"), rn("mac-4", busy), rn("mac-7")},
+		"登録が消えたもの":    {rn("mac-1", missing), rn("mac-2", missing, busy), rn("mac-3"), rn("mac-4", missing, noService)},
+		"止めた・起動していない": {rn("mac-1", stopped), rn("mac-2", notStarted, unknown), rn("mac-3", notStarted, labels("gpu"))},
 	}
 	for cfgName, cfg := range configs {
 		for startName, start := range starts {
@@ -471,7 +493,7 @@ func TestPlanConverges(t *testing.T) {
 				limit := max(len(start), total(cfg))
 				running := map[string]bool{}
 				for _, r := range start {
-					if r.ServiceInstalled && r.Activity != ActivityIdle {
+					if !r.removable() {
 						running[r.Name] = true
 					}
 				}
@@ -510,7 +532,7 @@ func TestPlanConverges(t *testing.T) {
 					t.Errorf("収束した先が設定と違う:\n got  %v\n want %v", got, want)
 				}
 				for _, r := range w.runners {
-					if !r.Registered || !r.ServiceInstalled {
+					if !r.Registered || (r.Service != ServiceLoaded && r.Service != ServiceStopped) {
 						t.Errorf("%s が登録済み・LaunchDaemon ありになっていない", r.Name)
 					}
 				}

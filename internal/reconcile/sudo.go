@@ -40,7 +40,7 @@ var sudoRunnerNameRE = regexp.MustCompile(`^` + RunnerNamePattern + `$`)
 // `sudo -n -l <コマンド>` で確かめる。こうすると、sudo が断ったのか、許されたコマンドが失敗したのかを、
 // sudo の文言を読まずに終了コードだけで見分けられる。
 //
-// 登録されているかどうか (Installed) は launchctl と plist を読むだけで、sudo は使わない。
+// LaunchDaemon の様子 (State) は launchctl と plist を読むだけで、sudo は使わない。
 type SudoServices struct {
 	// Manager は LaunchDaemon の状態を読むのに使う (Status だけ)。Manager.Cmd で sudo も実行する。
 	Manager *service.Manager
@@ -50,18 +50,28 @@ type SudoServices struct {
 	Sudo string
 }
 
-// Installed は Services の実装。
-func (s *SudoServices) Installed(ctx context.Context, name string) (bool, error) {
+// State は Services の実装。止めてあるのか起動していないだけなのかは、launchd の無効の印で決まる
+// (service.Manager.Status。読めなければ誤り)。
+func (s *SudoServices) State(ctx context.Context, name string) (ServiceState, error) {
 	label, err := service.RunnerLabel(name)
 	if err != nil {
-		return false, err
+		return ServiceNotInstalled, err
 	}
 	st, err := s.Manager.Status(ctx, label)
 	if err != nil {
-		return false, err
+		return ServiceNotInstalled, err
 	}
-	// 止めてあるだけ (plist はある) のものも、登録されているものとして扱う
-	return st.State != service.StateNotInstalled, nil
+	switch st.State {
+	case service.StateNotInstalled:
+		return ServiceNotInstalled, nil
+	case service.StateRunning, service.StateWaiting:
+		return ServiceLoaded, nil
+	case service.StateStopped:
+		return ServiceStopped, nil
+	case service.StateNotStarted:
+		return ServiceNotStarted, nil
+	}
+	return ServiceNotInstalled, fmt.Errorf("reconcile: ランナー %s の LaunchDaemon の様子 %q を読めない", name, st.State)
 }
 
 // Install は Services の実装。dir がランナーの既定の置き場 (Layout.RunnerDir) でなければ断る

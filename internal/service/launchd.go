@@ -300,8 +300,16 @@ type State string
 const (
 	// StateNotInstalled は plist が無く、launchd にも読み込まれていない。
 	StateNotInstalled State = "not-installed"
-	// StateStopped は plist はあるが launchd に読み込まれていない (stop した)。
+	// StateStopped は、plist はあるが launchd に読み込まれておらず、launchd の無効の印が付いている
+	// (`pochi service stop` で止めた)。OS を再起動しても読み込まれない。
+	//
+	// 管理者が止めたかどうかの正本は、この無効の印 (`launchctl print-disabled system`) に置く。pochi は別の印を持たない
+	// (docs/decisions/0024)。印は launchd の側に残るので、エージェントを起こし直しても同じ判定になる。
 	StateStopped State = "stopped"
+	// StateNotStarted は、plist はあるが launchd に読み込まれておらず、無効の印も付いていない
+	// (plist を書いたあと bootstrap だけが失敗した、disable を付けずに手で bootout した、など)。
+	// OS を再起動すれば launchd が読み込むものなので、エージェントのリコンサイルは起こし直す (#145)。
+	StateNotStarted State = "not-started"
 	// StateRunning はプロセスが動いている。
 	StateRunning State = "running"
 	// StateWaiting は launchd に読み込まれているがプロセスが動いていない (起こし直しを待っている)。
@@ -338,7 +346,15 @@ func (m *Manager) Status(ctx context.Context, label string) (Status, error) {
 		if !hasPlist {
 			return Status{Label: label, State: StateNotInstalled}, nil
 		}
-		st.State = StateStopped
+		// 止めたものか、起動していないだけかは、launchd の無効の印で決める (#145)
+		disabled, err := m.disabled(ctx, label)
+		if err != nil {
+			return Status{}, err
+		}
+		st.State = StateNotStarted
+		if disabled {
+			st.State = StateStopped
+		}
 	}
 	st.Label = label
 	info, err := os.Lstat(m.Layout.LogPath(label))
@@ -346,6 +362,65 @@ func (m *Manager) Status(ctx context.Context, label string) (Status, error) {
 		st.Log = log
 	}
 	return st, nil
+}
+
+// disabled は、label に launchd の無効の印が付いているかを返す (`launchctl print-disabled system`)。
+// 印は PlanStop が付け、PlanInstall・PlanStart が外す。読むだけで、管理者権限は要らないはず (実機での確認は
+// docs/guide/real-machine-check.md)。実行できない・出力を読めないときは誤りを返す。
+func (m *Manager) disabled(ctx context.Context, label string) (bool, error) {
+	argv := []string{launchctlPath, "print-disabled", domain}
+	out, err := m.Cmd.Run(ctx, argv)
+	if err != nil {
+		return false, fmt.Errorf("service: launchd の無効の印を読めない (%s): %w", Quote(argv), err)
+	}
+	disabled, err := parseDisabled(out, label)
+	if err != nil {
+		return false, fmt.Errorf("service: launchd の無効の印を読めない (%s): %w", Quote(argv), err)
+	}
+	return disabled, nil
+}
+
+// parseDisabled は `launchctl print-disabled system` の出力から、label に無効の印が付いているかを拾う。
+//
+//	disabled services = {
+//		"<ラベル>" => disabled
+//		"<ラベル>" => enabled
+//	}
+//
+// 値は、新しい macOS では disabled / enabled、古い macOS では true / false なので、どちらも受ける。
+// 一覧に無いラベルは、印が付いていない (pochi の plist は Disabled を書かないので、launchd の既定では有効)。
+// 見出しの無い出力と、読めない値は誤りにする。止めたものを起動していないと取り違えて起こし直さないため。
+func parseDisabled(out []byte, label string) (bool, error) {
+	key := `"` + label + `"`
+	found, in := false, false
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if !in {
+			if strings.HasPrefix(line, "disabled services = {") {
+				found, in = true, true
+			}
+			continue
+		}
+		if line == "}" {
+			// 無効の一覧はここまで。あとに続く別の一覧は読まない
+			break
+		}
+		name, value, ok := strings.Cut(line, " => ")
+		if !ok || name != key {
+			continue
+		}
+		switch value {
+		case "disabled", "true":
+			return true, nil
+		case "enabled", "false":
+			return false, nil
+		}
+		return false, fmt.Errorf("%s の値 %q を読めない", label, value)
+	}
+	if !found {
+		return false, errors.New("無効の一覧 (disabled services) が出力に無い")
+	}
+	return false, nil
 }
 
 // parsePrint は `launchctl print system/<ラベル>` の出力から状態を拾う。
