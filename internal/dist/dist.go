@@ -1,14 +1,15 @@
 // Package dist は、pochi 自身の配布物 (GitHub Releases) を調べ、取得して確かめる (docs/decisions/0039)。
 //
-// 配布物は scripts/build-release.sh が作る `pochi-macos-arm64.tar.gz` で、確かめるのは同じリリースの `SHA256SUMS`。
-// 取得用スクリプト (#138) と同じものを同じ方法で確かめる。チェックサムは同じ配布元から取るので、転送の破損や取り違えは防げるが、
-// リリースそのものの差し替えは防げない (ADR-0039 の限界)。
+// 配布物は scripts/build-release.sh が作る `pochi-macos-arm64.tar.gz` で、確かめるのは同じリリースの `SHA256SUMS` と、
+// それに付けた署名 `SHA256SUMS.sig` (scripts/sign-release.sh。docs/decisions/0045)。署名は、pochi に埋め込んだ公開鍵
+// (allowed_signers) で確かめるので、リリースそのものを差し替えられても、鍵を持たない人の配布物は置かない。
 //
 // 公開リポジトリの情報なので認証は付けない。GitHub の外へは何も送らない。
 package dist
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +31,8 @@ const (
 	ArchiveName = "pochi-macos-arm64.tar.gz"
 	// SumsName は、配布物の SHA-256 を並べたファイルの名前 (scripts/build-release.sh)。
 	SumsName = "SHA256SUMS"
+	// SigName は、SumsName に付けた署名の名前 (scripts/sign-release.sh)。
+	SigName = "SHA256SUMS.sig"
 	// BinaryName は、配布物の中の pochi のバイナリの名前。
 	BinaryName = "pochi"
 )
@@ -41,6 +44,8 @@ const (
 	maxResponseSize = 4 << 20
 	// maxSumsSize は SHA256SUMS の上限。配布物 2 つ分で 200 バイトほど。
 	maxSumsSize = 64 << 10
+	// maxSigSize は SHA256SUMS.sig の上限。ed25519 の署名で 300 バイトほど。
+	maxSigSize = 16 << 10
 	// maxArchiveSize は配布物と、中の pochi の上限。いまはどちらも 10 MB ほど。
 	maxArchiveSize = 256 << 20
 	userAgent      = "pochi"
@@ -52,6 +57,7 @@ var (
 	// ErrNotFound は、求めた版のリリースか、リリースの中の配布物が無いこと。
 	ErrNotFound = errors.New("リリースか配布物が無い")
 	// ErrBroken は、取得した配布物が SHA256SUMS・リリースの情報と合わないか、中身が期待した形でないこと。
+	// SHA256SUMS の署名を確かめられない (無い・知らない鍵・中身と合わない) ことも含む。
 	ErrBroken = errors.New("配布物が壊れているか、取り違えている")
 )
 
@@ -111,6 +117,8 @@ type Release struct {
 	ArchiveSize int64
 	// SumsURL は SHA256SUMS の取得元。
 	SumsURL string
+	// SigURL は SHA256SUMS.sig の取得元。
+	SigURL string
 }
 
 // Client は GitHub Releases から pochi の配布物を取る。ゼロ値で使える。
@@ -119,6 +127,8 @@ type Client struct {
 	APIBaseURL string
 	// HTTP は使う HTTP クライアント。nil なら http.DefaultClient。
 	HTTP *http.Client
+	// Keys は、SHA256SUMS の署名を確かめる公開鍵。nil なら pochi に埋め込んだもの (TrustedKeys。テストで差し替える)。
+	Keys []ed25519.PublicKey
 }
 
 func (c *Client) httpClient() *http.Client {
@@ -220,18 +230,23 @@ func parseRelease(body []byte) (Release, error) {
 			rel.ArchiveURL, rel.ArchiveSize = a.URL, a.Size
 		case SumsName:
 			rel.SumsURL = a.URL
+		case SigName:
+			rel.SigURL = a.URL
 		}
 	}
 	return rel, nil
 }
 
-// Check は、取得に要るもの (配布物と SHA256SUMS) がリリースにそろっているかを確かめる。Fetch も最初に確かめる。
+// Check は、取得に要るもの (配布物・SHA256SUMS・その署名) がリリースにそろっているかを確かめる。Fetch も最初に確かめる。
+// 署名が無いだけのリリースは ErrBroken にする (配布物はあるが、確かめられないので置かない。待っても直らない)。
 // 版を比べる前に誤りにしないよう、Latest・Tag はこれを確かめずに返す
 // (配布物の名前が arm64 になる前の古いリリースにも、版を比べて止まる・止まらないを先に伝えるため)。
 func (r Release) Check() error {
 	switch {
 	case r.ArchiveURL == "" || r.SumsURL == "":
 		return fmt.Errorf("dist: リリース v%s に %s か %s が無い: %w", r.Version, ArchiveName, SumsName, ErrNotFound)
+	case r.SigURL == "":
+		return fmt.Errorf("dist: リリース v%s に %s の署名 (%s) が無い: %w", r.Version, SumsName, SigName, ErrBroken)
 	case r.ArchiveSize <= 0 || r.ArchiveSize > maxArchiveSize:
 		return fmt.Errorf("dist: リリース v%s の %s の大きさ (%d バイト) が扱えない: %w", r.Version, ArchiveName, r.ArchiveSize, ErrBroken)
 	}

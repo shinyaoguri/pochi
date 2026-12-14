@@ -54,6 +54,23 @@ test("internal/dist が取る配布物は、build-release.sh の作るもの", (
   }
 });
 
+// 署名 (docs/decisions/0045): pochi が取りに行く SigName は、sign-release.sh が書き、verify-release.sh と release.yml が確かめるもの。
+// 手で取る手順には出てこない (pochi setup と自動更新が取る) ので、上の「手順に書いた」の対象には入れない
+test("internal/dist が取る署名は、sign-release.sh の作るもの", () => {
+  const sig = read("internal/dist/dist.go").match(/\bSigName\s*=\s*"([^"]+)"/)?.[1];
+  assert.equal(sig, "SHA256SUMS.sig");
+  assert.match(read("scripts/sign-release.sh"), /ssh-keygen -q -Y sign -n "\$namespace" -f "\$key" "\$dist\/SHA256SUMS"/);
+  for (const path of ["scripts/sign-release.sh", "scripts/verify-release.sh", ".github/workflows/release.yml"]) {
+    assert.ok(read(path).includes("SHA256SUMS.sig"), `${path} が ${sig} を扱わない`);
+  }
+  // 名前空間と principal は internal/dist の SignatureNamespace と同じ (違うと ssh-keygen と pochi の片方だけが通る)
+  const ns = read("internal/dist/sshsig.go").match(/\bSignatureNamespace\s*=\s*"([^"]+)"/)?.[1];
+  assert.equal(ns, "pochi-release");
+  assert.match(read("scripts/sign-release.sh"), new RegExp(`^namespace=${ns}$`, "m"));
+  assert.ok(read("scripts/verify-release.sh").includes(`-n ${ns}`));
+  assert.ok(read(".github/workflows/release.yml").includes(`-n ${ns}`));
+});
+
 test("mentionedAssets は URL とファイル名の両方を拾う", () => {
   assert.deepEqual(
     mentionedAssets("curl -fLO https://github.com/o/r/releases/download/v0.1.0/SHA256SUMS\n`tar -xzf pochi-macos-x.tar.gz`、pochi.app は拾わない"),

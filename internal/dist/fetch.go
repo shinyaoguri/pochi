@@ -21,16 +21,30 @@ import (
 
 var sha256RE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// Fetch は rel の配布物と SHA256SUMS を dir に取り、照合してから、中の pochi を dir に取り出して、その場所を返す。
+// Fetch は rel の SHA256SUMS とその署名を取って確かめ、配布物を dir に取って照合してから、中の pochi を dir に取り出して、その場所を返す。
 //
 // dir は呼ぶ側が用意した、ほかのユーザーが書けない空のディレクトリ (root が取り出したものを root として動かすため)。
-// 照合する前の配布物は展開しない。誤りは ErrUnavailable (取得できない)・ErrNotFound・ErrBroken (合わない) で見分けられる。
+// 署名を確かめる前の SHA256SUMS は使わず、照合する前の配布物は展開しない。誤りは ErrUnavailable (取得できない)・ErrNotFound・ErrBroken (合わない) で見分けられる。
 func (c *Client) Fetch(ctx context.Context, rel Release, dir string) (string, error) {
 	if err := rel.Check(); err != nil {
 		return "", err
 	}
 	var sums bytes.Buffer
 	if _, err := c.download(ctx, rel.SumsURL, SumsName, &sums, maxSumsSize, -1); err != nil {
+		return "", err
+	}
+	var sig bytes.Buffer
+	if _, err := c.download(ctx, rel.SigURL, SigName, &sig, maxSigSize, -1); err != nil {
+		return "", err
+	}
+	keys := c.Keys
+	if keys == nil {
+		var err error
+		if keys, err = TrustedKeys(); err != nil {
+			return "", fmt.Errorf("%w: %w", err, ErrBroken)
+		}
+	}
+	if err := VerifySSHSignature(keys, SignatureNamespace, sums.Bytes(), sig.Bytes()); err != nil {
 		return "", err
 	}
 	want, err := sumFor(sums.Bytes(), ArchiveName)

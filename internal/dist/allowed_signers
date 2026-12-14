@@ -1,0 +1,4 @@
+# pochi のリリースの署名 (SHA256SUMS.sig) を確かめる公開鍵 (docs/decisions/0045)。OpenSSH の allowed_signers の書式。
+# 1 行に 1 つ: pochi-release namespaces="pochi-release" ssh-ed25519 <公開鍵> [コメント]
+# pochi はこのファイルをバイナリに埋め込み (internal/dist)、scripts/sign-release.sh・verify-release.sh も同じファイルで確かめる。
+# 鍵が 1 つも無い間は、どのリリースも確かめられない (リリースのワークフローは公開する前に止まる)。

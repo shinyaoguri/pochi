@@ -1,6 +1,7 @@
 # リリース。人が Actions の画面 (または gh workflow run) から起こす。版の正本は git のタグで、リポジトリのファイルは変えない
 # (docs/decisions/0031。出し方は CONTRIBUTING.md)。
-# 版の計算とノートは scripts/release.mjs、配布物は scripts/build-release.sh、その確認は scripts/verify-release.sh が行う。
+# 版の計算とノートは scripts/release.mjs、配布物は scripts/build-release.sh、その確認は scripts/verify-release.sh、
+# SHA256SUMS の署名は scripts/sign-release.sh が行う (docs/decisions/0045)。
 name: Release
 run-name: Release (${{ inputs.bump }}${{ inputs.dry_run && '・dry_run' || '' }})
 
@@ -17,7 +18,7 @@ on:
         type: boolean
         default: true
 
-# 権限はジョブごとに渡す。書き込みは publish だけ
+# 権限はジョブごとに渡す。書き込みは publish だけ。署名の秘密鍵は environment release の secret で、読むのは sign だけ
 permissions: {}
 
 # 2 本が同じ版を取り合わないよう、1 本ずつ走らせる。走っているものは止めない
@@ -68,6 +69,10 @@ jobs:
           fi
           level=error
           if [ "$DRY_RUN" = true ]; then level=warning; fi
+          # 埋め込む公開鍵が無いと、署名しても pochi が確かめられない (sign が止まる)。ビルドの前に気付けるようにする
+          if ! grep -qE '^[^#[:space:]]' internal/dist/allowed_signers; then
+            problems+=("internal/dist/allowed_signers に署名の公開鍵が無い (docs/decisions/0045)")
+          fi
           for problem in ${problems[@]+"${problems[@]}"}; do
             echo "::$level::$problem"
           done
@@ -106,11 +111,43 @@ jobs:
           cache: false # 配布物は、ほかの run が書けるキャッシュからは作らない
       - name: 配布物を作る
         run: ./scripts/build-release.sh "$VERSION"
+      # 本物の鍵は main からの sign ジョブだけが使う。ここでは使い捨ての鍵で署名して、署名を含めた配布物の確かめ方を通す
+      - name: 使い捨ての鍵で署名する
+        run: ./scripts/sign-release.sh --ephemeral
       - name: 配布物を確かめる
-        run: ./scripts/verify-release.sh "$VERSION"
+        run: ./scripts/verify-release.sh "$VERSION" "$RUNNER_TEMP/pochi-ephemeral-allowed_signers"
+      - name: 使い捨ての署名を外す
+        run: rm dist/SHA256SUMS.sig
       - uses: actions/upload-artifact@v7
         with:
           name: dist
+          path: dist/
+          if-no-files-found: error
+
+  sign:
+    # SHA256SUMS に本物の鍵で署名し、pochi に埋め込む公開鍵の一覧で確かめる。秘密鍵はこのジョブにだけ渡す
+    if: ${{ !inputs.dry_run }}
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - name: 受け取った配布物のチェックサムを確かめる
+        working-directory: dist
+        run: sha256sum --check --strict SHA256SUMS
+      - name: 署名する
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: ./scripts/sign-release.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-signed
           path: dist/
           if-no-files-found: error
 
@@ -118,7 +155,7 @@ jobs:
     # 下書きの Release に配布物を載せ、揃ったことを確かめてから公開する。タグは公開したときに GitHub が作るので、
     # 途中で失敗しても、タグだけ・配布物の欠けた Release だけが残ることは無い
     if: ${{ !inputs.dry_run }}
-    needs: [plan, build]
+    needs: [plan, sign]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -138,11 +175,12 @@ jobs:
           name: release-notes
       - uses: actions/download-artifact@v8
         with:
-          name: dist
+          name: dist-signed
           path: dist
-      - name: 受け取った配布物のチェックサムを確かめる
-        working-directory: dist
-        run: sha256sum --check --strict SHA256SUMS
+      - name: 受け取った配布物のチェックサムと署名を確かめる
+        run: |
+          (cd dist && sha256sum --check --strict SHA256SUMS)
+          ssh-keygen -Y verify -f internal/dist/allowed_signers -I pochi-release -n pochi-release -s dist/SHA256SUMS.sig < dist/SHA256SUMS
       - name: 版がまだ空いていること
         # 失敗したジョブだけをあとからやり直すと、その間に別のリリースが出ていることがある。計算し直して、計画と比べる
         run: |

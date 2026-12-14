@@ -92,4 +92,25 @@ gh workflow run release.yml -f bump=minor -f dry_run=false
 
 - `bump` は、機能の追加か互換性の無い変更があれば `minor`、直しだけなら `patch` (最初のリリースはどちらでも `v0.1.0`)
 - 出した版は消したり打ち直したりしない。壊れていたら次の `patch` を出す
-- 配布物の組み立ては手元の Mac でも試せる: `./scripts/build-release.sh 0.0.1`、続けて `./scripts/verify-release.sh 0.0.1` (`dist/` にできる)
+- 配布物の組み立ては手元の Mac でも試せる: `./scripts/build-release.sh 0.0.1`、`./scripts/sign-release.sh --ephemeral` (使い捨ての鍵で署名)、
+  続けて `./scripts/verify-release.sh 0.0.1 <sign-release.sh が示した allowed_signers>` (`dist/` にできる)
+
+### 署名の鍵
+
+`SHA256SUMS` には ed25519 の署名 (`SHA256SUMS.sig`) を付け、pochi はバイナリに埋め込んだ公開鍵 (`internal/dist/allowed_signers`) で確かめてから更新する
+([ADR-0045](docs/decisions/0045-managed-update.md))。秘密鍵は、environment `release` の secret `RELEASE_SIGNING_KEY` に置き、リリースの `sign` ジョブだけが使う。
+公開鍵が一覧に無い・secret が無い・両者が食い違う、のどれでも、`dry_run` でないリリースは公開する前に止まる (`dry_run` は使い捨ての鍵で確かめるので通る)。
+
+最初の 1 回 (と鍵を作り直すとき) は次を行う。秘密鍵はパスフレーズなしで作り、secret に入れたら手元から消す (控えはパスワードマネージャーに置く)。
+
+```bash
+ssh-keygen -t ed25519 -N "" -C "pochi-release $(date +%Y)" -f pochi-release-key
+```
+
+1. Settings → Environments で `release` を作り、Deployment branches を `main` だけにする
+2. その environment に secret `RELEASE_SIGNING_KEY` として `pochi-release-key` (秘密鍵) の中身を登録する (`gh secret set RELEASE_SIGNING_KEY --env release < pochi-release-key`)
+3. `internal/dist/allowed_signers` に `pochi-release namespaces="pochi-release" <pochi-release-key.pub の中身>` の 1 行を足す PR を出し、マージする
+4. 公開鍵が入った main からリリースを出す (その版から、署名を確かめて更新するようになる)
+
+鍵を入れ替えるときは、新しい鍵を一覧に足した版を出し、それが各 Mac に行き渡ってから secret を新しい鍵に替え、古い鍵を一覧から外す。
+秘密鍵が漏れたときは、すぐ secret を消し、漏れた鍵を外して新しい鍵を足した版を、各 Mac で `sudo pochi setup --version …` により入れる (漏れた鍵で署名された版は、外した版からは入らない)。

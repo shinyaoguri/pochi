@@ -238,7 +238,7 @@ func fetchFailure(err error, current string, release bool) string {
 	case errors.Is(err, dist.ErrNotFound):
 		return fmt.Sprintf("求めた版のリリースか配布物がありません (%v)。何も変えていません。\n版は https://github.com/%s/releases で確かめられます (setup より前の古いリリースには、この Mac 向けの %s がありません)", err, dist.Repo, dist.ArchiveName)
 	case errors.Is(err, dist.ErrBroken):
-		return fmt.Sprintf("取得した配布物を確かめられません (%v)。何も変えていません。\n転送で壊れたか、配布物が取り違えられています。やり直しても同じなら、リリースを確かめてください。%s", err, keep)
+		return fmt.Sprintf("取得した配布物を確かめられません (%v)。何も変えていません。\n転送で壊れたか、配布物が取り違えられているか、署名がこの pochi の信頼する鍵のものではありません。やり直しても同じなら、リリースを確かめてください。%s", err, keep)
 	default:
 		return fmt.Sprintf("配布物を取得できません (%v)。何も変えていません。%s", err, keep)
 	}
