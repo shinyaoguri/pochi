@@ -190,10 +190,19 @@ type initCmd struct {
 
 var templateRE = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100})$`)
 
-func initMain(ctx context.Context, deps initDeps, args []string, stdout, stderr io.Writer) int {
+// initSyntaxError は、フラグの書式の誤り (flag が誤りの文を、parseInitArgs の out に書いてある)。
+type initSyntaxError struct{ err error }
+
+func (e *initSyntaxError) Error() string { return e.err.Error() }
+
+// parseInitArgs は、init の引数を解析し、外への問い合わせもマシンの状態も要らない誤りを返す。
+// `pochi setup` も、何かを変える前に、init に渡す引数を同じ関数に通す (#180)。
+// --help なら flag.ErrHelp、フラグの書式の誤りなら *initSyntaxError (flag の文は out に書く)、
+// 値の誤りなら、そのまま利用者に見せる文の誤りを返す。
+func parseInitArgs(args []string, out io.Writer) (initOptions, error) {
 	var o initOptions
 	flags := flag.NewFlagSet("pochi init", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	flags.SetOutput(out)
 	flags.Usage = func() {}
 	flags.StringVar(&o.org, "org", "", "")
 	flags.StringVar(&o.id, "id", "", "")
@@ -208,25 +217,81 @@ func initMain(ctx context.Context, deps initDeps, args []string, stdout, stderr 
 	flags.BoolVar(&o.dryRun, "dry-run", false, "")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			fmt.Fprint(stdout, initUsage)
-			return exitOK
+			return o, err
 		}
-		fmt.Fprint(stderr, "\n"+initUsage)
-		return exitUsage
+		return o, &initSyntaxError{err}
 	}
-	c := &initCmd{deps: deps, o: o, args: args, stdout: stdout, stderr: stderr, layout: deps.service.Layout}
 	switch {
 	case flags.NArg() > 0:
-		return c.usageError("余分な引数 %q", flags.Args())
+		return o, fmt.Errorf("余分な引数 %q", flags.Args())
 	case o.org == "":
-		return c.usageError("--org は必須です")
+		return o, errors.New("--org は必須です")
 	case o.timeout <= 0:
-		return c.usageError("--timeout は正の時間にしてください")
+		return o, errors.New("--timeout は正の時間にしてください")
 	case o.appID < 0:
-		return c.usageError("--app-id は正の整数にしてください")
+		return o, errors.New("--app-id は正の整数にしてください")
+	case o.template != "" && !templateRE.MatchString(o.template):
+		return o, fmt.Errorf("--template %q は <owner>/<repo> の形にしてください", o.template)
 	}
-	if o.template != "" && !templateRE.MatchString(o.template) {
-		return c.usageError("--template %q は <owner>/<repo> の形にしてください", o.template)
+	return o, nil
+}
+
+// initTarget は、フラグと保存済みのマシン側の設定 (無ければ nil) から、このマシンの ID・organization・設定リポジトリと
+// GitHub App の名前を決め、その書式を確かめる。外へは問い合わせない。`pochi setup` も、何かを変える前に使う (#180)。
+// 保存済みの設定との食い違いは見ない (init の resolve が見る)。
+func initTarget(o initOptions, saved *machine.Machine, hostname func() (string, error)) (want machine.Machine, appName string, err error) {
+	id := o.id
+	if id == "" && saved != nil {
+		id = saved.ID
+	}
+	if id == "" {
+		host, err := hostname()
+		if err != nil {
+			return want, "", fmt.Errorf("ホスト名を取れません (--id でマシン ID を指定してください): %v", err)
+		}
+		var made bool
+		if id, made = machine.IDFromHostname(host); !made {
+			return want, "", fmt.Errorf("ホスト名 %q からマシン ID を作れません。--id で指定してください", host)
+		}
+	}
+	if err := machine.CheckID(id); err != nil {
+		return want, "", fmt.Errorf("--id: %v", err)
+	}
+	want = machine.Machine{ID: id, Org: o.org, AppID: o.appID, ConfigRepo: machine.DefaultConfigRepo(o.org, id)}
+	if saved != nil {
+		// フラグを省いたら、保存済みの値を使う
+		want.ConfigRepo = saved.ConfigRepo
+	}
+	if o.configRepo != "" {
+		want.ConfigRepo.Name = o.configRepo
+	}
+	if o.branch != "" {
+		want.ConfigRepo.Branch = o.branch
+	}
+	// organization の名前と、App の名前 (34 文字まで) を、GitHub へ行く前に確かめる。設定リポジトリの持ち主も
+	// organization なので、こちらを先に見る (どの引数を直せばよいかを、組織名の誤りとして伝える)
+	if appName, err = ghapp.AppName(o.org, id, o.appName); err != nil {
+		return want, "", fmt.Errorf("%w (--org は GitHub の organization 名、--app-name はマシン ID を含む 34 文字までの名前にしてください)", err)
+	}
+	if err := configsync.CheckTarget(want.ConfigRepo.Owner, want.ConfigRepo.Name, want.ConfigRepo.Branch); err != nil {
+		return want, "", fmt.Errorf("%w (--config-repo と --config-branch を確かめてください)", err)
+	}
+	return want, appName, nil
+}
+
+func initMain(ctx context.Context, deps initDeps, args []string, stdout, stderr io.Writer) int {
+	o, err := parseInitArgs(args, stderr)
+	c := &initCmd{deps: deps, o: o, args: args, stdout: stdout, stderr: stderr, layout: deps.service.Layout}
+	var syntax *initSyntaxError
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+		fmt.Fprint(stdout, initUsage)
+		return exitOK
+	case errors.As(err, &syntax):
+		fmt.Fprint(stderr, "\n"+initUsage)
+		return exitUsage
+	case err != nil:
+		return c.usageError("%v", err)
 	}
 	// 使い方の誤りは OS を問わず先に返す。そのあとで、macOS でなければ何もせずに断る
 	if deps.goos != "darwin" {
@@ -343,41 +408,15 @@ func (c *initCmd) resolve() (code int, ok bool) {
 		return c.fail(fmt.Errorf("%w\n直せないときは、%s を消してから --app-id <App ID> を付けてやり直してください", err, c.layout.MachineFile)), false
 	}
 
-	id := c.o.id
-	if id == "" && c.found {
-		id = c.saved.ID
-	}
-	if id == "" {
-		host, err := c.deps.hostname()
-		if err != nil {
-			return c.usageError("ホスト名を取れません (--id でマシン ID を指定してください): %v", err), false
-		}
-		var made bool
-		if id, made = machine.IDFromHostname(host); !made {
-			return c.usageError("ホスト名 %q からマシン ID を作れません。--id で指定してください", host), false
-		}
-	}
-	if err := machine.CheckID(id); err != nil {
-		return c.usageError("--id: %v", err), false
-	}
-	c.want = machine.Machine{ID: id, Org: c.o.org, AppID: c.o.appID, ConfigRepo: machine.DefaultConfigRepo(c.o.org, id)}
+	var known *machine.Machine
 	if c.found {
-		// フラグを省いたら、保存済みの値を使う
-		c.want.ConfigRepo = c.saved.ConfigRepo
+		known = &c.saved
 	}
-	if c.o.configRepo != "" {
-		c.want.ConfigRepo.Name = c.o.configRepo
-	}
-	if c.o.branch != "" {
-		c.want.ConfigRepo.Branch = c.o.branch
-	}
-	if err := configsync.CheckTarget(c.want.ConfigRepo.Owner, c.want.ConfigRepo.Name, c.want.ConfigRepo.Branch); err != nil {
+	want, appName, err := initTarget(c.o, known, c.deps.hostname)
+	if err != nil {
 		return c.usageError("%v", err), false
 	}
-	// organization の名前と、App の名前 (34 文字まで) を、GitHub へ行く前に確かめる
-	if c.appName, err = ghapp.AppName(c.o.org, id, c.o.appName); err != nil {
-		return c.usageError("%v", err), false
-	}
+	c.want, c.appName = want, appName
 
 	if c.found {
 		var diffs []string
@@ -636,6 +675,7 @@ App の設定画面で秘密鍵を発行し直し ("Generate a private key")、-
 // (App ID はこのときにしか分からない。保存の前に止まると、鍵がどの App のものかを失う)。
 func (c *initCmd) createApp(ctx context.Context) (code int, ok bool) {
 	keyPath := c.keyPath()
+	c.printAppBriefing()
 	ctx, cancel := context.WithTimeout(ctx, c.o.timeout)
 	defer cancel()
 	res, err := c.deps.createApp(ctx, ghapp.Options{
@@ -663,6 +703,10 @@ func (c *initCmd) createApp(ctx context.Context) (code int, ok bool) {
 
 	case errors.Is(err, ghapp.ErrInvalidInput):
 		return c.usageError("%v", err), false
+
+	case errors.Is(err, ghapp.ErrNotCreated):
+		c.printAppNotCreated(err)
+		return exitError, false
 
 	case errors.Is(err, ghapp.ErrKeyNotSaved):
 		if _, serr := os.Lstat(keyPath); serr == nil {
