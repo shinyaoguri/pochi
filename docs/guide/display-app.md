@@ -100,6 +100,25 @@ open /Applications/pochi.app --args -mock demo
 ランナーの Mac を誰でも触れる場所に置くときは、管理者でない表示専用ユーザー `pochi-display` のセッションでだけ、
 閉じられない全画面にできます ([ADR-0046](../decisions/0046-display-user-kiosk.md))。ほかのユーザーでは、ここまでの動き (Esc で終わる) のままです。
 
+### 使う
+
+表示アプリをこの版のものにして `/Applications/pochi.app` に置き (「入れる」)、この Mac を `pochi setup` で導入してから行います。
+
+```bash
+sudo pochi display-user on
+```
+
+管理者でないアカウント `pochi-display` を作り (パスワードを聞かれます。pochi は受け取りも保存もしません)、
+ログインのたびに表示アプリを起こす LaunchAgent (`/Library/LaunchAgents/io.github.shinyaoguri.pochi.display-user.plist`) を置きます。
+`--dry-run` を付けると、行う操作を表示するだけです。もう一度打っても、済んでいるものは変えません。`sudo pochi setup` も、使っている間は同じ段を確かめ直します。
+
+- 同じ名前の、pochi が作っていないアカウントがあれば、何も変えずに止まります
+- 誰を自動ログインにするかは変えません。起動したら表示させたいときは、システム設定の「ユーザとグループ」で `pochi-display` を自動ログインにします
+  (FileVault が有効な Mac では、macOS が自動ログインを使わせません。起動のたびに誰かがロックを解除してから `pochi-display` でログインします)
+- 様子は `pochi display-user status` で見られます
+
+### 専用ユーザーのセッションでの動き
+
 専用ユーザーのセッションでは、次のように動きます。
 
 - ログインすると、アプリを開かなくても全画面表示が始まります。落ちても 10 秒ほどで戻ります
@@ -108,7 +127,21 @@ open /Applications/pochi.app --args -mock demo
   ジョブと監視はログアウトしても続きます
 - 画面のロック (⌃⌘Q) と、ロック画面からほかのユーザーへの切り替えは止められません (ADR-0046 の「macOS で止められないもの」)
 
-専用ユーザーと、ログインのたびに起こす LaunchAgent を置くコマンド (`sudo pochi display-user on`) は準備中です (#136)。
+### やめる
+
+```bash
+sudo pochi display-user off
+```
+
+LaunchAgent を外し (`pochi-display` がログイン中なら、その表示アプリも止めます)、マシン側の設定を戻します。
+アカウントはホームごと消すことになるので消しません。要らなければ `sudo sysadminctl -deleteUser pochi-display` で消します。
+`sudo pochi uninstall` も LaunchAgent を外し、アカウントは残します。
+
+### 落ち続けるとき
+
+表示アプリが起動直後に落ち続けると、launchd が 10 秒おきに起こし直す間、`pochi-display` のデスクトップが見えます
+(管理者ではないので、管理者の操作はできません)。ほかのユーザーでログインするか SSH から `sudo pochi display-user off` で止め、
+`log show` (「うまくいかないとき」) で理由を確かめます。
 
 ## 更新する・取り除く
 

@@ -65,6 +65,9 @@ type Machine struct {
 	// Tools は、管理者が `pochi setup --tools` で選んだ道具 (internal/runnerenv の ID。docs/decisions/0044)。
 	// setup がこれを揃え、ジョブのユーザーで起動を確かめる。どの ID が選べるかは setup が確かめ、ここでは形だけを見る。
 	Tools []string
+	// DisplayUser は、表示専用ユーザー (docs/decisions/0046) を使うか。`pochi display-user on` が書き、`off` が戻す。
+	// pochi setup は、これが true ならアカウントと LaunchAgent を確かめ直す。
+	DisplayUser bool
 }
 
 // Repo は設定リポジトリの場所。
@@ -87,6 +90,8 @@ type file struct {
 	LAN *fileLAN `json:"lan,omitempty"`
 	// Tools も、選んでいなければキーごと書かない (LAN と同じ理由)。
 	Tools []string `json:"tools,omitempty"`
+	// DisplayUser も、使っていなければキーごと書かない (LAN と同じ理由)。
+	DisplayUser bool `json:"display_user,omitempty"`
 }
 
 type fileLAN struct {
@@ -227,12 +232,13 @@ func Load(path string) (Machine, error) {
 		return Machine{}, fmt.Errorf("machine: %s の版 %d には対応していない (対応しているのは %d)", path, raw.Version, Version)
 	}
 	m := Machine{
-		ID:         raw.ID,
-		Org:        raw.Org,
-		AppID:      raw.App.ID,
-		AppSlug:    raw.App.Slug,
-		ConfigRepo: Repo{Owner: raw.ConfigRepo.Owner, Name: raw.ConfigRepo.Repo, Branch: raw.ConfigRepo.Branch},
-		Tools:      raw.Tools,
+		ID:          raw.ID,
+		Org:         raw.Org,
+		AppID:       raw.App.ID,
+		AppSlug:     raw.App.Slug,
+		ConfigRepo:  Repo{Owner: raw.ConfigRepo.Owner, Name: raw.ConfigRepo.Repo, Branch: raw.ConfigRepo.Branch},
+		Tools:       raw.Tools,
+		DisplayUser: raw.DisplayUser,
 	}
 	err = nil
 	if raw.LAN != nil {
@@ -260,13 +266,14 @@ func Save(path string, m Machine) error {
 		lan = &fileLAN{Port: m.LANPort}
 	}
 	data, err := json.MarshalIndent(file{
-		Version:    Version,
-		ID:         m.ID,
-		Org:        m.Org,
-		App:        fileApp{ID: m.AppID, Slug: m.AppSlug},
-		ConfigRepo: fileRepo{Owner: m.ConfigRepo.Owner, Repo: m.ConfigRepo.Name, Branch: m.ConfigRepo.Branch},
-		LAN:        lan,
-		Tools:      m.Tools,
+		Version:     Version,
+		ID:          m.ID,
+		Org:         m.Org,
+		App:         fileApp{ID: m.AppID, Slug: m.AppSlug},
+		ConfigRepo:  fileRepo{Owner: m.ConfigRepo.Owner, Repo: m.ConfigRepo.Name, Branch: m.ConfigRepo.Branch},
+		LAN:         lan,
+		Tools:       m.Tools,
+		DisplayUser: m.DisplayUser,
 	}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("machine: マシン側の設定を書けない: %w", err)

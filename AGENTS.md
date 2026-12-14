@@ -110,6 +110,9 @@ cd website && npm ci && npm test && npm run build && npm run check
   別の端末に見せるための待ち受けは、`LANOptions` を渡した別の `Server` (`lan.go`。[0033](docs/decisions/0033-lan-view.md)): トークンと Cookie・renderer の静的ファイル・
   トークンを渡すページ (`login/`)。認証の無い `--listen` の側には、この Mac の外から届く道を作らない
 - `internal/lantoken/` — 閲覧のトークンの作成・保管 (`/var/pochi/secrets/lan-token`) と、動いている間の作り直しに追いつく読み手
+- `cmd/pochi/display_user.go` — `pochi display-user on|off|status` ([0046](docs/decisions/0046-display-user-kiosk.md))。root で表示専用ユーザー `pochi-display` (sysadminctl がパスワードを聞く。pochi は受け取らない) と、
+  全ユーザー向けの LaunchAgent を置き、マシン側の設定 (`display_user`) は `_pochi` として書く。計画と状態の読み取りは `internal/service/display_user.go`。
+  印 (`DisplayUserMarker`) の無い同名のアカウントには触らず、アカウントは消さない。`pochi setup` は `display_user` があれば同じ段を起こし直し、`pochi uninstall` は LaunchAgent を外す
 - `cmd/pochi/lan.go`・`agent_lan.go` — `pochi lan` (見せる・やめる・作り直す。置き場には `_pochi` として触る) と、エージェントが別の端末向けの待ち受けを開く部分
 - `renderer.go` — 標準 renderer の静的ファイルの埋め込み (`go:embed`)。`renderer/` に `.go` を置かないため、ここだけ根に置く
 - `schema/v1/` — 状態プロトコルの JSON Schema と、その例 (表示側が fixture に使う)。監視側にも表示側にも属さない契約なので `internal/` の外に置く
@@ -179,7 +182,8 @@ cd website && npm ci && npm test && npm run build && npm run check
   `Sources/PochiDisplay` が AppKit・WebKit に触る薄い部分。renderer のオリジン (`RendererBundle.origin`) は、`cmd/pochi/agent.go` の `displayAppOrigin` と一致させる。
   `.app` は `scripts/build-app.sh` が `app/build/` に組み立てる。動かすと画面を覆うので、短く済ませて止める (Esc で終わる)。`.go` ファイルは置かない。
   `--kiosk-user <名前>` で起こすと、そのユーザーのセッションでだけ閉じられない全画面になる (`KioskPolicy`。[0046](docs/decisions/0046-display-user-kiosk.md))。
-  手元で自分の名前を渡して試すと Esc でも終われないので、バックグラウンドで起こして止める。Info.plist の `PochiKioskUser` はこの動きを知る版の印で、`pochi display-user` が見る
+  手元で自分の名前を渡して試すと Esc でも終われないので、バックグラウンドで起こして止める。Info.plist の `PochiKioskUser` はこの動きを知る版の印で、`pochi display-user` が見る (`service.DisplayAppKioskKey` と一致させる)。
+  LaunchAgent が渡すユーザー名は `service.DisplayUserName`
 - `website/` — 公式サイト (Astro + Starlight。[0043](docs/decisions/0043-website.md))。npm の依存はこの中だけに置く。
   ガイドは公開中の最新版のタグの `docs/guide/` をビルドのたびに取り込み (`scripts/import-guide.mjs`)、デモは `renderer/` を写して CSP を足す (`scripts/copy-demo.mjs`)。
   どちらの生成物もコミットしない。手で書くのは概要・デモ・「はじめる」の順路だけで、手順の本文は書き写さない。

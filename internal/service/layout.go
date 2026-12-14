@@ -75,6 +75,10 @@ type Layout struct {
 	LogDir string
 	// LaunchDaemonsDir は plist の置き場。
 	LaunchDaemonsDir string
+	// LaunchAgentsDir は、ログインしたユーザーのセッションで動く LaunchAgent の置き場。表示専用ユーザー (docs/decisions/0046) だけが使う。
+	LaunchAgentsDir string
+	// DisplayApp は表示アプリ (.app) の置き場。pochi は置かず、表示専用ユーザーを用意する前に、あるかを確かめる。
+	DisplayApp string
 	// BinPath は pochi のバイナリの置き場 (`pochi install` が置く。docs/decisions/0028)。sudoers が許すバイナリなので、
 	// root の所有で、根までのディレクトリも管理者以外が書けない場所にする (CheckSudoersBinary)。
 	BinPath string
@@ -119,6 +123,8 @@ func DefaultLayout() Layout {
 		MachineFile:      "/var/pochi/machine.json",
 		LogDir:           "/Library/Logs/pochi",
 		LaunchDaemonsDir: "/Library/LaunchDaemons",
+		LaunchAgentsDir:  "/Library/LaunchAgents",
+		DisplayApp:       "/Applications/pochi.app",
 		BinPath:          "/usr/local/bin/pochi",
 		SudoersFile:      "/etc/sudoers.d/pochi",
 		// /var/run は起動のたびに空になる。鍵が意味を持つのは動いている間だけなので、それでよい

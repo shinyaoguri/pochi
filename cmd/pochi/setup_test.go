@@ -756,3 +756,48 @@ func TestSetupStopsWhenRunnersUnreadable(t *testing.T) {
 	}
 	check(t, "stderr", stderr, "ランナーの置き場を読めない")
 }
+
+// 表示専用ユーザーを使っている Mac では、初期設定のあとで display-user on を起こし直す。使っていなければ起こさない。
+func TestSetupRepairsDisplayUser(t *testing.T) {
+	f := newSetupFixture()
+	f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", ConfigRepo: machine.DefaultConfigRepo("mylab", "mac-1"), DisplayUser: true}, nil
+	code, stdout, stderr := f.setup()
+	if code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+	}
+	want := []string{
+		"install",
+		"run /usr/local/bin/pochi init --org mylab",
+		"run /usr/local/bin/pochi display-user on",
+		"as _pochi /usr/local/bin/pochi setup --verify-timeout 5m0s",
+	}
+	if !slices.Equal(f.calls, want) {
+		t.Errorf("段が違う:\n got %q\nwant %q", f.calls, want)
+	}
+	check(t, "stdout", stdout, "表示専用ユーザーを確かめる")
+
+	f.saved.DisplayUser = false
+	f.calls = nil
+	if code, _, stderr := f.setup(); code != exitOK || slices.Contains(f.calls, "run /usr/local/bin/pochi display-user on") {
+		t.Errorf("使っていないのに起こした: %d %q %s", code, f.calls, stderr)
+	}
+
+	// 止まったら、確かめる段へ進まない
+	f.saved.DisplayUser = true
+	f.calls = nil
+	run := f.deps.runBinary
+	f.deps.runBinary = func(ctx context.Context, argv []string, stdout, stderr io.Writer) error {
+		if slices.Contains(argv, "display-user") {
+			f.calls = append(f.calls, "run "+strings.Join(argv, " "))
+			return errors.New("exit status 1")
+		}
+		return run(ctx, argv, stdout, stderr)
+	}
+	code, _, stderr = f.setup()
+	if code != exitError || !strings.Contains(stderr, "表示専用ユーザーの段で止まりました") {
+		t.Errorf("止まらない: %d %s", code, stderr)
+	}
+	if slices.ContainsFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, "as _pochi") }) {
+		t.Errorf("止まったのに確かめる段へ進んだ: %q", f.calls)
+	}
+}

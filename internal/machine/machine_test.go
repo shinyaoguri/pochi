@@ -328,3 +328,27 @@ func TestTools(t *testing.T) {
 		t.Errorf("選んでいないのに tools を書いた: %s", data)
 	}
 }
+
+// 表示専用ユーザーを使うかは往復で変わらない。使っていなければキーを書かない (前の版の pochi でも読めるようにするため)。
+func TestDisplayUser(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "machine.json")
+	want := sample()
+	want.DisplayUser = true
+	if err := Save(path, want); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Load(path); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("読み直した値 = %+v, %v", got, err)
+	}
+	want.DisplayUser = false
+	if err := Save(path, want); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "display_user") {
+		t.Errorf("使っていないのに display_user を書いた: %s", data)
+	}
+}

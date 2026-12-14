@@ -29,6 +29,8 @@ type recordingCommander struct {
 	failOn string
 	// sudoVersion は `sudo -V` の出力。空なら対応している版を返す。
 	sudoVersion string
+	// displayUser なら、pochi が作った表示専用ユーザー pochi-display (UID 502。ログインしていない) がいる。
+	displayUser bool
 }
 
 func (c *recordingCommander) Run(_ context.Context, argv []string) ([]byte, error) {
@@ -66,6 +68,17 @@ func (c *recordingCommander) Run(_ context.Context, argv []string) ([]byte, erro
 		return []byte(c.sudoVersion), nil
 	case line == "/usr/bin/sudo -V":
 		return []byte("Sudo version 1.9.17p2\nSudoers policy plugin version 1.9.17p2\n"), nil
+	case c.displayUser && line == "/usr/bin/dscl . -list /Users":
+		return []byte("root\npochi-display\n"), nil
+	case c.displayUser && line == "/usr/bin/dscl -plist . -read /Users/pochi-display":
+		return []byte(`<?xml version="1.0"?><plist version="1.0"><dict>` +
+			`<key>dsAttrTypeStandard:UniqueID</key><array><string>502</string></array>` +
+			`<key>dsAttrTypeStandard:Comment</key><array><string>` + service.DisplayUserMarker + `</string></array>` +
+			`</dict></plist>`), nil
+	case strings.HasPrefix(line, "/usr/bin/dsmemberutil checkmembership"):
+		return []byte("user is not a member of the group\n"), nil
+	case strings.HasPrefix(line, "/bin/launchctl print gui/"):
+		return nil, &service.ExitError{Argv: argv, Code: 113}
 	case strings.Contains(line, "-list /Users"):
 		return []byte("root 0\n"), nil
 	case strings.Contains(line, "-list /Groups"):

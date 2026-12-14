@@ -45,9 +45,12 @@ func newInstallFixture(t *testing.T) *installFixture {
 	layout.MachineFile = filepath.Join(layout.DataDir, "machine.json")
 	layout.LogDir = filepath.Join(root, "Logs", "pochi")
 	layout.LaunchDaemonsDir = filepath.Join(root, "LaunchDaemons")
+	// 表示専用ユーザーの LaunchAgent と表示アプリも、この Mac の本物を見ない
+	layout.LaunchAgentsDir = filepath.Join(root, "LaunchAgents")
+	layout.DisplayApp = filepath.Join(root, "Applications", "pochi.app")
 	layout.SudoersFile = filepath.Join(root, "sudoers.d", "pochi")
 	layout.BinPath = filepath.Join(root, "usr", "local", "bin", "pochi")
-	for _, dir := range []string{layout.LaunchDaemonsDir, layout.LogDir, filepath.Dir(layout.SudoersFile)} {
+	for _, dir := range []string{layout.LaunchDaemonsDir, layout.LaunchAgentsDir, layout.LogDir, filepath.Dir(layout.SudoersFile)} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -500,6 +503,29 @@ func TestUninstallRemovesEverything(t *testing.T) {
 	}
 	check(t, "stdout", stdout, "https://github.com/organizations/mylab/settings/apps/pochi-mylab-mac-mini-1")
 	check(t, "stdout", stdout, "https://github.com/mylab/pochi-config-mac-mini-1/settings")
+}
+
+// 表示専用ユーザーの LaunchAgent は外し、アカウントは消さずに消し方を示す (docs/decisions/0046)。
+func TestUninstallRemovesDisplayAgentAndKeepsAccount(t *testing.T) {
+	f := newInstallFixture(t)
+	f.initialized(t)
+	f.cmd.displayUser = true
+	if err := os.WriteFile(f.layout.DisplayAgentPath(), f.layout.DisplayAgentPlist(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := f.uninstall("--yes")
+	if code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)\n%s", code, stderr, stdout)
+	}
+	if _, err := os.Lstat(f.layout.DisplayAgentPath()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("LaunchAgent が残っている: %v", err)
+	}
+	for _, call := range f.cmd.calls {
+		if strings.Contains(call, "pochi-display") && (strings.Contains(call, "-delete") || strings.Contains(call, "sysadminctl")) {
+			t.Errorf("表示専用ユーザーのアカウントに触った: %s", call)
+		}
+	}
+	check(t, "stdout", stdout, "sudo /usr/sbin/sysadminctl -deleteUser pochi-display")
 }
 
 func TestUninstallAsksBeforeRemoving(t *testing.T) {

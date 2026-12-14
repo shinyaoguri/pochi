@@ -28,6 +28,9 @@ type Manager struct {
 	// RunnerDirCheck は、CheckRunnerDir の中身。nil なら本物 (ランナーのディレクトリの持ち主と権限を見る)。
 	// テストでは、_pochirunner の持ち物のディレクトリを用意できないので差し替える。
 	RunnerDirCheck func(ctx context.Context, dir string) error
+	// Interactive は StepRunInteractive を実行する。端末の入出力につなぐ (パスワードを聞くコマンドのため)。
+	// nil なら、その操作は失敗する (エージェントのように端末の無いところから、対話の要る操作を起こさない)。
+	Interactive func(ctx context.Context, argv []string) error
 }
 
 // ErrNotInstalled は、plist が置かれていないサービスを操作しようとしたときに返す。

@@ -23,7 +23,8 @@
   `pochi setup` の再実行は同じ段をやり直す (修復)。`pochi lan on|off` と同じ形
 - アカウントは `sysadminctl -addUser pochi-display -fullName "pochi display" -password -` で作る。パスワードは sysadminctl が端末で聞き、
   pochi は受け取らない・保存しない。管理者にはしない
-- 作ったアカウントには pochi の印を付ける。**印の無い同名のアカウントがあれば、何も変えずに止まる**。管理者のグループに入っていても止まる
+- 作ったアカウントには pochi の印 (`Comment` 属性) を付ける。**印の無い同名のアカウントがあれば、何も変えずに止まる**。管理者のグループに入っていても止まる。
+  `dscl . -create` は無いレコードを作ってしまうので、印を付ける前に `id -u` でアカウントができたことを確かめる (sysadminctl は失敗しても 0 で終わることがある)
 - 自動ログインと FileVault の設定は変えない。誰を自動ログインにするかは、その Mac を置いた人が決める
 
 ### 起動と復帰は、全ユーザー向けの LaunchAgent。アプリがユーザーを見分ける
@@ -58,7 +59,7 @@
 ### pochi.app は置かない
 
 `pochi display-user on` は `/Applications/pochi.app` を置かず、あるか (と印) を確かめるだけにする。`.app` の取得と更新を setup に含めるかは、
-表示アプリの更新 ([0045](0045-managed-update.md) の範囲外) と合わせて別に決める。
+表示アプリの更新 ([0045](0045-managed-update.md) の範囲外) と合わせて別に決める (#220)。
 
 ### 解除とアンインストールでは、アカウントを消さない
 
