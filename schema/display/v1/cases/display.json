@@ -37,5 +37,5 @@
   { "name": "with が null", "result": "invalid", "at": "layers[0].with", "doc": { "version": 1, "layers": [{ "use": "sprite", "with": null }] } },
   { "name": "with の名前が正しくない", "result": "invalid", "at": "layers[0].with.scene", "doc": { "version": 1, "layers": [{ "use": "backdrop", "with": { "scene": "A B" } }] } },
   { "name": "with の when が正しくない", "result": "invalid", "at": "layers[0].with.when.eval",
-    "doc": { "version": 1, "layers": [{ "use": "particles", "with": { "when": { "state": ["idle"], "eval": "1" } } }] } }
+    "doc": { "version": 1, "layers": [{ "use": "particles", "with": { "kind": "steam", "when": { "state": ["idle"], "eval": "1" } } }] } }
 ]

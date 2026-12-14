@@ -4,7 +4,10 @@
 
 採用 (2026-12-12)。#18。[0019](0019-yaml-subset-and-config-template.md) の「`pochi validate` が見る範囲」のうち、
 `display/` の書式とパックの参照を見ないとした部分を置き換える。エージェントが `display/` を解釈しないこと
-([0012](0012-split-monitor-and-display.md)) は変えない
+([0012](0012-split-monitor-and-display.md)) は変えない。
+
+2026-12-14 追記 (#243): 「[標準プラグインの `with` は、プラグインの横のスキーマで検査する](#追記-標準プラグインの-with-はプラグインの横のスキーマで検査する)」を足した。
+下の「`with` の中はプラグインが決めるので、知らないキーを許す」は、`use` が標準 renderer のプラグインでないときに限る
 
 ## 文脈
 
@@ -66,7 +69,8 @@
   マージ前に人へ見せる検査なので、`pochi.yaml` と同じ側に倒す。設定リポジトリの CI は最新の `pochi` を入れるので、正しい新しいキーを誤りにすることも起きにくい
 - スキーマは知らないキーを許し (renderer と同じ)、例の側で `unknown_key` として区別する。`pochi validate` と同じ判定は、検証器の `ValidateStrict` で得る
 - どのキーを書けるかは場所ごとに決める。状態のアニメーションに書いた `when` のように、ほかの場所のキーを書いたものも「知らないキー」として扱う
-- `with` の中はプラグインが決めるので、知らないキーを許す (`scene`・`character`・`when` だけは共通の意味を持つので検査する)
+- `with` の中はプラグインが決めるので、知らないキーを許す (`scene`・`character`・`when` だけは共通の意味を持つので検査する)。
+  `use` が標準 renderer のプラグインなら、そのプラグインの書き方で見る (下の追記)
 
 **意味が変わってしまうものは、どちらも誤りにする。** `when` の知らない条件 (読み飛ばすと「いつも出る」になる)・語彙に無い状態や `metric`・`lines` の未知の差し込み。
 
@@ -112,6 +116,36 @@ renderer は、`display/` に無い名前なら同梱の同じ名前のものを
 - ファイルの有無は、名前の一覧と 1 文字ずつ突き合わせる。開いて確かめると、大文字と小文字を区別しない macOS と、区別する CI (Linux) で結果が変わる
 - Aseprite の書式は pochi のものではないので、スキーマは作らず、知らないキーも見ない
 
+### 追記: 標準プラグインの `with` は、プラグインの横のスキーマで検査する
+
+2026-12-14 (#243)。上の決定のとき、`use` の id は renderer ごとに違うので、`with` の中はプラグインに任せた。
+ところが、標準の `lottie` ([0049](0049-lottie-plugin.md)) の `with` の綴りの間違い・指す Lottie の JSON が無いこと・式を使っていることや、
+`particles` の `with.kind` の誤りは、設定リポジトリの PR の CI では落ちず、表示を見てそのレイヤーが止まってから気付く。
+
+- **見るのは、`use` が標準 renderer の登録表 (`renderer/plugins/registry.js`) にある id のときだけ。** 知らない id は、差し替えた renderer のものとして今までどおり通す
+- **正本は、プラグインの横に置く JSON Schema (`renderer/plugins/<id>/with.schema.json`)。** 共通の `display.schema.json` に `use` ごとの条件を足す形はとらない (プラグインの定義と離れるため)。
+  共通のキー (`scene`・`character`・`when`) は `display.schema.json` が見るので、プラグインのスキーマでは何でも通す (`{}`)
+- **ずれは、上と同じく共通の例で見つける。** `renderer/test/plugin-cases/<id>.json` (`with` の例。`result` と `at` の意味は `cases/` と同じ) を、
+  Go の検査と JSON Schema (`internal/displaypack` のテスト) と、プラグインの `readParams` (`renderer/test/plugin-cases.test.js`。持っている `backdrop`・`particles`・`lottie` だけ) が読む。
+  例はテストのためのものなので、バイナリに埋め込む `renderer/plugins/` ではなく `renderer/test/` に置く
+- **Go は上と同じく手で書く。** `internal/protocol/schematest` はテスト専用のまま、製品のコードからは読まない。
+  #243 で決めたときの「Go は `renderer.go` の埋め込みからスキーマを読む」は、Go のテストが埋め込んだ renderer (`pochi.Renderer()`) からスキーマを読む形で満たす。
+  別の端末に配る renderer にスキーマが入っていることも、そこで一緒に確かめる。Go の id の表・登録表・`with.schema.json` のあるディレクトリ・例のファイルが一致することもテストが確かめる
+- **知らないキーの扱いは、標準 renderer に合わせて分ける。** `lottie` は `with` と再生の宣言の知らないキーを renderer も誤りにする (そのレイヤーを描かない) ので、例では `invalid`。
+  ほかのプラグインは renderer が読み飛ばすので `unknown_key` (`pochi validate` だけが落とす)。指摘の文も、renderer がどうするかで言い分ける
+- **`lottie` が参照する Lottie の JSON の中身も見る。** `with.animations` の `file` を、そのレイヤーのキャラクターパック (`with.character`、無ければ `display.json` の `character`。
+  それも省けば標準 renderer の既定 `shiba`。`renderer/runtime/packs.js` の `DEFAULT_CHARACTER` と一致することをテストが確かめる) の中に探す。
+  無ければ誤り。あれば、renderer が描く前に止めるもの (描くのに要る構造の欠け・式・埋め込みでない素材・フォントのファイル。1 つのファイルで 20 件まで) と、
+  `marker` がありその区間が合成の `ip`〜`op` に収まることを、`renderer/plugins/lottie/params.js` と同じ判定で見る。例は `renderer/test/plugin-cases/lottie-files.json`。
+  そのパックが `display/` に無いときは見ない (同梱の素材かもしれない。上の「`display/` に無いパック」と同じ考え)。`character` の書き方が誤っていても見ない (その誤りは別に指摘する)。
+  Lottie の JSON は JS の `JSON.parse` と違い、`1e400` のような範囲外の数を JSON として読めない誤りにする。書き出された Lottie では起きない
+- 合わせて、標準 renderer の `backdrop` も、`part` が `back`・`front` のどちらでもなければ誤りにする (これまでは黙って `back` として描いていた)。
+  `particles` の `kind` は文字列だけを受け付ける (`["steam"]` を `steam` として読んでいた)
+- `particles` の `kind` は標準 renderer がもともと要るキーで、`with` を見るようになって `pochi validate` でも必須になった。
+  そのため、`kind` を書いていなかった `schema/display/v1/cases/display.json` の例 (`with` の `when` の誤り) に `kind` を足した
+
+標準プラグインの `with` を変えるときは、スキーマ・例・Go (`internal/displaypack/plugins.go`)・プラグイン (`readParams`) を一緒に直す。
+
 ### 却下した案
 
 | 案 | 評価 |
@@ -122,6 +156,7 @@ renderer は、`display/` に無い名前なら同梱の同じ名前のものを
 | 知らないキーを、renderer でも誤りにする | 判定は完全にそろうが、古い renderer が新しいパックをまるごと拒む |
 | 知らないキーを、`pochi validate` でも許す | 綴りの間違いに、マージして画面を見るまで気付けない |
 | 同梱の素材の名前を Go に持ち、指す先が無いことを誤りにする | renderer を作り替えられる ([0008](0008-replaceable-renderer.md)) ので、正しい名前の一覧は決まらない |
+| (追記) 標準プラグインの `with` を、`pochi validate` がスキーマを解釈して検査する | スキーマを足すだけで検査が増えるが、上の「JSON Schema を解釈する」と同じく、テスト用の検証器を製品に入れ、場所の分かる日本語の指摘も出せない |
 
 ## 影響
 
@@ -131,3 +166,5 @@ renderer は、`display/` に無い名前なら同梱の同じ名前のものを
   前の 4 つは、どれかを忘れるとテストが落ちる。状態の語彙を足したときも、スキーマと `cases/` の分だけ手が増える
 - `pochi validate` は、既にある設定リポジトリの `display/` に新しく誤りを見つけることがある。エージェントの動きは変わらない
 - 描いた結果が意図どおりか (`frames` の数え間違いで、たまたま割り切れる場合など) は分からない。renderer のモックか実機で見る
+- (追記) 標準プラグインの `with` の誤りと、`lottie` が指す Lottie の JSON の誤りも、PR の時点で場所と一緒に分かる。
+  既にある設定リポジトリで、標準プラグインの `with` の綴りの間違いが新しく見つかることがある

@@ -122,8 +122,10 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `schema/v1/` — 状態プロトコルの JSON Schema と、その例 (表示側が fixture に使う)。監視側にも表示側にも属さない契約なので `internal/` の外に置く
 - `schema/display/v1/` — パックの書式 (`display.json`・`character.json`・`scene.json`) の JSON Schema と、通る例・弾く例 (`cases/`)
   ([character-pack.md](docs/design/character-pack.md)・[0030](docs/decisions/0030-pack-format-v1.md))。書式を変えるときは、スキーマ・例・`internal/displaypack`・
-  `renderer/runtime/packs.js` と `conditions.js` を一緒に直す (Go と JS のテストが同じ例を読むので、忘れると落ちる)
-- `internal/displaypack/` — `display/` のパックの検査 (構造と、参照する画像・Aseprite の JSON)。呼ぶのは `cmd/pochi/validate.go` だけ
+  `renderer/runtime/packs.js` と `conditions.js` を一緒に直す (Go と JS のテストが同じ例を読むので、忘れると落ちる)。
+  標準プラグインの `with` の書式は、ここではなくプラグインの横 (`renderer/plugins/<id>/with.schema.json`) に置く (0030 の追記)
+- `internal/displaypack/` — `display/` のパックの検査 (構造と、参照する画像・Aseprite の JSON)。呼ぶのは `cmd/pochi/validate.go` だけ。
+  `use` が標準プラグインのときは `with` も見て (`plugins.go`。id の表は `renderer/plugins/registry.js` と一致させる)、`lottie` が指す Lottie の JSON の中身も見る (`lottie.go`。`renderer/plugins/lottie/params.js` を写したもの)
 - `internal/host/` — CPU・メモリ・熱状態と OS の起動時刻の取得 (darwin だけ cgo) と、定期的に取る sampler
 - `internal/ghauth/` — GitHub App の秘密鍵の保管と、インストールトークンの取得元 (`TokenSource`)。
   GitHub API を呼ぶパッケージは `TokenSource` を受け取る ([0015](docs/decisions/0015-app-key-storage-and-token-source.md))
@@ -183,7 +185,8 @@ cd website && npm ci && npm test && npm run build && npm run check
   `dev/scenarios/` がモックの筋書き。`?mock=demo` で、エージェント無しで動かせる。テストは `renderer/test/` (`node --test`)。
   `idle`・`working`・`busy`・`success`・`failure` の筋書きは公式サイトのデモが名前で指す (`renderer/test/scenarios.test.js`)
   `plugins/lottie/` は Lottie を描くプラグインで、lottie-web の light 版を `vendor/` に同梱する ([0049](docs/decisions/0049-lottie-plugin.md))。同梱物は手で直さず、`vendor/VENDOR.md` の手順で取り直す。
-  `?mock=<筋書き>&display=<名前>` で `dev/displays/<名前>/` を `display/` として読む (Lottie の例は `dev/displays/lottie/`)
+  `?mock=<筋書き>&display=<名前>` で `dev/displays/<名前>/` を `display/` として読む (Lottie の例は `dev/displays/lottie/`)。
+  標準プラグインの `with` を変えるときは、`plugins/<id>/with.schema.json`・例 (`test/plugin-cases/`)・`internal/displaypack` を一緒に直す (Go と JS のテストが同じ例を読む。[0030](docs/decisions/0030-pack-format-v1.md))
 - `app/` — 表示アプリの殻 (Swift Package。依存なし。[0029](docs/decisions/0029-display-app-shell.md))。`Sources/PochiDisplayCore` が画面なしでテストできる部分、
   `Sources/PochiDisplay` が AppKit・WebKit に触る薄い部分。renderer のオリジン (`RendererBundle.origin`) は、`cmd/pochi/agent.go` の `displayAppOrigin` と一致させる。
   `.app` は `scripts/build-app.sh` が `app/build/` に組み立てる。動かすと画面を覆うので、短く済ませて止める (Esc で終わる)。`.go` ファイルは置かない。

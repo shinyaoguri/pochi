@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/shinyaoguri/pochi/renderer/plugins/particles/with.schema.json",
+  "title": "標準プラグイン particles の with",
+  "description": "湯気・汗などの粒を描く。知らないキーは標準 renderer が読み飛ばすので誤りにしないが、pochi validate は綴りの間違いとして指摘する。",
+  "type": "object",
+  "required": ["kind"],
+  "properties": {
+    "scene": { "description": "共通のキー。display.schema.json が見る" },
+    "character": { "description": "共通のキー。display.schema.json が見る" },
+    "when": { "description": "共通のキー。display.schema.json が見る" },
+    "kind": { "description": "粒の種類", "enum": ["steam", "sweat"] },
+    "offset": {
+      "description": "キャラクターの足元からのずれ。省略すると kind ごとの既定",
+      "type": "object",
+      "required": ["x", "y"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" }
+      }
+    },
+    "rate": { "description": "1 秒あたりの粒の数。省略すると kind ごとの既定", "type": "number", "minimum": 0 }
+  }
+}

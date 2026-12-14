@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/shinyaoguri/pochi/renderer/plugins/backdrop/with.schema.json",
+  "title": "標準プラグイン backdrop の with",
+  "description": "シーンパックの背景とアイテムを描く。知らないキーは標準 renderer が読み飛ばすので誤りにしないが、pochi validate は綴りの間違いとして指摘する。",
+  "type": "object",
+  "properties": {
+    "scene": { "description": "共通のキー。display.schema.json が見る" },
+    "character": { "description": "共通のキー。display.schema.json が見る" },
+    "when": { "description": "共通のキー。display.schema.json が見る" },
+    "part": {
+      "description": "back はキャラクターより奥 (背景と front でないアイテム)、front は手前のアイテム。省略すると back",
+      "enum": ["back", "front"]
+    }
+  }
+}

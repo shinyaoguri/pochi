@@ -1,0 +1,9 @@
+[
+  { "name": "with を省く (奥)", "result": "valid", "at": "", "with": {} },
+  { "name": "奥にシーンを選ぶ", "result": "valid", "at": "", "with": { "part": "back", "scene": "room" } },
+  { "name": "手前に条件付きで", "result": "valid", "at": "", "with": { "part": "front", "when": { "state": ["working"] } } },
+  { "name": "part の綴りの間違い", "result": "unknown_key", "at": "with.prat", "with": { "prat": "front" } },
+  { "name": "part が語彙に無い", "result": "invalid", "at": "with.part", "with": { "part": "Front" } },
+  { "name": "part が文字列でない", "result": "invalid", "at": "with.part", "with": { "part": 1 } },
+  { "name": "with がオブジェクトでない", "result": "invalid", "at": "with", "with": "front" }
+]

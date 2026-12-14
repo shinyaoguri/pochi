@@ -6,6 +6,8 @@
 //
 // 書式の正本は schema/display/v1/ の JSON Schema。ここではそれと同じ構造の検査に加えて、スキーマでは表せないもの
 // (知らないキー・参照する画像や Aseprite の書き出しがあるか・フレームの数と画像の大きさが合うか) を見る。
+// レイヤーの with は、use が標準 renderer のプラグインのときだけ、そのプラグインの書き方 (renderer/plugins/<id>/with.schema.json) で見る。
+// lottie が参照する Lottie の JSON の中身も見る (plugins.go・lottie.go)。
 package displaypack
 
 import (
@@ -42,7 +44,8 @@ type Result struct {
 // display/ が無ければ何も見ない。display/ のシンボリックリンクや秘密情報は config.Load が見るので、ここでは指摘しない。
 // error は読み込みの失敗。
 func Check(fsys fs.FS) (Result, error) {
-	k := &packChecker{fsys: fsys, files: map[string]bool{}, atlases: map[string]*atlas{}, images: map[string]*imageSize{}}
+	k := &packChecker{fsys: fsys, files: map[string]bool{}, found: map[string]bool{},
+		atlases: map[string]*atlas{}, images: map[string]*imageSize{}, lotties: map[string]*lottieDoc{}}
 	info, err := fs.Lstat(fsys, config.DisplayDir)
 	if errors.Is(err, fs.ErrNotExist) || (err == nil && !info.IsDir()) {
 		return k.result, nil
@@ -71,14 +74,30 @@ func Check(fsys fs.FS) (Result, error) {
 type packChecker struct {
 	fsys   fs.FS
 	files  map[string]bool // display/ の下の通常のファイル (設定リポジトリの直下からのパス)
+	found  map[string]bool // display/ にあるパック (characters/<名前> か scenes/<名前>)
 	result Result
 
 	// 同じファイルを何度も参照するので、読んだ結果を覚える。読めないファイルの問題は 1 度だけ出す
 	atlases map[string]*atlas
 	images  map[string]*imageSize
+	lotties map[string]*lottieDoc
 }
 
 func (k *packChecker) checkAll() error {
+	kinds := []struct {
+		dir, file string
+		check     func(*checker, *node)
+	}{
+		{charactersDir, characterFile, (*checker).character},
+		{scenesDir, sceneFile, (*checker).scene},
+	}
+	// lottie が Lottie の JSON を探すのに、display.json より先にパックの一覧が要る
+	for _, kind := range kinds {
+		for _, name := range k.packNames(kind.dir) {
+			k.found[path.Join(kind.dir, name)] = true
+		}
+	}
+
 	var packs []packRef
 	hasDisplay := k.files[path.Join(config.DisplayDir, displayFile)]
 	if hasDisplay {
@@ -89,16 +108,8 @@ func (k *packChecker) checkAll() error {
 		packs = c.packs
 	}
 
-	found := map[string]bool{}
-	for _, kind := range []struct {
-		dir, file string
-		check     func(*checker, *node)
-	}{
-		{charactersDir, characterFile, (*checker).character},
-		{scenesDir, sceneFile, (*checker).scene},
-	} {
+	for _, kind := range kinds {
 		for _, name := range k.packNames(kind.dir) {
-			found[path.Join(kind.dir, name)] = true
 			dir := path.Join(config.DisplayDir, kind.dir, name)
 			if !namePattern.MatchString(name) {
 				k.problem(config.Problem{File: dir, Message: fmt.Sprintf("パックの名前に使えません。display.json から指せない名前です (%s)", nameRule)})
@@ -114,7 +125,7 @@ func (k *packChecker) checkAll() error {
 		}
 	}
 
-	k.notePacks(hasDisplay, packs, found)
+	k.notePacks(hasDisplay, packs)
 	return nil
 }
 
@@ -139,18 +150,19 @@ func (k *packChecker) packNames(dir string) []string {
 //
 // 同梱の標準素材の名前は renderer ごとに違い、監視側は知らない。display/ に無い名前が、同梱の素材を指しているのか、
 // 綴りの間違いなのかは見分けられない (docs/decisions/0030)。
-func (k *packChecker) notePacks(hasDisplay bool, packs []packRef, found map[string]bool) {
+func (k *packChecker) notePacks(hasDisplay bool, packs []packRef) {
 	file := path.Join(config.DisplayDir, displayFile)
-	if !hasDisplay && len(found) > 0 {
+	if !hasDisplay && len(k.found) > 0 {
 		k.result.Notes = append(k.result.Notes, config.Problem{File: file,
 			Message: "ファイルが無いので、display/ のパックは使われません (同梱の標準素材で描きます)" + k.caseHint(file)})
 	}
+	noted := map[string]bool{}
 	for _, p := range packs {
 		dir := path.Join(p.dir, p.name)
-		if found[dir] {
+		if k.found[dir] || noted[dir] {
 			continue
 		}
-		found[dir] = true // 同じ名前は 1 度だけ知らせる
+		noted[dir] = true // 同じ名前は 1 度だけ知らせる
 		k.result.Notes = append(k.result.Notes, config.Problem{File: file, Line: p.line, Field: p.field,
 			Message: fmt.Sprintf("display/%s は無いので、renderer に同梱の %q を使います (同梱にも無ければ標準のもの)", dir, p.name)})
 	}
@@ -173,6 +185,11 @@ func (k *packChecker) checkJSON(file string, check func(*checker, *node)) (*chec
 	}
 	for _, a := range c.animations {
 		if err := k.checkAnimation(c, path.Dir(file), a); err != nil {
+			return nil, err
+		}
+	}
+	for _, r := range c.lotties {
+		if err := k.checkLottieRef(c, r); err != nil {
 			return nil, err
 		}
 	}

@@ -2,7 +2,7 @@
 
 ## 状態
 
-採用 (2026-12-14)。#23
+採用 (2026-12-14)。#23。下の「`pochi validate` は Lottie を見ない」は、[0030 の追記](0030-pack-format-v1.md#追記-標準プラグインの-with-はプラグインの横のスキーマで検査する) (#243) で置き換えた
 
 ## 文脈
 
@@ -34,21 +34,24 @@ Lottie の JSON はデータだが、形式としては次を持つ。
   - 埋め込み (`e: 1` の `data:image/png|jpeg|webp;base64,`) でない素材。外へ取りにいくため。音は描かないので受け付けない
   - フォントのファイル (`fPath`)。文字はグリフ (`chars`) として書き出してもらう
   - 描くのに要る構造 (`fr`・`ip`・`op`・`w`・`h`・`layers`) の欠けと、`with` で指したマーカーが無いこと
-- **パックの書式は変えない。** `layers[].with` はもともとプラグインが決める。JSON Schema・例・`internal/displaypack`・`runtime/packs.js` は触らない。
+- **パックの書式は変えない。** `layers[].with` はもともとプラグインが決める。`schema/display/v1/` のスキーマと例・`runtime/packs.js` は触らない。
   Lottie で描くキャラクターでも `character.json` は要る (名前と `lines` を `cards` が使う。`animations` は、Lottie を読めない renderer で描く絵を兼ねる)
-- **`pochi validate` は Lottie を見ない。** Go の検査はプラグインごとの `with` を知らない (標準の `particles` の `with` も見ていない)。
-  そのぶん、プラグインは `with` の知らないキーも読み飛ばさずに誤りにする (誤りに気付ける場所がここだけのため)
+- **`with` の知らないキーは、読み飛ばさずに誤りにする。** 決めたときは `pochi validate` が標準プラグインの `with` も Lottie も見ず、誤りに気付ける場所がプラグインだけだったため。
+  その後、`pochi validate` も `with` (`renderer/plugins/lottie/with.schema.json`) と指す Lottie の JSON を同じ判定で見るようにした
+  ([0030 の追記](0030-pack-format-v1.md#追記-標準プラグインの-with-はプラグインの横のスキーマで検査する))。知らないキーを誤りにするのは、そのまま変えない
 
 ### 却下した案
 
 - **完全版 (`lottie.min.js`) を同梱して式も使えるようにする**: 式は `display/` から任意のコードを動かすことになる ([0027](0027-renderer-host-and-layer-plugins.md) の前提に反する)。CSP にも `unsafe-eval` が要る
 - **dotLottie (ThorVG の WebAssembly)**: 描画は速いが、WebAssembly のバイナリを同梱して追うことになり、`.lottie` (zip) の展開も要る。中身を読んで確かめにくい
 - **`character.json` に Lottie の指定を足す**: 0027 のとおり、書式を広げると標準の書式を読むすべての renderer と `pochi validate` に波及する
-- **`pochi validate` に `lottie` の `with` の検査を足す**: Go がプラグインの id ごとの `with` を知ることになる。別の判断として扱う (#243)
+- **`pochi validate` に `lottie` の `with` の検査を足す**: Go がプラグインの id ごとの `with` を知ることになる。別の判断として扱う (#243)。
+  その後、0030 の追記で標準プラグインの `with` を検査することにした
 
 ## 影響
 
 - `display.json` の `layers` で `sprite` の代わりに `lottie` を重ねれば、Lottie でキャラクターを動かせる。既定のレイヤーは変わらない
 - `?mock=<筋書き>&display=<名前>` で、`renderer/dev/displays/<名前>/` を `display/` として試せる。Lottie の例は `dev/displays/lottie/`
 - lottie-web を更新するときは `vendor/VENDOR.md` の手順で取り直し、表とテストの値を一緒に直す
-- `with` の誤りや参照するファイルの欠けは、`pochi validate` では見つからない。表示を見てコンソールで気付くことになる (#243)
+- `with` の誤りや参照するファイルの欠けは、`pochi validate` では見つからない。表示を見てコンソールで気付くことになる (#243)。
+  → 0030 の追記で、`pochi validate` が PR の時点で見つけるようにした

@@ -54,6 +54,10 @@ type checker struct {
 	problems   config.Problems
 	animations []animation
 	packs      []packRef
+	lotties    []lottieRef
+	// defaultCharacter は、lottie がファイルを探すパックの既定。display.json の character で、省くと標準 renderer の既定
+	// (rendererDefaultCharacter)。書き方が誤っていれば空 (探さない)
+	defaultCharacter string
 }
 
 // animation は、書き方の正しいアニメーションの宣言 1 つ。参照するファイルはあとで調べる。
@@ -81,6 +85,16 @@ func (c *checker) add(line int, field, format string, args ...any) {
 // object は n をオブジェクトとして読む。オブジェクトでなければ問題にして nil を返す。
 // known に無いキーは綴りの間違いとして問題にする。known が nil なら、呼ぶ側がキーを見る。
 func (c *checker) object(n *node, field string, known []string) *object {
+	return c.objectOf(n, field, known, "標準 renderer は読み飛ばします")
+}
+
+// closedObject は object と同じだが、知らないキーを標準 renderer も誤りにする (レイヤーを描かない) 場所に使う。
+func (c *checker) closedObject(n *node, field string, known []string) *object {
+	return c.objectOf(n, field, known, "標準 renderer はこのレイヤーを描きません")
+}
+
+// objectOf は object の本体。effect は、知らないキーを標準 renderer がどう扱うか。
+func (c *checker) objectOf(n *node, field string, known []string, effect string) *object {
 	obj, ok := n.v.(*object)
 	if !ok {
 		c.add(n.line, field, "オブジェクト ({ ... }) で書いてください")
@@ -92,7 +106,7 @@ func (c *checker) object(n *node, field string, known []string) *object {
 	if known != nil {
 		for _, key := range obj.keys {
 			if !slices.Contains(known, key) {
-				c.add(obj.members[key].line, join(field, key), "知らないキーです (標準 renderer は読み飛ばします。綴りを確かめてください。書けるのは %s)", strings.Join(known, "・"))
+				c.add(obj.members[key].line, join(field, key), "知らないキーです (%s。綴りを確かめてください。書けるのは %s)", effect, strings.Join(known, "・"))
 			}
 		}
 	}
@@ -227,6 +241,13 @@ func (c *checker) display(n *node) {
 	c.version(o, n.line)
 	o.member("", "scene", c.packName(scenesDir))
 	o.member("", "character", c.packName(charactersDir))
+	c.defaultCharacter = rendererDefaultCharacter
+	if n, ok := o.members["character"]; ok {
+		c.defaultCharacter = ""
+		if name, ok := n.v.(string); ok && namePattern.MatchString(name) {
+			c.defaultCharacter = name
+		}
+	}
 	o.member("", "layers", func(n *node, field string) {
 		for i, layer := range c.list(n, field) {
 			c.layer(layer, index(field, i))
@@ -234,27 +255,49 @@ func (c *checker) display(n *node) {
 	})
 }
 
-// layer はレイヤー 1 枚を検査する。use の id と with のほかのキーは、プラグインごとに違うので見ない。
+// layer はレイヤー 1 枚を検査する。with のうち共通のキー (scene・character・when) のほかは、use が標準 renderer の
+// プラグイン (plugins.go) のときだけ見る。知らない id は、差し替えた renderer のものとして通す。
 func (c *checker) layer(n *node, field string) {
 	o := c.object(n, field, []string{"use", "with"})
 	if o == nil {
 		return
 	}
 	const useMessage = "プラグインの id を書いてください"
+	var use string
 	c.required(o, n.line, field, "use", useMessage, func(n *node, field string) {
-		if s, ok := n.v.(string); !ok || s == "" {
+		s, ok := n.v.(string)
+		if !ok || s == "" {
 			c.add(n.line, field, useMessage)
 		}
+		use = s
 	})
-	o.member(field, "with", func(n *node, field string) {
-		with := c.object(n, field, nil)
-		if with == nil {
-			return
-		}
-		with.member(field, "scene", c.packName(scenesDir))
-		with.member(field, "character", c.packName(charactersDir))
-		with.member(field, "when", c.when)
-	})
+	with, ok := o.members["with"]
+	if !ok {
+		// 標準 renderer は with を省くと {} として渡す
+		c.pluginWith(use, &object{members: map[string]*node{}}, n.line, join(field, "with"))
+		return
+	}
+	c.with(use, with, join(field, "with"))
+}
+
+// with はレイヤーの with を検査する。use はプラグインの id。
+func (c *checker) with(use string, n *node, field string) {
+	var with *object
+	switch p, ok := plugins[use]; {
+	case !ok:
+		with = c.object(n, field, nil)
+	case p.closed:
+		with = c.closedObject(n, field, slices.Concat(commonWithKeys, p.keys))
+	default:
+		with = c.object(n, field, slices.Concat(commonWithKeys, p.keys))
+	}
+	if with == nil {
+		return
+	}
+	with.member(field, "scene", c.packName(scenesDir))
+	with.member(field, "character", c.packName(charactersDir))
+	with.member(field, "when", c.when)
+	c.pluginWith(use, with, n.line, field)
 }
 
 // animationKeys は、どこに書いても同じ意味を持つアニメーションのキー。
@@ -392,31 +435,36 @@ func (c *checker) stateAnimation(n *node, field string) {
 	if o == nil {
 		return
 	}
-	o.member(field, "weight", func(n *node, field string) {
-		if f, ok := n.v.(float64); !ok || f <= 0 {
-			c.add(n.line, field, "正の数で書いてください")
-		}
+	o.member(field, "weight", c.positive)
+	o.member(field, "speedBy", c.speedBy)
+}
+
+func (c *checker) positive(n *node, field string) {
+	if f, ok := n.v.(float64); !ok || f <= 0 {
+		c.add(n.line, field, "正の数で書いてください")
+	}
+}
+
+// speedBy は、負荷に応じた再生速度の宣言を検査する。
+func (c *checker) speedBy(n *node, field string) {
+	o := c.object(n, field, []string{"metric", "range"})
+	if o == nil {
+		return
+	}
+	c.required(o, n.line, field, "metric", strings.Join(metrics, "・")+" のどれかを書いてください", func(n *node, field string) {
+		c.oneOf(n, field, metrics)
 	})
-	o.member(field, "speedBy", func(n *node, field string) {
-		o := c.object(n, field, []string{"metric", "range"})
-		if o == nil {
-			return
+	const rangeMessage = "0 以上の数を 2 つ並べてください (負荷 0 と 1 のときの倍率)"
+	c.required(o, n.line, field, "range", rangeMessage, func(n *node, field string) {
+		list, ok := n.v.([]*node)
+		ok = ok && len(list) == 2
+		for _, item := range list {
+			f, isNumber := item.v.(float64)
+			ok = ok && isNumber && f >= 0
 		}
-		c.required(o, n.line, field, "metric", strings.Join(metrics, "・")+" のどれかを書いてください", func(n *node, field string) {
-			c.oneOf(n, field, metrics)
-		})
-		const rangeMessage = "0 以上の数を 2 つ並べてください (負荷 0 と 1 のときの倍率)"
-		c.required(o, n.line, field, "range", rangeMessage, func(n *node, field string) {
-			list, ok := n.v.([]*node)
-			ok = ok && len(list) == 2
-			for _, item := range list {
-				f, isNumber := item.v.(float64)
-				ok = ok && isNumber && f >= 0
-			}
-			if !ok {
-				c.add(n.line, field, rangeMessage)
-			}
-		})
+		if !ok {
+			c.add(n.line, field, rangeMessage)
+		}
 	})
 }
 

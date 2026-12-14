@@ -1,8 +1,9 @@
 // lottie プラグインの、DOM に触らない部分 (with の読み取り・Lottie の JSON の検査・再生の時計)。
 // node --test で確かめる (renderer/test/lottie.test.js)。考え方は docs/decisions/0049-lottie-plugin.md。
 //
-// pochi validate はプラグインの with も Lottie の JSON も見ない。誤りに気付けるのはここだけなので、
-// 知らないキーも読み飛ばさずに誤りにする (renderer.md の「with を読めないときは mount で例外にする」)。
+// with と再生の宣言の知らないキーは、読み飛ばさずに誤りにする (renderer.md の「with を読めないときは mount で例外にする」)。
+// pochi validate (internal/displaypack) も、with (正本は with.schema.json) と、参照する Lottie の JSON を同じ判定で見る。
+// 同じ例 (renderer/test/plugin-cases/) を両方のテストが読むので、ここを変えるときは Go の検査・スキーマ・例を一緒に直す。
 
 import { METRICS } from "../../runtime/conditions.js";
 import { isSafePath } from "../../runtime/packs.js";
@@ -21,6 +22,7 @@ const MAX_PROBLEMS = 20;
 // readParams は with を読み、読めなければ例外にする (ホストがそのレイヤーを止めてコンソールに出す)。
 // 返す animations は、状態ごとに 1 つ以上の宣言の配列。files は読むファイルの名前 (重ならない)。
 export function readParams(p) {
+  if (!isObject(p)) throw new Error("with: オブジェクトで書きます");
   const errs = [];
   for (const k of Object.keys(p)) {
     if (!WITH_KEYS.includes(k)) errs.push(`with.${k}: 知らないキーです`);
@@ -105,6 +107,8 @@ export function inspectLottie(json, file) {
 
 // findExpressions は式 (プロパティの x に書いた文字列) の場所を返す。同梱の lottie_light は式を評価しないので、
 // 黙って別の動きになる。データの x (分割した位置の x 成分など) はオブジェクトなので、文字列だけを見る。
+// 並びは深さ優先でキーの書かれた順 (Object.entries の順なので、整数に見えるキーだけは先に来る)。
+// pochi validate (internal/displaypack/lottie.go) も同じ順に並べるが、整数に見えるキーを先にはしない。
 function findExpressions(root, file, limit) {
   const found = [];
   const stack = [[root, ""]];

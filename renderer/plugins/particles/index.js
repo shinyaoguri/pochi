@@ -1,6 +1,7 @@
 // 湯気・汗などの粒を Canvas 2D で描く。DOM で描くほかの標準プラグインと重ねて使える実例でもある。
 // with: { kind: "steam" | "sweat", when: 表示条件, offset: { x, y } (キャラクターの足元からのずれ), rate: 1 秒あたりの粒の数 }
 // when はホストに任せず自分で判定する (handlesWhen)。条件が外れても、出した粒は消え切るまで描く。
+// with の書き方の正本は with.schema.json (pochi validate も同じ例で確かめる。renderer/test/plugin-cases/)。
 
 const KINDS = {
   steam: { color: [220, 228, 240], rate: 6, life: 2.2, vx: [-4, 4], vy: [-16, -10], size: [1, 3], gravity: 0, offset: { x: 0, y: -44 } },
@@ -58,7 +59,9 @@ export default {
 
 // readParams は with を読み、読めなければ例外にする (ホストがレイヤーを止めてコンソールに出す)。
 export function readParams(p) {
-  const kind = Object.hasOwn(KINDS, p.kind) ? KINDS[p.kind] : null;
+  if (p === null || typeof p !== "object" || Array.isArray(p)) throw new Error("with はオブジェクトで書きます");
+  // 文字列だけを見る (Object.hasOwn は ["steam"] も "steam" として引いてしまう)
+  const kind = typeof p.kind === "string" && Object.hasOwn(KINDS, p.kind) ? KINDS[p.kind] : null;
   if (!kind) throw new Error(`with.kind は ${Object.keys(KINDS).join(" / ")} のどれかです (${JSON.stringify(p.kind)})`);
   const offset = "offset" in p ? p.offset : kind.offset;
   if (!isPoint(offset)) throw new Error(`with.offset は { "x": 数, "y": 数 } で書きます (${JSON.stringify(p.offset)})`);

@@ -103,6 +103,15 @@ export default {
 2. `renderer/plugins/registry.js` に id と読み込み先を足す
 3. `display.json` の `layers` に `{ "use": "<id>", "with": { ... } }` を書く
 
+標準 renderer に同梱するプラグインなら、`pochi validate` がその `with` を検査できるように、次も足します ([ADR-0030 の追記](../decisions/0030-pack-format-v1.md#追記-標準プラグインの-with-はプラグインの横のスキーマで検査する))。
+登録表・スキーマ・例・Go の表のどれかが欠けると、テストが落ちます。
+
+4. `renderer/plugins/<id>/with.schema.json` に `with` の JSON Schema を書く。共通のキー (`scene`・`character`・`when`) は `{}` にする。
+   使えるキーワードは `internal/protocol/schematest` が見るものだけ (足りなければ、そこに足す)。別のファイルへの `$ref` は書けない
+5. `renderer/test/plugin-cases/<id>.json` に、通る例・弾く例を並べる (`name`・`result`・`at`・`with`。`result` の意味は[例の書き方](character-pack.md#例の書き方)と同じ)。
+   `with` を読み取る関数 (`readParams`) を書いたら、`renderer/test/plugin-cases.test.js` にも足す
+6. `internal/displaypack/plugins.go` の表に id を足し、スキーマと同じ判定を書く。知らないキーをプラグインも誤りにする (レイヤーを描かない) なら `closed` にする
+
 ホストが読み込むのは登録表にある id だけです。`display/` は設定リポジトリに書ける人が渡せるものなので、そこからコードは読み込みません ([ADR-0027](../decisions/0027-renderer-host-and-layer-plugins.md))。
 登録表に無い id のレイヤーは飛ばして描き続けます。
 
@@ -143,7 +152,8 @@ export default {
 - 大きさは合成の `w` × `h` に `scale` (既定 1) を掛けた stage の座標。シーンの `character` の位置に、合成の `anchor` (既定は足元の中央) を合わせる
 - キャラクターパックには `character.json` も要る (名前と口調の `lines` を `cards` が使う。`animations` は Lottie を読めない renderer で描く絵を兼ねる。1 枚絵でよい)
 - 描く前に誤りにして、そのレイヤーだけを止めるもの: `with` の知らないキー・式 (expressions)・埋め込みでない素材 (画像は PNG・JPEG・WebP を JSON に埋め込む)・
-  フォントのファイル (`fPath`。文字はグリフとして書き出す)・無いマーカー。`pochi validate` はこれらを見ないので、表示とコンソールで確かめる
+  フォントのファイル (`fPath`。文字はグリフとして書き出す)・無いマーカー。`pochi validate` も同じものを、PR の時点で場所と一緒に指摘する
+  (ファイルを探すパックは `with.character`、無ければ `display.json` の `character`、それも無ければ既定の `shiba`。そのパックが `display/` にあるときだけ探す)
 
 ## view model
 
@@ -204,5 +214,6 @@ export default {
 - 表示アプリに載せて見るなら、`./scripts/build-app.sh` で同梱し直して `open app/build/pochi.app --args -mock demo` ([表示アプリ](../guide/display-app.md))。
   開発サーバーの renderer を殻に読み込ませるなら `--args -rendererURL 'http://localhost:5173/?mock=demo'`
 - パックの書式と、参照するファイルがそろっているかは `pochi validate ../pochi-config` で確かめられる。
-  書式を変えるときは、`runtime/packs.js`・`conditions.js` と一緒に、JSON Schema・例・Go の検査も直す ([書式の検査](character-pack.md#書式の検査))
+  書式を変えるときは、`runtime/packs.js`・`conditions.js` と一緒に、JSON Schema・例・Go の検査も直す ([書式の検査](character-pack.md#書式の検査))。
+  標準プラグインの `with` を変えるときも、`with.schema.json`・`test/plugin-cases/`・Go の検査を一緒に直す ([プラグインを足す](#プラグインを足す))
 - ロジックのテストは `node --test 'renderer/test/*.test.js'` (npm の依存は無い。`renderer/package.json` は ES modules にするためだけのもの)

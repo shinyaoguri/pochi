@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/shinyaoguri/pochi/renderer/plugins/usage/with.schema.json",
+  "title": "標準プラグイン usage の with",
+  "description": "Mac 全体の負荷を描く。共通のキー (scene・character・when) のほかは読まない。知らないキーは標準 renderer が読み飛ばすので誤りにしないが、pochi validate は綴りの間違いとして指摘する。",
+  "type": "object",
+  "properties": {
+    "scene": { "description": "共通のキー。display.schema.json が見る" },
+    "character": { "description": "共通のキー。display.schema.json が見る" },
+    "when": { "description": "共通のキー。display.schema.json が見る" }
+  }
+}
