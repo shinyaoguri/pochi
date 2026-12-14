@@ -39,18 +39,17 @@ func sudoersHelp(l service.Layout, bin string, err error) string {
 
 // parentDirHelp は、置き場の上のディレクトリが CheckSudoersBinary を通らないときの案内。
 func parentDirHelp(l service.Layout, e *service.UntrustedPathError) string {
-	var problem, fix string
+	var problem string
+	fix := e.FixCommand()
 	switch e.Problem {
 	case service.PathWritable:
 		problem = fmt.Sprintf("root 以外も書ける (権限 %04o)", e.Perm)
-		fix = "sudo chmod go-w " + e.Path
 	case service.PathOwner:
 		owner := "分からない"
 		if e.UID >= 0 {
 			owner = fmt.Sprintf("uid %d", e.UID)
 		}
 		problem = fmt.Sprintf("所有者が root でない (いまは %s)", owner)
-		fix = "sudo chown root:wheel " + e.Path
 	case service.PathSymlink:
 		problem = "シンボリックリンク"
 	case service.PathNotDir:

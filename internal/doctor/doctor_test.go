@@ -462,10 +462,10 @@ func TestChecks(t *testing.T) {
 
 		{"条件を満たす", Sudoers, nil, OK, "/usr/local/bin/pochi", ""},
 		{"バイナリを書き換えられる", Sudoers, func(_ *testing.T, f *fixture) {
-			f.checkBinary = func(string) error {
-				return errors.New("service: /usr/local/bin を所有者以外が書ける (権限 0775)")
+			f.checkBinary = func(bin string) error {
+				return &service.UntrustedPathError{Bin: bin, Path: bin, Problem: service.PathWritable, Perm: 0o775}
 			}
-		}, Warning, "/usr/local/bin を所有者以外が書ける", "pochi install"},
+		}, Warning, "を所有者以外が書ける (権限 0775)", "pochi install"},
 		{"文面が許す、別の場所のバイナリを確かめる", Sudoers, func(t *testing.T, f *fixture) {
 			data, err := service.SudoersContent(f.Layout, "/opt/homebrew/bin/pochi")
 			if err != nil {
@@ -572,6 +572,89 @@ func TestChecks(t *testing.T) {
 				t.Errorf("Hint = %q, %q を含まない", got.Hint, tt.hint)
 			}
 		})
+	}
+}
+
+// sudoers の検査の直し方は、バイナリの検査に通らない原因で分ける (#191)。置き場の上のディレクトリは置き直しでは変わらないので、
+// 置き直しを案内せず、pochi が変えないことと、管理者が直すコマンドを示す。
+func TestSudoersFixByCause(t *testing.T) {
+	parent := func(problem service.PathProblem) func(f *fixture) func(string) error {
+		return func(f *fixture) func(string) error {
+			return func(bin string) error {
+				return &service.UntrustedPathError{Bin: bin, Path: filepath.Dir(bin), Problem: problem, Perm: 0o775, UID: 501}
+			}
+		}
+	}
+	tests := []struct {
+		name    string
+		missing bool
+		check   func(f *fixture) func(string) error
+		want    []string
+		notWant []string
+	}{
+		{"上のディレクトリを書ける", false, parent(service.PathWritable),
+			[]string{"上のディレクトリ", "置き直しでは直らない", "pochi は所有者も権限も変えない", "Intel 版の Homebrew", "sudo chmod go-w "},
+			[]string{"pochi install", "service install agent"}},
+		{"上のディレクトリを書け、sudoers も無い", true, parent(service.PathWritable),
+			[]string{"置き直しでは直らない", "sudo chmod go-w ", "そのあと sudo pochi service install agent"},
+			[]string{"pochi install で"}},
+		{"上のディレクトリの所有者が違う", false, parent(service.PathOwner),
+			[]string{"置き直しでは直らない", "sudo chown root:wheel "}, []string{"pochi install"}},
+		{"上のディレクトリがリンク", false, parent(service.PathSymlink),
+			[]string{"置き直しでは直らない", "root の所有の (リンクでない) ディレクトリにする"}, []string{"pochi install", "sudo ch"}},
+		{"上のディレクトリを確かめられない", false, parent(service.PathUnreadable),
+			[]string{"sudo pochi install で置き直し"}, []string{"上のディレクトリ"}},
+		{"バイナリ自身を書ける", false, func(*fixture) func(string) error {
+			return func(bin string) error {
+				return &service.UntrustedPathError{Bin: bin, Path: bin, Problem: service.PathWritable, Perm: 0o775}
+			}
+		}, []string{"sudo pochi install で置き直し", "service install agent"}, []string{"上のディレクトリ"}},
+		{"型の分からない誤り", true, func(*fixture) func(string) error {
+			return func(string) error { return errors.New("service: 何か") }
+		}, []string{"sudo pochi install で置き直し"}, []string{"上のディレクトリ"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			if tt.missing {
+				remove(t, f.Layout.SudoersFile)
+			}
+			f.checkBinary = tt.check(f)
+			got := f.result(t, Sudoers)
+			if got.Status != Warning {
+				t.Fatalf("Status = %d, want Warning (%+v)", got.Status, got)
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(got.Hint, w) {
+					t.Errorf("Hint = %q, %q を含まない", got.Hint, w)
+				}
+			}
+			for _, w := range tt.notWant {
+				if strings.Contains(got.Hint, w) {
+					t.Errorf("Hint = %q, %q を含む", got.Hint, w)
+				}
+			}
+		})
+	}
+
+	// 文面が別の場所のバイナリを許していて、その上のディレクトリが通らないときは、置き直しで直る
+	// (/usr/local/bin に置き直し、service install agent が sudoers を既定の置き場に書き直す)
+	f := newFixture(t)
+	other := filepath.Join(t.TempDir(), "bin", "pochi")
+	data, err := service.SudoersContent(f.Layout, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remove(t, f.Layout.SudoersFile)
+	write(t, f.Layout.SudoersFile, string(data), 0o440)
+	f.checkBinary = func(bin string) error {
+		if bin == f.Layout.BinPath {
+			return nil
+		}
+		return &service.UntrustedPathError{Bin: bin, Path: filepath.Dir(bin), Problem: service.PathWritable, Perm: 0o777}
+	}
+	if got := f.result(t, Sudoers); got.Status != Warning || !strings.Contains(got.Hint, "sudo pochi install で置き直し") {
+		t.Errorf("別の場所のバイナリの上のディレクトリ: %+v", got)
 	}
 }
 
