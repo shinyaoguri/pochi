@@ -195,3 +195,27 @@ test("Rosetta の端末でも、macOS の版を見る", () => {
 test("下限を満たしても、配布物を取れなければ止まる", () => {
   assertStopped(run(fixture({ archive: false }), undefined, { macos: "26.1" }), /pochi-macos-arm64\.tar\.gz を取れませんでした/);
 });
+
+test("途中までしか届かなかったスクリプトは、どこで切れても何も動かさずに非 0 で終わる (#176)", () => {
+  const fx = fixture();
+  const full = readFileSync(fx.script, "utf8");
+  const lines = full.split("\n");
+  // 切れたら構文エラーになるよう、2 行目で全体を { } で開いている (1 行目は shebang だけ)
+  assert.match(lines[1], /^\{ /);
+  assert.equal(full.trimEnd().split("\n").at(-1), "}");
+  const cuts = [];
+  let offset = lines[0].length + 1;
+  for (const line of lines.slice(1, -1)) {
+    offset += line.length + 1;
+    cuts.push(offset); // 行の切れ目
+    cuts.push(offset - Math.ceil(line.length / 2) - 1); // 行の途中
+  }
+  const bytes = Buffer.from(full);
+  for (const cut of cuts.filter((c) => c > 0 && c < bytes.length - 2)) {
+    writeFileSync(fx.script, bytes.subarray(0, cut));
+    const r = run(fx);
+    assert.notEqual(r.status, 0, `${cut} バイトで切れたのに 0 で終わった`);
+    assert.deepEqual(r.record, [], `${cut} バイトで切れたのに sudo を呼んだ`);
+    assert.deepEqual(r.leftovers, [], `${cut} バイトで切れたのに一時ディレクトリを残した`);
+  }
+});
