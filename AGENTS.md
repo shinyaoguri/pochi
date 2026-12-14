@@ -62,6 +62,7 @@ swift test --package-path app
 `CGO_ENABLED=0 go vet ./...` は、C コンパイラの無い Mac でもビルドが通ること (CI の `go-macos` ジョブ。設定リポジトリの検査が使う) を確かめる。
 `go test -race ./...` はデータ競合の検査 (CI の `go-race` ジョブ。Linux で回す)。競合を見つけるとテストが落ち、`WARNING: DATA RACE` の下に競合した読み書きの場所が出る。
 Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で、CI はその minor の最新パッチを使う。
+CI の `go-coverage` ジョブは、Go の文カバレッジと比較元からの増減を run の Summary に出す。合否には使わない。手元での測り方と表の読み方は CONTRIBUTING.md の「カバレッジ」。
 
 `website/` か `renderer/` を変えたときは、公式サイトのビルドと検査も通す (CI の Website ワークフローの `build` ジョブ。必須チェックではない)。
 ガイドは公開中の最新版のタグから取り込むので、タグを取ってある (`git fetch --tags`) こと。網が無ければ `CHECK_OFFLINE=1` で版の照合を飛ばせる:
@@ -179,6 +180,7 @@ cd website && npm ci && npm test && npm run build && npm run check
   配布物の名前を変えるときは、README と `docs/guide/` の手順と一緒に直す (`scripts/test/release-assets.test.mjs` が確かめる)。
   `setup.sh` は pochi の無い Mac で最初に打つ取得用スクリプトの雛形 (POSIX sh。[0039](docs/decisions/0039-setup-as-single-entry.md))で、
   `build-release.sh` が版を埋め込んで配布物に入れる。テストは `scripts/test/setup-sh.test.mjs`
+  `coverage-diff.mjs` は CI の `go-coverage` が使う、Go のカバレッジの比較 (2 組の profile から増減の表を作る。依存なし。テストは `scripts/test/coverage-diff.test.mjs`)
 - `.github/workflows/release.yml` — 人が起こすリリース (既定は `dry_run`)。版の正本は git のタグで、リリースはリポジトリのファイルを変えない。
   タグを手で打たない。**人に頼まれずに起こさない**。`CHANGELOG.md` には書き足さない (変更履歴はリリースノート)
 - `.github/workflows/freshness.yml` — 週次のリンク切れ検知、`templates/config/` と template リポジトリのずれの検知 (`scripts/check-template-drift.sh`)、公式の macOS ランナーの道具の増減の検知 (`scripts/runner-image-tools.mjs`)。

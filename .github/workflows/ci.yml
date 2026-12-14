@@ -1,4 +1,4 @@
-# PR CI。スタックに依存しない検査 (lint・pr-policy) と、監視側 (Go) のビルド・テスト (go-linux・go-macos) と競合検査 (go-race)、
+# PR CI。スタックに依存しない検査 (lint・pr-policy) と、監視側 (Go) のビルド・テスト (go-linux・go-macos)・競合検査 (go-race)・カバレッジ (go-coverage)、
 # 標準 renderer のテスト (renderer)、表示アプリのビルド・テスト (app) を回す。
 # ジョブ名は ruleset の required_status_checks に登録する名前なので、変えるときは ruleset も直す
 # (docs/decisions/0001 参照)。
@@ -99,6 +99,82 @@ jobs:
           go-version-file: go.mod
       - name: テスト (競合検査)
         run: go test -race ./...
+
+  go-coverage:
+    # Go の文カバレッジを測り、比較元との増減を run の Summary に出す (#174)。数値では合否を決めない。
+    # 比較元は、PR なら base ブランチの先端 (PR を取り込んだ merge commit との差が、その PR の増減)、main への push なら 1 つ前の main。
+    # 同じランナー・同じ Go で両方を測る。テストが落ちたときも、レポートを出したあとでジョブが落ちる (手元での測り方は CONTRIBUTING.md)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # 比較元のコミットを取り出すため
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: テスト (カバレッジ)
+        id: test
+        run: go test -count=1 -coverprofile=cover.out ./...
+      - name: 比較元のカバレッジ
+        id: base
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          BASE_KIND: ${{ github.event_name == 'pull_request' && 'PR の base ブランチの先端' || '1 つ前の main' }}
+        run: |
+          # 比較元が無い・測れないときは、理由を残して先へ進む (レポートが「比較元なし」と出す)
+          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
+            echo "reason=比較元のコミットが無い (最初の push)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git worktree add --detach "$RUNNER_TEMP/base" "$BASE_SHA"; then
+            echo "reason=比較元 ${BASE_SHA} を取り出せない" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          cd "$RUNNER_TEMP/base"
+          if ! go test -count=1 -coverprofile="$RUNNER_TEMP/base.out" ./... > "$RUNNER_TEMP/base-test.log" 2>&1; then
+            tail -n 50 "$RUNNER_TEMP/base-test.log"
+            echo "reason=比較元 ${BASE_SHA} のテストが落ちた (ログはこの段)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          go tool cover -func="$RUNNER_TEMP/base.out" > "$RUNNER_TEMP/base-func.txt"
+          echo "label=${BASE_SHA:0:12} (${BASE_KIND})" >> "$GITHUB_OUTPUT"
+      - name: レポート
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        env:
+          BASE_LABEL: ${{ steps.base.outputs.label }}
+          NO_BASE: ${{ steps.base.outputs.reason }}
+        run: |
+          if [ ! -s cover.out ]; then
+            echo "## Go のカバレッジ" >> "$GITHUB_STEP_SUMMARY"
+            echo "テストが profile を書かなかったので、測れなかった" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          go tool cover -func=cover.out > cover-func.txt
+          go tool cover -html=cover.out -o cover.html
+          env_label="$(go env GOOS)/$(go env GOARCH)・$(go env GOVERSION)・CGO_ENABLED=$(go env CGO_ENABLED)・go test -coverprofile (パッケージごとの文カバレッジ)"
+          set -- --head cover.out --head-func cover-func.txt --env "$env_label" --module "$(go list -m)"
+          if [ -n "$BASE_LABEL" ]; then
+            set -- "$@" --base "$RUNNER_TEMP/base.out" --base-func "$RUNNER_TEMP/base-func.txt" --base-label "$BASE_LABEL"
+          else
+            set -- "$@" --no-base "${NO_BASE:-比較元を測っていない}"
+          fi
+          # Summary に載せ、同じものをログにも出す (gh run view --log でも読める)
+          set -o pipefail
+          node scripts/coverage-diff.mjs "$@" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: 未実行の行 (cover.html) を残す
+        if: ${{ !cancelled() && hashFiles('cover.html') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: go-coverage
+          path: |
+            cover.out
+            cover.html
+          retention-days: 14
 
   renderer:
     # JS のテスト。標準 renderer の純粋な部分 (view model・条件・パックの検査・ホスト) と、
