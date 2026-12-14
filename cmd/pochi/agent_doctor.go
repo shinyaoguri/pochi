@@ -21,7 +21,7 @@ func agentDoctor(goos string, layout service.Layout) func(ctx context.Context) [
 	if goos != "darwin" {
 		return nil
 	}
-	return doctor.New(layout).Run
+	return newDoctor(layout).Run
 }
 
 // watchDoctor は、起動時と doctorInterval ごとに check を回し、警告になった項目の id を状態モデルへ写す。ctx が終わると戻る。

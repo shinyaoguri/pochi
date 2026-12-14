@@ -16,6 +16,7 @@ import (
 
 	"github.com/shinyaoguri/pochi/internal/ghauth"
 	"github.com/shinyaoguri/pochi/internal/machine"
+	"github.com/shinyaoguri/pochi/internal/protocol"
 	"github.com/shinyaoguri/pochi/internal/runner"
 	"github.com/shinyaoguri/pochi/internal/service"
 )
@@ -94,6 +95,17 @@ type fixture struct {
 	denied []string
 	// cltDir は、`xcode-select -p` が示す、Command Line Tools の場所の代わり。
 	cltDir string
+	// update と updateErr は、エージェントの状態の配信が返す agent.update。
+	update    *protocol.Update
+	updateErr error
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// heldAfter は、v0.4.0 への更新が reason で失敗して止まった agent.update。
+func heldAfter(reason string) *protocol.Update {
+	return &protocol.Update{Mode: protocol.UpdatePinned, Target: ptr("0.4.0"), Status: protocol.UpdateHeld,
+		Last: &protocol.UpdateResult{Target: "0.4.0", Outcome: "failed", Reason: ptr(reason), At: testNow.Add(-time.Hour)}}
 }
 
 // cltDir は、root の下に置く Command Line Tools の場所の代わり。
@@ -197,6 +209,9 @@ func newFixture(t *testing.T) *fixture {
 	c.inGroup = func(string, int) (bool, error) { return true, nil }
 	c.checkBinary = func(string) error { return nil }
 	c.now = func() time.Time { return testNow }
+	c.Update = func(context.Context) (*protocol.Update, error) { return f.update, f.updateErr }
+	f.update = &protocol.Update{Mode: protocol.UpdatePinned, Target: ptr("0.3.1"), Status: protocol.UpdateIdle,
+		Last: &protocol.UpdateResult{Target: "0.3.1", Outcome: "applied", At: testNow.Add(-time.Hour)}}
 	f.Checker = c
 	return f
 }
@@ -552,6 +567,46 @@ func TestChecks(t *testing.T) {
 			f.runners.listErr = errors.New("runner: 印 x を解釈できない")
 		}, Unknown, "印 x を解釈できない", ""},
 
+		{"適用済み", UpdateHeld, nil, OK, "v0.3.1", ""},
+		{"手動", UpdateHeld, func(_ *testing.T, f *fixture) {
+			f.update = &protocol.Update{Mode: protocol.UpdateManual, Status: protocol.UpdateIdle}
+		}, OK, "自動では更新しない", ""},
+		{"手動に変えたあとの古い失敗", UpdateHeld, func(_ *testing.T, f *fixture) {
+			f.update = heldAfter("rolled-back")
+			f.update.Mode, f.update.Target, f.update.Status = protocol.UpdateManual, nil, protocol.UpdateIdle
+		}, OK, "自動では更新しない", ""},
+		{"別の版を選び直した", UpdateHeld, func(_ *testing.T, f *fixture) {
+			f.update = heldAfter("broken")
+			f.update.Target, f.update.Status = ptr("0.4.1"), protocol.UpdateApplying
+		}, OK, "v0.4.1", ""},
+		{"待ち時間の中", UpdateHeld, func(_ *testing.T, f *fixture) {
+			f.update = heldAfter("unavailable")
+			f.update.Status = protocol.UpdateWaiting
+		}, OK, "waiting", ""},
+		{"最新をまだ調べていない", UpdateHeld, func(_ *testing.T, f *fixture) {
+			f.update = &protocol.Update{Mode: protocol.UpdateLatest, Status: protocol.UpdateUnknown}
+		}, OK, "まだ調べている", ""},
+		{"手元のビルド", UpdateHeld, func(_ *testing.T, f *fixture) {
+			f.update = &protocol.Update{Mode: protocol.UpdatePinned, Target: ptr("0.4.0"), Status: protocol.UpdateHeld}
+		}, OK, "手元でビルド", ""},
+		{"手元のビルドで、前の版の失敗が残っている", UpdateHeld, func(_ *testing.T, f *fixture) {
+			f.update = heldAfter("broken")
+			f.update.Target = ptr("0.4.1")
+		}, OK, "手元でビルド", ""},
+		{"手元のビルドで、同じ版の適用済みが残っている", UpdateHeld, func(_ *testing.T, f *fixture) {
+			f.update = heldAfter("")
+			f.update.Last.Outcome, f.update.Last.Reason = "applied", nil
+		}, OK, "手元でビルド", ""},
+		{"署名が合わずに止まった", UpdateHeld, func(_ *testing.T, f *fixture) { f.update = heldAfter("broken") }, Warning, "v0.4.0 への更新が broken で失敗", "pochi update status"},
+		{"起動できずに戻した", UpdateHeld, func(_ *testing.T, f *fixture) { f.update = heldAfter("rolled-back") }, Warning, "rolled-back", "sudo pochi setup"},
+		{"理由が無い失敗", UpdateHeld, func(_ *testing.T, f *fixture) {
+			f.update = heldAfter("")
+			f.update.Last.Reason = nil
+		}, Warning, "理由不明", ""},
+		{"エージェントに届かない", UpdateHeld, func(_ *testing.T, f *fixture) { f.updateErr = errors.New("connection refused") }, Unknown, "connection refused", "launchctl print"},
+		{"更新を扱っていない", UpdateHeld, func(_ *testing.T, f *fixture) { f.update = nil }, Unknown, "扱っていない", "pochi --version"},
+		{"読む口が無い", UpdateHeld, func(_ *testing.T, f *fixture) { f.Update = nil }, Unknown, "読む口が無い", ""},
+
 		{"画面を案内する", ForkPRApproval, nil, Unknown, "Administration: read", "https://github.com/organizations/mylab/settings/actions"},
 		{"organization が分からない", ForkPRApproval, func(t *testing.T, f *fixture) { remove(t, f.Layout.MachineFile) }, Unknown, "", "https://github.com/organizations/<org>/settings/actions"},
 	}
@@ -680,7 +735,7 @@ func TestItemIDsAreStable(t *testing.T) {
 		}
 	}
 	want := []string{"filevault", "remote-login", "screen-sharing", "firewall", "command-line-tools", "data-permissions", "log-files",
-		"private-key", "sudoers", "runner-version", "fork-pr-approval"}
+		"private-key", "sudoers", "runner-version", "update-held", "fork-pr-approval"}
 	if !slices.Equal(got, want) {
 		t.Errorf("項目 = %q, want %q", got, want)
 	}
@@ -705,9 +760,10 @@ func TestBeforeInit(t *testing.T) {
 	f.KeyPath = filepath.Join(f.Layout.SecretsDir, "app-private-key.pem")
 	f.lookupUID = func(name string) (int, error) { return 0, user.UnknownUserError(name) }
 	f.Runners = &runner.Manager{Layout: f.Layout, ReleaseURL: "http://127.0.0.1:0/問い合わせない"}
+	f.updateErr = errors.New("エージェントが動いていない")
 	for _, r := range f.Run(context.Background()) {
 		switch r.ID {
-		case DataPermissions, LogFiles, PrivateKey, Sudoers, RunnerVersion, ForkPRApproval:
+		case DataPermissions, LogFiles, PrivateKey, Sudoers, RunnerVersion, UpdateHeld, ForkPRApproval:
 			if r.Status != Unknown || r.Detail == "" || r.Hint == "" {
 				t.Errorf("%s = %+v", r.ID, r)
 			}

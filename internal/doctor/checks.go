@@ -12,6 +12,7 @@ import (
 
 	"github.com/shinyaoguri/pochi/internal/ghauth"
 	"github.com/shinyaoguri/pochi/internal/machine"
+	"github.com/shinyaoguri/pochi/internal/protocol"
 	"github.com/shinyaoguri/pochi/internal/runner"
 	"github.com/shinyaoguri/pochi/internal/service"
 )
@@ -491,6 +492,44 @@ func (c *Checker) checkRunnerVersion(ctx context.Context) finding {
 		return unknown("", "%s", strings.Join(skipped, "、"))
 	}
 	return ok("どれも最新 (%s)", latest.Version)
+}
+
+// checkUpdateHeld は、設定リポジトリの update.version で選んだ版に、やり直さない失敗で届かずに止まっていないかを調べる
+// (docs/decisions/0045)。
+//
+// 結果のファイルだけで決めると、管理者が設定を manual や別の版に変えたあとも、古い失敗で警告し続ける。
+// 設定・最新の版・結果を合わせて決めたエージェントの判断 (agent.update) を読む。
+func (c *Checker) checkUpdateHeld(ctx context.Context) finding {
+	if c.Update == nil {
+		return unknown("", "エージェントの状態を読む口が無い")
+	}
+	u, err := c.Update(ctx)
+	switch {
+	case err != nil:
+		return unknown("エージェントが動いているかを sudo launchctl print system/"+service.AgentLabel()+" で確かめる",
+			"エージェントの状態を読めない: %s", message(err))
+	case u == nil:
+		return unknown(hintInit+"。済んでいれば、エージェントが自動更新を持つ版かを pochi --version で確かめる",
+			"エージェントが pochi の更新を扱っていない")
+	}
+	last := u.Last
+	if u.Status == protocol.UpdateHeld && u.Target != nil && last != nil && last.Target == *u.Target && last.Outcome == "failed" {
+		reason := "理由不明"
+		if last.Reason != nil {
+			reason = *last.Reason
+		}
+		return warning("pochi update status で理由を確かめ、docs/guide/update.md の「失敗したとき」に従う (設定で別の版を選ぶか、この Mac で sudo pochi setup を実行する)",
+			"v%s への更新が %s で失敗し、この版ではもう自動で試さない", last.Target, reason)
+	}
+	switch {
+	case u.Mode == protocol.UpdateManual:
+		return ok("自動では更新しない設定")
+	case u.Status == protocol.UpdateHeld:
+		return ok("この pochi は自動では更新しない (手元でビルドした版)")
+	case u.Target != nil:
+		return ok("v%s へ向かっている (%s)", *u.Target, u.Status)
+	}
+	return ok("適用する版をまだ調べている (%s)", u.Status)
 }
 
 // checkForkPRApproval は、確かめる画面を案内する。
