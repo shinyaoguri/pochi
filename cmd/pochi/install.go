@@ -333,10 +333,10 @@ const uninstallUsage = `pochi uninstall — pochi init と pochi install の逆�
   2. ランナーの LaunchDaemon を外す
   3. ランナーの GitHub への登録を解除する (_pochi として pochi runner remove を実行する。ディレクトリは sudoers の規則で
      _pochirunner に切り替えて消す)
-  4. sudoers・/var/pochi (ランナー・秘密鍵・設定の写し)・/Library/Logs/pochi・_pochi と _pochirunner のユーザーとグループ・
-     /usr/local/bin/pochi を消す
+  4. 表示専用ユーザーの LaunchAgent (pochi display-user on で置いたもの)・sudoers・/var/pochi (ランナー・秘密鍵・設定の写し)・
+     /Library/Logs/pochi・_pochi と _pochirunner のユーザーとグループ・/usr/local/bin/pochi を消す
 
-GitHub App と設定リポジトリは消さない (消し方を最後に表示する)。消したものは戻せないので、
+GitHub App と設定リポジトリ、表示専用ユーザー pochi-display のアカウントは消さない (消し方を最後に表示する)。消したものは戻せないので、
 行う操作を表示してから確かめる。--yes を付けると確かめずに進む。--dry-run は表示するだけで何も変えない。
 
 フラグ:
@@ -423,6 +423,12 @@ func uninstallMain(ctx context.Context, deps installDeps, args []string, stdout,
 		return fail(err)
 	}
 	teardown = append(m.PlanRemoveSudoers(), teardown...)
+	// 表示専用ユーザー (docs/decisions/0046) の LaunchAgent も外す。アカウントは消さない (消し方を最後に表示する)
+	display, err := m.ReadDisplayUser(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	teardown = append(service.PlanDisplayAgentRemoval(l, display), teardown...)
 
 	if len(services) == 0 && !deregister && len(teardown) == 0 {
 		fmt.Fprintln(stdout, "pochi はこの Mac に入っていません。変更はありません")
@@ -437,7 +443,7 @@ func uninstallMain(ctx context.Context, deps installDeps, args []string, stdout,
 			l.User, mach.AppID, strings.Join(registered, " "))
 	}
 	if len(teardown) > 0 {
-		fmt.Fprintln(stdout, "\n== 4. sudoers・置き場・ユーザー・バイナリを消す")
+		fmt.Fprintln(stdout, "\n== 4. LaunchAgent・sudoers・置き場・ユーザー・バイナリを消す")
 		printPlan(stdout, teardown)
 	}
 	if *dryRun {
@@ -492,6 +498,9 @@ pochi uninstall: ランナーの登録を解除できませんでした (%v)。�
     GitHub App:       %s (Advanced > Delete GitHub App)
     設定リポジトリ:   https://github.com/%s/%s/settings (Danger Zone > Delete this repository)
 `, appSettingsURL(mach), mach.ConfigRepo.Owner, mach.ConfigRepo.Name)
+	}
+	if display.Exists() && display.Ours() {
+		printKeptDisplayUser(stdout)
 	}
 	return exitOK
 }

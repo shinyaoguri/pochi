@@ -85,6 +85,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runDoctor(fs.Args()[1:], stdout, stderr)
 	case "lan":
 		return runLAN(fs.Args()[1:], stdout, stderr)
+	case "display-user":
+		return runDisplayUser(fs.Args()[1:], stdout, stderr)
 	case "service":
 		return runService(fs.Args()[1:], stdout, stderr)
 	case "runner":
@@ -129,6 +131,7 @@ func usage(w io.Writer, fs *flag.FlagSet) {
   validate  設定リポジトリを検査する (pochi validate --help)
   doctor    この Mac の設定の抜けを調べる (警告だけで、何も変えない。--workflows で移す前のワークフローを診断する)
   lan       同じネットワークの別の端末のブラウザから見られるようにする (pochi lan --help)
+  display-user  表示専用ユーザーのセッションで、閉じられない全画面で表示する (pochi display-user --help)
   app       このマシン専用の GitHub App を作る (pochi app create)
   service   ランナーとエージェントを LaunchDaemon として登録・操作する
   runner    公式のランナーを導入し、organization に登録・削除する (pochi runner --help)

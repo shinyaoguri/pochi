@@ -301,6 +301,8 @@ sudo pochi uninstall
 - GitHub に届かないなどで登録を解除できないときは、何も消さずに止まります。登録を残して進むなら `--keep-registrations` を付け、
   残った登録は organization の Settings > Actions > Runners から消します
 - GitHub App と設定リポジトリは消しません。最後に消し方 (URL) を表示します
+- 表示専用ユーザー ([display-app.md](display-app.md)) を使っていたら、ログインのたびに表示アプリを起こす LaunchAgent を外します。
+  アカウント `pochi-display` はホームごと消すことになるので消さず、消し方を表示します
 
 ## ログと様子
 

@@ -65,6 +65,8 @@ const (
 	StepRemoveFile
 	// StepInstallSudoers は Data を visudo で検査し、通ったら Path (sudoers の drop-in) に 0440 で置く。
 	StepInstallSudoers
+	// StepRunInteractive は Argv を、端末の入出力につないで実行する (パスワードを聞くコマンド。Manager.Interactive)。
+	StepRunInteractive
 )
 
 // Step はマシンの状態を変える操作 1 つ。組み立てる側は実行せず、Manager.Apply が実行する。
@@ -90,6 +92,8 @@ func (s Step) String() string {
 		return s.Path + " を削除する"
 	case StepInstallSudoers:
 		return fmt.Sprintf("%s へ書き込む (%d バイト、0440。先に %s -cf で検査する)", s.Path, len(s.Data), visudoPath)
+	case StepRunInteractive:
+		return Quote(s.Argv) + "  (端末で入力を求めます)"
 	default:
 		return Quote(s.Argv)
 	}
@@ -174,6 +178,11 @@ func (m *Manager) applyStep(ctx context.Context, step Step) error {
 		return err
 	case StepInstallSudoers:
 		return m.installSudoers(ctx, step.Path, step.Data)
+	case StepRunInteractive:
+		if m.Interactive == nil {
+			return errors.New("端末での入力が要る操作は、ここでは実行できない")
+		}
+		return m.Interactive(ctx, step.Argv)
 	default:
 		return fmt.Errorf("未知の操作 %d", step.Kind)
 	}
