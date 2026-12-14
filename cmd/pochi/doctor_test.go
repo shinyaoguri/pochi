@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/shinyaoguri/pochi/internal/doctor"
+	"github.com/shinyaoguri/pochi/internal/protocol"
 )
 
 func TestDoctor(t *testing.T) {
@@ -304,3 +305,22 @@ func (m fakeMode) Mode() fs.FileMode  { return fs.FileMode(m) }
 func (m fakeMode) ModTime() time.Time { return time.Time{} }
 func (m fakeMode) IsDir() bool        { return fs.FileMode(m).IsDir() }
 func (m fakeMode) Sys() any           { return nil }
+
+// pochi doctor の更新の項目は、エージェントの状態の配信の agent.update を読む。古いエージェントの配信には無い。
+func TestAgentUpdateAt(t *testing.T) {
+	srv := newStateServer(t, strings.Replace(stateWith(), `"startedAt":"2026-12-02T09:00:00Z"}`,
+		`"startedAt":"2026-12-02T09:00:00Z","update":{"mode":"pinned","target":"0.4.0","status":"held",`+
+			`"last":{"target":"0.4.0","outcome":"failed","reason":"broken","at":"2026-12-02T08:00:00Z"}}}`, 1))
+	u, err := agentUpdateAt(srv.URL + "/v1/state")(context.Background())
+	if err != nil || u == nil || u.Status != protocol.UpdateHeld || *u.Target != "0.4.0" || u.Last == nil || *u.Last.Reason != "broken" {
+		t.Fatalf("agent.update = %+v, %v", u, err)
+	}
+
+	srv.set(stateWith())
+	if u, err := agentUpdateAt(srv.URL + "/v1/state")(context.Background()); err != nil || u != nil {
+		t.Errorf("update の無い配信で %+v, %v", u, err)
+	}
+	if _, err := agentUpdateAt(srv.URL + "/v1/other")(context.Background()); err == nil {
+		t.Error("読めない配信で誤りにならない")
+	}
+}

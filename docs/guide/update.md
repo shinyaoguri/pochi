@@ -60,6 +60,7 @@ pochi update status
 エージェントの見立て (設定で選んだ版・いま何を待っているか) と、更新ジョブの最後の結果 (版・結果・理由・回数・最後のエラー) を表示します。
 
 - 更新ジョブの出力は `/Library/Logs/pochi/update.log`、エージェントの判断と要求は `/Library/Logs/pochi/agent.log` にあります
+- やり直さない理由で止まっているときは、`pochi doctor` の「設定で選んだ pochi の版」も警告になり、表示アプリの隅の印にも数えられます ([設定の抜けの検査](doctor.md))
 - 状態の配信 (`/v1/state`) の `agent.update` にも、選んだ版・様子・最後の結果の種類が載ります ([状態プロトコル](../design/state-protocol.md))。
   別の端末にも配るので、エラーの文言は載せません
 
