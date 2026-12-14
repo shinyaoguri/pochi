@@ -112,20 +112,35 @@ open /Applications/pochi.app --args -mock demo
 
 ### 使う
 
-表示アプリをこの版のものにして `/Applications/pochi.app` に置き (「入れる」)、この Mac を `pochi setup` で導入してから行います。
+この Mac を `pochi setup` で導入してから行います。表示アプリを自分で置く必要はありません。
 
 ```bash
 sudo pochi display-user on
 ```
 
-管理者でないアカウント `pochi-display` を作り (パスワードを聞かれます。pochi は受け取りも保存もしません)、
-ログインのたびに表示アプリを起こす LaunchAgent (`/Library/LaunchAgents/io.github.shinyaoguri.pochi.display-user.plist`) を置きます。
-`--dry-run` を付けると、行う操作を表示するだけです。もう一度打っても、済んでいるものは変えません。`sudo pochi setup` も、使っている間は同じ段を確かめ直します。
+次のことを行います ([ADR-0047](../decisions/0047-managed-display-app.md))。
+
+- 表示アプリを、この pochi と同じ版のリリースから取り、署名と `SHA256SUMS` で確かめて `/Library/Application Support/pochi/pochi.app` に置きます
+  (root の所有で、`pochi-display` には書き換えられません)。「入れる」で `/Applications` に置いたものには触りません
+- 管理者でないアカウント `pochi-display` を作ります (パスワードを聞かれます。pochi は受け取りも保存もしません)
+- ログインのたびに表示アプリを起こす LaunchAgent (`/Library/LaunchAgents/io.github.shinyaoguri.pochi.display-user.plist`) を置きます
+
+`--dry-run` を付けると、行う操作を表示するだけです (取得もしません)。もう一度打っても、済んでいるものは変えません。`sudo pochi setup` も、使っている間は同じ段を確かめ直します。
+手元でビルドした pochi は表示アプリを取りに行きません。`./scripts/build-app.sh` で作った `app/build/pochi.app` を、
+`sudo mkdir -p "/Library/Application Support/pochi" && sudo ditto app/build/pochi.app "/Library/Application Support/pochi/pochi.app"` で置いてから打ちます。
 
 - 同じ名前の、pochi が作っていないアカウントがあれば、何も変えずに止まります
 - 誰を自動ログインにするかは変えません。起動したら表示させたいときは、システム設定の「ユーザとグループ」で `pochi-display` を自動ログインにします
   (FileVault が有効な Mac では、macOS が自動ログインを使わせません。起動のたびに誰かがロックを解除してから `pochi-display` でログインします)
-- 様子は `pochi display-user status` で見られます
+- 様子は `pochi display-user status` で見られます (置いた表示アプリと pochi の版も出ます)
+
+### 表示アプリの更新
+
+表示専用ユーザーの表示アプリは、pochi 本体と同じ版に揃います。人が入れ替える必要はありません。
+
+- `sudo pochi setup` で本体の版を変えると、表示アプリも同じ版を取り直して置きます
+- `pochi-display` がログイン中なら、入れ替えたあとに表示アプリを起こし直します (全画面が 10 秒ほど途切れます)
+- 表示アプリを置けなくても、本体の更新は戻しません。揃っていなければ `pochi display-user status` で版の違いが分かり、`sudo pochi setup` で揃えます
 
 ### 専用ユーザーのセッションでの動き
 
@@ -143,9 +158,9 @@ sudo pochi display-user on
 sudo pochi display-user off
 ```
 
-LaunchAgent を外し (`pochi-display` がログイン中なら、その表示アプリも止めます)、マシン側の設定を戻します。
+LaunchAgent を外し (`pochi-display` がログイン中なら、その表示アプリも止めます)、pochi が置いた表示アプリ (`/Library/Application Support/pochi`) を消し、マシン側の設定を戻します。
 アカウントはホームごと消すことになるので消しません。要らなければ `sudo sysadminctl -deleteUser pochi-display` で消します。
-`sudo pochi uninstall` も LaunchAgent を外し、アカウントは残します。
+`sudo pochi uninstall` も LaunchAgent と pochi が置いた表示アプリを外し、アカウントは残します。
 
 ### 落ち続けるとき
 
@@ -155,7 +170,7 @@ LaunchAgent を外し (`pochi-display` がログイン中なら、その表示�
 
 ## 更新する・取り除く
 
-更新は、メニューの「pochi を終了」で終わらせ、`/Applications/pochi.app` を捨ててから、「入れる」のとおりに新しい版を置きます。
+ここは「入れる」で自分で置いた表示アプリの手順です (表示専用ユーザーの表示アプリは「表示アプリの更新」)。更新は、メニューの「pochi を終了」で終わらせ、`/Applications/pochi.app` を捨ててから、「入れる」のとおりに新しい版を置きます。
 取り除くときは「ログイン時に起動」をオフにしてから終わらせ、`/Applications/pochi.app` を捨てます。
 
 ## うまくいかないとき

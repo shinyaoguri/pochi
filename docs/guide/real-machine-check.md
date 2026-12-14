@@ -146,8 +146,12 @@ curl -s http://127.0.0.1:27624/v1/state
 
 ### 表示専用ユーザー
 
-表示アプリ (この版のもの) を `/Applications/pochi.app` に置いてから、`sudo pochi display-user on` を実行する ([display-app.md](display-app.md) の「表示専用ユーザーで常時表示する」)。
-**確かめ終えたら `sudo pochi display-user off`。アカウントを残すかは試験の後に決める。**
+リリースの版の pochi で `sudo pochi display-user on` を実行する ([display-app.md](display-app.md) の「表示専用ユーザーで常時表示する」)。
+表示アプリは pochi が `/Library/Application Support/pochi/pochi.app` に置く。**確かめ終えたら `sudo pochi display-user off`。アカウントを残すかは試験の後に決める。**
+
+- [ ] `on` が同じ版の表示アプリを取得して置き、`ls -le` で置き場とその中が root の所有で、ほかのユーザーが書けない。`/Applications/pochi.app` は変わらない `[0047]`
+- [ ] `sudo` から置いた `.app` を、macOS の「アプリ管理」(App Management) の保護が止めない。止められたら、表示されたエラーを記録する `[0047]`
+- [ ] 置いた `.app` を `pochi-display` のセッションで launchd が起こせる (Gatekeeper に止められない。`xattr -l` に `com.apple.quarantine` が無い) `[0047]`
 
 - [ ] パスワードを聞かれ、作ったアカウントが管理者でない (システム設定の「ユーザとグループ」)。もう一度 `on` を打つと何も変えない `[0046]`
 - [ ] `pochi-display` でログインすると、人の操作なしに全画面が始まる。ログアウトしてログインし直しても始まる `[0046]`
@@ -156,7 +160,9 @@ curl -s http://127.0.0.1:27624/v1/state
 - [ ] SSH から `sudo pkill -9 PochiDisplay` で落とすと、10 秒ほどで全画面に戻る。ログアウトした後は起こし直さない (`log show` で確かめる) `[0046]`
 - [ ] ほかのユーザーでログインしても何も出ない (`log show` に「セッションではないので、何もせずに終わります」) `[0046]`
 - [ ] 画面のロック (⌃⌘Q)・ロック画面からのユーザーの切り替え・FileVault の起動時のロック解除で、何が起きたかを記録する `[0046]`
-- [ ] `sudo pochi display-user off` のあと、`pochi-display` でログインしても何も起きず、アカウントは残る `[0046]`
+- [ ] `pochi-display` がログイン中に、置き場の表示アプリを古い版 (Info.plist の `CFBundleShortVersionString` を書き換えたもの) にして `sudo pochi setup` を打つと、
+  取り直して置き、10 秒ほどで全画面に戻る。ログアウトとログインのたびに、オートメーションの許可を求められ直さないかを記録する `[0047]`
+- [ ] `sudo pochi display-user off` のあと、`pochi-display` でログインしても何も起きず、アカウントは残り、`/Library/Application Support/pochi` は無くなる `[0046]` `[0047]`
 
 ## 5. ジョブを流す
 
@@ -461,7 +467,7 @@ sudo pochi uninstall
 - [ ] organization の一覧から、このマシンのランナーが消える。GitHub の側で既に消えている登録への `config.sh remove` が成功で終わる
   (一覧から手で 1 つ消しておいてから取り除く) `[0020]`
 - [ ] App と設定リポジトリの消し方 (URL) が表示される
-- [ ] 表示専用ユーザーを使っていたら、LaunchAgent が無くなり、アカウントは残って消し方が表示される `[0046]`
+- [ ] 表示専用ユーザーを使っていたら、LaunchAgent と `/Library/Application Support/pochi` が無くなり、アカウントは残って消し方が表示される `[0046]` `[0047]`
 - [ ] もう一度 `sudo ./pochi setup --org <試験用の org>` から始めると、`_pochi`・`_pochirunner` が同じ UID・GID で作り直される `[0028]`
 
 ## ほかに気付いたこと

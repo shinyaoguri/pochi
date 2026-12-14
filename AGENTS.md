@@ -113,7 +113,9 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `internal/lantoken/` — 閲覧のトークンの作成・保管 (`/var/pochi/secrets/lan-token`) と、動いている間の作り直しに追いつく読み手
 - `cmd/pochi/display_user.go` — `pochi display-user on|off|status` ([0046](docs/decisions/0046-display-user-kiosk.md))。root で表示専用ユーザー `pochi-display` (sysadminctl がパスワードを聞く。pochi は受け取らない) と、
   全ユーザー向けの LaunchAgent を置き、マシン側の設定 (`display_user`) は `_pochi` として書く。計画と状態の読み取りは `internal/service/display_user.go`。
-  印 (`DisplayUserMarker`) の無い同名のアカウントには触らず、アカウントは消さない。`pochi setup` は `display_user` があれば同じ段を起こし直し、`pochi uninstall` は LaunchAgent を外す
+  印 (`DisplayUserMarker`) の無い同名のアカウントには触らず、アカウントは消さない。`pochi setup` は `display_user` があれば同じ段を起こし直し、`pochi uninstall` は LaunchAgent を外す。
+  表示アプリは、この pochi と同じ版のリリースから取り (`dist.FetchApp`)、`codesign` と Info.plist を確かめて root の所有の `service.Layout.DisplayApp` に置く。人が `/Applications` に置いたものには触らない
+  ([0047](docs/decisions/0047-managed-display-app.md))。隠しの `refresh` は、更新ジョブが本体を置いたあとに起こすもので、root でだけ動き、対話せず、アカウントを作らない
 - `cmd/pochi/lan.go`・`agent_lan.go` — `pochi lan` (見せる・やめる・作り直す。置き場には `_pochi` として触る) と、エージェントが別の端末向けの待ち受けを開く部分
 - `renderer.go` — 標準 renderer の静的ファイルの埋め込み (`go:embed`)。`renderer/` に `.go` を置かないため、ここだけ根に置く
 - `schema/v1/` — 状態プロトコルの JSON Schema と、その例 (表示側が fixture に使う)。監視側にも表示側にも属さない契約なので `internal/` の外に置く
