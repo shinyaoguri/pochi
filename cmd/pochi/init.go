@@ -82,6 +82,9 @@ type initDeps struct {
 	adminToken func(ctx context.Context) (string, error)
 	// adminRepos は、管理者のトークンで設定リポジトリに触る口を作る。
 	adminRepos func(token string) adminRepos
+	// busyRunners は、エージェントの状態でジョブを実行しているランナーの名前を返す。読めなければ誤り。
+	// 6 の段で、読み込み済みのランナーを入れ直す (動いているジョブが止まる) 前にだけ呼ぶ
+	busyRunners func(ctx context.Context) ([]string, error)
 }
 
 // runInit は `pochi init` の入口。
@@ -110,10 +113,11 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 		legacyRunners: func() (bool, error) {
 			return legacyRunnersDir(layout)
 		},
-		github:     openInitGitHub(layout, "", os.Executable),
-		after:      time.After,
-		adminToken: newAdminTokenSource().token,
-		adminRepos: openAdminRepos(""),
+		github:      openInitGitHub(layout, "", os.Executable),
+		after:       time.After,
+		adminToken:  newAdminTokenSource().token,
+		adminRepos:  openAdminRepos(""),
+		busyRunners: agentBusyRunners,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -447,9 +451,13 @@ func (c *initCmd) printPlan(ctx context.Context) error {
 		// ランナーの置き場を読めない。登録するものは、実行の段で表示する
 	case err != nil:
 		return err
-	case len(services) > 0:
+	case len(services.steps()) > 0:
 		fmt.Fprintln(c.stdout, "\n6 の段 (いま分かっている分。ランナーは 5 の段のあとで決まる):")
-		printPlan(c.stdout, services)
+		printPlan(c.stdout, services.steps())
+		if names := services.reloads(); len(names) > 0 {
+			fmt.Fprintf(c.stdout, "入れ直すランナー (%s) は、直前にエージェントの状態を読み、ジョブを実行中か、実行中かが分からなければ置き直しません\n",
+				strings.Join(names, ", "))
+		}
 	}
 	return nil
 }
@@ -519,8 +527,26 @@ pochi init: %s として行う段が終わりませんでした (%v)。
 	if err != nil {
 		return c.fail(err)
 	}
-	if err := apply("6. エージェントとランナーを LaunchDaemon として登録する", services); err != nil {
+	// 読み込み済みのランナーを入れ直すと、実行中のジョブが止まる。新しい版の配布物を取っている間に始まったジョブもあるので、
+	// 入れ直す直前に確かめる (#152)
+	held, cause := c.holdBusyRunners(ctx, &services)
+	if err := apply("6. エージェントとランナーを LaunchDaemon として登録する", services.steps()); err != nil {
 		return c.fail(err)
+	}
+	if len(held) > 0 {
+		reason := "ジョブを実行中なので"
+		if cause != nil {
+			reason = fmt.Sprintf("エージェントの状態を読めず (%v)、ジョブを実行中かを確かめられないので", cause)
+		}
+		fmt.Fprintf(c.stderr, `
+pochi init: 次のランナーは、%s、LaunchDaemon を入れ直していません (%s)。
+入れ直すとランナーが起こし直され、実行中のジョブが止まるためです。ほかの段は済んでいます。
+ジョブが終わってから、sudo pochi setup をやり直してください (済んだ段は飛ばします)。
+`, reason, strings.Join(held, ", "))
+		if cause != nil {
+			fmt.Fprintln(c.stderr, "エージェントが動いているかは pochi service status で確かめられます")
+		}
+		return exitError
 	}
 
 	fmt.Fprintf(c.stdout, `
@@ -721,26 +747,83 @@ func (c *initCmd) planSetup(ctx context.Context) ([]service.Step, error) {
 	return append(steps, sudoers...), nil
 }
 
+// servicePlan は 6 の段の操作。ランナーごとに置き直すかを決められるよう、エージェントの分とランナーごとの分に分けて持つ。
+type servicePlan struct {
+	agent   []service.Step
+	runners []runnerServicePlan
+}
+
+// runnerServicePlan は、ランナー 1 つを LaunchDaemon にする操作。
+type runnerServicePlan struct {
+	name  string
+	steps []service.Step
+	// reload は、読み込み済みのランナーを launchd から外して入れ直すか (ランナーが起こし直され、実行中のジョブが止まる)。
+	reload bool
+}
+
+// steps は、行う操作を順に返す (エージェントが先)。
+func (p servicePlan) steps() []service.Step {
+	steps := slices.Clone(p.agent)
+	for _, r := range p.runners {
+		steps = append(steps, r.steps...)
+	}
+	return steps
+}
+
+// reloads は、入れ直す (実行中のジョブが止まる) ランナーの名前を返す。
+func (p servicePlan) reloads() []string {
+	var names []string
+	for _, r := range p.runners {
+		if r.reload {
+			names = append(names, r.name)
+		}
+	}
+	return names
+}
+
+// holdBusyRunners は、入れ直すランナーのうち、ジョブを実行中のものと、実行中かが分からないもの (エージェントの状態を読めない) を
+// plan から外し、外した名前と、分からなかった理由を返す (#152)。入れ直すランナーが無ければ、エージェントの状態を読まない
+// (エージェント単体の修復を、エージェントの応答で止めない)。
+//
+// 分からないものを止めないのは、リコンサイルの規則 (docs/decisions/0024) にそろえるため。idle になるのは待たず、
+// やり直しは利用者に任せる。エージェントとほかのランナーの操作は外さない。
+func (c *initCmd) holdBusyRunners(ctx context.Context, plan *servicePlan) (held []string, cause error) {
+	if len(plan.reloads()) == 0 {
+		return nil, nil
+	}
+	busy, cause := c.deps.busyRunners(ctx)
+	var kept []runnerServicePlan
+	for _, r := range plan.runners {
+		if r.reload && (cause != nil || slices.Contains(busy, r.name)) {
+			held = append(held, r.name)
+			continue
+		}
+		kept = append(kept, r)
+	}
+	plan.runners = kept
+	return held, cause
+}
+
 // planServices は、エージェントと、登録の済んだ pochi のランナーを LaunchDaemon にする操作を返す。
-// 変わりが無ければ何も返さない。警告は warn へ出す。
-func (c *initCmd) planServices(ctx context.Context, warn io.Writer) ([]service.Step, error) {
+// 変わりが無ければ操作は空。警告は warn へ出す。
+func (c *initCmd) planServices(ctx context.Context, warn io.Writer) (servicePlan, error) {
+	var plan servicePlan
 	m := c.deps.service
 	bin, err := c.deps.executable()
 	if err != nil {
-		return nil, fmt.Errorf("pochi 自身の場所が分からない: %w", err)
+		return plan, fmt.Errorf("pochi 自身の場所が分からない: %w", err)
 	}
 	if !filepath.IsAbs(bin) {
-		return nil, fmt.Errorf("pochi 自身の場所 %q が絶対パスでない", bin)
+		return plan, fmt.Errorf("pochi 自身の場所 %q が絶対パスでない", bin)
 	}
 	// sudoers は 1 の段で置いてある。エージェントを先に起こす
-	steps, err := m.PlanInstall(ctx, m.Layout.AgentJob(bin))
-	if err != nil {
-		return nil, err
+	if plan.agent, err = m.PlanInstall(ctx, m.Layout.AgentJob(bin)); err != nil {
+		return plan, err
 	}
 
 	list, err := c.deps.local.List()
 	if err != nil {
-		return nil, err
+		return plan, err
 	}
 	for _, inst := range list {
 		if !inst.Registered {
@@ -749,22 +832,24 @@ func (c *initCmd) planServices(ctx context.Context, warn io.Writer) ([]service.S
 		}
 		job, err := m.Layout.RunnerJob(inst.Name, inst.Dir)
 		if err != nil {
-			return nil, err
+			return plan, err
 		}
 		// 前の版で足したランナーには、作業領域がまだ無い。HOME と TMPDIR が無いまま起動させない (docs/decisions/0040)
 		area, err := m.Layout.JobAreaSteps(inst.Name)
 		if err != nil {
-			return nil, err
+			return plan, err
 		}
 		// ランナーのディレクトリはランナーのユーザーが自分で作ったもので、所有者も権限もそろっている。
 		// ジョブが中身を置ける木を、root として再帰的に chown しない (docs/decisions/0025)
 		install, err := m.PlanInstall(ctx, job)
 		if err != nil {
-			return nil, err
+			return plan, err
 		}
-		steps = append(append(steps, area...), install...)
+		plan.runners = append(plan.runners, runnerServicePlan{
+			name: inst.Name, steps: append(area, install...), reload: service.Reloads(install),
+		})
 	}
-	return steps, nil
+	return plan, nil
 }
 
 // runnerUserStage は、隠しユーザーとして行う段 (3〜5)。GitHub App の秘密鍵は隠しユーザーしか読めず、

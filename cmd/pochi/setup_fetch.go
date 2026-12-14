@@ -40,25 +40,30 @@ type setupFetchDeps struct {
 }
 
 func newSetupFetchDeps() setupFetchDeps {
-	client := &http.Client{Timeout: 2 * time.Second}
 	return setupFetchDeps{
-		version:  version,
-		releases: &dist.Client{},
-		busyRunners: func(ctx context.Context) ([]string, error) {
-			snap, err := fetchSnapshot(ctx, client, "http://"+defaultListen+"/v1/state")
-			if err != nil {
-				return nil, err
-			}
-			return busyRunnerNames(snap), nil
-		},
-		mkdirTemp: func() (string, error) { return os.MkdirTemp("", "pochi-setup-") },
-		removeAll: os.RemoveAll,
+		version:     version,
+		releases:    &dist.Client{},
+		busyRunners: agentBusyRunners,
+		mkdirTemp:   func() (string, error) { return os.MkdirTemp("", "pochi-setup-") },
+		removeAll:   os.RemoveAll,
 		output: func(ctx context.Context, argv []string) (string, error) {
 			out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).Output()
 			return string(out), err
 		},
 		runBinary: runInteractive,
 	}
+}
+
+// agentBusyRunners は、この Mac のエージェントの状態 (/v1/state) で、ジョブを実行しているランナーの名前を返す。
+// エージェントに届かない・読めないときは誤り (ジョブを実行中かは分からない)。
+// 取得の段 (setupFetch) の早めの確認と、init の 6 の段 (ランナーを入れ直す直前) の両方が使う。
+func agentBusyRunners(ctx context.Context) ([]string, error) {
+	client := &http.Client{Timeout: 2 * time.Second}
+	snap, err := fetchSnapshot(ctx, client, "http://"+defaultListen+"/v1/state")
+	if err != nil {
+		return nil, err
+	}
+	return busyRunnerNames(snap), nil
 }
 
 // busyRunnerNames は、snapshot でジョブを実行しているランナーの名前を返す。
@@ -154,7 +159,8 @@ func setupFetch(ctx context.Context, deps setupFetchDeps, req setupFetchRequest,
 		return true, exitError
 	}
 
-	// 新しい版の init は、ランナーの LaunchDaemon を入れ直すことがある (ジョブが止まる)。ジョブ中なら置き換えない
+	// 新しい版の init は、ランナーの LaunchDaemon を入れ直すことがある (ジョブが止まる)。ジョブ中なら置き換えない。
+	// ここは取得の前の早めの確認で、入れ直す直前には init の 6 の段がもう一度確かめる (#152。取得の間に始まったジョブのため)
 	if busy, err := deps.busyRunners(ctx); err != nil {
 		if req.initialized {
 			fmt.Fprintf(stdout, "エージェントの状態を読めないので、ジョブを実行中のランナーがあるかは確かめていません (%v)\n", err)

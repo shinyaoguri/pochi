@@ -121,6 +121,18 @@ func (m *Manager) PlanInstall(ctx context.Context, job Job) ([]Step, error) {
 	return append(steps, m.bootstrapSteps(job.Label)...), nil
 }
 
+// Reloads は、steps (PlanInstall の結果) が、読み込み済みのサービスを launchd から外すかを返す。
+// 外すと、動いているプロセスは止まる (ランナーなら、実行中のジョブが止まる)。
+// PlanInstall が外すのは、読み込み済みで、置かれた定義が変わるか、ログファイルを作り直すとき。
+func Reloads(steps []Step) bool {
+	for _, s := range steps {
+		if s.Kind == StepRun && len(s.Argv) >= 2 && s.Argv[0] == launchctlPath && s.Argv[1] == "bootout" {
+			return true
+		}
+	}
+	return false
+}
+
 // logSteps は、job のログファイルを用意する操作を返す。用意できていれば何も返さない。
 //
 // ログの置き場は root の所有なので、隠しユーザーはその中の名前を差し替えられない。launchd はログを UserName として

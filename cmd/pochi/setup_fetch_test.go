@@ -268,6 +268,62 @@ func TestSetupUpdateWithoutAgentState(t *testing.T) {
 	}
 }
 
+// 取得の間にジョブが始まった: 取得の段の確認では idle でも、引き継いだ版の init が、ランナーを入れ直す直前に
+// busy と分かれば置き直さない (#152)。引き継いだ版の終了コード (1) をそのまま返す。
+func TestSetupJobStartsDuringFetch(t *testing.T) {
+	ff := newFetchFixture("0.3.0")
+	inf := newInstalledFixture(t, 1, "mac-mini-1")
+	inf.busy = []string{"mac-mini-1"} // 取得の段 (ff.busy) では、まだ実行中のランナーが無い
+	ff.deps.fetch.runBinary = func(ctx context.Context, argv []string, stdout, stderr io.Writer) error {
+		ff.calls = append(ff.calls, "handoff "+strings.Join(argv, " "))
+		// 引き継いだ版の setup は、置いたあとで init を起こす。ここでは、その init の段だけを動かす
+		if code := initMain(ctx, inf.deps, []string{"--org", "mylab"}, stdout, stderr); code != exitOK {
+			return exec.Command("sh", "-c", fmt.Sprintf("exit %d", code)).Run()
+		}
+		return nil
+	}
+	code, _, stderr := ff.setup()
+	if code != exitError {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+	}
+	if !slices.ContainsFunc(ff.calls, func(c string) bool { return strings.HasPrefix(c, "handoff ") }) {
+		t.Fatalf("取得の段で止まった: %q", ff.calls)
+	}
+	if inf.busyCalls != 1 || inf.hasCall("launchctl bootout system/"+runnerLabelOf("mac-mini-1")) {
+		t.Errorf("エージェントの状態を %d 回読んだ / ジョブを実行中のランナーを bootout した: %q", inf.busyCalls, inf.cmd.mutations())
+	}
+	check(t, "stderr", stderr, "(mac-mini-1)")
+}
+
+// #152 の再現: 新しい CLI に自分と同じ版を --version で渡すと、取得の段は busy を確かめずに 1/3 へ進む。
+// それでも init の 6 の段が、ジョブを実行中のランナーを入れ直さない。
+func TestSetupSameVersionKeepsBusyRunner(t *testing.T) {
+	ff := newFetchFixture("0.4.0")
+	ff.busy = []string{"mac-mini-1"}
+	inf := newInstalledFixture(t, 1, "mac-mini-1")
+	inf.busy = []string{"mac-mini-1"}
+	ff.deps.runBinary = func(ctx context.Context, argv []string, stdout, stderr io.Writer) error {
+		ff.calls = append(ff.calls, "run "+strings.Join(argv, " "))
+		if code := initMain(ctx, inf.deps, argv[2:], stdout, stderr); code != exitOK {
+			return fmt.Errorf("exit status %d", code)
+		}
+		return nil
+	}
+	code, _, stderr := ff.setup("--version", "v0.4.0")
+	if code != exitError {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+	}
+	want := []string{"install", "run /usr/local/bin/pochi init --org mylab"}
+	if !slices.Equal(ff.calls, want) {
+		t.Errorf("段が違う:\n got %q\nwant %q", ff.calls, want)
+	}
+	if inf.hasCall("launchctl bootout system/" + runnerLabelOf("mac-mini-1")) {
+		t.Errorf("ジョブを実行中のランナーを bootout した: %q", inf.cmd.mutations())
+	}
+	check(t, "stderr", stderr, "(mac-mini-1)")
+	check(t, "stderr", stderr, "初期設定の段で止まりました")
+}
+
 // 引き継いだ setup の終了コードを、そのまま返す。
 func TestSetupHandoffExitCode(t *testing.T) {
 	ff := newFetchFixture("0.3.0")

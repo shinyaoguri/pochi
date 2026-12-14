@@ -92,6 +92,10 @@ type initFixture struct {
 	// ranAs は、隠しユーザーとして起こしたコマンド。
 	ranAs  [][]string
 	waited int
+	// busy・busyErr は、エージェントの状態で読めるジョブ中のランナー。busyCalls は読んだ回数。
+	busy      []string
+	busyErr   error
+	busyCalls int
 }
 
 // goodConfig は、fixture のマシン (mac-mini・App ID 123456) の、ランナー 1 つの設定を返す。
@@ -167,6 +171,10 @@ func newInitFixture(t *testing.T) *initFixture {
 			ch <- time.Time{}
 			return ch
 		},
+		busyRunners: func(context.Context) ([]string, error) {
+			f.busyCalls++
+			return f.busy, f.busyErr
+		},
 	}
 	// 隠しユーザーとして同じコマンドを起こす代わりに、ユーザーだけを変えて入り直す
 	f.deps.runAs = func(ctx context.Context, user string, argv []string, stdout, stderr io.Writer) error {
@@ -226,6 +234,13 @@ func (f *initFixture) machine() machine.Machine {
 		f.t.Fatal(err)
 	}
 	return m
+}
+
+// bootstrapped は、label の LaunchDaemon を launchd に登録したか (置き場のパスは引用符で囲まれることがあるので、ファイル名で見る)。
+func (f *initFixture) bootstrapped(label string) bool {
+	return slices.ContainsFunc(f.cmd.calls, func(call string) bool {
+		return strings.HasPrefix(call, "/bin/launchctl bootstrap system ") && strings.Contains(call, "/"+label+".plist")
+	})
 }
 
 func (f *initFixture) hasCall(sub string) bool {
@@ -1273,4 +1288,148 @@ func TestSameRunnerFollowsReconcileRule(t *testing.T) {
 	if sameRunner(inst, "m2", cases[0].r) {
 		t.Error("マシン ID が違うのに同じランナーと見なした")
 	}
+}
+
+func runnerLabelOf(name string) string { return "io.github.shinyaoguri.pochi.runner." + name }
+
+// newInstalledFixture は、初期設定を終えて、エージェントと count 台のランナーが launchd に読み込まれた Mac を返す。
+// stale に挙げたランナーは、前の版が置いた定義 (plist) のままにしてある (6 の段で入れ直しが要る)。
+func newInstalledFixture(t *testing.T, count int, stale ...string) *initFixture {
+	t.Helper()
+	f := newInitFixture(t)
+	f.gh.sync = []func() (*config.Config, error){func() (*config.Config, error) {
+		cfg, _ := goodConfig()
+		cfg.Runners[0].Count = count
+		return cfg, nil
+	}}
+	if code, _, errOut := f.run("--org", "mylab"); code != exitOK {
+		t.Fatalf("初期設定の終了コード = %d (stderr: %s)", code, errOut)
+	}
+	f.markLoaded()
+	// ランナーの作業領域は 1 回目で作られたことにする (偽物のコマンドは作らない)
+	if err := os.Mkdir(f.layout.JobsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= count; i++ {
+		for _, p := range f.layout.JobAreaDirs(fmt.Sprintf("mac-mini-%d", i)) {
+			if err := os.Mkdir(p.Path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, name := range stale {
+		f.writeStalePlist(runnerLabelOf(name))
+	}
+	f.cmd.calls = nil
+	f.busyCalls = 0
+	return f
+}
+
+// writeStalePlist は、label の plist を前の版が置いた内容にする。
+func (f *initFixture) writeStalePlist(label string) {
+	f.t.Helper()
+	if err := os.WriteFile(f.layout.PlistPath(label), []byte("前の版の plist"), 0o644); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// 6 の段: 読み込み済みのランナーを入れ直す (動いているジョブが止まる) 直前に、エージェントの状態を読む (#152)。
+// ジョブを実行中か、状態が分からないランナーは置き直さず、名前を出して終了コード 1 で終わる。エージェントとほかのランナーは進める。
+func TestInitHoldsRunnerReplacement(t *testing.T) {
+	tests := []struct {
+		name    string
+		busy    []string
+		busyErr error
+		// held は置き直さないランナー。
+		held   []string
+		stderr []string
+	}{
+		{"ジョブを実行中", []string{"mac-mini-1"}, nil, []string{"mac-mini-1"},
+			[]string{"ジョブを実行中", "(mac-mini-1)", "ジョブが終わってから", "sudo pochi setup"}},
+		{"状態が分からない", nil, errors.New("connection refused"), []string{"mac-mini-1", "mac-mini-2"},
+			[]string{"connection refused", "(mac-mini-1, mac-mini-2)", "ジョブが終わってから", "sudo pochi setup"}},
+		{"ジョブを実行中でない", nil, nil, nil, nil},
+		{"ほかのマシンのランナーだけが実行中", []string{"other-1"}, nil, nil, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newInstalledFixture(t, 2, "mac-mini-1", "mac-mini-2")
+			f.writeStalePlist(agentLabel)
+			f.busy, f.busyErr = tt.busy, tt.busyErr
+			code, out, errOut := f.run("--org", "mylab")
+			want := exitOK
+			if len(tt.held) > 0 {
+				want = exitError
+			}
+			if code != want {
+				t.Fatalf("終了コード = %d、want %d (stderr: %s)", code, want, errOut)
+			}
+			if f.busyCalls != 1 {
+				t.Errorf("エージェントの状態を読んだ回数 = %d", f.busyCalls)
+			}
+			// エージェントは入れ直す (エージェント自身はジョブを持たない)
+			if !f.hasCall("launchctl bootout system/"+agentLabel) || !f.bootstrapped(agentLabel) {
+				t.Errorf("エージェントを入れ直していない: %q", f.cmd.mutations())
+			}
+			for _, name := range []string{"mac-mini-1", "mac-mini-2"} {
+				label := runnerLabelOf(name)
+				bootout := f.hasCall("launchctl bootout system/" + label)
+				data, err := os.ReadFile(f.layout.PlistPath(label))
+				if err != nil {
+					t.Fatal(err)
+				}
+				stale := string(data) == "前の版の plist"
+				if slices.Contains(tt.held, name) {
+					if bootout || !stale || f.bootstrapped(label) {
+						t.Errorf("%s を置き直した (bootout %v、plist が前の版のまま %v): %q", name, bootout, stale, f.cmd.mutations())
+					}
+				} else if !bootout || stale {
+					t.Errorf("%s を置き直していない (bootout %v、plist が前の版のまま %v): %q", name, bootout, stale, f.cmd.mutations())
+				}
+			}
+			for _, s := range tt.stderr {
+				check(t, "stderr", errOut, s)
+			}
+			if len(tt.held) > 0 && strings.Contains(out, "初期設定が終わりました") {
+				t.Errorf("置き直していないのに、終わったと表示した:\n%s", out)
+			}
+		})
+	}
+}
+
+// 置き直しが要らないとき (初めての導入・定義が同じ・エージェントだけが変わる) は、エージェントの状態を読まない。
+// エージェントが応答しなくても、エージェント単体の修復を止めない。
+func TestInitSkipsAgentStateWithoutRunnerReplacement(t *testing.T) {
+	unreachable := errors.New("connection refused")
+	t.Run("初めての導入", func(t *testing.T) {
+		f := newInitFixture(t)
+		f.busyErr = unreachable
+		if code, _, errOut := f.run("--org", "mylab"); code != exitOK {
+			t.Fatalf("終了コード = %d (stderr: %s)", code, errOut)
+		}
+		if f.busyCalls != 0 {
+			t.Errorf("エージェントの状態を %d 回読んだ", f.busyCalls)
+		}
+	})
+	t.Run("定義が同じ", func(t *testing.T) {
+		f := newInstalledFixture(t, 1)
+		f.busyErr = unreachable
+		if code, _, errOut := f.run("--org", "mylab"); code != exitOK {
+			t.Fatalf("終了コード = %d (stderr: %s)", code, errOut)
+		}
+		if f.busyCalls != 0 || f.hasCall("launchctl bootout") {
+			t.Errorf("エージェントの状態を %d 回読んだ / bootout した: %q", f.busyCalls, f.cmd.mutations())
+		}
+	})
+	t.Run("エージェントだけが変わる", func(t *testing.T) {
+		f := newInstalledFixture(t, 1)
+		f.writeStalePlist(agentLabel)
+		f.busyErr = unreachable
+		if code, _, errOut := f.run("--org", "mylab"); code != exitOK {
+			t.Fatalf("終了コード = %d (stderr: %s)", code, errOut)
+		}
+		if f.busyCalls != 0 || !f.hasCall("launchctl bootout system/"+agentLabel) {
+			t.Errorf("エージェントの状態を %d 回読んだ / エージェントを入れ直していない: %q", f.busyCalls, f.cmd.mutations())
+		}
+	})
 }
