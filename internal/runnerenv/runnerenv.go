@@ -6,8 +6,10 @@
 package runnerenv
 
 import (
+	"fmt"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -94,6 +96,37 @@ func Lookup(id ID) (Item, bool) {
 		}
 	}
 	return Item{}, false
+}
+
+// Targets は、setup が揃え、ジョブのユーザーで確かめる項目を返す: 「標準で提供」と、tools で選んだもの (Items の順)。
+// tools に選べない ID があれば誤り。
+func Targets(tools []ID) ([]Item, error) {
+	for _, id := range tools {
+		it, ok := Lookup(id)
+		if !ok {
+			return nil, fmt.Errorf("道具 %q を知らない (選べるのは %s)", id, strings.Join(selectable(), "・"))
+		}
+		if !it.Selectable() {
+			return nil, fmt.Errorf("道具 %q は選べない (選べるのは %s)", id, strings.Join(selectable(), "・"))
+		}
+	}
+	var items []Item
+	for _, it := range Items {
+		if it.Class == Standard || slices.Contains(tools, it.ID) {
+			items = append(items, it)
+		}
+	}
+	return items, nil
+}
+
+func selectable() []string {
+	var ids []string
+	for _, it := range Items {
+		if it.Selectable() {
+			ids = append(ids, string(it.ID))
+		}
+	}
+	return ids
 }
 
 // Find は、実行ファイル command を、PATH の書き方 (`:` 区切り) の path から探し、見つけた場所を返す。

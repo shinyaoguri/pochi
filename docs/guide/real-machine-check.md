@@ -27,23 +27,42 @@ go build -o pochi ./cmd/pochi
 sudo ./pochi setup --org <試験用の org>
 ```
 
-置く (1/3)・初期設定 (2/3)・確かめる (3/3) の段を続けて行う。1・2 の段で確かめることは、この節と次の節に分けて並べる。
+置く (1/4)・標準環境を揃える (2/4)・初期設定 (3/4)・確かめる (4/4) の段を続けて行う。1・4 の段はこの節、2 の段は「標準環境を揃える段」、3 の段は次の節に分けて並べる。
 
 - [ ] `ls -l /usr/local/bin/pochi` が `root wheel` で `-rwxr-xr-x`。`/usr/local/bin` が無かった Mac では、作られたディレクトリも `root wheel` で 755 `[0028]`
-- [ ] 3/3 の段が `_pochi` として動き、4 つの項目 (エージェント・設定の同期・ランナーの台数・GitHub への接続) が ✓ になる。
+- [ ] 4/4 の段が、まずランナーごとに `_pochirunner` として環境を確かめ (作業領域・キャッシュ・`_work`・`_work/_tool` への書き込み・Git・道具の起動が ✓)、
+  そのあと `_pochi` として動き、4 つの項目 (エージェント・設定の同期・ランナーの台数・GitHub への接続) が ✓ になる。
   登録したばかりのランナーが、既定の 5 分の中で online になる `[0039]`
 - [ ] もう一度 `sudo pochi setup` (`--org` なし) を実行すると、置く段は「変更はありません」、設定リポジトリに新しいコミットが入らず、
-  エージェントとランナーが起こし直されず (`ps -o lstart -p <pid>` が変わらない)、3/3 の段が ✓ で終わる `[0039]`
+  エージェントとランナーが起こし直されず (`ps -o lstart -p <pid>` が変わらない)、4/4 の段が ✓ で終わる `[0039]`
 - [ ] エージェントを止めた状態 (`sudo launchctl bootout system/io.github.shinyaoguri.pochi.agent`) で `sudo pochi setup --verify-timeout 30s` を実行すると、
-  初期設定の段がエージェントを入れ直し、3/3 の段が ✓ で終わる。止めたまま確かめる段だけ (`sudo -u _pochi pochi setup --verify-timeout 30s`) を実行すると、
+  初期設定の段がエージェントを入れ直し、4/4 の段が ✓ で終わる。止めたまま確かめる段だけ (`sudo -u _pochi pochi setup --verify-timeout 30s`) を実行すると、
   × の項目と再開の方法を表示して終了コード 1 で終わる `[0039]`
 - [ ] (リリースが出ていれば) [install.md](install.md) の「配布物を取る」のとおりに取った `pochi` が、Gatekeeper に止められずに動き、`pochi --version` がその版を出す `[0031]`
 - [ ] (`setup.sh` を添付したリリースが出ていれば) pochi の入っていない Mac で、[install.md](install.md) の「1 行で導入する」の 1 行から、
-  上と同じく 3/3 の段が ✓ で終わる。終わったあと `ls "${TMPDIR:-/tmp}" | grep pochi-setup` が何も出さない `[0039]`
+  上と同じく 4/4 の段が ✓ で終わる。終わったあと `ls "${TMPDIR:-/tmp}" | grep pochi-setup` が何も出さない `[0039]`
+
+### 標準環境を揃える段
+
+**Command Line Tools も Homebrew も入っていない Mac** で確かめる (pochi は別の Mac でビルドして持ち込むか、配布物を使う)。
+GUI に管理者としてログインし、その画面のターミナルから `sudo ./pochi setup --org <試験用の org>` を打つ。
+
+- [ ] 打つ前に `sudo ./pochi setup --org <試験用の org> --dry-run` が、Command Line Tools・Homebrew・gh・git-lfs・GNU tar・jq を「行うこと」に並べ、何も変えない `[0044]`
+- [ ] 2/4 の段が Apple のインストール画面を出し、入り終わるまで待って先へ進む (画面を出してから入り終わるまでの長さを記録する) `[0044]`
+- [ ] 画面でキャンセルすると、要る操作と「同じコマンドで続きから」を表示して終了コード 1 で止まり、初期設定の段に進まない。やり直すと画面がもう一度出る `[0044]`
+- [ ] SSH から打つと、画面を出さずに、GUI から打つよう表示して止まる。別の人が GUI にログインしているときも同じ `[0044]`
+- [ ] Homebrew が公式の pkg で入り、`ls -ld /opt/homebrew` の持ち主が `sudo` した管理者になる (`/var/tmp/.homebrew_pkg_user.plist` で持ち主を決めている)。
+  入れたあと、その plist が残っていない `[0044]`
+- [ ] gh・git-lfs・GNU tar・jq が `brew install` で入り、`brew list --versions` に出る。Homebrew 自身 (`brew --version`) は入れる前と同じ版のまま `[0044]`
+- [ ] 2 回目の `sudo pochi setup` では、2/4 の段が「揃っています」で終わり、`brew` を呼ばない (`brew list --versions` が変わらない) `[0044]`
+- [ ] 新しく入れる formula の依存に古いものがあるとき、Homebrew がその依存を上げたか (`brew list --versions` の前後を比べる)。上げたなら ADR に限界として書く `[0044]`
+- [ ] `sudo pochi setup --tools ffmpeg` で FFmpeg が入り、`/var/pochi/machine.json` の `tools` に残る。次の `sudo pochi setup` は `--tools` なしでも FFmpeg を確かめる。
+  `--tools tex` は TeX を入れず、入れ方を表示して止まる `[0044]`
+- [ ] `sudo pochi setup` を 2 つのターミナルで同時に打つと、後の方が「ほかの pochi setup が動いています」で何も変えずに止まる `[0044]`
 
 ## 2. 初期設定の段
 
-1 のコマンドの 2/3 の段 (`/usr/local/bin/pochi init --org <試験用の org>`) で確かめる。
+1 のコマンドの 3/4 の段 (`/usr/local/bin/pochi init --org <試験用の org>`) で確かめる。
 
 - [ ] `_pochi` と `_pochirunner` のユーザーが作られる: `dscl . -read /Users/_pochi UniqueID PrimaryGroupID NFSHomeDirectory UserShell IsHidden`
   (`_pochirunner` も同じ。ホームは `/var/pochi/runner-home`) `[0017]`・`[0036]`
@@ -154,6 +173,32 @@ curl -sN http://127.0.0.1:27624/v1/events
 - [ ] LaunchDaemon のエージェントに補助グループ `_pochirunner` が付き、`_pochirunner` の持ち物の受け口と印を読める
   (上の `busy` と、`runners[]` にランナーが出れば足りる)。読めなければ ACL に替える `[0036]`
 - [ ] 受け口のファイルが `_pochirunner:_pochirunner` で 660 になり、エージェントによる回転 (`.1` への rename) のあとも追記が続く `[0036]`
+
+### checkout と Git
+
+試験用のリポジトリに次のワークフローを置いて起こす。ランナーが Git の実体を使えないと、`actions/checkout` は REST API でファイルだけを取り、
+`.git` の無い作業ディレクトリになる (#103)。
+
+```yaml
+name: pochi-git
+on: workflow_dispatch
+jobs:
+  git:
+    runs-on: [self-hosted, macOS]
+    steps:
+      - uses: actions/checkout@v4
+      - run: git --version; command -v git gh git-lfs gtar jq
+      - run: git rev-parse --is-inside-work-tree
+      - run: echo pochi >> README.md && git diff --stat && git checkout -- README.md
+```
+
+- [ ] checkout のログに「The repository will be downloaded using the GitHub REST API」が出ない `[0044]`
+- [ ] `git rev-parse --is-inside-work-tree` が `true` を出す `[0044]`
+- [ ] `git diff --stat` が README.md の 1 行の差分を出す `[0044]`
+- [ ] `command -v` が gh・git-lfs・gtar・jq の場所を全部出す (どれもジョブの PATH の中) `[0044]`
+- [ ] 登録の前の確認: Command Line Tools を外した状態 (`sudo mv /Library/Developer/CommandLineTools /Library/Developer/CommandLineTools.off`) で `pochi.yaml` のランナーを 1 つ増やすと、
+  増やしたランナーは登録されず、エージェントのログ (`/Library/Logs/pochi/agent.log`) に「ジョブを受け取る前の確認に通らない」と Git の × が出る。
+  `sudo pochi setup` は 4/4 の段の `_pochirunner` の確認で × を出して終了コード 1 で終わる。戻すと (`mv` を逆に) 次のリコンサイルで登録される `[0044]`
 
 ### ランナーごとの作業領域
 
@@ -336,7 +381,7 @@ sudo pochi setup
 ```
 
 - [ ] `--dry-run` が、いまの版と最新の版を表示し、何も取得しない `[0039]`
-- [ ] 最新の版の配布物と `SHA256SUMS` を取って照合し、その版の setup に引き継いで、3/3 の段が ✓ で終わる。`pochi --version` が最新の版になり、`/tmp` に `pochi-setup-` の一時ディレクトリが残らない `[0039]`
+- [ ] 最新の版の配布物と `SHA256SUMS` を取って照合し、その版の setup に引き継いで、4/4 の段が ✓ で終わる。`pochi --version` が最新の版になり、`/tmp` に `pochi-setup-` の一時ディレクトリが残らない `[0039]`
 - [ ] もう一度 `sudo pochi setup` を実行すると「いまの版 … が最新です」と出て、取得せずに直す・確かめるとして終わる `[0039]`
 - [ ] `sudo pochi setup --version <古い版>` が、何も変えずに止まる。`--allow-downgrade` を付けると、その版に戻る `[0039]`
 - [ ] ランナーがジョブを実行している間の `sudo pochi setup` が、ランナーの名前を出して何も変えずに止まる `[0039]`

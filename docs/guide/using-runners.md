@@ -60,7 +60,9 @@ private リポジトリの Settings > Actions > General の **"Run workflows fro
 - **Homebrew と、その道具**。ジョブの `PATH` には `/opt/homebrew/bin` が入っているので、`brew install` したものはジョブから使えます
 - そのほか、ワークフローが前提にしているもの (TeX など)。`PATH` に無い場所に入るものは、ワークフローで `$GITHUB_PATH` に足します
 
-入れたら、ジョブと同じユーザーで動くかを確かめます。
+pochi は、ランナーを登録する前と `sudo pochi setup` の最後に、ジョブと同じユーザー・`HOME`・`PATH`・`TMPDIR` で、作業領域とキャッシュに書き込めること・
+Git で一時リポジトリの差分を取れること・「標準で提供」と選んだ道具が起動できることを確かめます。どれかが通らないランナーは登録せず、setup は失敗で終わります
+([ADR-0044](../decisions/0044-runner-environment-provisioning.md))。そのほかの道具を手で入れたら、ジョブと同じユーザーで動くかを確かめます。
 
 ```bash
 sudo -u _pochirunner -H git --version

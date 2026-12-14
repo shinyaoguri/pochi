@@ -19,6 +19,7 @@ import (
 	"github.com/shinyaoguri/pochi/internal/envsetup"
 	"github.com/shinyaoguri/pochi/internal/host"
 	"github.com/shinyaoguri/pochi/internal/machine"
+	"github.com/shinyaoguri/pochi/internal/runner"
 	"github.com/shinyaoguri/pochi/internal/runnerenv"
 	"github.com/shinyaoguri/pochi/internal/service"
 )
@@ -52,6 +53,8 @@ type setupDeps struct {
 	runBinary func(ctx context.Context, argv []string, stdout, stderr io.Writer) error
 	// runAs は argv を別のユーザーとして実行する (init_exec_unix.go の execAs)。確かめる段に使う。
 	runAs func(ctx context.Context, username string, argv []string, stdout, stderr io.Writer) error
+	// runners は、この Mac に置いたランナーの名前を返す (runner.Manager.List)。確かめる段で、ジョブのユーザーとして確かめる。
+	runners func() ([]string, error)
 	// check は、隠しユーザーの段で動作を確かめるところ (setup_check.go)。
 	check setupCheckDeps
 	// fetch は、適用する版を決め、違う版なら取得して引き継ぐところ (setup_fetch.go)。
@@ -91,8 +94,16 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 		},
 		runBinary: runInteractive,
 		runAs:     execAs(layout),
-		check:     newSetupCheckDeps(layout),
-		fetch:     newSetupFetchDeps(),
+		runners: func() ([]string, error) {
+			list, err := (&runner.Manager{Layout: layout}).List()
+			var names []string
+			for _, inst := range list {
+				names = append(names, inst.Name)
+			}
+			return names, err
+		},
+		check: newSetupCheckDeps(layout),
+		fetch: newSetupFetchDeps(),
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -117,7 +128,9 @@ const setupUsage = `pochi setup — この Mac を organization のランナー�
                  署名付き pkg で入れ、ほかは Homebrew の持ち主 (sudo した管理者) として brew install する。
                  揃わなければ、要る操作を表示して止まる (初期設定には進まない)
   3. 初期設定:   置いた pochi で pochi init を行う (GitHub App・設定リポジトリ・隠しユーザー・ランナー・LaunchDaemon)
-  4. 確かめる:   エージェントの応答・設定の同期・設定どおりのランナーが GitHub に接続したことを、期限まで待って確かめる。
+  4. 確かめる:   置いたランナーごとに、ジョブのユーザー (_pochirunner) として実際の HOME・PATH で、作業領域とキャッシュに
+                 書き込めること・Git で一時リポジトリの差分を取れること・選んだ道具が起動できることを確かめる。
+                 そのあと、エージェントの応答・設定の同期・設定どおりのランナーが GitHub に接続したことを、期限まで待って確かめる。
                  確かめられなければ、未確認の項目を表示して失敗で終わる
 sudo を付けずに実行するか --dry-run を付けると、行う操作を表示するだけで何も変えない (版を変えるときは、取得もしない)。
 
@@ -312,6 +325,13 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 	}
 
 	fmt.Fprintf(stdout, "\n== setup 4/4. 動作を確かめる (%s として。最長 %s)\n", layout.User, *verifyTimeout)
+	if err := probeRunners(ctx, deps, tools, stdout, stderr); err != nil {
+		fmt.Fprintf(stderr, `
+pochi setup: ランナーがジョブを受け取れる環境か確かめられませんでした (%v)。
+上の × と ? の項目を直してから、同じコマンドをやり直してください (道具が足りなければ、2 の段が揃えます)
+`, err)
+		return exitError
+	}
 	checkArgs := []string{layout.BinPath, "setup", "--verify-timeout", verifyTimeout.String()}
 	if err := deps.runAs(ctx, layout.User, checkArgs, stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "\npochi setup: 動作を確かめられませんでした (%v)。上の表示に従って直してから、同じコマンドをやり直してください\n", err)
@@ -323,6 +343,35 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
   これからの変更:    設定リポジトリの pochi.yaml を PR で直す
 `)
 	return exitOK
+}
+
+// probeRunners は、置いてあるランナーごとに、ジョブのユーザーとして `pochi runner-user probe` を起こし、
+// 実際の HOME・PATH・TMPDIR で書き込み・Git・道具の起動を確かめる (docs/decisions/0044)。
+// 新しく作るランナーは AddLocal が登録の前に同じことを確かめるので、ここで見るのは前からあるランナーのため。
+// 起こすのは root の setup だけで、sudoers には足さない (エージェントからは呼べない)。
+func probeRunners(ctx context.Context, deps setupDeps, tools []runnerenv.ID, stdout, stderr io.Writer) error {
+	names, err := deps.runners()
+	if err != nil {
+		return err
+	}
+	var failed []string
+	for _, name := range names {
+		fmt.Fprintf(stdout, "ランナー %s の環境 (%s として):\n", name, deps.layout.RunnerUser)
+		argv := []string{deps.layout.BinPath, "runner-user", "probe", name}
+		for _, id := range tools {
+			argv = append(argv, string(id))
+		}
+		if err := deps.runAs(ctx, deps.layout.RunnerUser, argv, stdout, stderr); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			failed = append(failed, name)
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("通らなかったランナー: %s", strings.Join(failed, ", "))
+	}
+	return nil
 }
 
 // saveTools は、選んだ道具をマシン側の設定に残す。同じなら書かない。
@@ -370,7 +419,7 @@ func setupPlan(ctx context.Context, deps setupDeps, initArgs []string, envReq en
 		fmt.Fprintf(stderr, "pochi setup: 初期設定の計画を表示できません (%v)\n", err)
 		return exitError
 	}
-	fmt.Fprintf(stdout, "\n== setup 4/4. 動作を確かめる\n%s として、エージェントの応答・設定の同期・ランナーが GitHub に接続したことを確かめます\n", deps.layout.User)
+	fmt.Fprintf(stdout, "\n== setup 4/4. 動作を確かめる\n%s として、置いたランナーごとに作業領域・キャッシュへの書き込み・Git・道具の起動を確かめ、\n%s として、エージェントの応答・設定の同期・ランナーが GitHub に接続したことを確かめます\n", deps.layout.RunnerUser, deps.layout.User)
 	if dryRun {
 		return exitOK
 	}

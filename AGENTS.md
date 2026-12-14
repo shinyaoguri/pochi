@@ -82,7 +82,7 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `cmd/pochi/init.go` — `pochi init` ([0025](docs/decisions/0025-init-and-machine-settings.md))。root で通して動かし、`_pochi` の段は同じコマンドを起こし直す。
   段を足すときは「済んでいるかを先に確かめる」形を保つ。`machineTokens` は、エージェントがマシン側の設定からトークンの取得元を作るのにも使う
 - `cmd/pochi/setup.go`・`setup_check.go` — `pochi setup` ([0039](docs/decisions/0039-setup-as-single-entry.md))。install を同じプロセスで、標準環境を揃える段 (`setup_env.go`。[0044](docs/decisions/0044-runner-environment-provisioning.md)) を同じプロセスで、init を置いた `/usr/local/bin/pochi` の子プロセスで行い、
-  確かめる段は `_pochi` として同じコマンドを起こし直す (エージェントの版・同期のリビジョン・ランナーの台数・GitHub での online)。新しい判定は持たず、段の判定は install と init に任せる。
+  確かめる段は、置いたランナーごとに `_pochirunner` として `pochi runner-user probe` を起こしてから、`_pochi` として同じコマンドを起こし直す (エージェントの版・同期のリビジョン・ランナーの台数・GitHub での online)。新しい判定は持たず、段の判定は install と init に任せる。
   その前の「版を確かめる」段 (`setup_fetch.go`) は、適用する版が自分と違えば、その版の配布物を取って確かめ、その版の `pochi setup` に `--version` を付けて引き継ぐ
 - `internal/dist/` — pochi 自身の配布物 (GitHub Releases の `pochi-macos-arm64.tar.gz` と `SHA256SUMS`) を調べ、取って照合し、`pochi` を取り出す ([0039](docs/decisions/0039-setup-as-single-entry.md))。
   失敗は `ErrUnavailable`・`ErrNotFound`・`ErrBroken` で見分ける。配布物の名前は `scripts/build-release.sh` と一致させる
@@ -142,14 +142,19 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `internal/envsetup/` — `pochi setup` の 2 の段で、標準環境の足りないものを揃える ([0044](docs/decisions/0044-runner-environment-provisioning.md))。調べる (`Inspect`・`Plan`) と揃える (`Apply`) を分け、マシンに触るのは `Machine` の向こうだけ
   (実物は `cmd/pochi/setup_env.go`)。インストール元は Apple のインストール画面・Homebrew の公式の署名付き pkg (`HomebrewTeamID` で署名者を確かめる)・`runnerenv` の表にある formula と cask だけ。
   brew は Homebrew の持ち主 (= sudo した管理者) として動かし、root では動かさない。入っているものは版も設定も変えない
+- `internal/envprobe/` — ランナーがジョブを受け取れる環境かを、ジョブと同じ HOME・PATH・TMPDIR で確かめる ([0044](docs/decisions/0044-runner-environment-provisioning.md)): 作業領域とキャッシュへの書き込み・
+  Git の一時リポジトリでの差分 (2.18 以上)・道具の起動 (`VersionArgs`)。結果は項目ごとに OK・失敗・未確認で、どれか 1 つでも OK でなければ通さない。
+  `runnerenv` の項目に `Commands` を足したら、`VersionArgs` にも足す (テストが確かめる)
 - `internal/workflowcheck/` — 移す前のワークフローの静的な診断 (`pochi doctor --workflows`。[0042](docs/decisions/0042-workflow-static-diagnosis.md))。リポジトリのファイルを読むだけで、何も実行しない。
   ワークフローの YAML を読む部分集合のパーサー (`yaml.go`)・`run` からコマンドを取り出す部分 (`shell.go`)・`if:` を macOS・ARM64 として評価する部分 (`expr.go`)・アクションとコマンドの知識 (`rules.go`。分類の正本は `internal/runnerenv`) を持つ。
   YAML のパーサーは `internal/config` のものとは別で、ほかの用途には使わない。読む範囲を変えるときは、ADR の「読む」「誤りにする」とテストを一緒に直す。
   結果に `run` の中身や `with` の値を出さない (テストが確かめる)。表示は `cmd/pochi/doctor_workflows.go`
 - `internal/runner/` — actions/runner の取得・検証・展開と、organization への登録・削除 (`pochi runner`。[0020](docs/decisions/0020-runner-install-and-registration.md))。
   トークンは `_pochi` が取り、ディレクトリを触る部分 (`AddLocal`・`RemoveLocal`) は `Switcher` 越しに `_pochirunner` として動かす (`switch.go`。[0036](docs/decisions/0036-separate-runner-user.md))。
-  pochi が作ったディレクトリには印を置く
-- `cmd/pochi/runner_user.go` — 隠しサブコマンド `pochi runner-user add|remove|forget`。`_pochirunner` としてだけ動き、トークンは標準入力で受け取る。
+  pochi が作ったディレクトリには印を置く。`AddLocal` は、登録 (`config.sh`) の前に `Manager.Probe` (`envprobe`) で確かめ、通らなければ作りかけを消して登録しない。
+  `Probe` が無ければ登録しない (確かめずに通さない)。選んだ道具は `Manager.Tools` (マシン側の設定の `tools`) で、`AddRequest` で `_pochirunner` へ渡す
+- `cmd/pochi/runner_user.go` — 隠しサブコマンド `pochi runner-user add|remove|forget|probe`。`_pochirunner` としてだけ動き、トークンは標準入力で受け取る。
+  `probe` は root の `pochi setup` だけが起こすもので、sudoers には載せない (エージェントから呼べない)。
   引数の形を変えるときは、sudoers の規則 (`internal/service/sudoers.go`) と `SudoRunnerUser` の検査を一緒に直す
 - テストは対象と同じディレクトリの `_test.go`
 - `renderer/` — 標準 renderer ([renderer.md](docs/design/renderer.md)・[0027](docs/decisions/0027-renderer-host-and-layer-plugins.md))。

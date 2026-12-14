@@ -11,7 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shinyaoguri/pochi/internal/envprobe"
 	"github.com/shinyaoguri/pochi/internal/jobhook"
+	"github.com/shinyaoguri/pochi/internal/runnerenv"
 )
 
 // fakeSwitcher は、ランナーのユーザーに切り替える代わりに、同じ置き場の別の Manager (子) で `pochi runner-user` の本体を動かす。
@@ -41,7 +43,7 @@ func (s *fakeSwitcher) Run(ctx context.Context, args []string, stdin []byte) ([]
 		if err != nil {
 			return nil, err
 		}
-		inst, err := s.child.AddLocal(ctx, req.Spec(), req.Token)
+		inst, err := s.child.AddLocal(ctx, req.Spec(), req.Token, req.Tools)
 		if err != nil {
 			return nil, err
 		}
@@ -214,5 +216,25 @@ func TestReadToken(t *testing.T) {
 		if _, err := ReadToken(strings.NewReader(in)); err == nil {
 			t.Errorf("ReadToken(%q): 受け付けた", in)
 		}
+	}
+}
+
+// 選んだ道具は、標準入力の指定でランナーのユーザーの側へ渡す (確かめる項目に入る)。
+func TestAddSwitchPassesTools(t *testing.T) {
+	m, sw, _, _ := newSwitchManager(t)
+	m.Tools = []string{"ffmpeg"}
+	var got []string
+	sw.child.Probe = func(ctx context.Context, env envprobe.Env, items []runnerenv.Item) envprobe.Result {
+		for _, it := range items {
+			got = append(got, string(it.ID))
+		}
+		return okProbe(ctx, env, items)
+	}
+	mustAdd(t, m, testSpec())
+	if !slices.Contains(got, "ffmpeg") {
+		t.Errorf("確かめる項目に選んだ道具が無い: %v", got)
+	}
+	if !strings.Contains(string(sw.stdin[0]), `"tools":["ffmpeg"]`) {
+		t.Errorf("標準入力 = %s", sw.stdin[0])
 	}
 }

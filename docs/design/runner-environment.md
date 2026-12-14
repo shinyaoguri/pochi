@@ -107,6 +107,9 @@ job() { sudo -u _pochirunner -H env PATH=/opt/homebrew/bin:/opt/homebrew/sbin:/u
 
 `brew` と `brew-cask` は、Homebrew の持ち主 (sudo した管理者) として動かし、root では動かさない。Homebrew の持ち主が別の管理者なら、その人が打つコマンドを示して止まる。
 
+揃えたあと、ランナーを登録する前と setup の最後に、ジョブのユーザー (`_pochirunner`) とジョブの `HOME`・`PATH`・`TMPDIR` で、
+「標準で提供」と選んだ項目の実行ファイル (`internal/runnerenv` の `Commands`。上の表の「確認方法」と同じもの) が起動できることを確かめる。通らないランナーは登録しない。
+
 ## Node.js・Python・Go を事前に入れるか
 
 - **JavaScript のアクション** (`uses:` で使うもの) は、actions/runner が同梱する Node.js で動くので、Mac に Node.js は要らない

@@ -3,7 +3,7 @@
 ## 状態
 
 採用 (2026-12-14)。経緯は #132。[0041](0041-runner-standard-environment.md) の「標準で提供」を、管理者の手作業から `pochi setup` の段に移す。
-揃える段 (`internal/envsetup`) は #132 の 1 本目で、ジョブのユーザーでの確認は 2 本目で入れる。
+揃える段 (`internal/envsetup`) は #132 の 1 本目 (#171)、ジョブのユーザーでの確認 (`internal/envprobe`) は 2 本目で入れた。
 **実機ではまだ確かめていない** (「まだ確かめていないこと」)
 
 ## 文脈
@@ -74,7 +74,10 @@ root として動く setup は、終わるまで `/var/run/pochi-setup.lock` の
 - 新しいランナーは、`runner.Manager.AddLocal` で、展開のあと、登録 (`config.sh`) の前に、`_pochirunner` と実際の HOME・PATH・TMPDIR
   (`service.Layout.RunnerJob` の環境) で確かめる。失敗・未確認なら作りかけを消して登録しない。`runner-user add` の中で動くので、init からもエージェントのリコンサイルからも
   同じ確認を通り、sudoers は変えない
-- 既にあるランナーは、setup の確かめる段で、root が `_pochirunner` に切り替えて確かめる (エージェントからは呼べない隠しサブコマンド)
+- 既にあるランナーは、setup の確かめる段 (4/4) で、`_pochi` としての確認の前に、root が `_pochirunner` に切り替えて `pochi runner-user probe <名前> [道具...]` を起こす。
+  sudoers には足さないので、エージェントからは呼べない。通らないランナーが 1 つでもあれば、全部を見てから setup を失敗で終える
+- 子プロセスへ渡す環境は `service.Layout.RunnerJob(名前, ディレクトリ).Environment` (LaunchDaemon の正本) から取り、ジョブの PATH の中に実行ファイルが無い道具は、起こさずに失敗にする
+  (`runnerenv.Find`。`stat` だけで探し、空の要素や相対の要素は飛ばす)
 - 確かめるのは、作業領域とキャッシュに書けること、Git の一時リポジトリを作って差分を取れること (Git は 2.18 以上。`actions/checkout` の下限)、
   「標準で提供」と選んだ道具が起動できること。どれも必須
 
@@ -93,7 +96,9 @@ root として動く setup は、終わるまで `/var/run/pochi-setup.lock` の
 - SSH から打ったとき・別の人が GUI にいるときに、画面を出さずに止まり、GUI からのやり直しで続くこと
 - `/var/tmp/.homebrew_pkg_user.plist` で、Homebrew の持ち主が `SUDO_USER` になること (Homebrew の pkg の postinstall はそう読む)
 - 新しく入れる formula の依存に古いものがあるとき、Homebrew が依存を上げるか (上げるなら、既にある版を変えないという約束の限界として残す)
-- 手順と記録は [real-machine-check.md](../guide/real-machine-check.md)
+- 新しい Mac のジョブで、`actions/checkout` のあとの `git rev-parse --is-inside-work-tree` が `true`、`git diff` が差分を出すこと
+- Command Line Tools を外した Mac で、増やしたランナーが登録されず、setup の 4/4 の段が × で終わること
+- 手順と記録は [real-machine-check.md](../guide/real-machine-check.md) の「標準環境を揃える段」と「checkout と Git」
 
 ## 影響
 

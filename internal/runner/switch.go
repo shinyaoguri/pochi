@@ -27,6 +27,9 @@ const (
 	SwitchAdd    = "add"
 	SwitchRemove = "remove"
 	SwitchForget = "forget"
+	// SwitchProbe は `runner-user probe <名前> [道具...]`。ランナーのジョブの環境を確かめる (docs/decisions/0044)。
+	// root の pochi setup だけが起こす。sudoers には足さない (エージェントからは呼べない)。
+	SwitchProbe = "probe"
 )
 
 // AddRequest は `pochi runner-user add` に標準入力で渡す、作るランナーの指定と登録トークン。
@@ -36,6 +39,8 @@ type AddRequest struct {
 	Group     string   `json:"group"`
 	Labels    []string `json:"labels"`
 	Token     string   `json:"token"`
+	// Tools は管理者が選んだ道具 (マシン側の設定の tools)。登録の前の確認で、標準の道具に加えて起動を確かめる。
+	Tools []string `json:"tools,omitempty"`
 }
 
 // Spec は r のランナーの指定。
@@ -73,7 +78,7 @@ func ReadToken(r io.Reader) (string, error) {
 // switchAdd は、ランナーのユーザーとして AddLocal を行い、作ったランナーの名前を返す。
 func (m *Manager) switchAdd(ctx context.Context, spec Spec, token string) (string, error) {
 	data, err := json.Marshal(AddRequest{
-		MachineID: spec.MachineID, Scope: string(spec.Scope), Group: spec.Group, Labels: spec.Labels, Token: token,
+		MachineID: spec.MachineID, Scope: string(spec.Scope), Group: spec.Group, Labels: spec.Labels, Token: token, Tools: m.Tools,
 	})
 	if err != nil {
 		return "", err

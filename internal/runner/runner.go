@@ -25,8 +25,10 @@ import (
 	"time"
 
 	"github.com/shinyaoguri/pochi/internal/config"
+	"github.com/shinyaoguri/pochi/internal/envprobe"
 	"github.com/shinyaoguri/pochi/internal/ghauth"
 	"github.com/shinyaoguri/pochi/internal/jobhook"
+	"github.com/shinyaoguri/pochi/internal/runnerenv"
 	"github.com/shinyaoguri/pochi/internal/service"
 )
 
@@ -66,6 +68,40 @@ type Manager struct {
 	ReleaseURL string
 	// Platform は配布物のプラットフォーム (osx-arm64)。空なら DefaultPlatform。
 	Platform string
+	// Tools は、管理者が選んだ道具 (マシン側の設定の tools。docs/decisions/0044)。新しいランナーの確認で、標準の道具に加えて起動を確かめる。
+	// ランナーのユーザーとして導入するときは、AddRequest で渡す。
+	Tools []string
+	// Probe は、新しいランナーを登録する前に、ジョブの環境を確かめる (envprobe.Probe)。AddLocal が使う。
+	// nil なら AddLocal は登録しない (確かめずにジョブを受け取らせない)。
+	Probe func(ctx context.Context, env envprobe.Env, items []runnerenv.Item) envprobe.Result
+}
+
+// LiveProbe は、実機で確かめる Probe (呼んだプロセスのユーザーで、子プロセスを実際に起こす)。
+func LiveProbe(ctx context.Context, env envprobe.Env, items []runnerenv.Item) envprobe.Result {
+	return envprobe.Probe(ctx, env, items, envprobe.ExecRunner{})
+}
+
+// ProbeEnv は、name のランナー (dir に置いたもの) のジョブの環境。LaunchDaemon に渡す環境 (service.Layout.RunnerJob) と同じ値にする。
+func ProbeEnv(l service.Layout, name, dir string) (envprobe.Env, error) {
+	job, err := l.RunnerJob(name, dir)
+	if err != nil {
+		return envprobe.Env{}, err
+	}
+	var environ []string
+	for k, v := range job.Environment {
+		environ = append(environ, k+"="+v)
+	}
+	sort.Strings(environ)
+	return envprobe.Env{Environ: environ, Work: filepath.Join(dir, WorkDirName)}, nil
+}
+
+// ProbeTargets は、確かめる項目 (標準の道具と、選んだ道具) を返す。選べない ID があれば誤り。
+func ProbeTargets(tools []string) ([]runnerenv.Item, error) {
+	ids := make([]runnerenv.ID, 0, len(tools))
+	for _, t := range tools {
+		ids = append(ids, runnerenv.ID(t))
+	}
+	return runnerenv.Targets(ids)
 }
 
 func (m *Manager) httpClient() *http.Client {
@@ -165,7 +201,7 @@ func (m *Manager) Add(ctx context.Context, spec Spec) (Instance, error) {
 		return Instance{}, fmt.Errorf("runner: job hooks を置けない: %w", err)
 	}
 	if m.AsRunner == nil {
-		return m.AddLocal(ctx, spec, token)
+		return m.AddLocal(ctx, spec, token, m.Tools)
 	}
 	name, err := m.switchAdd(ctx, spec, token)
 	if err != nil {
@@ -184,10 +220,20 @@ func InstallHooks(l service.Layout) error {
 
 // AddLocal は Add のうち、ランナーのユーザーとして行う部分: 取得・展開・登録。token は登録トークン。
 // `pochi runner-user add` が、ランナーのユーザーとして呼ぶ。
-func (m *Manager) AddLocal(ctx context.Context, spec Spec, token string) (Instance, error) {
+//
+// 登録の前に、ジョブと同じ環境で確かめる (m.Probe。docs/decisions/0044)。tools は管理者が選んだ道具で、標準の道具に加えて起動を確かめる。
+// 確かめられなければ、作りかけを消して登録しない (ジョブを受け取らせない)。
+func (m *Manager) AddLocal(ctx context.Context, spec Spec, token string, tools []string) (Instance, error) {
 	spec = spec.withDefaults()
 	if err := spec.Validate(); err != nil {
 		return Instance{}, err
+	}
+	items, err := ProbeTargets(tools)
+	if err != nil {
+		return Instance{}, fmt.Errorf("runner: 選んだ道具: %w", err)
+	}
+	if m.Probe == nil {
+		return Instance{}, errors.New("runner: ジョブの環境を確かめる手段が無い (確かめずには登録しない)")
 	}
 	if m.Cmd == nil {
 		return Instance{}, errors.New("runner: コマンドの実行先が無い")
@@ -217,7 +263,7 @@ func (m *Manager) AddLocal(ctx context.Context, spec Spec, token string) (Instan
 	// 作業領域は登録 (config.sh) より先に作る。config.sh も LaunchDaemon と同じ HOME で動かす (command)
 	err = m.prepareJobArea(inst.Name)
 	if err == nil {
-		err = m.install(ctx, archive, inst, token)
+		err = m.install(ctx, archive, inst, token, items)
 	}
 	if err != nil {
 		// 作りかけを残さない。消せなかったときは、印があれば Remove で片付けられる
@@ -237,12 +283,20 @@ func (m *Manager) AddLocal(ctx context.Context, spec Spec, token string) (Instan
 }
 
 // install は、確保したディレクトリに展開し、pochi のファイルを置いて、登録する。
-func (m *Manager) install(ctx context.Context, archive string, inst Instance, token string) error {
+func (m *Manager) install(ctx context.Context, archive string, inst Instance, token string, items []runnerenv.Item) error {
 	if err := extract(archive, inst.Dir); err != nil {
 		return err
 	}
 	if err := m.provision(inst); err != nil {
 		return err
+	}
+	// 登録すると、LaunchDaemon を置いた時点でジョブを受け取り始める。その前に、ジョブと同じ HOME・PATH・TMPDIR で確かめる
+	env, err := ProbeEnv(m.Layout, inst.Name, inst.Dir)
+	if err != nil {
+		return err
+	}
+	if res := m.Probe(ctx, env, items); !res.OK() {
+		return fmt.Errorf("runner: %s はジョブを受け取る前の確認に通らないので、登録しない (sudo pochi setup で標準環境を揃えてから、やり直す):\n%s", inst.Name, res)
 	}
 	cmd, err := m.RegisterCommand(inst, token)
 	if err != nil {

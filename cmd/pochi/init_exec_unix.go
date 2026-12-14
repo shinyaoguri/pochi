@@ -47,6 +47,12 @@ func execAs(layout service.Layout) func(ctx context.Context, username string, ar
 		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: groups}}
 		cmd.Dir = layout.HomeDir
 		cmd.Env = jobEnv(layout, argv[0])
+		if username == layout.RunnerUser {
+			// ジョブのユーザーは、エージェントのホームに入れない。自分のアカウントのホームで動かす
+			// (確かめる環境は、子プロセスへ渡すときに envprobe が LaunchDaemon と同じ値にする)
+			cmd.Dir = layout.RunnerHomeDir
+			cmd.Env = []string{"HOME=" + layout.RunnerHomeDir, "USER=" + username, "LOGNAME=" + username, "PATH=" + service.JobPath()}
+		}
 		cmd.Stdout, cmd.Stderr = stdout, stderr
 		return cmd.Run()
 	}

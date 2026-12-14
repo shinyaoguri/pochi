@@ -207,9 +207,11 @@ func newWiring(deps agentDeps, m machine.Machine, model *state.Model, logger *lo
 		runners = deps.runners(w.auth)
 	} else {
 		// ランナーのディレクトリを触る操作は、ランナーのユーザーとして sudo で行う (docs/decisions/0036)
+		// 選んだ道具は、新しいランナーを登録する前の確認で起動を確かめる (docs/decisions/0044)
 		runners = &runner.Manager{
 			Layout: layout, Tokens: w.auth, APIBaseURL: deps.apiBaseURL,
 			AsRunner: &reconcile.SudoRunnerUser{RunnerUser: layout.RunnerUser, Pochi: bin},
+			Tools:    m.Tools,
 		}
 	}
 	services := deps.services

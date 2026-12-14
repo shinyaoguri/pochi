@@ -112,6 +112,8 @@ func TestSudoersContent(t *testing.T) {
 		"runner-user remove ../x-1",
 		"runner-user forget Mac-1",
 		"runner-user list",
+		// 環境の確認は root の pochi setup だけが起こす (docs/decisions/0044)。エージェントからは呼べない
+		"runner-user probe mac-mini-1-1",
 		"runner add",
 		"service install runner/mac-mini-1-1",
 		"agent",

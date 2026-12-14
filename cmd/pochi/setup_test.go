@@ -42,6 +42,9 @@ type setupFixture struct {
 	// envReqs は標準環境の段への指示。trace なら、鍵・標準環境・保存も calls に残す (段の並びを見るテスト用)。
 	envReqs []envRequest
 	trace   bool
+	// runnerNames は置いてあるランナー。probeErr は、ジョブのユーザーとしての確認の結果。
+	runnerNames []string
+	probeErr    error
 }
 
 func (f *setupFixture) record(call string) {
@@ -54,6 +57,7 @@ func newSetupFixture() *setupFixture {
 	f := &setupFixture{savedErr: fmt.Errorf("%w: machine.json", machine.ErrNotInitialized)}
 	layout := service.Layout{
 		User:          "_pochi",
+		RunnerUser:    "_pochirunner",
 		BinPath:       "/usr/local/bin/pochi",
 		MachineFile:   "/var/pochi/machine.json",
 		SetupLockFile: "/var/run/pochi-setup.lock",
@@ -100,8 +104,12 @@ func newSetupFixture() *setupFixture {
 		},
 		runAs: func(_ context.Context, user string, argv []string, _, _ io.Writer) error {
 			f.calls = append(f.calls, "as "+user+" "+strings.Join(argv, " "))
+			if user == layout.RunnerUser {
+				return f.probeErr
+			}
 			return f.asErr
 		},
+		runners: func() ([]string, error) { return f.runnerNames, nil },
 	}
 	return f
 }
@@ -602,4 +610,62 @@ func TestSetupPlanShowsEnv(t *testing.T) {
 		t.Errorf("終了コード = %d、段 = %q", code, f.calls)
 	}
 	check(t, "stdout", stdout, "== setup 2/4. ランナーの標準環境を揃える (計画)")
+}
+
+// 確かめる段: 置いてあるランナーごとに、ジョブのユーザーとして選んだ道具まで確かめてから、_pochi として確かめる。
+func TestSetupProbesRunners(t *testing.T) {
+	f := newSetupFixture()
+	f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", Tools: []string{"ffmpeg"}}, nil
+	f.runnerNames = []string{"mac-1-1", "mac-1-2"}
+	code, stdout, stderr := f.setup()
+	if code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+	}
+	want := []string{
+		"install",
+		"run /usr/local/bin/pochi init --org mylab",
+		"as _pochirunner /usr/local/bin/pochi runner-user probe mac-1-1 ffmpeg",
+		"as _pochirunner /usr/local/bin/pochi runner-user probe mac-1-2 ffmpeg",
+		"as _pochi /usr/local/bin/pochi setup --verify-timeout 5m0s",
+	}
+	if !slices.Equal(f.calls, want) {
+		t.Errorf("段が違う:\n got %q\nwant %q", f.calls, want)
+	}
+	check(t, "stdout", stdout, "ランナー mac-1-2 の環境 (_pochirunner として)")
+}
+
+// ジョブのユーザーとしての確認に通らなければ、完了にしない (_pochi の確認にも進まない)。全部のランナーを見てから止まる。
+func TestSetupStopsWhenProbeFails(t *testing.T) {
+	f := newSetupFixture()
+	f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab"}, nil
+	f.runnerNames = []string{"mac-1-1", "mac-1-2"}
+	f.probeErr = errors.New("exit status 1")
+	code, stdout, stderr := f.setup()
+	if code != exitError {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+	}
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "as _pochi ") {
+			t.Errorf("確認に通らないのに先へ進んだ: %q", c)
+		}
+	}
+	if n := len(f.calls); n < 2 || !strings.Contains(f.calls[n-1], "probe mac-1-2") {
+		t.Errorf("全部のランナーを見ていない: %q", f.calls)
+	}
+	check(t, "stderr", stderr, "通らなかったランナー: mac-1-1, mac-1-2")
+	if strings.Contains(stdout, "セットアップが終わりました") {
+		t.Error("完了と表示した")
+	}
+}
+
+// ランナーの置き場を読めなければ、確かめられないので完了にしない。
+func TestSetupStopsWhenRunnersUnreadable(t *testing.T) {
+	f := newSetupFixture()
+	f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab"}, nil
+	f.deps.runners = func() ([]string, error) { return nil, errors.New("runner: ランナーの置き場を読めない") }
+	code, _, stderr := f.setup()
+	if code != exitError {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+	}
+	check(t, "stderr", stderr, "ランナーの置き場を読めない")
 }

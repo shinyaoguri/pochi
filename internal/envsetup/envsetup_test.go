@@ -450,7 +450,7 @@ func TestParseTools(t *testing.T) {
 			t.Errorf("ParseTools(%q) が通った", bad)
 		}
 	}
-	items, err := Targets([]runnerenv.ID{"tex"})
+	items, err := runnerenv.Targets([]runnerenv.ID{"tex"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/shinyaoguri/pochi/internal/config"
 	"github.com/shinyaoguri/pochi/internal/ghauth"
+	"github.com/shinyaoguri/pochi/internal/machine"
 	"github.com/shinyaoguri/pochi/internal/reconcile"
 	"github.com/shinyaoguri/pochi/internal/runner"
 	"github.com/shinyaoguri/pochi/internal/service"
@@ -88,14 +89,20 @@ func openRunnerManager(layout service.Layout) func(context.Context, runnerAuth) 
 		}
 		// ランナーのユーザーを分ける前の置き方 (ランナーが自分の持ち物) なら、切り替えずに自分で行う。
 		// その置き方から入れ直すための pochi uninstall が、登録を解除できるように (docs/decisions/0036)
+		// 選んだ道具は、新しいランナーを登録する前の確認で起動を確かめる (docs/decisions/0044)
+		var tools []string
+		if m, err := machine.Load(layout.MachineFile); err == nil {
+			tools = m.Tools
+		}
 		if legacy, err := legacyRunnersDir(layout); err == nil && legacy {
-			return &runner.Manager{Layout: layout, Tokens: tokens, Cmd: runner.ExecCommander{}}, nil
+			return &runner.Manager{Layout: layout, Tokens: tokens, Cmd: runner.ExecCommander{}, Probe: runner.LiveProbe, Tools: tools}, nil
 		}
 		// ランナーのディレクトリを触る操作は、ランナーのユーザーとして sudo で行う (docs/decisions/0036)。
 		// sudoers の規則が許すのは pochi install が置いたバイナリなので、そのパスで呼ぶ
 		return &runner.Manager{
 			Layout: layout, Tokens: tokens,
 			AsRunner: &reconcile.SudoRunnerUser{RunnerUser: layout.RunnerUser, Pochi: layout.BinPath},
+			Tools:    tools,
 		}, nil
 	}
 }
