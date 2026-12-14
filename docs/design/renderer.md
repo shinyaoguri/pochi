@@ -153,7 +153,7 @@ export default {
 - キャラクターパックには `character.json` も要る (名前と口調の `lines` を `cards` が使う。`animations` は Lottie を読めない renderer で描く絵を兼ねる。1 枚絵でよい)
 - 描く前に誤りにして、そのレイヤーだけを止めるもの: `with` の知らないキー・式 (expressions)・埋め込みでない素材 (画像は PNG・JPEG・WebP を JSON に埋め込む)・
   フォントのファイル (`fPath`。文字はグリフとして書き出す)・無いマーカー。`pochi validate` も同じものを、PR の時点で場所と一緒に指摘する
-  (ファイルを探すのは、キャラクターパックが `display/` にあるときだけ)
+  (ファイルを探すパックは `with.character`、無ければ `display.json` の `character`、それも無ければ既定の `shiba`。そのパックが `display/` にあるときだけ探す)
 
 ## view model
 

@@ -133,12 +133,16 @@ renderer は、`display/` に無い名前なら同梱の同じ名前のものを
   別の端末に配る renderer にスキーマが入っていることも、そこで一緒に確かめる。Go の id の表・登録表・`with.schema.json` のあるディレクトリ・例のファイルが一致することもテストが確かめる
 - **知らないキーの扱いは、標準 renderer に合わせて分ける。** `lottie` は `with` と再生の宣言の知らないキーを renderer も誤りにする (そのレイヤーを描かない) ので、例では `invalid`。
   ほかのプラグインは renderer が読み飛ばすので `unknown_key` (`pochi validate` だけが落とす)。指摘の文も、renderer がどうするかで言い分ける
-- **`lottie` が参照する Lottie の JSON の中身も見る。** `with.animations` の `file` を、そのレイヤーのキャラクターパック (`with.character`、無ければ `display.json` の `character`) の中に探す。
+- **`lottie` が参照する Lottie の JSON の中身も見る。** `with.animations` の `file` を、そのレイヤーのキャラクターパック (`with.character`、無ければ `display.json` の `character`。
+  それも省けば標準 renderer の既定 `shiba`。`renderer/runtime/packs.js` の `DEFAULT_CHARACTER` と一致することをテストが確かめる) の中に探す。
   無ければ誤り。あれば、renderer が描く前に止めるもの (描くのに要る構造の欠け・式・埋め込みでない素材・フォントのファイル。1 つのファイルで 20 件まで) と、
   `marker` がありその区間が合成の `ip`〜`op` に収まることを、`renderer/plugins/lottie/params.js` と同じ判定で見る。例は `renderer/test/plugin-cases/lottie-files.json`。
-  パックが `display/` に無いときと、どのパックも指していないときは見ない (同梱の素材かもしれない。上の「`display/` に無いパック」と同じ考え)
+  そのパックが `display/` に無いときは見ない (同梱の素材かもしれない。上の「`display/` に無いパック」と同じ考え)。`character` の書き方が誤っていても見ない (その誤りは別に指摘する)。
+  Lottie の JSON は JS の `JSON.parse` と違い、`1e400` のような範囲外の数を JSON として読めない誤りにする。書き出された Lottie では起きない
 - 合わせて、標準 renderer の `backdrop` も、`part` が `back`・`front` のどちらでもなければ誤りにする (これまでは黙って `back` として描いていた)。
   `particles` の `kind` は文字列だけを受け付ける (`["steam"]` を `steam` として読んでいた)
+- `particles` の `kind` は標準 renderer がもともと要るキーで、`with` を見るようになって `pochi validate` でも必須になった。
+  そのため、`kind` を書いていなかった `schema/display/v1/cases/display.json` の例 (`with` の `when` の誤り) に `kind` を足した
 
 標準プラグインの `with` を変えるときは、スキーマ・例・Go (`internal/displaypack/plugins.go`)・プラグイン (`readParams`) を一緒に直す。
 

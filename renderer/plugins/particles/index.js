@@ -59,6 +59,7 @@ export default {
 
 // readParams は with を読み、読めなければ例外にする (ホストがレイヤーを止めてコンソールに出す)。
 export function readParams(p) {
+  if (p === null || typeof p !== "object" || Array.isArray(p)) throw new Error("with はオブジェクトで書きます");
   // 文字列だけを見る (Object.hasOwn は ["steam"] も "steam" として引いてしまう)
   const kind = typeof p.kind === "string" && Object.hasOwn(KINDS, p.kind) ? KINDS[p.kind] : null;
   if (!kind) throw new Error(`with.kind は ${Object.keys(KINDS).join(" / ")} のどれかです (${JSON.stringify(p.kind)})`);

@@ -55,7 +55,8 @@ type checker struct {
 	animations []animation
 	packs      []packRef
 	lotties    []lottieRef
-	// defaultCharacter は display.json の character (書き方が正しいときだけ)。lottie がファイルを探すパックの既定
+	// defaultCharacter は、lottie がファイルを探すパックの既定。display.json の character で、省くと標準 renderer の既定
+	// (rendererDefaultCharacter)。書き方が誤っていれば空 (探さない)
 	defaultCharacter string
 }
 
@@ -240,7 +241,9 @@ func (c *checker) display(n *node) {
 	c.version(o, n.line)
 	o.member("", "scene", c.packName(scenesDir))
 	o.member("", "character", c.packName(charactersDir))
+	c.defaultCharacter = rendererDefaultCharacter
 	if n, ok := o.members["character"]; ok {
+		c.defaultCharacter = ""
 		if name, ok := n.v.(string); ok && namePattern.MatchString(name) {
 			c.defaultCharacter = name
 		}

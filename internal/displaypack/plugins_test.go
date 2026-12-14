@@ -303,6 +303,21 @@ const lottieBlob = `{"fr": 30, "ip": 0, "op": 60, "w": 100, "h": 80, "layers": [
 
 const lottieCharacter = `{"version": 1, "animations": {"idle": {"image": "still.png"}}}`
 
+// character を省いたときの既定は、標準 renderer (packs.js の DEFAULT_CHARACTER) と一致する。
+func TestRendererDefaultCharacter(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(schematest.RepoRoot(t), "renderer", "runtime", "packs.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^export const DEFAULT_CHARACTER = "([^"]+)";$`).FindSubmatch(data)
+	if m == nil {
+		t.Fatal("packs.js に DEFAULT_CHARACTER が無い")
+	}
+	if got := string(m[1]); got != rendererDefaultCharacter {
+		t.Errorf("packs.js の DEFAULT_CHARACTER = %q, Go = %q", got, rendererDefaultCharacter)
+	}
+}
+
 // display/ の中身と、lottie の参照する Lottie の JSON の検査。
 func TestLottieFiles(t *testing.T) {
 	display := func(with string) string {
@@ -381,10 +396,27 @@ func TestLottieFiles(t *testing.T) {
 			notes: []string{"display.json: character"},
 		},
 		{
-			name: "キャラクターパックを指していなければ見ない",
+			name: "character を省くと、標準 renderer の既定のパックが display/ に無ければ見ない",
 			files: with(map[string]string{
 				"display.json": `{"version": 1, "layers": [{"use": "lottie", "with": {"animations": {"idle": {"file": "walk.json"}}}}]}`,
 			}),
+		},
+		{
+			name: "character を省くと、標準 renderer の既定のパックから探す",
+			files: with(map[string]string{
+				"display.json":                    `{"version": 1, "layers": [{"use": "lottie", "with": {"animations": {"idle": {"file": "walk.json"}}}}]}`,
+				"characters/shiba/character.json": lottieCharacter,
+			}),
+			problems: []string{"display.json: layers[0].with.animations.idle.file"},
+			contains: "display/characters/shiba/walk.json がありません",
+		},
+		{
+			name: "character の書き方が誤っていれば見ない",
+			files: with(map[string]string{
+				"display.json":                    `{"version": 1, "character": "Shiba", "layers": [{"use": "lottie", "with": {"animations": {"idle": {"file": "walk.json"}}}}]}`,
+				"characters/shiba/character.json": lottieCharacter,
+			}),
+			problems: []string{"display.json: character"},
 		},
 		{
 			name: "知らない id のプラグインは見ない",

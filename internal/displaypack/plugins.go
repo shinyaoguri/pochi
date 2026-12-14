@@ -11,6 +11,10 @@ import (
 // (renderer/test/plugin-cases/) でテストするので、1 つを変えるときは、ほかの 2 つと例を一緒に直す。
 // 共通のキー (scene・character・when) は、プラグインによらず layer が見る。
 
+// rendererDefaultCharacter は、display.json が character を省いたときに標準 renderer が使うキャラクターパックの名前
+// (renderer/runtime/packs.js の DEFAULT_CHARACTER。テストが一致を確かめる)。display/ に同じ名前のパックがあれば、そちらを読む。
+const rendererDefaultCharacter = "shiba"
+
 // commonWithKeys は、どのプラグインの with にも書けるキー (ホストが読む)。
 var commonWithKeys = []string{"scene", "character", "when"}
 
@@ -75,7 +79,7 @@ type lottieRef struct {
 }
 
 func (c *checker) lottieWith(o *object, line int, field string) {
-	// ファイルは、このレイヤーのキャラクターパック (with.character、無ければ display.json の character) から読む
+	// ファイルは、このレイヤーのキャラクターパック (with.character、無ければ display.json の character、それも無ければ標準 renderer の既定) から読む
 	pack := c.defaultCharacter
 	if n, ok := o.members["character"]; ok {
 		pack, _ = n.v.(string)

@@ -161,9 +161,11 @@ func isEmbedded(asset *object) bool {
 	return embedded && ok && embeddedImagePattern.MatchString(p)
 }
 
-// findExpressions は、式 (プロパティの x に書いた文字列) の場所を、書かれた順に limit 件まで返す。
+// findExpressions は、式 (プロパティの x に書いた文字列) の場所を、深さ優先でキーの書かれた順に limit 件まで返す。
 // 同梱の lottie_light は式を評価しないので、黙って別の動きになる。データの x (分割した位置の x 成分など) は
 // オブジェクトなので、文字列だけを見る。
+// params.js の findExpressions と同じ順だが、JS はオブジェクトの整数に見えるキー ("0" など) を先に並べるので、
+// そういうキーがあるときだけ順 (20 件を超えたときは、どれを並べるかも) が変わりうる。書き出された Lottie には、そういうキーは無い。
 func findExpressions(file string, root *node, limit int) config.Problems {
 	var found config.Problems
 	type item struct {

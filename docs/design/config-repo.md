@@ -128,7 +128,8 @@ GitHub にもマシンの状態にも触れないので、設定リポジトリ�
 - `display/` の `display.json`・キャラクターパック・シーンパックが[標準 renderer の書式](character-pack.md#書式の検査)に沿い、
   参照する画像・Aseprite の JSON・タグがパックの中にそろっていること。`display.json` が指していないパックも見る ([ADR-0030](../decisions/0030-pack-format-v1.md))
 - `layers[].use` が標準 renderer のプラグインなら、その `with` がプラグインの書き方 (`renderer/plugins/<id>/with.schema.json`) に沿っていること。
-  `lottie` なら、指す Lottie の JSON がキャラクターパックの中にあり、標準 renderer が描けること (式・埋め込みでない素材・フォントのファイルを使わず、`marker` があること)
+  `lottie` なら、指す Lottie の JSON がキャラクターパックの中にあり、標準 renderer が描けること (式・埋め込みでない素材・フォントのファイルを使わず、`marker` があること)。
+  見るのは、そのキャラクターパック (`with.character`、無ければ `display.json` の `character`、それも無ければ既定の `shiba`) が `display/` にあるときだけ
 - `pochi.yaml` と `display/` 配下のすべてのファイルに、秘密情報らしき文字列が無いこと ([秘密情報の扱い](#秘密情報の扱い))
 - `display/` 配下が通常のファイルとディレクトリだけであること (シンボリックリンクは、リンク先を検査も配信もできないので弾く)
 - `--org` を渡したときは、`runners[].scope` がどれもその organization を指していること (大文字と小文字は区別しない)。

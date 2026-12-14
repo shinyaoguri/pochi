@@ -22,6 +22,7 @@ const MAX_PROBLEMS = 20;
 // readParams は with を読み、読めなければ例外にする (ホストがそのレイヤーを止めてコンソールに出す)。
 // 返す animations は、状態ごとに 1 つ以上の宣言の配列。files は読むファイルの名前 (重ならない)。
 export function readParams(p) {
+  if (!isObject(p)) throw new Error("with: オブジェクトで書きます");
   const errs = [];
   for (const k of Object.keys(p)) {
     if (!WITH_KEYS.includes(k)) errs.push(`with.${k}: 知らないキーです`);
@@ -106,6 +107,8 @@ export function inspectLottie(json, file) {
 
 // findExpressions は式 (プロパティの x に書いた文字列) の場所を返す。同梱の lottie_light は式を評価しないので、
 // 黙って別の動きになる。データの x (分割した位置の x 成分など) はオブジェクトなので、文字列だけを見る。
+// 並びは深さ優先でキーの書かれた順 (Object.entries の順なので、整数に見えるキーだけは先に来る)。
+// pochi validate (internal/displaypack/lottie.go) も同じ順に並べるが、整数に見えるキーを先にはしない。
 function findExpressions(root, file, limit) {
   const found = [];
   const stack = [[root, ""]];

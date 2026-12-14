@@ -34,7 +34,13 @@ for (const [id, readParams] of Object.entries(readers)) {
         return;
       }
       assert.equal(c.result, "invalid");
-      assert.throws(() => readParams(c.with));
+      // readParams の検査で落ちる (読み取りの途中の TypeError などで落ちたのでない) ことを、文に場所の先頭 2 つ (with.kind など) があることで確かめる
+      const head = c.at.split(".").slice(0, 2).join(".");
+      assert.throws(() => readParams(c.with), (err) => {
+        assert.ok(!(err instanceof TypeError), `TypeError で落ちた: ${err.message}`);
+        assert.ok(err.message.includes(head), `${err.message} に ${head} が無い`);
+        return true;
+      });
     });
   }
 }

@@ -61,5 +61,6 @@
   },
   { "name": "scale が 0", "result": "invalid", "at": "with.scale", "with": { "animations": { "idle": { "file": "blob.json" } }, "scale": 0 } },
   { "name": "anchor に y が無い", "result": "invalid", "at": "with.anchor.y", "with": { "animations": { "idle": { "file": "blob.json" } }, "anchor": { "x": 0.5 } } },
-  { "name": "with がオブジェクトでない", "result": "invalid", "at": "with", "with": [] }
+  { "name": "with が配列", "result": "invalid", "at": "with", "with": [] },
+  { "name": "with が null", "result": "invalid", "at": "with", "with": null }
 ]

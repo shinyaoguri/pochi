@@ -46,7 +46,7 @@
     }
   },
   {
-    "name": "式は書かれた順に並べる", "problems": ["x", "layers[0].ks.o.x", "layers[0].ks.r.x", "layers[1].ef[0].ef[0].v.x"],
+    "name": "式は深さ優先で、キーの書かれた順に並べる (整数に見えるキーを除く)", "problems": ["x", "layers[0].ks.o.x", "layers[0].ks.r.x", "layers[1].ef[0].ef[0].v.x"],
     "json": {
       "fr": 30, "ip": 0, "op": 60, "w": 100, "h": 80, "x": "time",
       "layers": [
