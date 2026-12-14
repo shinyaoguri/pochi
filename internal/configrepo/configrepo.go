@@ -98,7 +98,7 @@ func (c *Client) Create(ctx context.Context, owner, name, template string) (Repo
 		Private bool  `json:"private"`
 	}
 	status, err := c.call(ctx, "リポジトリを作る", http.MethodPost, path, body, &out, http.StatusCreated)
-	var apiErr *apiError
+	var apiErr *APIError
 	if status == http.StatusUnprocessableEntity && errors.As(err, &apiErr) && strings.Contains(strings.ToLower(apiErr.body), "already exists") {
 		return Repo{}, fmt.Errorf("%w: %s/%s", ErrExists, owner, name)
 	}
@@ -258,14 +258,20 @@ func contentsPath(owner, name, path string) string {
 	return repoPath(owner, name) + "/contents/" + url.PathEscape(path)
 }
 
-// apiError は、GitHub が成功を返さなかったこと。文面には操作・状態・GitHub の message だけを載せる。
-type apiError struct {
-	what, status, message string
-	body                  string
+// APIError は、GitHub が成功を返さなかったこと。文面には操作・状態・GitHub の message だけを載せる。
+// 呼ぶ側は StatusCode で見分けられるが、同じ状態 (403 など) でも原因は 1 つに決まらない
+// (権限・トークンの scope・organization の SSO や設定) ので、決めつけない。
+type APIError struct {
+	// Op は行おうとした操作 ("リポジトリを作る" など)、Status は HTTP の状態行、StatusCode はその番号。
+	Op, Status string
+	StatusCode int
+	// Message は GitHub が返した message。
+	Message string
+	body    string
 }
 
-func (e *apiError) Error() string {
-	return strings.TrimSpace(fmt.Sprintf("configrepo: %s: %s %s", e.what, e.status, e.message))
+func (e *APIError) Error() string {
+	return strings.TrimSpace(fmt.Sprintf("configrepo: %s: %s %s", e.Op, e.Status, e.Message))
 }
 
 // call は API を 1 回呼ぶ。返す status は応答が届いたときの状態 (届かなければ 0)。ok に無い状態は誤りにする。
@@ -334,5 +340,5 @@ func (c *Client) call(ctx context.Context, what, method, path string, in, out an
 		Message string `json:"message"`
 	}
 	_ = json.Unmarshal(raw, &e)
-	return resp.StatusCode, &apiError{what: what, status: resp.Status, message: e.Message, body: string(raw)}
+	return resp.StatusCode, &APIError{Op: what, Status: resp.Status, StatusCode: resp.StatusCode, Message: e.Message, body: string(raw)}
 }

@@ -8,12 +8,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shinyaoguri/pochi/internal/jobclean"
 	"github.com/shinyaoguri/pochi/internal/service"
 )
 
 const runnerUID = 260
+
+var jobCleanNow = time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
 
 type jobCleanFixture struct {
 	t      *testing.T
@@ -63,6 +66,7 @@ func newJobCleanFixture(t *testing.T) *jobCleanFixture {
 			f.resets = append(f.resets, tg)
 			return nil
 		},
+		now: func() time.Time { return jobCleanNow },
 	}
 	return f
 }
@@ -96,6 +100,10 @@ func TestJobCleanTargets(t *testing.T) {
 				Tmp:      filepath.Join(l.JobsDir, "mac-mini-1", "tmp"),
 				HomeDirs: []string{"Documents", "Library"},
 				Work:     work,
+				// 道具のキャッシュは、開始・終了のどちらでも既定の上限に収める
+				ToolCache: &jobclean.CachePolicy{
+					MaxBytes: jobclean.DefaultToolCacheMaxBytes, MaxAge: jobclean.DefaultToolCacheMaxAge, Now: jobCleanNow,
+				},
 			}
 			if tt.workspace != "" {
 				want.Workspace = filepath.Join(work, tt.workspace)
@@ -109,7 +117,8 @@ func TestJobCleanTargets(t *testing.T) {
 
 func targetEqual(a, b jobclean.Target) bool {
 	return a.Root == b.Root && a.Home == b.Home && a.Tmp == b.Tmp && a.Work == b.Work && a.Workspace == b.Workspace &&
-		slices.Equal(a.HomeDirs, b.HomeDirs)
+		slices.Equal(a.HomeDirs, b.HomeDirs) &&
+		(a.ToolCache == nil) == (b.ToolCache == nil) && (a.ToolCache == nil || *a.ToolCache == *b.ToolCache)
 }
 
 // 何を片付けるか確かめられないときは、何も消さずに止まる。開始 hook ではジョブのステップを始めさせない。
@@ -205,6 +214,21 @@ func TestJobCleanResetsArea(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// 道具のキャッシュ: 入れて 8 日の node/20 は消え、1 日の node/24 は残る
+	tool := filepath.Join(l.RunnersDir, "mac-mini-1", "_work", "_tool", "node")
+	for v, age := range map[string]time.Duration{"20.0.0": 8 * 24 * time.Hour, "24.1.0": 24 * time.Hour} {
+		if err := os.MkdirAll(filepath.Join(tool, v, "arm64"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		marker := filepath.Join(tool, v, "arm64.complete")
+		if err := os.WriteFile(marker, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(marker, jobCleanNow.Add(-age), jobCleanNow.Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	leftovers = append(leftovers, filepath.Join(tool, "20.0.0"))
 	if code, out := f.run("started"); code != exitOK {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
@@ -212,6 +236,9 @@ func TestJobCleanResetsArea(t *testing.T) {
 		if _, err := os.Lstat(p); !os.IsNotExist(err) {
 			t.Errorf("%s が残った (%v)", p, err)
 		}
+	}
+	if _, err := os.Lstat(filepath.Join(tool, "24.1.0", "arm64.complete")); err != nil {
+		t.Errorf("期限内の道具を消した: %v", err)
 	}
 	if _, err := os.Lstat(other); err != nil {
 		t.Errorf("別のランナーの作業領域に触った: %v", err)
