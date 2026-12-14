@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/shinyaoguri/pochi/internal/dist"
@@ -382,4 +385,175 @@ func TestSetupBadVersionFlag(t *testing.T) {
 	if len(ff.calls) != 0 {
 		t.Errorf("何かを起こした: %q", ff.calls)
 	}
+}
+
+// stateServer は、エージェントの状態の配信 (/v1/state) の偽物。本文は途中で差し替えられる。requests は受けた回数。
+type stateServer struct {
+	*httptest.Server
+	mu       sync.Mutex
+	body     string
+	requests int
+}
+
+func newStateServer(t *testing.T, body string) *stateServer {
+	t.Helper()
+	s := &stateServer{body: body}
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.requests++
+		if r.URL.Path != "/v1/state" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, s.body)
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+func (s *stateServer) set(body string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.body = body
+}
+
+func (s *stateServer) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.requests
+}
+
+// busyRunners は、この偽の配信を読む実物の確認 (agentBusyRunnersAt)。
+func (s *stateServer) busyRunners() func(context.Context) ([]string, error) {
+	return agentBusyRunnersAt(s.URL + "/v1/state")
+}
+
+// stateWith は、runners を並べた /v1/state の本文 (schema/v1/examples の形)。
+func stateWith(runners ...string) string {
+	return `{"type":"snapshot","v":1,"machine":{"id":"mac-mini","displayName":"mac-mini"},"state":"idle",
+"runners":[` + strings.Join(runners, ",") + `],"recent":[],
+"host":{"cpu":0.1,"mem":0.2,"thermal":"nominal"},
+"sync":{"status":"ok","revision":"9b8e7d6","checkedAt":"2026-12-02T12:35:00Z"},
+"doctor":{"warnings":[]},"agent":{"version":"0.3.0","startedAt":"2026-12-02T09:00:00Z"}}`
+}
+
+func runnerJSON(name, status string, withJob bool) string {
+	job := "null"
+	if withJob {
+		job = `{"repo":"mylab/paper","workflow":"build","job":"latex","actor":"alice","event":"push","ref":"main",
+"startedAt":"2026-12-02T12:34:56Z","url":"https://github.com/mylab/paper/actions/runs/1/job/2"}`
+	}
+	return fmt.Sprintf(`{"name":%q,"scope":"org:mylab","status":%q,"job":%s}`, name, status, job)
+}
+
+// 状態の応答をデコードし、ジョブを実行しているランナー (busy) の名前だけを返す。
+// job がまだ分からない busy (hook より先に API の状態が届いたとき) も busy として数える (#173)。
+func TestAgentBusyRunnersFromState(t *testing.T) {
+	srv := newStateServer(t, stateWith(
+		runnerJSON("mac-mini-1", "busy", true),
+		runnerJSON("mac-mini-2", "idle", false),
+		runnerJSON("mac-mini-3", "busy", false),
+		runnerJSON("mac-mini-4", "offline", false),
+	))
+	got, err := srv.busyRunners()(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"mac-mini-1", "mac-mini-3"}; !slices.Equal(got, want) {
+		t.Errorf("busy のランナー = %q、want %q", got, want)
+	}
+
+	srv.set(stateWith(runnerJSON("mac-mini-1", "idle", false), runnerJSON("mac-mini-2", "offline", false)))
+	if got, err := srv.busyRunners()(context.Background()); err != nil || len(got) != 0 {
+		t.Errorf("busy が無いのに %q (err %v)", got, err)
+	}
+
+	// 読めない応答は「busy が無い」にせず、誤りにする (呼ぶ側が、確かめられなかったと扱う)
+	srv.set(`{"type":"snapshot","runners":[`)
+	if got, err := srv.busyRunners()(context.Background()); err == nil {
+		t.Errorf("壊れた応答で誤りにならない: %q", got)
+	}
+	notFound := agentBusyRunnersAt(srv.URL + "/v1/other")
+	if got, err := notFound(context.Background()); err == nil {
+		t.Errorf("200 でない応答で誤りにならない: %q", got)
+	}
+}
+
+// 取得の前の確認: 状態の応答で busy のランナーがあれば、配布物を取らずに止まる (#152・#173)。
+func TestSetupStopsUpdateOnBusyState(t *testing.T) {
+	ff := newFetchFixture("0.3.0")
+	srv := newStateServer(t, stateWith(runnerJSON("mac-mini-1", "idle", false), runnerJSON("mac-mini-2", "busy", false)))
+	ff.deps.fetch.busyRunners = srv.busyRunners()
+	code, _, stderr := ff.setup()
+	if code != exitError {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+	}
+	if want := []string{"latest"}; !slices.Equal(ff.calls, want) {
+		t.Errorf("段が違う:\n got %q\nwant %q", ff.calls, want)
+	}
+	check(t, "stderr", stderr, "ジョブを実行中のランナーがあるので、更新を止めました (mac-mini-2)")
+}
+
+// 取得の間にジョブが始まった: 取得の前の応答では idle でも、入れ直す直前の応答で busy なら、
+// 引き継いだ版の init はそのランナーの LaunchDaemon に bootout を出さない (#152・#173)。
+func TestSetupHoldsRunnerBusyAfterFetchState(t *testing.T) {
+	ff := newFetchFixture("0.3.0")
+	srv := newStateServer(t, stateWith(runnerJSON("mac-mini-1", "idle", false)))
+	ff.deps.fetch.busyRunners = srv.busyRunners()
+	inf := newInstalledFixture(t, 1, "mac-mini-1")
+	inf.deps.busyRunners = srv.busyRunners()
+	ff.deps.fetch.runBinary = func(ctx context.Context, argv []string, stdout, stderr io.Writer) error {
+		ff.calls = append(ff.calls, "handoff "+strings.Join(argv, " "))
+		srv.set(stateWith(runnerJSON("mac-mini-1", "busy", true)))
+		if code := initMain(ctx, inf.deps, []string{"--org", "mylab"}, stdout, stderr); code != exitOK {
+			return exec.Command("sh", "-c", fmt.Sprintf("exit %d", code)).Run()
+		}
+		return nil
+	}
+	code, _, stderr := ff.setup()
+	if code != exitError {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+	}
+	if !slices.ContainsFunc(ff.calls, func(c string) bool { return strings.HasPrefix(c, "fetch ") }) {
+		t.Fatalf("取得の前の確認で止まった: %q", ff.calls)
+	}
+	if srv.count() != 2 {
+		t.Errorf("状態を読んだ回数 = %d (取得の前と、入れ直す直前の 2 回のはず)", srv.count())
+	}
+	if inf.hasCall("launchctl bootout system/" + runnerLabelOf("mac-mini-1")) {
+		t.Errorf("ジョブを実行中のランナーを bootout した: %q", inf.cmd.mutations())
+	}
+	check(t, "stderr", stderr, "(mac-mini-1)")
+}
+
+// エージェントに届かないとき (docs/decisions/0039): 取得の前の確認は、確かめていないと伝えて更新を進め、
+// 入れ直す直前の確認は、実行中かが分からないランナーを入れ直さずに保留する (#173)。
+func TestSetupUnreachableStateDistinguishesChecks(t *testing.T) {
+	ff := newFetchFixture("0.3.0")
+	srv := newStateServer(t, stateWith())
+	srv.Close() // 届かない
+	ff.deps.fetch.busyRunners = srv.busyRunners()
+	inf := newInstalledFixture(t, 1, "mac-mini-1")
+	inf.deps.busyRunners = srv.busyRunners()
+	ff.deps.fetch.runBinary = func(ctx context.Context, argv []string, stdout, stderr io.Writer) error {
+		ff.calls = append(ff.calls, "handoff "+strings.Join(argv, " "))
+		if code := initMain(ctx, inf.deps, []string{"--org", "mylab"}, stdout, stderr); code != exitOK {
+			return exec.Command("sh", "-c", fmt.Sprintf("exit %d", code)).Run()
+		}
+		return nil
+	}
+	code, stdout, stderr := ff.setup()
+	if code != exitError {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+	}
+	check(t, "stdout", stdout, "ジョブを実行中のランナーがあるかは確かめていません")
+	if !slices.ContainsFunc(ff.calls, func(c string) bool { return strings.HasPrefix(c, "handoff ") }) {
+		t.Fatalf("取得の前の確認で止まった: %q", ff.calls)
+	}
+	if inf.hasCall("launchctl bootout system/" + runnerLabelOf("mac-mini-1")) {
+		t.Errorf("実行中かが分からないランナーを bootout した: %q", inf.cmd.mutations())
+	}
+	check(t, "stderr", stderr, "(mac-mini-1)")
 }
