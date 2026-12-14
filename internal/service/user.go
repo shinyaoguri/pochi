@@ -321,7 +321,8 @@ func freeID(users, groups map[string]int) (int, error) {
 }
 
 // PlanSetup は、サービスを入れる前に要るもの (隠しユーザーと、pochi のディレクトリ) をそろえる操作を返す。
-// いまあるユーザーとグループ (pochi のアカウントは属性まで)、ジョブのホームのフォルダがあるかを読むだけで、マシンの状態は変えない。
+// いまあるユーザーとグループ (pochi のアカウントは属性まで) を読むだけで、マシンの状態は変えない。
+// ランナーごとの作業領域は、ランナーの名前が分かってから JobAreaSteps で作る。
 func (m *Manager) PlanSetup(ctx context.Context) ([]Step, error) {
 	d, err := m.readDirectory(ctx)
 	if err != nil {
@@ -331,8 +332,7 @@ func (m *Manager) PlanSetup(ctx context.Context) ([]Step, error) {
 	if err != nil {
 		return nil, err
 	}
-	steps = append(steps, dirSteps(m.Layout)...)
-	return append(steps, runnerHomeSteps(m.Layout)...), nil
+	return append(steps, dirSteps(m.Layout)...), nil
 }
 
 // readDirectory は、PlanUser に渡す状態を dscl で読む。
@@ -424,24 +424,28 @@ func dirSteps(l Layout) []Step {
 	return steps
 }
 
-// runnerHomeSteps は、ジョブのホームのフォルダ (Layout.RunnerHomeFolders) のうち、まだ無いものを作る操作を返す。
-// ジョブのホームを作る操作 (dirSteps) より後に置く。
+// JobAreaSteps は、name のランナーの作業領域 (Layout.JobAreaDirs) のうち、まだ無いものを作る操作を返す (docs/decisions/0040)。
+// 置き場 (Layout.JobsDir) を作る操作 (PlanSetup) より後、ランナーの LaunchDaemon を置く前に入れる。
+// 既にあるランナーを新しい版で置き直すとき (init・service install) に、HOME と TMPDIR が無いまま起動させないため。
 //
 // 名前が既にあれば、ディレクトリでなくても触らない (ジョブが消したり置き換えたりしたものは、ジョブの持ち物)。
 // 作るのも root ではなく RunnerUser として行う。計画から実行までの間にジョブがシンボリックリンクを置いても、
 // ジョブ自身の権限でたどるだけになる (#90)。mkdir -p は既にあるディレクトリの権限を変えず、作ったものにだけ -m を当てる。
-// グループは、macOS では親 (ジョブのホーム。RunnerGroup) のものを継ぐ。
+// グループは、macOS では親 (置き場。RunnerGroup) のものを継ぐ。
 // 調べられないとき (root でない計画の表示など) は、作る操作を入れておく。
-func runnerHomeSteps(l Layout) []Step {
+func (l Layout) JobAreaSteps(name string) ([]Step, error) {
+	if _, err := RunnerLabel(name); err != nil {
+		return nil, err
+	}
 	var steps []Step
-	for _, p := range l.RunnerHomeFolders() {
+	for _, p := range l.JobAreaDirs(name) {
 		if _, err := os.Lstat(p.Path); err == nil {
 			continue
 		}
 		steps = append(steps, run(p.Desc+" ("+p.Owner+" として。既にあれば触らない)",
 			sudoPath, "-n", "-u", p.Owner, mkdirPath, "-p", "-m", strconv.FormatUint(uint64(p.Mode.Perm()), 8), p.Path))
 	}
-	return steps
+	return steps, nil
 }
 
 // SecureSteps は path 以下を隠しユーザーの所有にし、本人だけが読めるようにする操作を返す。

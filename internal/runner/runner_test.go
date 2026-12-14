@@ -53,8 +53,15 @@ func mustList(t *testing.T, m *Manager) []Instance {
 func TestAddRegistersRunner(t *testing.T) {
 	m, _, cmd := newTestManager(t)
 	dir := filepath.Join(m.Layout.RunnersDir, "mac-mini-1-1")
-	// config.sh が呼ばれる時点で、展開と印が済んでいること (印は「登録はまだ」になっている)
+	area := m.Layout.JobArea("mac-mini-1-1")
+	// config.sh が呼ばれる時点で、展開と印と作業領域が済んでいること (印は「登録はまだ」になっている)
 	cmd.onRun = func(Command) {
+		for _, p := range m.Layout.JobAreaDirs("mac-mini-1-1") {
+			info, err := os.Lstat(p.Path)
+			if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+				t.Errorf("config.sh の実行の時点で %s が 0700 のディレクトリでない (%v, %v)", p.Path, info, err)
+			}
+		}
 		if _, err := os.Stat(filepath.Join(dir, "config.sh")); err != nil {
 			t.Errorf("config.sh の実行の時点で展開されていない: %v", err)
 		}
@@ -103,9 +110,10 @@ func TestAddRegistersRunner(t *testing.T) {
 	}
 	// 環境は LaunchDaemon に渡すものにそろえる (config.sh が PATH を写し取るため)
 	wantEnv := []string{
-		"HOME=/var/pochi/runner-home",
+		"HOME=" + area.Home,
 		"LOGNAME=_pochirunner",
 		"PATH=/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+		"TMPDIR=" + area.Tmp,
 		"USER=_pochirunner",
 	}
 	if !slices.Equal(call.Env, wantEnv) {
@@ -231,6 +239,7 @@ func TestAddConfigFailureCleansUp(t *testing.T) {
 	}
 	// 作りかけを残さないので、やり直すと同じ名前になる
 	mustNotExist(t, filepath.Join(m.Layout.RunnersDir, "mac-mini-1-1"))
+	mustNotExist(t, m.Layout.JobArea("mac-mini-1-1").Root)
 	cmd.fail, cmd.output = nil, ""
 	if inst := mustAdd(t, m, testSpec()); inst.Name != "mac-mini-1-1" {
 		t.Errorf("やり直した名前 = %s", inst.Name)
@@ -372,10 +381,69 @@ func TestRemoveUnregistersAndDeletes(t *testing.T) {
 		t.Errorf("remove-token の取得が %d 回", n)
 	}
 	mustNotExist(t, inst.Dir)
+	mustNotExist(t, m.Layout.JobArea(inst.Name).Root)
 	// ほかのインスタンスには触れない
 	if got := names(mustList(t, m)); !slices.Equal(got, []string{keep.Name}) {
 		t.Errorf("List = %v", got)
 	}
+	if _, err := os.Stat(m.Layout.JobArea(keep.Name).Home); err != nil {
+		t.Errorf("残すランナーの作業領域が消えた: %v", err)
+	}
+}
+
+// 作業領域はランナーごとに分かれ、同じ名前を使い直しても、前のランナーのジョブが残したものを引き継がない (docs/decisions/0040)。
+func TestAddJobAreaPerRunner(t *testing.T) {
+	m, _, _ := newTestManager(t)
+	first := mustAdd(t, m, testSpec())
+	second := mustAdd(t, m, testSpec())
+	a, b := m.Layout.JobArea(first.Name), m.Layout.JobArea(second.Name)
+	if a.Home == b.Home || a.Tmp == b.Tmp {
+		t.Fatalf("2 つのランナーの作業領域が重なる: %+v %+v", a, b)
+	}
+
+	// 前のランナーのジョブが書いたものと、消し残しの領域
+	if err := os.WriteFile(filepath.Join(a.Home, ".gitconfig"), []byte("[user]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Forget(first.Name); err != nil {
+		t.Fatal(err)
+	}
+	mustNotExist(t, a.Root)
+	if err := os.MkdirAll(filepath.Join(a.Home, "Library"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(a.Home, "leftover"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	again := mustAdd(t, m, testSpec())
+	if again.Name != first.Name {
+		t.Fatalf("空いた名前を使い直していない: %s", again.Name)
+	}
+	mustNotExist(t, filepath.Join(a.Home, "leftover"))
+	for _, p := range m.Layout.JobAreaDirs(again.Name) {
+		if info, err := os.Stat(p.Path); err != nil || !info.IsDir() {
+			t.Errorf("%s が作り直されていない: %v", p.Path, err)
+		}
+	}
+	// ほかのランナーの作業領域には触れない
+	if _, err := os.Stat(b.Tmp); err != nil {
+		t.Errorf("ほかのランナーの作業領域が消えた: %v", err)
+	}
+}
+
+// 作業領域の置き場が無い (init をやり直していない) ときは、登録の前に止まり、作りかけを残さない。
+func TestAddRequiresJobsDir(t *testing.T) {
+	m, _, cmd := newTestManager(t)
+	if err := os.Remove(m.Layout.JobsDir); err != nil {
+		t.Fatal(err)
+	}
+	_, err := m.Add(context.Background(), testSpec())
+	mustContain(t, err, "作業領域の置き場", "pochi setup")
+	if len(cmd.calls) != 0 {
+		t.Errorf("置き場が無いのに config.sh を実行した")
+	}
+	mustNotExist(t, filepath.Join(m.Layout.RunnersDir, "mac-mini-1-1"))
 }
 
 // Forget は GitHub に触れずに、ディレクトリだけを消す (登録が GitHub の側で既に消えたランナー)。

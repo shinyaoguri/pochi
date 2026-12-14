@@ -422,12 +422,13 @@ func TestRunnerSetupAppliesAsRoot(t *testing.T) {
 	}
 	check(t, "stdout", stdout, "完了しました")
 	got := f.cmd.mutations()
-	// ユーザー (2 つで 22 個とグループのメンバー 1 個) → ディレクトリ (9 個) → ジョブのホームのフォルダ (2 個) → 鍵の順に実行する
-	if len(got) != 35 {
+	// ユーザー (2 つで 22 個とグループのメンバー 1 個) → ディレクトリ (10 個) → 鍵の順に実行する。
+	// ランナーごとの作業領域は、ランナーを足すときに作る (docs/decisions/0040)
+	if len(got) != 34 {
 		t.Fatalf("実行したコマンドが %d 個:\n%s", len(got), strings.Join(got, "\n"))
 	}
-	if want := "/usr/bin/install -o _pochi -g _pochi -m 600 " + key + " " + filepath.Join(f.layout.SecretsDir, "app-private-key.pem"); got[34] != want {
-		t.Errorf("最後のコマンド = %s\nwant           %s", got[34], want)
+	if want := "/usr/bin/install -o _pochi -g _pochi -m 600 " + key + " " + filepath.Join(f.layout.SecretsDir, "app-private-key.pem"); got[33] != want {
+		t.Errorf("最後のコマンド = %s\nwant           %s", got[33], want)
 	}
 
 	// --dry-run は root でも実行しない。--key を省けば鍵は写さない

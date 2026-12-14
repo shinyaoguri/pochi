@@ -40,7 +40,7 @@
 |---|---|---|---|
 | `/var/pochi` | `_pochi:_pochirunner` | 0751 | 0700 から。`_pochirunner` が一覧して、下の `runners`・`hooks`・`runner-home` へ通り抜けられるように。ほかの人は通り抜けだけ (決定では `_pochi:_pochi` 0711。下の「実機で改めたこと」) |
 | `/var/pochi/home`・`secrets`・`config` | `_pochi:_pochi` | 0700 | 変えない。ジョブからは読めなくなる |
-| `/var/pochi/runner-home` | `_pochirunner:_pochirunner` | 0700 | 新しい。ジョブの `HOME`。中の `Documents`・`Library` (0700) は、無いときだけ作る (下の「実機で改めたこと」) |
+| `/var/pochi/runner-home` | `_pochirunner:_pochirunner` | 0700 | 新しい。ジョブの `HOME`。中の `Documents`・`Library` (0700) は、無いときだけ作る (下の「実機で改めたこと」)。**[0040](0040-per-runner-job-area.md) で、ジョブの `HOME` はランナーごとの `/var/pochi/jobs/<名前>/home` に移した** (ここは `_pochirunner` のアカウントのホームとして残る) |
 | `/var/pochi/runners` と各ランナー | `_pochirunner:_pochirunner` | 0750 | `_pochi` から。印は 0640 (エージェントがグループで読む) |
 | `/var/pochi/hooks` (スクリプト) | `_pochi:_pochi` | 0755 | ジョブから実行はできるが、書き換えはできない |
 | `/var/pochi/hooks/inbox` | `_pochi:_pochirunner` | 0770 | 0700 から。hook (ジョブのユーザー) が書き、エージェントが読んで回す |
@@ -128,6 +128,7 @@ v0.1.0 で入れたマシンは、`sudo pochi uninstall` のあと `sudo pochi i
   (Processing は `~/Documents/Processing` を作れずに止まった)。`pochi init` (と、置き場を用意する `pochi service install`・`pochi runner setup`) が、
   ジョブのホームを作ったあとで、**無いものだけを `_pochirunner` として** (`sudo -n -u _pochirunner mkdir -p -m 700`) 作る。
   既にあれば、権限が変わっていても、ディレクトリでなくても触らない。`Dirs` には入れず、`service.Layout.RunnerHomeFolders` に分けた
+  ([0040](0040-per-runner-job-area.md) で、ランナーごとの作業領域の `home` に移し、`service.Layout.JobAreaDirs` になった。作り方は同じ)
   - 中はジョブの持ち物で、ジョブがいつでも消したり、権限を変えたり、シンボリックリンクに差し替えたりできる。ほかの置き場のように root が `install -d` で
     所有者と権限を当て直すと、リンクの先 (ジョブの外のファイル) まで変えてしまう (#90 と同じ)。ジョブのユーザーとして作れば、
     計画から実行までの間にリンクを置かれても、たどるのはジョブ自身の権限でできることだけになる

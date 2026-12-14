@@ -226,8 +226,11 @@ func newTestManager(t *testing.T) (*Manager, *fakeGitHub, *fakeCommander) {
 	layout.RunnersDir = filepath.Join(dir, "runners")
 	layout.HooksDir = filepath.Join(dir, "hooks")
 	layout.HookInboxDir = filepath.Join(dir, "hooks", "inbox")
-	if err := os.Mkdir(layout.RunnersDir, 0o700); err != nil {
-		t.Fatal(err)
+	layout.JobsDir = filepath.Join(dir, "jobs")
+	for _, d := range []string{layout.RunnersDir, layout.JobsDir} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return &Manager{
 		Layout:     layout,

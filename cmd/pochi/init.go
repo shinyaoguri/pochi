@@ -466,7 +466,7 @@ func (c *initCmd) rootStages(ctx context.Context) int {
 	}
 
 	// 1. 隠しユーザーと置き場と sudoers。install -d は既にあるディレクトリにも所有者と権限を当て直すので、毎回行う。
-	// ジョブのホームの中のフォルダは、無いときだけジョブのユーザーとして作る (service.Layout.RunnerHomeFolders)。
+	// ランナーごとの作業領域は、ランナーの LaunchDaemon を置くときに、無いものだけジョブのユーザーとして作る (service.Layout.JobAreaSteps)。
 	// sudoers は 5 の段 (ランナーのユーザーへの切り替え) で使うので、ここで置く
 	steps, err := c.planSetup(ctx)
 	if err != nil {
@@ -751,13 +751,18 @@ func (c *initCmd) planServices(ctx context.Context, warn io.Writer) ([]service.S
 		if err != nil {
 			return nil, err
 		}
+		// 前の版で足したランナーには、作業領域がまだ無い。HOME と TMPDIR が無いまま起動させない (docs/decisions/0040)
+		area, err := m.Layout.JobAreaSteps(inst.Name)
+		if err != nil {
+			return nil, err
+		}
 		// ランナーのディレクトリはランナーのユーザーが自分で作ったもので、所有者も権限もそろっている。
 		// ジョブが中身を置ける木を、root として再帰的に chown しない (docs/decisions/0025)
 		install, err := m.PlanInstall(ctx, job)
 		if err != nil {
 			return nil, err
 		}
-		steps = append(steps, install...)
+		steps = append(append(steps, area...), install...)
 	}
 	return steps, nil
 }
