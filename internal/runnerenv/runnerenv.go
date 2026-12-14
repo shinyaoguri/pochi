@@ -1,7 +1,7 @@
 // Package runnerenv は、pochi のランナーでジョブが当てにしてよい道具と、そうでないものの定義を持つ
 // (docs/decisions/0041・docs/design/runner-environment.md)。
 //
-// セットアップ (揃える・ジョブのユーザーで確かめる。#132)・診断 (ワークフローが求めるものと照らす。#133)・ガイドが、
+// セットアップ (揃える・ジョブのユーザーで確かめる。#132)・診断 (ワークフローが求めるものと照らす。internal/workflowcheck)・ガイドが、
 // 同じ一覧を見るために置く。マシンには触らず、値だけを持つ。表 (design doc) との一致はテストが確かめる。
 package runnerenv
 

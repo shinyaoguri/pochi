@@ -30,6 +30,7 @@ type node struct {
 	line    int     // 値が始まる行 (1 始まり)
 	text    string  // scalarNode の中身 (引用符とエスケープを外したあと)
 	quoted  bool    // scalarNode が引用符で囲まれていたか
+	block   bool    // scalarNode が `|`・`>` のブロックだった (中身は line の次の行から始まる)
 	entries []entry // mapNode の中身 (書かれた順)
 	items   []*node // seqNode の中身
 }
@@ -658,7 +659,7 @@ indicators:
 	} else if chomp == '+' {
 		body = strings.Repeat("\n", trail)
 	}
-	return &node{kind: scalarNode, line: line, text: body}, nil
+	return &node{kind: scalarNode, line: line, text: body, block: true}, nil
 }
 
 // foldLines は `>` の中身を畳む。続く普通の行は空白でつなぎ、空行は改行にし、深く字下げした行はそのまま残す。
