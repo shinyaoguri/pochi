@@ -1,4 +1,4 @@
-# PR CI。スタックに依存しない検査 (lint・pr-policy) と、監視側 (Go) のビルド・テスト (go-linux・go-macos)、
+# PR CI。スタックに依存しない検査 (lint・pr-policy) と、監視側 (Go) のビルド・テスト (go-linux・go-macos) と競合検査 (go-race)、
 # 標準 renderer のテスト (renderer)、表示アプリのビルド・テスト (app) を回す。
 # ジョブ名は ruleset の required_status_checks に登録する名前なので、変えるときは ruleset も直す
 # (docs/decisions/0001 参照)。
@@ -86,6 +86,19 @@ jobs:
       - name: テスト
         # -v: internal/host のテストが実機で取れた値をログに出す
         run: go test -v ./...
+
+  go-race:
+    # データ競合の検査。全パッケージのテストを -race で回す (#177)。Linux で回し、darwin 専用のファイル (cgo) は
+    # go-macos の通常のテストに任せる。競合を見つけると、テストは "race detected during execution of test" で落ち、
+    # ログの "WARNING: DATA RACE" の下に、競合した読み書きのスタック (ファイルと行) が出る
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: テスト (競合検査)
+        run: go test -race ./...
 
   renderer:
     # JS のテスト。標準 renderer の純粋な部分 (view model・条件・パックの検査・ホスト) と、
