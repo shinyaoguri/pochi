@@ -83,6 +83,10 @@ var (
 	// ErrKeyNotSaved は、App は作れたが秘密鍵を保存できなかったときのエラー。
 	// Result.App の SettingsURL から鍵を発行し直すか、App を削除してやり直す。
 	ErrKeyNotSaved = errors.New("ghapp: 秘密鍵を保存できなかった")
+	// ErrNotCreated は、App の作成を見届ける前に待つのをやめた (期限切れ・中断) ときのエラー。
+	// 作成画面から pochi に戻っていないだけで、GitHub には App ができていることがある (秘密鍵は pochi に届いていない)。
+	// 権限が足りないとは限らない (作成を押していない・画面を閉じた・別のブラウザで開いた、など)。
+	ErrNotCreated = errors.New("ghapp: App の作成を見届けられなかった")
 	// ErrNotInstalled は、App は作れた (秘密鍵も保存した) が、インストールを見届けられなかったときのエラー。
 	// Result.App の InstallURL からあとでインストールできる。
 	ErrNotInstalled = errors.New("ghapp: インストールを確認できなかった")
@@ -205,7 +209,7 @@ func Create(ctx context.Context, opts Options) (Result, error) {
 	case out = <-f.appCh:
 	case <-ctx.Done():
 		if !f.abandon() {
-			return res, fmt.Errorf("ghapp: App の作成を待つのをやめた: %w", ctx.Err())
+			return res, fmt.Errorf("%w (待つのをやめた): %w", ErrNotCreated, ctx.Err())
 		}
 		// code の交換が始まっていたら App はもう GitHub にあるので、結果を受け取ってから返す
 		out = <-f.appCh

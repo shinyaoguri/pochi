@@ -154,6 +154,20 @@ Homebrew (`/opt/homebrew/bin`) や `go install` で入れた pochi では、初�
 何を入れるかは pochi の中の表で決まっていて、設定リポジトリやワークフローに書かれたものは読みません。
 初期設定の段の詳しい動きは `pochi init --help`・[ADR-0025](../decisions/0025-init-and-machine-settings.md)・[ADR-0038](../decisions/0038-init-prepares-config-repo-with-admin-gh.md)。
 
+### GitHub App の作成
+
+初期設定の段は、ブラウザを開く前に、対象の organization・App の名前・求める権限 (Self-hosted runners (organization): Read and write・Actions: Read-only・Contents: Read-only) を表示します。
+作成とインストールは、**この Mac のブラウザ**で、organization の owner (か、owner から GitHub App の管理を任された人) のアカウントで行います。
+作成のあと、ブラウザがこの Mac の pochi に戻ってくるためです。owner でなければ、作成画面が開かないか、インストールが owner の承認待ちになることがあります。
+そのときは owner に、この Mac のブラウザでログインして操作してもらいます。
+
+待つのは `--timeout` (既定 15 分) までです。作成を見届けられないまま期限が切れたときは、`https://github.com/organizations/<org>/settings/apps` で同じ名前の App ができているかを確かめます。
+
+- 無ければ、同じコマンドをやり直します (済んだ段は飛ばし、App の作成から続けます)
+- あれば、秘密鍵が pochi に届いていません。App の設定画面で秘密鍵を発行し直してインストールし、`--app-id <App ID> --key <PEM>` を付けてやり直すか、App を削除してやり直します
+
+作成のあとでインストールが済まなかったとき (owner の承認待ちを含む) は、インストールの URL が表示されます。インストールが済んでから同じコマンドをやり直すと、App を作り直さずに続きから進みます。
+
 ### 設定リポジトリ
 
 管理者が `gh` にログインしていれば、初期設定の段 (init) は sudo した管理者の認証 (`gh auth token`) を使って、次を行います。
