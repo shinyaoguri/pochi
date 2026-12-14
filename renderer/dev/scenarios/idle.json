@@ -1,0 +1,6 @@
+{
+  "loop": true,
+  "steps": [
+    { "after": 60, "state": "idle", "host": { "cpu": 0.08, "mem": 0.35, "thermal": "nominal" } }
+  ]
+}
