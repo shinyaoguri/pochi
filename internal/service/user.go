@@ -82,7 +82,18 @@ func ParseNames(out []byte) map[string]bool {
 }
 
 // Record は、dscl のレコード 1 つの属性。キーは属性の名前 (`dsAttrTypeStandard:` を外したもの)、値はその値の並び。
+// 標準でない属性 (IsHidden など) は `dsAttrTypeNative:` を付けたまま入る。名前で引くときは Attr を使う。
 type Record map[string][]string
+
+// Attr は、属性 name の値を返す。標準の属性 (`dsAttrTypeStandard:` を外した名前) に無ければ、
+// `dsAttrTypeNative:<name>` を見る。`dscl . -create <パス> IsHidden 1` で書いた属性は、
+// `dscl -plist` では `dsAttrTypeNative:IsHidden` として出る (#222)。
+func (r Record) Attr(name string) []string {
+	if v, ok := r[name]; ok {
+		return v
+	}
+	return r["dsAttrTypeNative:"+name]
+}
 
 // ParseRecord は `dscl -plist . -read <パス>` の出力 (plist) を Record に直す。
 // 値は <string> だけを読み、ほかの型 (dscl は出さない) は無視する。
@@ -268,7 +279,7 @@ func (p *accountPlanner) plan(a account) error {
 // ensure は、レコード path の属性 key が無ければ want にする操作を足す。
 // あれば、must のときだけ want と一致するかを確かめ、食い違いを覚える (変える操作は足さない)。
 func (p *accountPlanner) ensure(path string, rec Record, key, want, desc string, must bool) {
-	got := rec[key]
+	got := rec.Attr(key)
 	if len(got) == 0 {
 		p.steps = append(p.steps, run(desc, dsclPath, ".", "-create", path, key, want))
 		return
@@ -290,7 +301,7 @@ func (p *accountPlanner) pickID(other int, hasOther bool, used map[string]int) (
 
 // intAttr は、レコードの番号の属性を読む。無ければ ok が false。
 func intAttr(path string, rec Record, key string) (n int, ok bool, err error) {
-	v := rec[key]
+	v := rec.Attr(key)
 	switch len(v) {
 	case 0:
 		return 0, false, nil

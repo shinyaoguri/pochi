@@ -115,12 +115,12 @@ func (s DisplayUserState) Exists() bool { return s.Record != nil }
 
 // Ours は、アカウントに pochi の印があるか。
 func (s DisplayUserState) Ours() bool {
-	return slices.Contains(s.Record["Comment"], DisplayUserMarker)
+	return slices.Contains(s.Record.Attr("Comment"), DisplayUserMarker)
 }
 
 // UID は、アカウントの UID。読めなければ ok が false。
 func (s DisplayUserState) UID() (uid int, ok bool) {
-	v := s.Record["UniqueID"]
+	v := s.Record.Attr("UniqueID")
 	if len(v) != 1 {
 		return 0, false
 	}
