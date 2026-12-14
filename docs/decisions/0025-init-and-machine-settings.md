@@ -137,7 +137,10 @@ GitHub App には、organization にリポジトリを作る権限 (`administrat
 
 - 読めない: リポジトリを作る URL (`https://github.com/new?owner=…&name=…&visibility=private`。template があれば
   `&template_owner=…&template_name=…` を付けたものも)、App のインストール先にリポジトリを足す画面、このマシンの `pochi.yaml` の雛形
-- このマシンのものでない (template から作った直後は `id` と `github.app_id` が仮の値): 書き換える内容
+- このマシンのものでない (template から作った直後は `id` と `github.app_id` が仮の値): 食い違う行 (`id`・`github.app_id`) だけの直し方。
+  ほかの行は残すよう添え、雛形は表示しない。ランナーが空の列なら、ランナー 1 つの `runners` を添える。
+  読めて検査も通った設定なので、雛形を貼らせるとランナーの `group`・`count`・`labels` が既定に戻ってしまう
+  (App を作り直して App ID だけが変わったときに起きた。#223)
 - 検査を通らない: 問題の一覧と雛形
 
 雛形は `config.Config.Marshal` で作る (App ID とマシン ID が入った、ランナー 1 つの `pochi.yaml`)。`Parse`・`Validate` を通り、

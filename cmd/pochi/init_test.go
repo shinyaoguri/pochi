@@ -868,6 +868,7 @@ func TestInitWaitsForConfigRepo(t *testing.T) {
 		"id: mac-mini\n", "app_id: 123456\n", "scope: org:mylab\n",
 		"一時的な失敗", "GitHub が 503 を返した",
 		"このマシンのものになっていません", `id が "your-machine-id"`,
+		"id: your-machine-id  →  id: mac-mini\n", "github.app_id: 1  →  github.app_id: 123456\n",
 		"検査を通りません", "     pochi.yaml:3: version が無い",
 		"pochi.yaml を確かめました")
 	// 同じ案内を繰り返し表示しない
@@ -889,6 +890,59 @@ func TestInitWaitsForConfigRepo(t *testing.T) {
 	if err := f.machine().CheckConfig(cfg); err != nil || len(cfg.Runners) != 1 || cfg.Runners[0].Count != 1 {
 		t.Errorf("雛形がこのマシンのものでない: %v, %+v", err, cfg)
 	}
+}
+
+// 既にある pochi.yaml が app_id だけ違うときは、その行だけの直し方を示し、雛形で上書きさせない (#223)。
+// 雛形を見せると、group・count・labels が既定に戻り、organization のほかのリポジトリのジョブがこの Mac に来る。
+func TestInitConfigMismatchShowsOnlyLinesToFix(t *testing.T) {
+	f := newInitFixture(t)
+	stale := func() (*config.Config, error) {
+		cfg, _ := goodConfig()
+		cfg.GitHub.AppID = 6179880
+		cfg.Runners = []config.Runner{{Scope: "org:mylab", Group: "pochi", Count: 2, Labels: []string{"pochi-check"}}}
+		return cfg, nil
+	}
+	f.gh.sync = []func() (*config.Config, error){stale, goodConfig}
+	code, out, errOut := f.run("--org", "mylab")
+	if code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, errOut)
+	}
+	checkAll(t, "stdout", out,
+		"このマシンのものになっていません",
+		"次の行だけを直してください",
+		"github.app_id: 6179880  →  github.app_id: 123456\n")
+	// 合っている id の行は直させない
+	if strings.Contains(out, "id: mac-mini  →") {
+		t.Errorf("合っている id の直し方を表示した:\n%s", out)
+	}
+	// 雛形 (ランナー 1 つ・group: Default) を表示しない
+	yaml, err := initialConfig(f.machine())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, string(yaml)) || strings.Contains(out, "group: "+config.DefaultRunnerGroup) {
+		t.Errorf("雛形を表示した:\n%s", out)
+	}
+}
+
+// ランナーが空の列 (template の runners: [] のまま) なら、id・app_id の直し方に、ランナー 1 つの足し方を添える。
+func TestInitConfigMismatchAddsRunnersWhenEmpty(t *testing.T) {
+	f := newInitFixture(t)
+	template := func() (*config.Config, error) {
+		cfg, _ := goodConfig()
+		cfg.ID, cfg.GitHub.AppID, cfg.Runners = "my-mac", 1, nil
+		return cfg, nil
+	}
+	f.gh.sync = []func() (*config.Config, error){template, goodConfig}
+	code, out, errOut := f.run("--org", "mylab")
+	if code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, errOut)
+	}
+	checkAll(t, "stdout", out,
+		"id: my-mac  →  id: mac-mini\n",
+		"github.app_id: 1  →  github.app_id: 123456\n",
+		"ランナーがありません",
+		"runners:\n  - scope: org:mylab\n")
 }
 
 func TestInitConfigRepoFlags(t *testing.T) {
