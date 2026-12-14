@@ -5,7 +5,8 @@
 採用 (2026-12-04)。[0005](0005-security-baseline.md) が決めた「ランナーとエージェントは隠しユーザー `_pochi` の
 LaunchDaemon として動かす」の、具体的な作り方を決める。経緯は #7。
 ランナーのディレクトリの中身と作り方は [0020](0020-runner-install-and-registration.md) で決めた。
-ランナーの LaunchDaemon のユーザー・ランナーのディレクトリの所有者・`/var/pochi` の mode は [0036](0036-separate-runner-user.md) で改めた (ランナーは `_pochirunner`)
+ランナーの LaunchDaemon のユーザー・ランナーのディレクトリの所有者・`/var/pochi` の mode は [0036](0036-separate-runner-user.md) で改めた (ランナーは `_pochirunner`)。
+「`root` を指定した定義は弾く」には、pochi 本体の更新ジョブ (`io.github.shinyaoguri.pochi.update`) だけを例外として [0045](0045-managed-update.md) で足した
 
 実機での確認 (再起動後にログインなしでランナーがオンラインになること、launchd がログをどちらのユーザーで開くか) は、
 この ADR を書いた時点では済んでおらず、#66 で確かめた (下の「実機で確かめたこと」)。
