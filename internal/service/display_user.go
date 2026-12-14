@@ -23,6 +23,8 @@ const (
 	DisplayUserMarker = "managed by pochi (display user, docs/decisions/0046)"
 	// DisplayAppKioskKey は、表示アプリの Info.plist にある、キオスクの動きを知る版の印。
 	DisplayAppKioskKey = "PochiKioskUser"
+	// DisplayAppBundleID は、表示アプリのバンドル ID (app/Info.plist)。置く前に確かめる。
+	DisplayAppBundleID = "io.github.shinyaoguri.pochi.display"
 	// displayUserName は、ラベルの LabelPrefix に続く部分。
 	displayUserName = "display-user"
 	// displayThrottle は、表示アプリが落ち続けたときに起こし直す間隔の下限 (秒)。
@@ -34,6 +36,7 @@ const (
 	dsmemberutilPath = "/usr/bin/dsmemberutil"
 	plutilPath       = "/usr/bin/plutil"
 	idPath           = "/usr/bin/id"
+	codesignPath     = "/usr/bin/codesign"
 )
 
 // DisplayUserLabel は、表示アプリを起こす LaunchAgent のラベル。
@@ -46,6 +49,11 @@ func DisplayUserLabel() string {
 // どのユーザーのログインでも読み込まれる場所に置き、表示アプリがユーザーを見分ける。専用ユーザーのホームには置かない (本人が消せるため)。
 func (l Layout) DisplayAgentPath() string {
 	return filepath.Join(l.LaunchAgentsDir, DisplayUserLabel()+".plist")
+}
+
+// DisplayAppDir は、表示アプリを置くディレクトリ (root の所有。docs/decisions/0047)。取得の一時ディレクトリもこの下に作る (rename で置くため)。
+func (l Layout) DisplayAppDir() string {
+	return filepath.Dir(l.DisplayApp)
 }
 
 // DisplayAppBinary は、表示アプリの実行ファイル。
@@ -108,6 +116,10 @@ type DisplayUserState struct {
 	Loaded bool
 	// App は、表示アプリが置かれているか。
 	App DisplayApp
+	// AppVersion は、置かれている表示アプリの版 (Info.plist の CFBundleShortVersionString)。読めなければ空。
+	AppVersion string
+	// AppDir は、表示アプリを置くディレクトリ (Layout.DisplayAppDir) があるか。
+	AppDir bool
 }
 
 // Exists は、表示専用ユーザーのアカウントがあるか。
@@ -131,14 +143,40 @@ func (s DisplayUserState) UID() (uid int, ok bool) {
 // ErrDisplayUserNotOurs は、印の無い同名のアカウントがあるとき。
 var ErrDisplayUserNotOurs = errors.New("service: 表示専用ユーザーと同じ名前の、pochi が作っていないアカウントがある")
 
-// PlanDisplayUserOn は、表示専用ユーザーのアカウントと、表示アプリを起こす LaunchAgent を用意する操作を返す。
-// 済んでいれば空。アカウントは作るだけで、あるものの属性は変えない。
-func PlanDisplayUserOn(l Layout, s DisplayUserState) ([]Step, error) {
+// DisplayAppNeed は、表示アプリを取りに行くかを決める (docs/decisions/0047)。version は置く版 (pochi 本体の版)、release はそれがリリースの版か。
+//
+// リリースの版なら、無い・キオスクの動きを知らない・版が違うときに取りに行く。手元でビルドした pochi は取りに行かず、
+// キオスクの動きを知る表示アプリが置かれていればそのまま使い、無ければ置き方を示して止まる。
+func DisplayAppNeed(l Layout, s DisplayUserState, version string, release bool) (bool, error) {
+	if release {
+		return s.App != DisplayAppReady || s.AppVersion != version, nil
+	}
 	switch s.App {
 	case DisplayAppMissing:
-		return nil, fmt.Errorf("service: 表示アプリ %s がありません。先に置いてください (docs/guide/display-app.md の「入れる」)", l.DisplayApp)
+		return false, fmt.Errorf("service: 表示アプリ %s がありません。手元でビルドした pochi は表示アプリを取りに行かないので、"+
+			"リポジトリで ./scripts/build-app.sh を実行してから sudo mkdir -p %s && sudo ditto app/build/pochi.app %s で置いてください",
+			l.DisplayApp, Quote([]string{l.DisplayAppDir()}), Quote([]string{l.DisplayApp}))
 	case DisplayAppTooOld:
-		return nil, fmt.Errorf("service: 表示アプリ %s は、表示専用ユーザーに対応していない版です。新しい版に置き換えてください (docs/guide/display-app.md の「入れる」)", l.DisplayApp)
+		return false, fmt.Errorf("service: 表示アプリ %s は、表示専用ユーザーに対応していない版です。手元でビルドした pochi は表示アプリを取りに行かないので、"+
+			"新しい app/build/pochi.app を sudo ditto で置き直してください", l.DisplayApp)
+	}
+	return false, nil
+}
+
+// PlanDisplayUserOn は、表示専用ユーザーのアカウントと、表示アプリ・それを起こす LaunchAgent を用意する操作を返す。
+// 済んでいれば空。アカウントは作るだけで、あるものの属性は変えない。
+//
+// staged は、取得して確かめた表示アプリ (VerifyDisplayApp を通したもの) の場所で、置き場の表示アプリと入れ替える。
+// 空なら表示アプリには触らず、置き場の表示アプリがキオスクの動きを知らなければ誤り。
+// 表示専用ユーザーがログイン中なら、入れ替えた表示アプリで起こし直す (LaunchAgent の定義を変えたら読み込み直す)。
+func PlanDisplayUserOn(l Layout, s DisplayUserState, staged string) ([]Step, error) {
+	if staged == "" {
+		switch s.App {
+		case DisplayAppMissing:
+			return nil, fmt.Errorf("service: 表示アプリ %s がありません", l.DisplayApp)
+		case DisplayAppTooOld:
+			return nil, fmt.Errorf("service: 表示アプリ %s は、表示専用ユーザーに対応していない版です", l.DisplayApp)
+		}
 	}
 	var steps []Step
 	switch {
@@ -157,13 +195,29 @@ func PlanDisplayUserOn(l Layout, s DisplayUserState) ([]Step, error) {
 	case s.Admin:
 		return nil, fmt.Errorf("service: 表示専用ユーザー %s が管理者のグループに入っています。何も変えていません。システム設定の「ユーザとグループ」で管理者を外してから、やり直してください", DisplayUserName)
 	}
-	if want := l.DisplayAgentPlist(); !bytes.Equal(s.Agent, want) {
+	if staged != "" {
+		steps = append(steps, Step{Kind: StepReplaceDir, Desc: "取得して確かめた表示アプリを置く", From: staged, Path: l.DisplayApp})
+	}
+	want := l.DisplayAgentPlist()
+	agentChanged := !bytes.Equal(s.Agent, want)
+	if agentChanged {
 		steps = append(steps, Step{Kind: StepWriteFile, Desc: "ログインのたびに表示アプリを起こす LaunchAgent を置く", Path: l.DisplayAgentPath(), Data: want})
+	}
+	if uid, ok := s.UID(); ok && s.Loaded {
+		target := "gui/" + strconv.Itoa(uid)
+		switch {
+		case agentChanged:
+			steps = append(steps,
+				run("ログイン中の表示専用ユーザーのセッションで、古い定義の表示アプリを止める", launchctlPath, "bootout", target+"/"+DisplayUserLabel()),
+				run("新しい定義で読み込み直す (表示アプリが起動する)", launchctlPath, "bootstrap", target, l.DisplayAgentPath()))
+		case staged != "":
+			steps = append(steps, run("ログイン中の表示専用ユーザーのセッションで、表示アプリを起こし直す", launchctlPath, "kickstart", "-k", target+"/"+DisplayUserLabel()))
+		}
 	}
 	return steps, nil
 }
 
-// PlanDisplayAgentRemoval は、表示アプリを起こす LaunchAgent を外す操作を返す。アカウントには触らない
+// PlanDisplayAgentRemoval は、表示アプリを起こす LaunchAgent と、pochi が置いた表示アプリを外す操作を返す。アカウントには触らない
 // (ホームごと消すことになり、取り返せないため。docs/decisions/0046)。
 func PlanDisplayAgentRemoval(l Layout, s DisplayUserState) []Step {
 	var steps []Step
@@ -173,6 +227,10 @@ func PlanDisplayAgentRemoval(l Layout, s DisplayUserState) []Step {
 	}
 	if s.Agent != nil {
 		steps = append(steps, Step{Kind: StepRemoveFile, Desc: "表示アプリを起こす LaunchAgent を消す", Path: l.DisplayAgentPath()})
+	}
+	if s.AppDir {
+		// リリースから取り直せるので、アカウントと違って残さない (docs/decisions/0047)
+		steps = append(steps, Step{Kind: StepRemoveAll, Desc: "pochi が置いた表示アプリを消す", Path: l.DisplayAppDir()})
 	}
 	return steps
 }
@@ -215,34 +273,108 @@ func (m *Manager) ReadDisplayUser(ctx context.Context) (DisplayUserState, error)
 	case !errors.Is(err, os.ErrNotExist):
 		return s, fmt.Errorf("service: %s を読めない: %w", l.DisplayAgentPath(), err)
 	}
-	if s.App, err = m.displayApp(ctx); err != nil {
+	if err := m.displayApp(ctx, &s); err != nil {
 		return s, err
 	}
 	return s, nil
 }
 
-func (m *Manager) displayApp(ctx context.Context) (DisplayApp, error) {
+func (m *Manager) displayApp(ctx context.Context, s *DisplayUserState) error {
 	l := m.Layout
+	switch fi, err := os.Stat(l.DisplayAppDir()); {
+	case err == nil:
+		s.AppDir = fi.IsDir()
+	case !errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("service: %s を確かめられない: %w", l.DisplayAppDir(), err)
+	}
 	if _, err := os.Stat(l.DisplayAppBinary()); errors.Is(err, os.ErrNotExist) {
-		return DisplayAppMissing, nil
+		s.App = DisplayAppMissing
+		return nil
 	} else if err != nil {
-		return DisplayAppMissing, fmt.Errorf("service: %s を確かめられない: %w", l.DisplayAppBinary(), err)
+		return fmt.Errorf("service: %s を確かめられない: %w", l.DisplayAppBinary(), err)
 	}
 	info := filepath.Join(l.DisplayApp, "Contents", "Info.plist")
-	out, err := m.Cmd.Run(ctx, []string{plutilPath, "-extract", DisplayAppKioskKey, "raw", "-o", "-", info})
+	kiosk, ok, err := m.plistValue(ctx, info, DisplayAppKioskKey)
+	if err != nil {
+		return err
+	}
+	s.App = DisplayAppTooOld
+	if ok && kiosk == "true" {
+		s.App = DisplayAppReady
+	}
+	if s.AppVersion, _, err = m.plistValue(ctx, info, "CFBundleShortVersionString"); err != nil {
+		return err
+	}
+	return nil
+}
+
+// plistValue は、plist の key の値を読む。key が無ければ ok が false。
+func (m *Manager) plistValue(ctx context.Context, path, key string) (value string, ok bool, err error) {
+	out, err := m.Cmd.Run(ctx, []string{plutilPath, "-extract", key, "raw", "-o", "-", path})
 	var exitErr *ExitError
 	switch {
 	case errors.As(err, &exitErr):
-		// 印が無い (古い版)
-		return DisplayAppTooOld, nil
+		return "", false, nil
 	case err != nil:
-		return DisplayAppMissing, fmt.Errorf("service: plutil を実行できない: %w", err)
-	case strings.TrimSpace(string(out)) == "true":
-		return DisplayAppReady, nil
-	default:
-		return DisplayAppTooOld, nil
+		return "", false, fmt.Errorf("service: plutil を実行できない: %w", err)
 	}
+	return strings.TrimSpace(string(out)), true, nil
 }
+
+// VerifyDisplayApp は、取得した表示アプリ app を置く前に確かめる (docs/decisions/0047): 署名 (ad-hoc) が中身と合い、
+// バンドル ID・版 (version)・キオスクの動きを知る印が期待どおりであること。合わなければ誤り。
+func (m *Manager) VerifyDisplayApp(ctx context.Context, app, version string) error {
+	if _, err := m.Cmd.Run(ctx, []string{codesignPath, "--verify", "--strict", "--deep", app}); err != nil {
+		return fmt.Errorf("service: 取得した表示アプリの署名が中身と合わない: %w", err)
+	}
+	info := filepath.Join(app, "Contents", "Info.plist")
+	for _, want := range []struct{ key, value string }{
+		{"CFBundleIdentifier", DisplayAppBundleID},
+		{"CFBundleShortVersionString", version},
+		{DisplayAppKioskKey, "true"},
+	} {
+		got, ok, err := m.plistValue(ctx, info, want.key)
+		if err != nil {
+			return err
+		}
+		if !ok || got != want.value {
+			return fmt.Errorf("service: 取得した表示アプリの %s が %q (期待は %q)", want.key, got, want.value)
+		}
+	}
+	return nil
+}
+
+// StageDisplayApp は、表示アプリを取得する一時ディレクトリを、置き場と同じディレクトリに作って返す (rename で置くため)。
+// 置き場のディレクトリが無ければ 755 で作る。root のときは root:wheel にする (上のディレクトリのグループを継がせない)。
+// 前に止まって残った一時ディレクトリは消す。使い終えたら呼ぶ側が消す。
+func (m *Manager) StageDisplayApp() (string, error) {
+	dir := m.Layout.DisplayAppDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("service: %s を作れない: %w", dir, err)
+	}
+	if os.Geteuid() == 0 {
+		if err := os.Lchown(dir, 0, 0); err != nil {
+			return "", fmt.Errorf("service: %s の持ち主を root にできない: %w", dir, err)
+		}
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		return "", fmt.Errorf("service: %s の権限を変えられない: %w", dir, err)
+	}
+	leftovers, _ := filepath.Glob(filepath.Join(dir, stagePrefix+"*"))
+	for _, old := range leftovers {
+		if err := os.RemoveAll(old); err != nil {
+			return "", fmt.Errorf("service: 前の一時ディレクトリ %s を消せない: %w", old, err)
+		}
+	}
+	stage, err := os.MkdirTemp(dir, stagePrefix)
+	if err != nil {
+		return "", fmt.Errorf("service: 表示アプリを取得する一時ディレクトリを作れない: %w", err)
+	}
+	return stage, nil
+}
+
+// stagePrefix は、表示アプリを取得する一時ディレクトリの名前の頭。
+const stagePrefix = ".staging-"
 
 // parseMembership は `dsmemberutil checkmembership` の出力を読む。
 func parseMembership(out []byte) (bool, error) {

@@ -7,9 +7,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/shinyaoguri/pochi/internal/dist"
 	"github.com/shinyaoguri/pochi/internal/machine"
 	"github.com/shinyaoguri/pochi/internal/service"
 )
@@ -21,7 +23,7 @@ type displayMac struct {
 	comment  string
 	admin    bool
 	loggedIn bool // 表示専用ユーザーのセッションで LaunchAgent が読み込まれている
-	kiosk    bool // 表示アプリの Info.plist に印がある
+	badSign  bool // codesign の検証が通らない
 	calls    []string
 }
 
@@ -64,11 +66,28 @@ func (d *displayMac) Run(_ context.Context, argv []string) ([]byte, error) {
 	case line == "/bin/launchctl bootout gui/502/"+service.DisplayUserLabel():
 		d.loggedIn = false
 		return nil, nil
-	case strings.HasPrefix(line, "/usr/bin/plutil -extract PochiKioskUser raw -o - "):
-		if d.kiosk {
-			return []byte("true\n"), nil
+	case line == "/bin/launchctl kickstart -k gui/502/"+service.DisplayUserLabel():
+		return nil, nil
+	case line == "/bin/launchctl bootstrap gui/502 "+filepath.Join(filepath.Dir(argv[3]), service.DisplayUserLabel()+".plist"):
+		d.loggedIn = true
+		return nil, nil
+	case strings.HasPrefix(line, "/usr/bin/plutil -extract ") && len(argv) == 7:
+		// 偽の Info.plist は「キー=値」の行を並べたもの (writeFakeApp)
+		data, err := os.ReadFile(argv[6])
+		if err != nil {
+			return fail(1, "file does not exist")
+		}
+		for _, kv := range strings.Split(string(data), "\n") {
+			if k, v, ok := strings.Cut(kv, "="); ok && k == argv[2] {
+				return []byte(v + "\n"), nil
+			}
 		}
 		return fail(1, "No value at that key path")
+	case strings.HasPrefix(line, "/usr/bin/codesign --verify --strict --deep "):
+		if d.badSign {
+			return fail(1, "a sealed resource is missing or invalid")
+		}
+		return nil, nil
 	}
 	d.t.Fatalf("偽のマシンが知らないコマンド: %s", line)
 	return nil, nil
@@ -81,6 +100,74 @@ type displayFixture struct {
 	machine *machine.Machine // nil なら初期設定されていない
 	ranAs   [][]string
 	asked   []string // 端末につないで実行したもの
+	// fetched は、取得した表示アプリの版。取得しなければ空。release は、偽のリリースが配る表示アプリ (fakeApp)。
+	fetched []string
+	release fakeApp
+	// fetchErr が nil でなければ、取得はその誤りで失敗する。
+	fetchErr error
+}
+
+// fakeApp は、偽の表示アプリの Info.plist の中身。
+type fakeApp struct {
+	version string
+	kiosk   bool
+	id      string
+}
+
+// writeFakeApp は、app に偽の表示アプリを置く。Info.plist は偽の plutil が読む「キー=値」の行。
+func writeFakeApp(t *testing.T, app string, a fakeApp) {
+	t.Helper()
+	bin := filepath.Join(app, "Contents", "MacOS", "PochiDisplay")
+	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if a.id == "" {
+		a.id = service.DisplayAppBundleID
+	}
+	info := "CFBundleIdentifier=" + a.id + "\nCFBundleShortVersionString=" + a.version + "\n"
+	if a.kiosk {
+		info += service.DisplayAppKioskKey + "=true\n"
+	}
+	if err := os.WriteFile(filepath.Join(app, "Contents", "Info.plist"), []byte(info), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fakeDisplayReleases は、表示アプリを配る偽の GitHub Releases。
+type fakeDisplayReleases struct {
+	t *testing.T
+	f *displayFixture
+}
+
+func (r fakeDisplayReleases) Tag(_ context.Context, v string) (dist.Release, error) {
+	return dist.Release{Version: v}, nil
+}
+
+func (r fakeDisplayReleases) FetchApp(_ context.Context, rel dist.Release, dir string) (string, error) {
+	if r.f.fetchErr != nil {
+		return "", r.f.fetchErr
+	}
+	r.f.fetched = append(r.f.fetched, rel.Version)
+	app := filepath.Join(dir, dist.AppBundleName)
+	writeFakeApp(r.t, app, r.f.release)
+	return app, nil
+}
+
+// installedVersion は、置き場の表示アプリの版 (無ければ空)。
+func (f *displayFixture) installedVersion() string {
+	data, err := os.ReadFile(filepath.Join(f.layout.DisplayApp, "Contents", "Info.plist"))
+	if err != nil {
+		return ""
+	}
+	for _, kv := range strings.Split(string(data), "\n") {
+		if v, ok := strings.CutPrefix(kv, "CFBundleShortVersionString="); ok {
+			return v
+		}
+	}
+	return ""
 }
 
 func newDisplayFixture(t *testing.T) *displayFixture {
@@ -88,17 +175,15 @@ func newDisplayFixture(t *testing.T) *displayFixture {
 	l := service.DefaultLayout()
 	dir := t.TempDir()
 	l.LaunchAgentsDir = filepath.Join(dir, "LaunchAgents")
-	l.DisplayApp = filepath.Join(dir, "pochi.app")
+	l.DisplayApp = filepath.Join(dir, "Application Support", "pochi", "pochi.app")
 	l.MachineFile = filepath.Join(dir, "machine.json")
-	for _, d := range []string{l.LaunchAgentsDir, filepath.Dir(l.DisplayAppBinary())} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(l.DisplayAppBinary(), nil, 0o755); err != nil {
+	if err := os.MkdirAll(l.LaunchAgentsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	f := &displayFixture{layout: l, mac: &displayMac{t: t, kiosk: true}, machine: &machine.Machine{ID: "mac-mini-1", Org: "mylab"}}
+	// 既定では、この pochi と同じ版の表示アプリが置いてある
+	writeFakeApp(t, l.DisplayApp, fakeApp{version: "0.3.0", kiosk: true})
+	f := &displayFixture{layout: l, mac: &displayMac{t: t}, machine: &machine.Machine{ID: "mac-mini-1", Org: "mylab"},
+		release: fakeApp{version: "0.3.0", kiosk: true}}
 	m := &service.Manager{Layout: l, Cmd: f.mac, Interactive: func(_ context.Context, argv []string) error {
 		f.asked = append(f.asked, strings.Join(argv, " "))
 		if argv[0] == "/usr/sbin/sysadminctl" {
@@ -122,7 +207,11 @@ func newDisplayFixture(t *testing.T) *displayFixture {
 			f.machine = &m
 			return nil
 		},
+		version:   "0.3.0",
+		stage:     m.StageDisplayApp,
+		removeAll: os.RemoveAll,
 	}
+	f.deps.releases = fakeDisplayReleases{t: t, f: f}
 	// 隠しユーザーとして同じコマンドを起こす代わりに、ユーザーだけを変えて入り直す
 	f.deps.runAs = func(ctx context.Context, user string, argv []string, stdout, stderr io.Writer) error {
 		f.ranAs = append(f.ranAs, append([]string{user}, argv...))
@@ -193,7 +282,26 @@ func TestDisplayUserOnRefusesWithoutChanging(t *testing.T) {
 		{"管理者", func(f *displayFixture) {
 			f.mac.exists, f.mac.comment, f.mac.admin = true, service.DisplayUserMarker, true
 		}, "管理者のグループ"},
-		{"古い表示アプリ", func(f *displayFixture) { f.mac.kiosk = false }, "対応していない版"},
+		{"手元のビルドで、古い表示アプリ", func(f *displayFixture) {
+			f.deps.version = "0.0.0"
+			writeFakeApp(t, f.layout.DisplayApp, fakeApp{version: "0.0.0"})
+		}, "対応していない版"},
+		{"手元のビルドで、表示アプリが無い", func(f *displayFixture) {
+			f.deps.version = "0.0.0"
+			os.RemoveAll(f.layout.DisplayAppDir())
+		}, "app/build/pochi.app"},
+		{"取得できない", func(f *displayFixture) {
+			writeFakeApp(t, f.layout.DisplayApp, fakeApp{version: "0.2.9", kiosk: true})
+			f.fetchErr = dist.ErrUnavailable
+		}, "取得できません"},
+		{"取得したものの署名が合わない", func(f *displayFixture) {
+			os.RemoveAll(f.layout.DisplayAppDir())
+			f.mac.badSign = true
+		}, "確かめられません"},
+		{"取得したものの版が違う", func(f *displayFixture) {
+			os.RemoveAll(f.layout.DisplayAppDir())
+			f.release.version = "0.2.9"
+		}, "CFBundleShortVersionString"},
 		{"初期設定の前", func(f *displayFixture) { f.machine = nil }, "まだ初期設定されていません"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -206,6 +314,9 @@ func TestDisplayUserOnRefusesWithoutChanging(t *testing.T) {
 			}
 			if len(f.asked) != 0 || f.agent() != "" || f.mac.comment != before || len(f.ranAs) != 0 {
 				t.Errorf("止まったのに何かを変えた: asked=%v agent=%q comment=%q ranAs=%v", f.asked, f.agent(), f.mac.comment, f.ranAs)
+			}
+			if left, _ := filepath.Glob(filepath.Join(f.layout.DisplayAppDir(), ".staging-*")); len(left) != 0 {
+				t.Errorf("取得の一時ディレクトリを残した: %v", left)
 			}
 		})
 	}
@@ -299,5 +410,115 @@ func TestDisplayUserUsage(t *testing.T) {
 	f.deps.goos = "linux"
 	if code, _, stderr := f.run("status"); code != exitError || !strings.Contains(stderr, "macOS") {
 		t.Errorf("macOS 以外で止まらない: %d %s", code, stderr)
+	}
+}
+
+// リリースの pochi は、版の違う表示アプリを取り直して置き、ログイン中の表示専用ユーザーのセッションでは起こし直す。
+func TestDisplayUserOnReplacesApp(t *testing.T) {
+	f := newDisplayFixture(t)
+	if code, stdout, stderr := f.run("on"); code != exitOK || len(f.fetched) != 0 {
+		t.Fatalf("同じ版なのに取得した: code=%d fetched=%v\n%s\n%s", code, f.fetched, stdout, stderr)
+	}
+	writeFakeApp(t, f.layout.DisplayApp, fakeApp{version: "0.2.9", kiosk: true})
+	f.mac.loggedIn = true
+	code, stdout, stderr := f.run("on")
+	if code != exitOK {
+		t.Fatalf("code = %d\n%s\n%s", code, stdout, stderr)
+	}
+	if len(f.fetched) != 1 || f.fetched[0] != "0.3.0" || f.installedVersion() != "0.3.0" {
+		t.Errorf("この pochi の版を取り直して置いていない: fetched=%v installed=%q", f.fetched, f.installedVersion())
+	}
+	if !slices.Contains(f.mac.calls, "/bin/launchctl kickstart -k gui/502/"+service.DisplayUserLabel()) {
+		t.Errorf("ログイン中のセッションで起こし直していない: %v", f.mac.calls)
+	}
+	if left, _ := filepath.Glob(filepath.Join(f.layout.DisplayAppDir(), ".*")); len(left) != 0 {
+		t.Errorf("一時ディレクトリか退けたものを残した: %v", left)
+	}
+	if !strings.Contains(stdout, "表示アプリ v0.3.0 を GitHub Releases から取得し") {
+		t.Errorf("取得することを計画に見せていない:\n%s", stdout)
+	}
+}
+
+// 初めての Mac では、アカウントを作る前に表示アプリを取得して確かめる。--dry-run と sudo 無しでは取得しない。
+func TestDisplayUserOnFetchesBeforeCreatingAccount(t *testing.T) {
+	f := newDisplayFixture(t)
+	os.RemoveAll(f.layout.DisplayAppDir())
+	if code, _, _ := f.run("on", "--dry-run"); code != exitOK || len(f.fetched) != 0 {
+		t.Fatalf("--dry-run で取得した: code=%d fetched=%v", code, f.fetched)
+	}
+	f.deps.service.Interactive = func(_ context.Context, argv []string) error {
+		if len(f.fetched) == 0 {
+			t.Error("表示アプリを確かめる前にアカウントを作った")
+		}
+		f.mac.exists = true
+		return nil
+	}
+	if code, stdout, stderr := f.run("on"); code != exitOK || f.installedVersion() != "0.3.0" {
+		t.Fatalf("code=%d installed=%q\n%s\n%s", code, f.installedVersion(), stdout, stderr)
+	}
+}
+
+func TestDisplayUserOffRemovesApp(t *testing.T) {
+	f := newDisplayFixture(t)
+	if code, stdout, stderr := f.run("on"); code != exitOK {
+		t.Fatalf("on: %d\n%s\n%s", code, stdout, stderr)
+	}
+	if code, stdout, stderr := f.run("off"); code != exitOK {
+		t.Fatalf("off: %d\n%s\n%s", code, stdout, stderr)
+	}
+	if _, err := os.Stat(f.layout.DisplayAppDir()); !os.IsNotExist(err) {
+		t.Errorf("pochi が置いた表示アプリを消していない: %v", err)
+	}
+}
+
+func TestDisplayUserRefresh(t *testing.T) {
+	ready := func(f *displayFixture) {
+		f.mac.exists, f.mac.comment = true, service.DisplayUserMarker
+		f.machine.DisplayUser = true
+		if err := os.WriteFile(f.layout.DisplayAgentPath(), f.layout.DisplayAgentPlist(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name      string
+		setup     func(*displayFixture)
+		code      int
+		want      string
+		installed string
+		fetched   int
+	}{
+		{"root でない", func(f *displayFixture) { ready(f); f.deps.euid = 250 }, exitError, "root でだけ", "0.3.0", 0},
+		{"使っていない", func(f *displayFixture) {}, exitOK, "使っていない", "0.3.0", 0},
+		{"初期設定の前", func(f *displayFixture) { f.machine = nil }, exitOK, "使っていない", "0.3.0", 0},
+		{"アカウントが無い (作らない)", func(f *displayFixture) {
+			ready(f)
+			f.mac.exists = false
+			writeFakeApp(t, f.layout.DisplayApp, fakeApp{version: "0.2.9", kiosk: true})
+		}, exitOK, "sudo pochi setup", "0.2.9", 0},
+		{"同じ版", ready, exitOK, "いまのままでよい", "0.3.0", 0},
+		{"版が違う", func(f *displayFixture) {
+			ready(f)
+			writeFakeApp(t, f.layout.DisplayApp, fakeApp{version: "0.2.9", kiosk: true})
+		}, exitOK, "取得して確かめた表示アプリを置く", "0.3.0", 1},
+		{"取得できない", func(f *displayFixture) {
+			ready(f)
+			writeFakeApp(t, f.layout.DisplayApp, fakeApp{version: "0.2.9", kiosk: true})
+			f.fetchErr = dist.ErrBroken
+		}, exitError, "何も変えていません", "0.2.9", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDisplayFixture(t)
+			tc.setup(f)
+			code, stdout, stderr := f.run("refresh")
+			if code != tc.code || !strings.Contains(stdout+stderr, tc.want) {
+				t.Fatalf("code=%d (期待は %d)、%q が無い\n%s\n%s", code, tc.code, tc.want, stdout, stderr)
+			}
+			if f.installedVersion() != tc.installed || len(f.fetched) != tc.fetched {
+				t.Errorf("installed=%q fetched=%v (期待は %q と %d 回)", f.installedVersion(), f.fetched, tc.installed, tc.fetched)
+			}
+			if len(f.asked) != 0 || len(f.ranAs) != 0 {
+				t.Errorf("対話した・設定に触った: asked=%v ranAs=%v", f.asked, f.ranAs)
+			}
+		})
 	}
 }

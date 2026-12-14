@@ -333,7 +333,7 @@ const uninstallUsage = `pochi uninstall — pochi init と pochi install の逆�
   2. ランナーの LaunchDaemon を外す
   3. ランナーの GitHub への登録を解除する (_pochi として pochi runner remove を実行する。ディレクトリは sudoers の規則で
      _pochirunner に切り替えて消す)
-  4. 表示専用ユーザーの LaunchAgent (pochi display-user on で置いたもの)・sudoers・/var/pochi (ランナー・秘密鍵・設定の写し)・
+  4. 表示専用ユーザーの LaunchAgent と表示アプリ (pochi display-user on で置いたもの)・sudoers・/var/pochi (ランナー・秘密鍵・設定の写し)・
      /Library/Logs/pochi・_pochi と _pochirunner のユーザーとグループ・/usr/local/bin/pochi を消す
 
 GitHub App と設定リポジトリ、表示専用ユーザー pochi-display のアカウントは消さない (消し方を最後に表示する)。消したものは戻せないので、

@@ -40,7 +40,7 @@ func displayLayout(t *testing.T) Layout {
 	l := DefaultLayout()
 	dir := t.TempDir()
 	l.LaunchAgentsDir = filepath.Join(dir, "LaunchAgents")
-	l.DisplayApp = filepath.Join(dir, "pochi.app")
+	l.DisplayApp = filepath.Join(dir, "Application Support", "pochi", "pochi.app")
 	if err := os.MkdirAll(l.LaunchAgentsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestDisplayAgentPlist(t *testing.T) {
 	got := string(l.DisplayAgentPlist())
 	for _, want := range []string{
 		"<string>io.github.shinyaoguri.pochi.display-user</string>",
-		"<string>/Applications/pochi.app/Contents/MacOS/PochiDisplay</string>\n\t\t<string>--kiosk-user</string>\n\t\t<string>pochi-display</string>",
+		"<string>/Library/Application Support/pochi/pochi.app/Contents/MacOS/PochiDisplay</string>\n\t\t<string>--kiosk-user</string>\n\t\t<string>pochi-display</string>",
 		"<key>LimitLoadToSessionType</key>\n\t<string>Aqua</string>",
 		"<key>KeepAlive</key>\n\t<dict>\n\t\t<key>SuccessfulExit</key>\n\t\t<false/>",
 		"<key>ThrottleInterval</key>\n\t<integer>10</integer>",
@@ -84,7 +84,7 @@ func TestDisplayAgentPlist(t *testing.T) {
 
 func TestPlanDisplayUserOnCreatesAccountAndAgent(t *testing.T) {
 	l := displayLayout(t)
-	steps, err := PlanDisplayUserOn(l, DisplayUserState{App: DisplayAppReady})
+	steps, err := PlanDisplayUserOn(l, DisplayUserState{App: DisplayAppReady}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,12 +115,12 @@ func TestPlanDisplayUserOnIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	steps, err := PlanDisplayUserOn(l, DisplayUserState{Record: rec, Agent: l.DisplayAgentPlist(), App: DisplayAppReady})
+	steps, err := PlanDisplayUserOn(l, DisplayUserState{Record: rec, Agent: l.DisplayAgentPlist(), App: DisplayAppReady}, "")
 	if err != nil || len(steps) != 0 {
 		t.Fatalf("済んでいるのに操作がある: %v %v", steps, err)
 	}
 	// plist が違えば、置き直すだけ (アカウントには触らない)
-	steps, err = PlanDisplayUserOn(l, DisplayUserState{Record: rec, Agent: []byte("old"), App: DisplayAppReady})
+	steps, err = PlanDisplayUserOn(l, DisplayUserState{Record: rec, Agent: []byte("old"), App: DisplayAppReady}, "")
 	if err != nil || len(steps) != 1 || steps[0].Kind != StepWriteFile {
 		t.Fatalf("plist を置き直すだけでない: %v %v", steps, err)
 	}
@@ -144,7 +144,7 @@ func TestPlanDisplayUserOnRefuses(t *testing.T) {
 		{"管理者", DisplayUserState{Record: ours, Admin: true, App: DisplayAppReady}, "管理者のグループ"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			steps, err := PlanDisplayUserOn(l, tc.state)
+			steps, err := PlanDisplayUserOn(l, tc.state, "")
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("止まらない・理由が違う: %v", err)
 			}
@@ -153,7 +153,7 @@ func TestPlanDisplayUserOnRefuses(t *testing.T) {
 			}
 		})
 	}
-	if _, err := PlanDisplayUserOn(l, DisplayUserState{Record: someone, App: DisplayAppReady}); !errors.Is(err, ErrDisplayUserNotOurs) {
+	if _, err := PlanDisplayUserOn(l, DisplayUserState{Record: someone, App: DisplayAppReady}, ""); !errors.Is(err, ErrDisplayUserNotOurs) {
 		t.Errorf("ErrDisplayUserNotOurs で見分けられない: %v", err)
 	}
 }
@@ -164,12 +164,13 @@ func TestPlanDisplayAgentRemoval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	steps := PlanDisplayAgentRemoval(l, DisplayUserState{Record: rec, Agent: l.DisplayAgentPlist(), Loaded: true})
+	steps := PlanDisplayAgentRemoval(l, DisplayUserState{Record: rec, Agent: l.DisplayAgentPlist(), Loaded: true, AppDir: true})
 	var got []string
 	for _, s := range steps {
 		got = append(got, s.String())
 	}
-	want := []string{launchctlPath + " bootout gui/502/" + DisplayUserLabel(), l.DisplayAgentPath() + " を削除する"}
+	want := []string{launchctlPath + " bootout gui/502/" + DisplayUserLabel(), l.DisplayAgentPath() + " を削除する",
+		Quote([]string{l.DisplayAppDir()}) + " を中身ごと削除する"}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("外す操作:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
@@ -191,18 +192,19 @@ func TestReadDisplayUser(t *testing.T) {
 	}
 	info := filepath.Join(l.DisplayApp, "Contents", "Info.plist")
 	cmd := &scriptCommander{t: t, replies: map[string]scriptReply{
-		dsclPath + " . -list /Users":                                    {out: "_pochi\npochi-display\nso\n"},
-		dsclPath + " -plist . -read /Users/pochi-display":               {out: displayRecord},
-		dsmemberutilPath + " checkmembership -U pochi-display -G admin": {out: "user is not a member of the group\n"},
-		launchctlPath + " print gui/502/" + DisplayUserLabel():          {out: "Could not find service", code: 113},
-		plutilPath + " -extract PochiKioskUser raw -o - " + info:        {out: "true\n"},
+		dsclPath + " . -list /Users":                                         {out: "_pochi\npochi-display\nso\n"},
+		dsclPath + " -plist . -read /Users/pochi-display":                    {out: displayRecord},
+		dsmemberutilPath + " checkmembership -U pochi-display -G admin":      {out: "user is not a member of the group\n"},
+		launchctlPath + " print gui/502/" + DisplayUserLabel():               {out: "Could not find service", code: 113},
+		plutilPath + " -extract PochiKioskUser raw -o - " + info:             {out: "true\n"},
+		plutilPath + " -extract CFBundleShortVersionString raw -o - " + info: {out: "0.3.0\n"},
 	}}
 	m := &Manager{Layout: l, Cmd: cmd}
 	s, err := m.ReadDisplayUser(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !s.Exists() || !s.Ours() || s.Admin || s.Loaded || s.App != DisplayAppReady || string(s.Agent) != "old" {
+	if !s.Exists() || !s.Ours() || s.Admin || s.Loaded || s.App != DisplayAppReady || string(s.Agent) != "old" || s.AppVersion != "0.3.0" || !s.AppDir {
 		t.Errorf("読んだ状態が違う: %+v", s)
 	}
 	if uid, ok := s.UID(); !ok || uid != 502 {
@@ -234,7 +236,7 @@ func TestReadDisplayUserWithoutAccountOrApp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Exists() || s.Agent != nil || s.App != DisplayAppMissing {
+	if s.Exists() || s.Agent != nil || s.App != DisplayAppMissing || s.AppDir || s.AppVersion != "" {
 		t.Errorf("何も無い状態を読めない: %+v", s)
 	}
 }

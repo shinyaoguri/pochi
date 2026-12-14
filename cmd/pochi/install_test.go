@@ -47,7 +47,7 @@ func newInstallFixture(t *testing.T) *installFixture {
 	layout.LaunchDaemonsDir = filepath.Join(root, "LaunchDaemons")
 	// 表示専用ユーザーの LaunchAgent と表示アプリも、この Mac の本物を見ない
 	layout.LaunchAgentsDir = filepath.Join(root, "LaunchAgents")
-	layout.DisplayApp = filepath.Join(root, "Applications", "pochi.app")
+	layout.DisplayApp = filepath.Join(root, "Library", "Application Support", "pochi", "pochi.app")
 	layout.SudoersFile = filepath.Join(root, "sudoers.d", "pochi")
 	layout.BinPath = filepath.Join(root, "usr", "local", "bin", "pochi")
 	for _, dir := range []string{layout.LaunchDaemonsDir, layout.LaunchAgentsDir, layout.LogDir, filepath.Dir(layout.SudoersFile)} {
@@ -505,12 +505,17 @@ func TestUninstallRemovesEverything(t *testing.T) {
 	check(t, "stdout", stdout, "https://github.com/mylab/pochi-config-mac-mini-1/settings")
 }
 
-// 表示専用ユーザーの LaunchAgent は外し、アカウントは消さずに消し方を示す (docs/decisions/0046)。
+// 表示専用ユーザーの LaunchAgent と pochi が置いた表示アプリは外し、アカウントは消さずに消し方を示す (docs/decisions/0046・0047)。
 func TestUninstallRemovesDisplayAgentAndKeepsAccount(t *testing.T) {
 	f := newInstallFixture(t)
 	f.initialized(t)
 	f.cmd.displayUser = true
 	if err := os.WriteFile(f.layout.DisplayAgentPath(), f.layout.DisplayAgentPlist(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 取得の途中で止まって残った一時ディレクトリも一緒に消す
+	stage := filepath.Join(f.layout.DisplayAppDir(), ".staging-1", "pochi.app")
+	if err := os.MkdirAll(stage, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	code, stdout, stderr := f.uninstall("--yes")
@@ -519,6 +524,9 @@ func TestUninstallRemovesDisplayAgentAndKeepsAccount(t *testing.T) {
 	}
 	if _, err := os.Lstat(f.layout.DisplayAgentPath()); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("LaunchAgent が残っている: %v", err)
+	}
+	if _, err := os.Lstat(f.layout.DisplayAppDir()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("pochi が置いた表示アプリの置き場が残っている: %v", err)
 	}
 	for _, call := range f.cmd.calls {
 		if strings.Contains(call, "pochi-display") && (strings.Contains(call, "-delete") || strings.Contains(call, "sysadminctl")) {
