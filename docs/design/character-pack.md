@@ -68,6 +68,7 @@ display/
 パックは宣言 (JSON と画像) だけにします。宣言なので、設定リポジトリ経由で配っても安全です。
 宣言で足りない表現 (Lottie / Spine などのアニメーション形式、物理演算、シェーダー) が欲しくなったら、
 パックの書式にコードを持ち込むのではなく、**それを描くプラグインを renderer に足し**、`display.json` からデータを渡します ([renderer.md](renderer.md#プラグインを足す))。
+Lottie はこの形で入っています (標準の `lottie` プラグイン。[renderer.md](renderer.md#lottie))。
 
 ## 座標と拡大
 

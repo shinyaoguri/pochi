@@ -12,8 +12,13 @@ const params = new URLSearchParams(location.search);
 const mock = params.get("mock");
 const agent = new URL(params.get("agent") ?? "http://127.0.0.1:27624/", location.href);
 const builtinBase = new URL("builtin/", import.meta.url).href;
-// モックのときはエージェントの display/ を読まず、同梱の素材だけで描く
-const displayBase = mock ? null : new URL("v1/display/", agent).href;
+// モックのときはエージェントの display/ を読まず、同梱の素材だけで描く。
+// ?display=<名前> を添えると、dev/displays/<名前>/ を display/ として読む (プラグインと display/ の試し書き用)
+const devDisplay = mock ? params.get("display") : null;
+if (devDisplay !== null && !/^[a-z0-9-]+$/.test(devDisplay)) throw new Error("display の名前が正しくありません");
+const displayBase = mock
+  ? devDisplay && new URL(`dev/displays/${devDisplay}/`, import.meta.url).href
+  : new URL("v1/display/", agent).href;
 const debug = params.has("debug") ? document.getElementById("debug") : null;
 if (debug) debug.hidden = false;
 

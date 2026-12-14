@@ -55,6 +55,8 @@ public struct RendererBundle: Sendable {
         case "webp": "image/webp"
         case "svg": "image/svg+xml"
         case "woff2": "font/woff2"
+        // 同梱したライブラリのライセンスと記録 (renderer/plugins/<id>/vendor/)
+        case "md": "text/markdown; charset=utf-8"
         default: "application/octet-stream"
         }
     }

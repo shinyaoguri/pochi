@@ -182,6 +182,8 @@ cd website && npm ci && npm test && npm run build && npm run check
   `runtime/` がホスト (依存ゼロ)、`plugins/` がレイヤープラグインと登録表 (`registry.js`)、`builtin/` が同梱の標準素材 (仮素材)、
   `dev/scenarios/` がモックの筋書き。`?mock=demo` で、エージェント無しで動かせる。テストは `renderer/test/` (`node --test`)。
   `idle`・`working`・`busy`・`success`・`failure` の筋書きは公式サイトのデモが名前で指す (`renderer/test/scenarios.test.js`)
+  `plugins/lottie/` は Lottie を描くプラグインで、lottie-web の light 版を `vendor/` に同梱する ([0049](docs/decisions/0049-lottie-plugin.md))。同梱物は手で直さず、`vendor/VENDOR.md` の手順で取り直す。
+  `?mock=<筋書き>&display=<名前>` で `dev/displays/<名前>/` を `display/` として読む (Lottie の例は `dev/displays/lottie/`)
 - `app/` — 表示アプリの殻 (Swift Package。依存なし。[0029](docs/decisions/0029-display-app-shell.md))。`Sources/PochiDisplayCore` が画面なしでテストできる部分、
   `Sources/PochiDisplay` が AppKit・WebKit に触る薄い部分。renderer のオリジン (`RendererBundle.origin`) は、`cmd/pochi/agent.go` の `displayAppOrigin` と一致させる。
   `.app` は `scripts/build-app.sh` が `app/build/` に組み立てる。動かすと画面を覆うので、短く済ませて止める (Esc で終わる)。`.go` ファイルは置かない。
