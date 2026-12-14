@@ -20,9 +20,14 @@ pochi を Mac に入れて、organization のセルフホストランナーに�
 ### 1 行で導入する
 
 ターミナルで次の 1 行を実行します。`<org>` はランナーを登録する organization です。
+取得用スクリプトをいまのディレクトリに `pochi-setup.sh` として取ってから動かすので、書き込めるディレクトリ (ホームなど) で実行します。
+取れなかったとき・転送が途中で切れたときは、何も動かさずに `curl` のエラーで止まります。
+
+`setup.sh` は v0.2.1 までのリリースには添付していません。`curl: (22) The requested URL returned error: 404` で止まったら、
+[最新のリリース](https://github.com/shinyaoguri/pochi/releases/latest) のノートのリンクから、その版のタグの導入の手順に従ってください。
 
 ```bash
-curl -fsSL https://github.com/shinyaoguri/pochi/releases/latest/download/setup.sh | sh -s -- --org <org>
+curl -fsSL -o pochi-setup.sh https://github.com/shinyaoguri/pochi/releases/latest/download/setup.sh && sh pochi-setup.sh --org <org>
 ```
 
 リリースに添付した取得用スクリプト `setup.sh` が、次を順に行います ([ADR-0039](../decisions/0039-setup-as-single-entry.md))。
@@ -33,8 +38,10 @@ curl -fsSL https://github.com/shinyaoguri/pochi/releases/latest/download/setup.s
 3. 取り出した pochi で `sudo pochi setup --org <org> --version <その版>` を行います (管理者のパスワードを聞かれます)。
    ここからの進み方と表示は「2. セットアップする」と同じです。終わると一時ディレクトリは消えます
 
-`sh -s --` のあとに書いた引数は、そのまま `pochi setup` に渡ります (`--app-id`・`--key` なども同じ。`pochi setup --help`)。
+`sh pochi-setup.sh` のあとに書いた引数は、そのまま `pochi setup` に渡ります (`--app-id`・`--key` なども同じ。`pochi setup --help`)。
+1 行の終了コードは、取れなかったときは `curl` の、取れたあとは `setup.sh` (照合のあとは `pochi setup`) のものです。
 途中で止まったときは、表示に従って直してから、同じ 1 行か `sudo pochi setup` (置く段まで済んでいれば) をやり直します。
+取った `pochi-setup.sh` は、終わったら消してかまいません (やり直すときは同じ 1 行が取り直します)。
 
 特定の版を入れるときは、URL の `latest/download` を `download/v0.4.0` の形に替えます。`setup.sh` は自分と同じリリースの版だけを取ります。
 `setup.sh` が添付されていない古いリリースは、次の「配布物を取る」のとおりに用意します。
