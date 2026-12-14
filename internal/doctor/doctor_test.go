@@ -108,6 +108,7 @@ func newFixture(t *testing.T) *fixture {
 	l.DataDir = filepath.Join(root, "pochi")
 	l.HomeDir = filepath.Join(l.DataDir, "home")
 	l.RunnerHomeDir = filepath.Join(l.DataDir, "runner-home")
+	l.JobsDir = filepath.Join(l.DataDir, "jobs")
 	l.RunnersDir = filepath.Join(l.DataDir, "runners")
 	l.SecretsDir = filepath.Join(l.DataDir, "secrets")
 	l.ConfigDir = filepath.Join(l.DataDir, "config")
@@ -336,18 +337,17 @@ func TestChecks(t *testing.T) {
 
 		{"想定どおり", DataPermissions, nil, OK, "想定どおり", ""},
 		{"想定より厳しい", DataPermissions, func(t *testing.T, f *fixture) { chmod(t, f.Layout.LogDir, 0o700) }, OK, "", ""},
-		// ジョブのホームの中 (Documents・Library。#105) はジョブの持ち物で、ジョブがいつでも消したり権限を変えたりできるので見ない
-		{"ジョブのホームの中をジョブが変えた", DataPermissions, func(t *testing.T, f *fixture) {
-			// 1 つ目は消し、2 つ目は誰でも書けるようにする
-			folders := f.Layout.RunnerHomeFolders()
-			if err := os.RemoveAll(folders[0].Path); err != nil {
+		// ランナーの作業領域の中 (HOME・Documents・Library・TMPDIR。#105・0040) はジョブの持ち物で、ジョブがいつでも消したり権限を変えたりできるので見ない
+		{"作業領域の中をジョブが変えた", DataPermissions, func(t *testing.T, f *fixture) {
+			// HOME の中の 1 つは誰でも書けるようにし、TMPDIR は消す
+			dirs := f.Layout.JobAreaDirs("mac-01")
+			if err := os.MkdirAll(dirs[2].Path, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.MkdirAll(folders[1].Path, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			chmod(t, folders[1].Path, 0o777)
+			chmod(t, dirs[2].Path, 0o777)
+			chmod(t, dirs[0].Path, 0o755)
 		}, OK, "想定どおり", ""},
+		{"作業領域の置き場をほかの人が読める", DataPermissions, func(t *testing.T, f *fixture) { chmod(t, f.Layout.JobsDir, 0o755) }, Warning, "jobs の権限が 0755", "pochi init"},
 		{"ほかの人が読める", DataPermissions, func(t *testing.T, f *fixture) { chmod(t, f.Layout.SecretsDir, 0o750) }, Warning, "secrets の権限が 0750", "pochi init"},
 		// 設定の置き場もエージェントが作るのを待たずに見る。グループに開けると、親のグループを継いだときにジョブから読める (#98)
 		{"設定の置き場をグループに開けた", DataPermissions, func(t *testing.T, f *fixture) { chmod(t, f.Layout.ConfigDir, 0o750) }, Warning, "config の権限が 0750", "pochi init"},
@@ -610,6 +610,7 @@ func TestBeforeInit(t *testing.T) {
 	f.Layout.DataDir = root
 	f.Layout.HomeDir = filepath.Join(root, "home")
 	f.Layout.RunnerHomeDir = filepath.Join(root, "runner-home")
+	f.Layout.JobsDir = filepath.Join(root, "jobs")
 	f.Layout.RunnersDir = filepath.Join(root, "runners")
 	f.Layout.HooksDir = filepath.Join(root, "hooks")
 	f.Layout.HookInboxDir = filepath.Join(root, "hooks", "inbox")

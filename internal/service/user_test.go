@@ -255,13 +255,12 @@ func TestPlanSetup(t *testing.T) {
 		"/usr/bin/install -d -o _pochi -g _pochi -m 700 /var/pochi/secrets",
 		"/usr/bin/install -d -o _pochi -g _pochi -m 700 /var/pochi/config",
 		"/usr/bin/install -d -o _pochirunner -g _pochirunner -m 700 /var/pochi/runner-home",
+		"/usr/bin/install -d -o _pochirunner -g _pochirunner -m 700 /var/pochi/jobs",
 		"/usr/bin/install -d -o _pochirunner -g _pochirunner -m 750 /var/pochi/runners",
 		"/usr/bin/install -d -o _pochi -g _pochi -m 755 /var/pochi/hooks",
 		"/usr/bin/install -d -o _pochi -g _pochirunner -m 770 /var/pochi/hooks/inbox",
 		"/usr/bin/install -d -o root -g wheel -m 755 /Library/Logs/pochi",
-		// ジョブのホームのフォルダは、ジョブのホームを作ったあとで、ジョブのユーザーとして作る (テストを動かす Mac には無いか、root でなく調べられないので両方出る)
-		"/usr/bin/sudo -n -u _pochirunner /bin/mkdir -p -m 700 /var/pochi/runner-home/Documents",
-		"/usr/bin/sudo -n -u _pochirunner /bin/mkdir -p -m 700 /var/pochi/runner-home/Library",
+		// ランナーごとの作業領域は、名前が分かってから作る (JobAreaSteps)。共有のホームの中にも作らない (docs/decisions/0040)
 	}
 
 	t.Run("ユーザーとメンバーがあればディレクトリだけ", func(t *testing.T) {
@@ -325,81 +324,68 @@ func TestPlanSetup(t *testing.T) {
 	})
 }
 
-// ジョブのホームのフォルダは、無いものだけを作る。あるもの (ジョブが権限を変えたもの・置き換えたものを含む) には触らない (#105)。
-func TestPlanSetupRunnerHomeFolders(t *testing.T) {
-	ctx := context.Background()
-	cmd := &fakeCommander{
-		users:   "_pochi 450\n_pochirunner 451\n",
-		groups:  "_pochi 450\n_pochirunner 451\n",
-		members: "_pochirunner _pochi\n",
-		records: completePlists(),
-	}
-	m := newManager(t, cmd)
-	m.Layout.RunnerHomeDir = filepath.Join(t.TempDir(), "runner-home")
-	// ジョブのユーザーのホームも、置き換えたホームに合わせておく (食い違うと計画が止まる)
-	runner := completeRecords(map[string]int{"_pochirunner": 451}, map[string]int{"_pochirunner": 451})["/Users/_pochirunner"]
-	runner["NFSHomeDirectory"] = []string{m.Layout.RunnerHomeDir}
-	cmd.records["/Users/_pochirunner"] = plistOf(runner)
-	documents := filepath.Join(m.Layout.RunnerHomeDir, "Documents")
-	library := filepath.Join(m.Layout.RunnerHomeDir, "Library")
+// ランナーの作業領域は、無いものだけを作る。あるもの (ジョブが権限を変えたもの・置き換えたものを含む) には触らない (#105・docs/decisions/0040)。
+func TestJobAreaSteps(t *testing.T) {
+	l := DefaultLayout()
+	l.JobsDir = filepath.Join(t.TempDir(), "jobs")
+	area := l.JobArea("mac-01")
+	documents := filepath.Join(area.Home, "Documents")
+	library := filepath.Join(area.Home, "Library")
 	mkdir := func(path string) string {
 		return "/usr/bin/sudo -n -u _pochirunner /bin/mkdir -p -m 700 " + path
 	}
-	// folderSteps は、ジョブのホームの中を触る操作を返す
-	folderSteps := func() []string {
+	plan := func() []string {
 		t.Helper()
-		steps, err := m.PlanSetup(ctx)
+		steps, err := l.JobAreaSteps("mac-01")
 		if err != nil {
 			t.Fatal(err)
 		}
-		var got []string
-		for _, line := range stepLines(steps) {
-			if strings.Contains(line, m.Layout.RunnerHomeDir+"/") {
-				got = append(got, line)
-			}
-		}
-		return got
+		return stepLines(steps)
 	}
 
-	// ジョブのホームがまだ無い (初めての init)
-	if got, want := folderSteps(), []string{mkdir(documents), mkdir(library)}; !reflect.DeepEqual(got, want) {
-		t.Errorf("ホームが無いとき:\n got %q\nwant %q", got, want)
+	// まだ何も無い (新しい版で、既にあるランナーを置き直す)。親から順に作る
+	if got, want := plan(), []string{mkdir(area.Root), mkdir(area.Home), mkdir(documents), mkdir(library), mkdir(area.Tmp)}; !reflect.DeepEqual(got, want) {
+		t.Errorf("何も無いとき:\n got %q\nwant %q", got, want)
 	}
 
-	if err := os.MkdirAll(m.Layout.RunnerHomeDir, 0o700); err != nil {
+	// ジョブが権限を変えた HOME と Documents は、そのままにする
+	if err := os.MkdirAll(documents, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// ジョブが権限を変えた Documents は、そのままにする
-	if err := os.Mkdir(documents, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := folderSteps(), []string{mkdir(library)}; !reflect.DeepEqual(got, want) {
-		t.Errorf("Documents があるとき:\n got %q\nwant %q", got, want)
+	if got, want := plan(), []string{mkdir(library), mkdir(area.Tmp)}; !reflect.DeepEqual(got, want) {
+		t.Errorf("HOME と Documents があるとき:\n got %q\nwant %q", got, want)
 	}
 
 	// ジョブが置き換えたもの (ディレクトリでないもの・リンク) にも触らない
-	if err := os.Symlink(filepath.Join(m.Layout.RunnerHomeDir, "無い先"), library); err != nil {
+	if err := os.Symlink(filepath.Join(area.Root, "無い先"), library); err != nil {
 		t.Fatal(err)
 	}
-	if got := folderSteps(); len(got) != 0 {
-		t.Errorf("どちらもあるのに触った: %q", got)
+	if err := os.WriteFile(area.Tmp, nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if got := cmd.mutations(); len(got) != 0 {
-		t.Errorf("計画の段階で状態を変えるコマンドを実行した: %q", got)
+	if got := plan(); len(got) != 0 {
+		t.Errorf("どれもあるのに触った: %q", got)
+	}
+
+	// 名前に使えない文字があれば、パスを組み立てる前に止める (置き場の外を指させない)
+	for _, name := range []string{"../mac-01", "", "a/b"} {
+		if _, err := l.JobAreaSteps(name); err == nil {
+			t.Errorf("ランナー名 %q を受け付けた", name)
+		}
 	}
 }
 
-// ジョブのホームのフォルダは、確かめる側 (internal/doctor) が見張る Dirs に入れない。ジョブがいつでも変えられるため。
-// ジョブのホームの中に置き、所有者はジョブのユーザー、ほかの人からは読めない。
-func TestRunnerHomeFolders(t *testing.T) {
+// ランナーの作業領域は、確かめる側 (internal/doctor) が見張る Dirs に入れない。ジョブがいつでも変えられるため。
+// 置き場 (JobsDir) の下にランナーごとに置き、所有者はジョブのユーザー、ほかの人からは読めない。
+func TestJobAreaDirs(t *testing.T) {
 	l := DefaultLayout()
-	folders := l.RunnerHomeFolders()
-	var names []string
-	for _, p := range folders {
-		names = append(names, filepath.Base(p.Path))
-		if filepath.Dir(p.Path) != l.RunnerHomeDir {
-			t.Errorf("%s がジョブのホームの直下でない", p.Path)
-		}
+	area := l.JobArea("mac-01")
+	if want := (JobArea{Root: "/var/pochi/jobs/mac-01", Home: "/var/pochi/jobs/mac-01/home", Tmp: "/var/pochi/jobs/mac-01/tmp"}); area != want {
+		t.Errorf("JobArea = %+v, want %+v", area, want)
+	}
+	var paths []string
+	for _, p := range l.JobAreaDirs("mac-01") {
+		paths = append(paths, p.Path)
 		if p.Owner != l.RunnerUser || p.Group != l.RunnerGroup || p.Mode != fs.ModeDir|0o700 {
 			t.Errorf("%s は %s:%s %s (want %s:%s drwx------)", p.Path, p.Owner, p.Group, p.Mode, l.RunnerUser, l.RunnerGroup)
 		}
@@ -409,8 +395,19 @@ func TestRunnerHomeFolders(t *testing.T) {
 			}
 		}
 	}
-	if want := []string{"Documents", "Library"}; !slices.Equal(names, want) {
-		t.Errorf("フォルダ = %q, want %q", names, want)
+	want := []string{area.Root, area.Home, area.Home + "/Documents", area.Home + "/Library", area.Tmp}
+	if !slices.Equal(paths, want) {
+		t.Errorf("ディレクトリ = %q, want %q", paths, want)
+	}
+	// 置き場そのものは Dirs に入れ、init が用意し doctor が見る
+	if !slices.ContainsFunc(l.Dirs(), func(p Placement) bool {
+		return p.Path == l.JobsDir && p.Owner == l.RunnerUser && p.Mode == fs.ModeDir|0o700
+	}) {
+		t.Errorf("Dirs に %s (%s の 0700) が無い", l.JobsDir, l.RunnerUser)
+	}
+	// ほかのランナーとは重ならない
+	if other := l.JobArea("mac-02"); other.Root == area.Root || other.Home == area.Home || other.Tmp == area.Tmp {
+		t.Errorf("mac-01 と mac-02 の作業領域が重なる: %+v %+v", area, other)
 	}
 }
 

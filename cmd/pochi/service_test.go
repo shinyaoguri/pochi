@@ -192,10 +192,10 @@ func TestServiceInstallAsRoot(t *testing.T) {
 	}
 	label := "io.github.shinyaoguri.pochi.runner.a"
 	got := cmd.mutations()
-	// ユーザー (2 つで 22 とメンバー 1) → ディレクトリ (9) → ジョブのホームのフォルダ (2) → ログファイル (1) → launchctl (2) の順。
-	// ランナーのディレクトリには触らない (#90)
-	if len(got) != 37 {
-		t.Fatalf("実行したコマンドの数 = %d, want 37: %q", len(got), got)
+	// ユーザー (2 つで 22 とメンバー 1) → ディレクトリ (10) → ランナーの作業領域 (5。ジョブのユーザーとして作る。0040) →
+	// ログファイル (1) → launchctl (enable と bootstrap の 2) の順。ランナーのディレクトリには触らない (#90)
+	if len(got) != 41 {
+		t.Fatalf("実行したコマンドの数 = %d, want 41: %q", len(got), got)
 	}
 	for _, call := range got {
 		if strings.Contains(call, "/opt/runners/a") && !strings.Contains(call, "launchctl") {
@@ -208,8 +208,10 @@ func TestServiceInstallAsRoot(t *testing.T) {
 	for i, want := range map[int]string{
 		0:  "/usr/bin/dscl . -create /Groups/_pochi",
 		23: "/usr/bin/install -d -o _pochi -g _pochirunner -m 751 /var/pochi",
-		34: service.Quote([]string{"/usr/bin/install", "-o", "_pochirunner", "-g", "_pochirunner", "-m", "644", "/dev/null", deps.manager.Layout.LogPath(label)}),
-		36: "/bin/launchctl bootstrap system " + deps.manager.Layout.PlistPath(label),
+		33: "/usr/bin/sudo -n -u _pochirunner /bin/mkdir -p -m 700 " + deps.manager.Layout.JobArea("a").Root,
+		37: "/usr/bin/sudo -n -u _pochirunner /bin/mkdir -p -m 700 " + deps.manager.Layout.JobArea("a").Tmp,
+		38: service.Quote([]string{"/usr/bin/install", "-o", "_pochirunner", "-g", "_pochirunner", "-m", "644", "/dev/null", deps.manager.Layout.LogPath(label)}),
+		40: "/bin/launchctl bootstrap system " + deps.manager.Layout.PlistPath(label),
 	} {
 		if got[i] != want {
 			t.Errorf("got[%d] = %q, want %q", i, got[i], want)

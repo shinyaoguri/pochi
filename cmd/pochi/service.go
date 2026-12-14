@@ -237,7 +237,7 @@ func planInstall(ctx context.Context, deps serviceDeps, target, bin, dir string,
 		return nil, legacyLayoutError(m.Layout)
 	}
 	var job service.Job
-	var sudoers []service.Step
+	var sudoers, area []service.Step
 	if name, ok := strings.CutPrefix(target, "runner/"); ok {
 		if bin != "" {
 			return nil, usageErr{errors.New("--bin は agent にだけ使える")}
@@ -247,6 +247,10 @@ func planInstall(ctx context.Context, deps serviceDeps, target, bin, dir string,
 		}
 		var err error
 		if job, err = m.Layout.RunnerJob(name, dir); err != nil {
+			return nil, usageErr{err}
+		}
+		// HOME と TMPDIR (ランナーごとの作業領域) が無いまま起動させない。無いものだけ、ジョブのユーザーとして作る (docs/decisions/0040)
+		if area, err = m.Layout.JobAreaSteps(name); err != nil {
 			return nil, usageErr{err}
 		}
 		// 揃えるのではなく確かめるだけ。root がジョブの書ける木を辿ると、ハードリンクの先まで変えてしまう (#90)
@@ -288,7 +292,7 @@ func planInstall(ctx context.Context, deps serviceDeps, target, bin, dir string,
 		// サービスが入っていて変わりが無ければ、置き場の当て直しだけのために sudo を求めない
 		return sudoers, nil
 	}
-	return append(append(steps, sudoers...), install...), nil
+	return append(append(append(steps, sudoers...), area...), install...), nil
 }
 
 // planSudoers は、エージェントのための sudoers を置く操作を返す。bin が書き換えられる場所にあるなど、

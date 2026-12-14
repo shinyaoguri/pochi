@@ -202,10 +202,18 @@ func (m *Manager) AddLocal(ctx context.Context, spec Spec, token string) (Instan
 	if inst.Name, inst.Dir, err = m.claimDir(spec.MachineID); err != nil {
 		return Instance{}, err
 	}
-	if err := m.install(ctx, archive, inst, token); err != nil {
+	// 作業領域は登録 (config.sh) より先に作る。config.sh も LaunchDaemon と同じ HOME で動かす (command)
+	err = m.prepareJobArea(inst.Name)
+	if err == nil {
+		err = m.install(ctx, archive, inst, token)
+	}
+	if err != nil {
 		// 作りかけを残さない。消せなかったときは、印があれば Remove で片付けられる
 		if rerr := os.RemoveAll(inst.Dir); rerr != nil {
 			err = fmt.Errorf("%w (作りかけの %s も消せなかった: %v)", err, inst.Dir, rerr)
+		}
+		if rerr := os.RemoveAll(m.Layout.JobArea(inst.Name).Root); rerr != nil {
+			err = fmt.Errorf("%w (作りかけの作業領域も消せなかった: %v)", err, rerr)
 		}
 		return Instance{}, err
 	}
@@ -407,6 +415,38 @@ func (m *Manager) RemoveLocal(ctx context.Context, name string, unregister bool,
 	}
 	if err := os.RemoveAll(inst.Dir); err != nil {
 		return fmt.Errorf("runner: %s を消せない: %w", inst.Dir, err)
+	}
+	// ジョブの作業領域も消す。消せなくても、同じ名前のランナーを足すときに消してから作るので、次のランナーへは引き継がれない
+	root := m.Layout.JobArea(name).Root
+	if err := os.RemoveAll(root); err != nil {
+		return fmt.Errorf("runner: %s は消したが、ジョブの作業領域 %s を消せない (同じ名前のランナーを足すときに消す): %w", name, root, err)
+	}
+	return nil
+}
+
+// prepareJobArea は、name のランナーのジョブの作業領域 (HOME と TMPDIR。docs/decisions/0040) を作る。
+// AddLocal が、名前を確保したあとで呼ぶ。ランナーのユーザーとして動く。
+//
+// 同じ名前の領域が既にあれば、消してから作る。名前を確保できた (同じ名前のランナーがいない) のに残っているのは、
+// 前に同じ名前だったランナーの消し残しで、その中身を新しいランナーのジョブへ引き継がない。
+// 置き場 (Layout.JobsDir) は作らない。init が _pochirunner の 0700 で用意するもので、無ければ init をやり直すよう伝える。
+func (m *Manager) prepareJobArea(name string) error {
+	area := m.Layout.JobArea(name)
+	if _, err := os.Stat(m.Layout.JobsDir); err != nil {
+		return fmt.Errorf("runner: ジョブの作業領域の置き場 %s が無い (sudo pochi setup をやり直すと作られる): %w", m.Layout.JobsDir, err)
+	}
+	if err := os.RemoveAll(area.Root); err != nil {
+		return fmt.Errorf("runner: 前に %s だったランナーの作業領域を消せない: %w", name, err)
+	}
+	// 1 段ずつ作る。MkdirAll は途中にあるものをそのまま使うので、親から作り直したことを確かめられない
+	for _, p := range m.Layout.JobAreaDirs(name) {
+		if err := os.Mkdir(p.Path, p.Mode.Perm()); err != nil {
+			return fmt.Errorf("runner: ジョブの作業領域を作れない: %w", err)
+		}
+		// umask に削られた分を戻す (厳しくなる向きにしか削られないが、値をそろえておく)
+		if err := os.Chmod(p.Path, p.Mode.Perm()); err != nil {
+			return fmt.Errorf("runner: ジョブの作業領域の権限を決められない: %w", err)
+		}
 	}
 	return nil
 }

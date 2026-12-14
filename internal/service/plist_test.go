@@ -119,11 +119,13 @@ func TestRunnerJobPlist(t *testing.T) {
 		{"UserName", "_pochirunner"},
 		{"GroupName", "_pochirunner"},
 		{"WorkingDirectory", "/var/pochi/runners/mac-01"},
+		// HOME と TMPDIR はランナーごとの作業領域 (docs/decisions/0040)
 		{"EnvironmentVariables", [][2]string{
-			{"HOME", "/var/pochi/runner-home"},
+			{"HOME", "/var/pochi/jobs/mac-01/home"},
 			{"LOGNAME", "_pochirunner"},
 			{"PATH", "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"},
 			{"RUNNER_MANUALLY_TRAP_SIG", "1"},
+			{"TMPDIR", "/var/pochi/jobs/mac-01/tmp"},
 			{"USER", "_pochirunner"},
 		}},
 		{"RunAtLoad", true},

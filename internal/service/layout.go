@@ -45,8 +45,12 @@ type Layout struct {
 	DataDir string
 	// HomeDir は User のホーム。
 	HomeDir string
-	// RunnerHomeDir は RunnerUser のホーム (ジョブの HOME)。ジョブが ~ に書くものを、エージェントのホームと混ぜない。
+	// RunnerHomeDir は RunnerUser のアカウントのホーム (`sudo -u RunnerUser -H` が使う)。ジョブの HOME ではない。
+	// ジョブの HOME はランナーごとの作業領域 (JobArea) に分けた (docs/decisions/0040)。
 	RunnerHomeDir string
+	// JobsDir の下に、ランナー 1 つにつき 1 つ、ジョブの作業領域 (HOME と TMPDIR) を置く (docs/decisions/0040)。RunnerUser の持ち物。
+	// ランナーのディレクトリ (RunnersDir) と分けるのは、ランナー本体と登録情報を、ジョブが書き散らすものと混ぜないため。
+	JobsDir string
 	// RunnersDir の下に、ランナー 1 つにつき 1 ディレクトリを置く。RunnerUser の持ち物。
 	RunnersDir string
 	// SecretsDir は秘密鍵・トークンの置き場。この値が正本で、ghauth.DefaultPrivateKeyPath はこの下を指す
@@ -99,6 +103,7 @@ func DefaultLayout() Layout {
 		DataDir:          "/var/pochi",
 		HomeDir:          "/var/pochi/home",
 		RunnerHomeDir:    "/var/pochi/runner-home",
+		JobsDir:          "/var/pochi/jobs",
 		RunnersDir:       "/var/pochi/runners",
 		SecretsDir:       "/var/pochi/secrets",
 		ConfigDir:        "/var/pochi/config",
@@ -130,8 +135,8 @@ type Placement struct {
 // Dirs は、pochi のディレクトリと、その所有者・権限を返す。用意する側 (Manager.PlanSetup) と
 // 確かめる側 (internal/doctor) が同じ値を使う。並びは作る順 (親が先)。
 //
-// ジョブ (RunnerUser) が触れるのは、ランナーの置き場・ジョブのホーム・受け口だけ。ほかは User の持ち物で、
-// ジョブからは読めない (docs/decisions/0036)。ジョブのホームの中のフォルダは RunnerHomeFolders。
+// ジョブ (RunnerUser) が触れるのは、ランナーの置き場・作業領域の置き場・RunnerUser のホーム・受け口だけ。ほかは User の持ち物で、
+// ジョブからは読めない (docs/decisions/0036)。ランナーごとの作業領域の中は JobAreaDirs。
 func (l Layout) Dirs() []Placement {
 	place := func(desc, dir, owner, group string, perm fs.FileMode) Placement {
 		return Placement{Desc: desc, Path: dir, Owner: owner, Group: group, Mode: fs.ModeDir | perm}
@@ -146,7 +151,9 @@ func (l Layout) Dirs() []Placement {
 		// エージェントが使うときに作らせない。macOS では新しいディレクトリが親 (DataDir) のグループ (RunnerGroup) を継ぐので、
 		// 先に User のグループで作っておく (#98)
 		place("設定の置き場を作る", l.ConfigDir, l.User, l.Group, 0o700),
-		place("ジョブのホームを作る", l.RunnerHomeDir, l.RunnerUser, l.RunnerGroup, 0o700),
+		place(l.RunnerUser+" のホームを作る", l.RunnerHomeDir, l.RunnerUser, l.RunnerGroup, 0o700),
+		// 中のランナーごとの領域は、ランナーを足すときに RunnerUser が作る (JobAreaDirs)
+		place("ジョブの作業領域の置き場を作る", l.JobsDir, l.RunnerUser, l.RunnerGroup, 0o700),
 		place("ランナーの置き場を作る ("+l.User+" はグループで読む)", l.RunnersDir, l.RunnerUser, l.RunnerGroup, 0o750),
 		// スクリプトは User が書き、ジョブは実行だけできる (ジョブから書き換えさせない)
 		place("job hooks のスクリプトの置き場を作る", l.HooksDir, l.User, l.Group, 0o755),
@@ -159,19 +166,44 @@ func (l Layout) Dirs() []Placement {
 	}
 }
 
-// RunnerHomeFolders は、ジョブのホーム (RunnerHomeDir) の中に用意しておくフォルダを返す。ふつうの macOS のホームにあり、
-// ある前提で動く道具がある (Processing は ~/Documents/Processing を作れずに落ちた。#105)。
+// JobArea は、ランナー 1 つのジョブの作業領域 (docs/decisions/0040)。ランナーごとに分けるので、並行して動く別のランナーの
+// ジョブと HOME や一時ファイルを共有しない。
+type JobArea struct {
+	// Root は領域の根 (JobsDir/<ランナー名>)。ランナーを消すときは、これを丸ごと消す。
+	Root string
+	// Home はジョブの HOME。
+	Home string
+	// Tmp はジョブの TMPDIR。
+	Tmp string
+}
+
+// JobArea は、name のランナーのジョブの作業領域を返す。name はランナー名 (RunnerLabel が受け付けるもの) を渡す。
+func (l Layout) JobArea(name string) JobArea {
+	root := filepath.Join(l.JobsDir, name)
+	return JobArea{Root: root, Home: filepath.Join(root, "home"), Tmp: filepath.Join(root, "tmp")}
+}
+
+// JobAreaDirs は、name のランナーの作業領域に用意しておくディレクトリを、作る順 (親が先) に返す。どれも RunnerUser の 0700。
+// HOME の中の Documents・Library は、ふつうの macOS のホームにあり、ある前提で動く道具がある
+// (Processing は ~/Documents/Processing を作れずに落ちた。#105)。
 //
 // Dirs には入れない。中はジョブの持ち物で、ジョブがいつでも消したり、権限を変えたり、シンボリックリンクに差し替えたりできる。
-// そのため、用意する側 (Manager.PlanSetup) は、無いときに RunnerUser として作るだけで、あるものには触らない
+// そのため、用意する側 (JobAreaSteps・runner の AddLocal) は、無いときに RunnerUser として作るだけで、あるものには触らない
 // (root が所有者と権限を当て直すと、リンクの先にあるジョブの外のファイルまで変えてしまう。#90)。
 // 確かめる側 (internal/doctor) も見張らない (docs/decisions/0036)。
-func (l Layout) RunnerHomeFolders() []Placement {
-	place := func(name string) Placement {
-		return Placement{Desc: "ジョブのホームに " + name + " を作る", Path: filepath.Join(l.RunnerHomeDir, name),
+func (l Layout) JobAreaDirs(name string) []Placement {
+	area := l.JobArea(name)
+	place := func(desc, path string) Placement {
+		return Placement{Desc: name + " のジョブの" + desc + "を作る", Path: path,
 			Owner: l.RunnerUser, Group: l.RunnerGroup, Mode: fs.ModeDir | 0o700}
 	}
-	return []Placement{place("Documents"), place("Library")}
+	return []Placement{
+		place("作業領域", area.Root),
+		place(" HOME ", area.Home),
+		place(" HOME に Documents ", filepath.Join(area.Home, "Documents")),
+		place(" HOME に Library ", filepath.Join(area.Home, "Library")),
+		place(" TMPDIR ", area.Tmp),
+	}
 }
 
 // SudoersPlacement は、sudoers の drop-in の場所と、あるべき所有者・権限を返す。
@@ -311,6 +343,7 @@ func (l Layout) RunnerJob(name, dir string) (Job, error) {
 	if err := checkTreePath(dir); err != nil {
 		return Job{}, err
 	}
+	area := l.JobArea(name)
 	return Job{
 		Label: label,
 		// 入口は公式に文書化されている run.sh。svc.sh が使う runsvc.sh は `svc.sh install` が
@@ -322,8 +355,12 @@ func (l Layout) RunnerJob(name, dir string) (Job, error) {
 		WorkingDirectory: dir,
 		// run.sh は RUNNER_MANUALLY_TRAP_SIG があるときだけ SIGTERM を受けてリスナーへ SIGINT を送る。
 		// 無いと、launchd が止めるときに実行中のジョブを畳む間が無い
-		Environment: l.environment(l.RunnerUser, l.RunnerHomeDir, map[string]string{"RUNNER_MANUALLY_TRAP_SIG": "1"}),
-		LogPath:     l.LogPath(label),
+		// HOME と TMPDIR はランナーごとの作業領域。並行するジョブと共有しない (docs/decisions/0040)
+		Environment: l.environment(l.RunnerUser, area.Home, map[string]string{
+			"TMPDIR":                   area.Tmp,
+			"RUNNER_MANUALLY_TRAP_SIG": "1",
+		}),
+		LogPath: l.LogPath(label),
 		// run.sh は「再試行しない」終わり方でも 0 を返す。登録が消えたランナーを launchd が
 		// 起こし続けても空回りが軽くて済むよう、間隔を既定の 10 秒より広げる
 		ThrottleInterval: 30,
