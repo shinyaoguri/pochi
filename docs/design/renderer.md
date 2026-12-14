@@ -112,6 +112,7 @@ export default {
 | `sprite` | キャラクターパックのキャラクター ([キャラクターパック](character-pack.md#キャラクターパック)) | DOM |
 | `particles` | 汗・湯気などの粒 (`with.kind`・`with.offset`・`with.rate`)。`with.when` は自分で判定する | Canvas 2D |
 | `cards` | 吹き出し ([ジョブの見せ方](character-pack.md#ジョブの見せ方)) | DOM (文字列は `textContent` で描く) |
+| `usage` | Mac 全体の CPU 使用率・メモリ使用量と直近 60 秒の推移を右下に表示 ([ADR-0048](../decisions/0048-host-usage.md)) | DOM と SVG |
 | `doctor` | 設定の抜け (`pochi doctor` の警告) を件数で知らせる、左下の小さな印 ([ADR-0032](../decisions/0032-doctor.md#結果は警告の-id-だけを状態プロトコルに載せる)) | DOM と Canvas 2D (ドット絵の札) |
 
 ## view model
@@ -123,7 +124,7 @@ export default {
   connected: true,               // エージェントにつながっているか
   state: "working",              // マシン全体の状態。つながっていなければ "offline"
   machine: { id: "mac-mini-1", displayName: "ぽち 1 号" } | null,
-  host: { cpu: 0.82, mem: 0.61, thermal: "nominal" } | null,   // null のときは負荷を描かない
+  host: { cpu: 0.82, mem: 0.61, memTotalBytes: 17179869184, thermal: "nominal" } | null,   // null のときは負荷を描かない
   jobs: 1,                       // 実行中のジョブの数 (ランナーの busy の数)
   cards: [                       // 吹き出し。最大 3 枚
     { key: "mac-mini-1-1", phase: "running", repo: "mylab/paper", workflow: "build", job: "latex",

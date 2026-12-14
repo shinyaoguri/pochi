@@ -69,6 +69,7 @@ func TestBrokenSnapshotsAreRejected(t *testing.T) {
 		{name: "conclusion が文字列でも null でもない", old: `"conclusion": "success"`, new: `"conclusion": true`, wantAt: "$.recent[0].conclusion"},
 		{name: "cpu が範囲の外", old: `"cpu": 0.82`, new: `"cpu": 1.5`, wantAt: "$.host"},
 		{name: "host のキーが欠けている", old: `"mem": 0.61, `, new: ``, wantAt: "$.host"},
+		{name: "総メモリが 0", old: `"mem": 0.61,`, new: `"mem": 0.61, "memTotalBytes": 0,`, wantAt: "$.host"},
 		{name: "host が配列", old: `"host": { "cpu": 0.82, "mem": 0.61, "thermal": "nominal" }`, new: `"host": []`, wantAt: "$.host"},
 		{name: "thermal が語彙に無い", old: `"thermal": "nominal"`, new: `"thermal": "hot"`, wantAt: "$.host"},
 		{name: "sync.status が語彙に無い", old: `"status": "ok"`, new: `"status": "stale"`, wantAt: "$.sync.status"},

@@ -49,6 +49,7 @@ display/
     { "use": "backdrop",  "with": { "part": "front" } },
     { "use": "particles", "with": { "kind": "steam", "when": { "state": ["working"], "metric": "cpu", "above": 0.8 } } },
     { "use": "cards" },
+    { "use": "usage" },
     { "use": "doctor" }
   ]
 }

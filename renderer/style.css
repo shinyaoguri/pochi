@@ -170,8 +170,79 @@ html, body {
 #debug {
   position: fixed;
   right: 8px;
-  bottom: 8px;
+  bottom: 25vmin;
   color: #9aa4b2;
   font: 12px/1.4 ui-monospace, monospace;
   white-space: pre;
+}
+
+/* Mac 全体の負荷。左下の doctor と中央のキャラクターを避ける。 */
+.usage {
+  position: absolute;
+  right: 2.5vmin;
+  bottom: 2.5vmin;
+  width: 38vmin;
+  padding: 1.4vmin 1.8vmin;
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 1.6vmin;
+  background: rgb(18 25 37 / 92%);
+  color: #fff;
+  font-size: 1.7vmin;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.usage header,
+.usage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.usage header {
+  font-weight: 600;
+  padding-bottom: 0.9vmin;
+  border-bottom: 1px solid rgb(255 255 255 / 16%);
+}
+
+.usage header span {
+  font-size: 1.45vmin;
+  color: #c5cfdd;
+  font-weight: 400;
+}
+
+.usage-row { margin-top: 1.2vmin; }
+.usage-row.cpu { color: #68e5df; }
+.usage-row.mem { color: #ffc678; }
+.usage-row strong {
+  display: block;
+  color: #fff;
+  font-size: 2vmin;
+}
+
+.usage-row svg {
+  width: 18vmin;
+  overflow: visible;
+  background:
+    linear-gradient(to bottom, transparent 49%, rgb(255 255 255 / 10%) 49% 51%, transparent 51%),
+    repeating-linear-gradient(to right, rgb(255 255 255 / 13%) 0 1px, transparent 1px 25%);
+  border-block: 1px solid rgb(255 255 255 / 16%);
+}
+
+.usage-row path {
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+  fill: none;
+}
+
+.usage-row circle { fill: currentColor; }
+
+@media (max-aspect-ratio: 3/4) {
+  .usage { width: 57vmin; font-size: 2.6vmin; }
+  .usage header span { font-size: 2.3vmin; }
+  .usage-row strong { font-size: 3vmin; }
+  .usage-row svg { width: 26vmin; }
+  #debug { bottom: 32vmin; }
 }

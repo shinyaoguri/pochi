@@ -101,6 +101,7 @@
       "properties": {
         "cpu": { "type": "number", "minimum": 0, "maximum": 1 },
         "mem": { "type": "number", "minimum": 0, "maximum": 1 },
+        "memTotalBytes": { "type": "integer", "minimum": 1 },
         "thermal": { "enum": ["nominal", "fair", "serious", "critical"] }
       }
     },

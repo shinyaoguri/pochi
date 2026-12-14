@@ -8,6 +8,7 @@
 // after は前の手順からの秒数。startedAgo・finishedAgo はその手順を流した時刻からの秒数で、時刻に直して載せる。
 
 export function scenarioSnapshot(step, now) {
+  const host = step.host === undefined ? { cpu: 0.2, mem: 0.4, thermal: "nominal" } : step.host;
   const machine = { id: "dev-mac", displayName: "開発用の Mac" };
   const iso = (agoSec) => new Date(now - (agoSec ?? 0) * 1000).toISOString();
   const jobs = step.jobs ?? [];
@@ -28,7 +29,7 @@ export function scenarioSnapshot(step, now) {
       repo: r.repo ?? "", workflow: r.workflow ?? "", actor: r.actor ?? "", event: r.event ?? "", ref: r.ref ?? "",
       conclusion: r.conclusion ?? null, finishedAt: iso(r.finishedAgo),
     })),
-    host: step.host === undefined ? { cpu: 0.2, mem: 0.4, thermal: "nominal" } : step.host,
+    host: host && { memTotalBytes: 16 * 2 ** 30, ...host },
     sync: step.sync ?? { status: "ok", revision: "dev", checkedAt: new Date(now).toISOString() },
     doctor: step.doctor === undefined ? { warnings: [] } : step.doctor,
   };

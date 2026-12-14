@@ -257,7 +257,7 @@ func TestAgentServesStateFromHooksAndHost(t *testing.T) {
 	if withHost.Host == nil {
 		withHost = s.until("host", func(snap protocol.Snapshot) bool { return snap.Host != nil })
 	}
-	if withHost.Host.CPU != 0.25 || withHost.Host.Mem != 0.5 || withHost.Host.Thermal != protocol.ThermalNominal {
+	if withHost.Host.CPU != 0.25 || withHost.Host.Mem != 0.5 || withHost.Host.MemTotalBytes != 100*4096 || withHost.Host.Thermal != protocol.ThermalNominal {
 		t.Errorf("host = %+v", withHost.Host)
 	}
 
