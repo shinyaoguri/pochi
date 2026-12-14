@@ -138,3 +138,24 @@ func TestLogPlacementMatchesJobUser(t *testing.T) {
 		}
 	}
 }
+
+// ランナーのジョブには、HOME と同じ値の CFFIXED_USER_HOME を渡す。macOS の NSHomeDirectory() (と、それを使う JDK の user.home)
+// は HOME を見ず、無いとアカウントのホーム (RunnerHomeDir) を返す。そこはランナーをまたいで共有され、片付けられない (#240)。
+func TestRunnerJobFixesCFUserHome(t *testing.T) {
+	l := DefaultLayout()
+	job, err := l.RunnerJob("mac-1-1", l.RunnerDir("mac-1-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := l.JobArea("mac-1-1").Home
+	if got := job.Environment["HOME"]; got != home {
+		t.Fatalf("HOME = %q, want %q", got, home)
+	}
+	if got, ok := job.Environment["CFFIXED_USER_HOME"]; !ok || got != home {
+		t.Errorf("CFFIXED_USER_HOME = %q (ある: %v), want HOME と同じ %q", got, ok, home)
+	}
+	// エージェントの HOME はアカウントのホームそのものなので、渡さない
+	if v, ok := l.AgentJob("/usr/local/bin/pochi").Environment["CFFIXED_USER_HOME"]; ok {
+		t.Errorf("エージェントに CFFIXED_USER_HOME = %q を渡している", v)
+	}
+}

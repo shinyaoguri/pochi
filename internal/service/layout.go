@@ -416,8 +416,11 @@ func (l Layout) RunnerJob(name, dir string) (Job, error) {
 		WorkingDirectory: dir,
 		// run.sh は RUNNER_MANUALLY_TRAP_SIG があるときだけ SIGTERM を受けてリスナーへ SIGINT を送る。
 		// 無いと、launchd が止めるときに実行中のジョブを畳む間が無い
-		// HOME と TMPDIR はランナーごとの作業領域。並行するジョブと共有しない (docs/decisions/0040)
+		// HOME と TMPDIR はランナーごとの作業領域。並行するジョブと共有しない (docs/decisions/0040)。
+		// CFFIXED_USER_HOME は、HOME を見ない NSHomeDirectory() (JDK の user.home・Swift・Objective-C の道具が使う) にも
+		// 同じ場所を返させる。無いとアカウントのホーム (RunnerHomeDir) になり、ランナーをまたいで共有され、片付けられない (#240)
 		Environment: l.environment(l.RunnerUser, area.Home, map[string]string{
+			"CFFIXED_USER_HOME":        area.Home,
 			"TMPDIR":                   area.Tmp,
 			"RUNNER_MANUALLY_TRAP_SIG": "1",
 		}),
