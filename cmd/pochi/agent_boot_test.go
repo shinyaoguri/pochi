@@ -47,6 +47,12 @@ func TestAgentWiredRecreatesRunnerAfterPowerLoss(t *testing.T) {
 	a := f.start()
 	s := a.events()
 	first := s.until("同期して構成が揃う", synced(commitSHA("a"), 1))
+	// 受け口の hook で、リコンサイルが読む前からランナーは 1 つ見えている。sync.status は、リコンサイルが設定 a で周期を
+	// 回し終えるまで ok にならないので、ここではもう登録してある。登録より先に一覧を空にすると、登録が一覧に載せ直し、
+	// 消えたことにならないまま待ち続けていた (#213)
+	if got := len(f.runners.addedSpecs()); got != 1 {
+		t.Fatalf("同期して構成が揃ったのに、登録した回数 = %d", got)
+	}
 	if first.Runners[0].Status != protocol.RunnerIdle || len(first.Recent) != 1 || !first.Recent[0].FinishedAt.Equal(boot.UTC().Truncate(time.Second)) {
 		t.Errorf("起動より前に始まったジョブは、起動時刻に終わったことにするはず: runners %+v、recent %+v", first.Runners, first.Recent)
 	}
