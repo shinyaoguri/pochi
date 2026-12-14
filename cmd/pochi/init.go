@@ -744,10 +744,7 @@ func (c *initCmd) planSetup(ctx context.Context) ([]service.Step, error) {
 	}
 	sudoers, err := m.PlanSudoers(ctx, bin)
 	if err != nil {
-		return nil, fmt.Errorf(`%s に sudo の許可 (%s) を置けません: %w
-  ランナーの導入と削除は、この許可で %s に切り替えて行います。
-  sudo ./pochi install で %s に置いた pochi で実行してください (sudo は 1.9.10 以降が要ります)`,
-			m.Layout.User, m.Layout.SudoersFile, err, m.Layout.RunnerUser, m.Layout.BinPath)
+		return nil, sudoersError(m.Layout, bin, err)
 	}
 	return append(steps, sudoers...), nil
 }

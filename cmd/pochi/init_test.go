@@ -1073,6 +1073,61 @@ func TestInitStopsWithoutSudoers(t *testing.T) {
 	}
 }
 
+// sudoers を置けない原因ごとに、効く操作を案内する (#184)。置き直しで直らない原因 (上のディレクトリ・sudo の版) では、
+// 置き直しを案内しない。どれも状態を変えずに止まる。
+func TestInitSudoersCauses(t *testing.T) {
+	const bin = "/usr/local/bin/pochi"
+	parent := func(problem service.PathProblem) error {
+		return &service.UntrustedPathError{Bin: bin, Path: "/usr/local/bin", Problem: problem, Perm: 0o775, UID: 501, WantUID: 0}
+	}
+	reinstall := "sudo ./pochi install で /usr/local/bin/pochi に置いた pochi で実行してください"
+	for _, tt := range []struct {
+		name string
+		// check は CheckBinary が返す誤り、sudoV は sudo -V の出力 (空なら対応する版)、exe は実行している pochi
+		check   error
+		sudoV   string
+		failOn  string
+		exe     string
+		want    []string
+		noReins bool
+	}{
+		{name: "置き場のバイナリ自身の所有者", check: &service.UntrustedPathError{Bin: bin, Path: bin, Problem: service.PathOwner, UID: 501}, exe: bin,
+			want: []string{"の所有者が uid 0 でない", reinstall}},
+		{name: "置き場の外の pochi", check: &service.UntrustedPathError{Bin: "/opt/homebrew/bin/pochi", Path: "/opt/homebrew/bin", Problem: service.PathOwner, UID: 501},
+			exe: "/opt/homebrew/bin/pochi", want: []string{reinstall}},
+		{name: "上のディレクトリの所有者", check: parent(service.PathOwner), exe: bin, noReins: true,
+			want: []string{"原因は /usr/local/bin/pochi の上のディレクトリ /usr/local/bin です", "所有者が root でない (いまは uid 501)",
+				"pochi は所有者も権限も変えません", "置き直しても直りません", "ls -ld /usr/local/bin", "Intel 版の Homebrew",
+				"この Mac の管理者が決めてください", "sudo chown root:wheel /usr/local/bin"}},
+		{name: "上のディレクトリの書き込み権限", check: parent(service.PathWritable), exe: bin, noReins: true,
+			want: []string{"root 以外も書ける (権限 0775)", "sudo chmod go-w /usr/local/bin", "置き直しても直りません"}},
+		{name: "上のディレクトリがリンク", check: parent(service.PathSymlink), exe: bin, noReins: true,
+			want: []string{"シンボリックリンク", "root の所有の (リンクでない) ディレクトリにしてから"}},
+		{name: "sudo が古い", sudoV: "Sudo version 1.9.5p2\n", exe: bin, noReins: true,
+			want: []string{"sudo 1.9.5 は", "1.9.10 以降の sudo を使います", "/usr/bin/sudo -V の 1 行目", "macOS を更新してから", "置き直しても直りません"}},
+		{name: "sudo の版が分からない", failOn: "sudo -V", exe: bin, noReins: true,
+			want: []string{"sudo の版が分からない", `"Sudo version 1.9.10" 以降`, "置き直しても直りません"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newInitFixture(t)
+			f.deps.service.CheckBinary = func(string) error { return tt.check }
+			f.cmd.sudoVersion, f.cmd.failOn = tt.sudoV, tt.failOn
+			f.deps.executable = func() (string, error) { return tt.exe, nil }
+			code, _, errOut := f.run("--org", "mylab")
+			if code != exitError {
+				t.Fatalf("終了コード = %d (stderr: %s)", code, errOut)
+			}
+			checkAll(t, "stderr", errOut, append([]string{"sudo の許可", "を置けません"}, tt.want...)...)
+			if tt.noReins && strings.Contains(errOut, "pochi install") {
+				t.Errorf("置き直しでは直らないのに、置き直しを案内した:\n%s", errOut)
+			}
+			if got := f.cmd.mutations(); len(got) != 0 || len(f.created) != 0 {
+				t.Errorf("止まる前に状態を変えた: %q (createApp %d 回)", got, len(f.created))
+			}
+		})
+	}
+}
+
 // ランナーの置き場が _pochi の物 (ユーザーを分ける前の置き方) なら、何も変えずに止まり、入れ直しを案内する。
 func TestInitStopsOnLegacyLayout(t *testing.T) {
 	for _, tt := range []struct {

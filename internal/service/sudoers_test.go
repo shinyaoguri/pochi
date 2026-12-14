@@ -246,30 +246,33 @@ func TestCheckTrustedPath(t *testing.T) {
 	tests := map[string]struct {
 		breakIt func(t *testing.T, top, bin string) string
 		want    string
+		problem PathProblem
+		// parent は、通らなかったのがバイナリの上のディレクトリか (置き直しでは直らない)
+		parent bool
 	}{
-		"バイナリを group が書ける": {func(t *testing.T, _, bin string) string { chmod(t, bin, 0o775); return bin }, "所有者以外が書ける"},
-		"バイナリを other が書ける": {func(t *testing.T, _, bin string) string { chmod(t, bin, 0o757); return bin }, "所有者以外が書ける"},
+		"バイナリを group が書ける": {func(t *testing.T, _, bin string) string { chmod(t, bin, 0o775); return bin }, "所有者以外が書ける", PathWritable, false},
+		"バイナリを other が書ける": {func(t *testing.T, _, bin string) string { chmod(t, bin, 0o757); return bin }, "所有者以外が書ける", PathWritable, false},
 		"ディレクトリを group が書ける (Homebrew の形)": {func(t *testing.T, _, bin string) string {
 			chmod(t, filepath.Dir(bin), 0o775)
 			return bin
-		}, "所有者以外が書ける"},
-		"上のディレクトリを other が書ける": {func(t *testing.T, top, bin string) string { chmod(t, top, 0o757); return bin }, "所有者以外が書ける"},
+		}, "所有者以外が書ける", PathWritable, true},
+		"上のディレクトリを other が書ける": {func(t *testing.T, top, bin string) string { chmod(t, top, 0o757); return bin }, "所有者以外が書ける", PathWritable, true},
 		"バイナリがシンボリックリンク": {func(t *testing.T, _, bin string) string {
 			link := filepath.Join(filepath.Dir(bin), "link")
 			if err := os.Symlink(bin, link); err != nil {
 				t.Skip(err)
 			}
 			return link
-		}, "シンボリックリンク"},
+		}, "シンボリックリンク", PathSymlink, false},
 		"途中がシンボリックリンク": {func(t *testing.T, top, _ string) string {
 			if err := os.Symlink(filepath.Join(top, "bin"), filepath.Join(top, "alias")); err != nil {
 				t.Skip(err)
 			}
 			return filepath.Join(top, "alias", "pochi")
-		}, "シンボリックリンク"},
-		"バイナリが無い":     {func(_ *testing.T, _, bin string) string { return bin + "-missing" }, "確かめられない"},
-		"バイナリがディレクトリ": {func(_ *testing.T, _, bin string) string { return filepath.Dir(bin) }, "通常のファイルでない"},
-		"相対パス":        {func(*testing.T, string, string) string { return "bin/pochi" }, "絶対パスでない"},
+		}, "シンボリックリンク", PathSymlink, true},
+		"バイナリが無い":     {func(_ *testing.T, _, bin string) string { return bin + "-missing" }, "確かめられない", PathUnreadable, false},
+		"バイナリがディレクトリ": {func(_ *testing.T, _, bin string) string { return filepath.Dir(bin) }, "通常のファイルでない", PathNotRegular, false},
+		"相対パス":        {func(*testing.T, string, string) string { return "bin/pochi" }, "絶対パスでない", PathNotClean, false},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -280,12 +283,24 @@ func TestCheckTrustedPath(t *testing.T) {
 			if err == nil || !strings.Contains(strings.ReplaceAll(err.Error(), top, ""), tt.want) {
 				t.Errorf("エラー %v が %q を含まない", err, tt.want)
 			}
+			var perr *UntrustedPathError
+			if !errors.As(err, &perr) {
+				t.Fatalf("エラー %v が *UntrustedPathError でない", err)
+			}
+			if perr.Problem != tt.problem || perr.InParent() != tt.parent || perr.Bin != target {
+				t.Errorf("Problem = %d, InParent = %v, Bin = %s (Path %s)。想定は %d, %v, %s", perr.Problem, perr.InParent(), perr.Bin, perr.Path, tt.problem, tt.parent, target)
+			}
 		})
 	}
 
 	// 所有者が違えば弾く (いまのユーザーの所有のファイルを、別の uid のものとして確かめる)
-	if err := checkTrustedPath(bin, top, uid+1); err == nil || !strings.Contains(err.Error(), "所有者") {
-		t.Errorf("所有者の違いを見逃した: %v", err)
+	err := checkTrustedPath(bin, top, uid+1)
+	var perr *UntrustedPathError
+	if err == nil || !strings.Contains(err.Error(), "所有者") || !errors.As(err, &perr) {
+		t.Fatalf("所有者の違いを見逃した: %v", err)
+	}
+	if perr.Problem != PathOwner || perr.UID != uid || perr.WantUID != uid+1 || perr.InParent() {
+		t.Errorf("所有者の違いの中身 = %+v", perr)
 	}
 	// 根まで確かめる本物の検査では、いまのユーザーの所有のバイナリは通らない (root でテストを動かさない限り)
 	if uid != 0 {
