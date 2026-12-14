@@ -385,11 +385,19 @@ func (f *fakeMachineRunners) addedSpecs() []runner.Spec {
 	return slices.Clone(f.added)
 }
 
+func (f *fakeMachineRunners) removedNames() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.removed)
+}
+
 // fakeAgentServices は reconcile.Services の代わり。
 type fakeAgentServices struct {
 	mu        sync.Mutex
 	installed map[string]bool
 	installs  []string
+	// uninstalls は、Uninstall で外したランナーの名前 (外した順)。
+	uninstalls []string
 	// err は、nil でなければ Install と Uninstall が返す。
 	err error
 }
@@ -421,6 +429,7 @@ func (f *fakeAgentServices) Uninstall(_ context.Context, name string) error {
 		return f.err
 	}
 	delete(f.installed, name)
+	f.uninstalls = append(f.uninstalls, name)
 	return nil
 }
 
@@ -434,6 +443,12 @@ func (f *fakeAgentServices) installedNames() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.installs)
+}
+
+func (f *fakeAgentServices) uninstalledNames() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.uninstalls)
 }
 
 // wiredFixture は、マシン側の設定と秘密鍵がある (pochi init が済んだ) マシンの代わり。
@@ -956,6 +971,105 @@ func TestAgentWiredReportsUnusableConfig(t *testing.T) {
 		}
 		f.services.setErr(nil)
 		s.until("ok", synced(commitSHA("a"), 1))
+		a.stopped()
+	})
+}
+
+// #149: 設定に別の organization を指す項目がある間は、ランナーを減らす操作 (削除・作り直し) を保留する。
+// scope の書き間違い 1 つで、動いているランナーを全台消さない。誤記を直したリビジョンが届けば、そのまま反映を再開する。
+func TestAgentWiredHoldsRemovalsOnScopeMismatch(t *testing.T) {
+	isError := func(snap protocol.Snapshot) bool { return snap.Sync.Status == protocol.SyncError }
+	const holdLog = "ランナー mac-mini-1-1 は消さずに残します"
+	// settled は、b のリビジョンで error になり、保留を記録した (か、保留せずに消してしまった) ことを確かめる
+	settled := func(f *wiredFixture, a *testAgent, added int) func(protocol.Snapshot) bool {
+		return func(snap protocol.Snapshot) bool {
+			return isError(snap) && snap.Sync.Revision != nil && *snap.Sync.Revision == commitSHA("b") &&
+				len(f.runners.addedSpecs()) >= added &&
+				(strings.Contains(a.stderr.String(), holdLog) || len(f.runners.removedNames()) > 0)
+		}
+	}
+	noRemovals := func(t *testing.T, f *wiredFixture) {
+		t.Helper()
+		if got := f.runners.removedNames(); len(got) != 0 {
+			t.Errorf("ランナーを消した: %q", got)
+		}
+		if got := f.services.uninstalledNames(); len(got) != 0 {
+			t.Errorf("LaunchDaemon を外した: %q", got)
+		}
+	}
+
+	t.Run("唯一の scope を書き間違える", func(t *testing.T) {
+		f := newWiredFixture(t)
+		f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
+		a := f.start()
+		s := a.events()
+		s.until("ok", synced(commitSHA("a"), 1))
+
+		f.gh.push(t, commitSHA("b"), wiredConfig("\n  - scope: org:mylba\n    count: 1\n    labels: [latex]"))
+		held := s.until("error で、保留する", settled(f, a, 1))
+		noRemovals(t, f)
+		if len(held.Runners) != 1 || held.Runners[0].Name != "mac-mini-1-1" {
+			t.Errorf("runners = %+v", held.Runners)
+		}
+		check(t, "stderr", a.stderr.String(), "runners[0].scope (org:mylba)")
+		// 周期を重ねても消さない (保留の記録は 1 回だけ)
+		time.Sleep(3 * reconcile.DefaultInterval / clockScale)
+		noRemovals(t, f)
+		if n := strings.Count(a.stderr.String(), holdLog); n != 1 {
+			t.Errorf("保留の記録 = %d 回", n)
+		}
+
+		// 直したリビジョンが届けば、そのまま ok に戻る。ランナーは作り直さない
+		f.gh.push(t, commitSHA("c"), wiredConfig(mylabRunners(1)))
+		s.until("ok", synced(commitSHA("c"), 1))
+		noRemovals(t, f)
+		if got := len(f.runners.addedSpecs()); got != 1 {
+			t.Errorf("登録した回数 = %d", got)
+		}
+		a.stopped()
+	})
+
+	t.Run("正しい項目と書き間違えた項目が混ざる", func(t *testing.T) {
+		f := newWiredFixture(t)
+		f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
+		a := f.start()
+		s := a.events()
+		s.until("ok", synced(commitSHA("a"), 1))
+
+		// mylab の項目は形を変えて 2 台に増やす。latex のランナーは書き間違えた項目のものなので、残す
+		f.gh.push(t, commitSHA("b"), wiredConfig("\n  - scope: org:mylab\n    count: 2\n    labels: [gpu]\n  - scope: org:mylba\n    count: 1\n    labels: [latex]"))
+		s.until("error で、mylab の空いた枠だけ埋まる", func(snap protocol.Snapshot) bool {
+			return settled(f, a, 2)(snap) && len(snap.Runners) == 2
+		})
+		noRemovals(t, f)
+		added := f.runners.addedSpecs()
+		if len(added) != 2 || added[1].Scope != "org:mylab" || !slices.Equal(added[1].Labels, []string{"gpu"}) {
+			t.Errorf("登録したランナー = %+v", added)
+		}
+		if got := f.services.installedNames(); !slices.Equal(got, []string{"mac-mini-1-1", "mac-mini-1-2"}) {
+			t.Errorf("LaunchDaemon に登録したランナー = %q", got)
+		}
+		a.stopped()
+	})
+
+	t.Run("明示的に runners: [] にする", func(t *testing.T) {
+		f := newWiredFixture(t)
+		f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
+		a := f.start()
+		s := a.events()
+		s.until("ok", synced(commitSHA("a"), 1))
+
+		// 反映できない項目は無いので、これまでどおりすべて外す
+		f.gh.push(t, commitSHA("b"), wiredConfig(" []"))
+		s.until("ok で、ランナーが無い (か、保留した)", func(snap protocol.Snapshot) bool {
+			return synced(commitSHA("b"), 0)(snap) || strings.Contains(a.stderr.String(), "消さずに残します")
+		})
+		if got := f.runners.removedNames(); !slices.Equal(got, []string{"mac-mini-1-1"}) {
+			t.Errorf("消したランナー = %q", got)
+		}
+		if strings.Contains(a.stderr.String(), "消さずに残します") {
+			t.Errorf("保留した: %s", a.stderr.String())
+		}
 		a.stopped()
 	})
 }

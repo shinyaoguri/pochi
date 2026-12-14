@@ -139,6 +139,9 @@ type adoptedConfig struct {
 	sha, dir string
 	// problem は、設定をそのままは使えない理由。nil でなければ sync.status を error にする。
 	problem error
+	// holdRemovals は、反映できない項目を除いたので、リコンサイルにランナーを減らす操作を保留させるか (#149)。
+	// 除いた項目の分のランナーは、cfg からは「設定に無い」ものに見えるため。
+	holdRemovals bool
 }
 
 // newWiring は部品を作ってつなぐ。GitHub にもマシンにも、まだ触れない (触れるのは start から)。
@@ -222,6 +225,7 @@ func newWiring(deps agentDeps, m machine.Machine, model *state.Model, logger *lo
 		Services:        services,
 		Activity:        w.activity,
 		Listing:         w.listing,
+		HoldRemovals:    w.holdRemovals,
 		ListingFreshFor: activityFreshFor,
 		Now:             deps.clock.Now,
 		NewTimer:        deps.clock.NewTimer,
@@ -331,6 +335,17 @@ func (w *wiring) activity(name string) reconcile.Activity {
 	return reconcile.ActivityIdle
 }
 
+// holdRemovals は reconcile.Options.HoldRemovals に渡す。cfg (reconcileConfig が返したもの) から
+// 別の organization を指す項目を除いてあれば true (docs/decisions/0026・#149)。
+//
+// 決めるのは、いま有効なリビジョン (last-known-good) から毎回なので、エージェントを起こし直しても同じになり、
+// 誤記を直したリビジョンを取り込めば次の周期で外れる。cfg が、いま有効なリビジョンのものでない (読む間に替わった) ときは、
+// 保留する側に倒す。設定が替わったので、リコンサイルはすぐ次の周期を回して決め直す。
+func (w *wiring) holdRemovals(cfg *config.Config) bool {
+	a := w.adopt()
+	return a.cfg != cfg || a.holdRemovals
+}
+
 // listing は reconcile.Options.Listing に渡す。GitHub の一覧のうち、最後まで読めたものだけを渡す
 // (一覧に無いことを、登録が消えた根拠にするため。docs/decisions/0035)。
 func (w *wiring) listing() reconcile.Listing {
@@ -353,8 +368,8 @@ func (w *wiring) adopt() adoptedConfig {
 	}
 	a := adoptedConfig{source: rev.Config, cfg: rev.Config, sha: rev.SHA, dir: rev.Dir}
 	if own, foreign := ownRunners(rev.Config, w.machine.Org); len(foreign) > 0 {
-		a.cfg = own
-		a.problem = fmt.Errorf("%s の %s が organization %s を指していない (このマシンが登録できるのは %s だけ。その項目は反映しない)",
+		a.cfg, a.holdRemovals = own, true
+		a.problem = fmt.Errorf("%s の %s が organization %s を指していない (このマシンが登録できるのは %s だけ。その項目は反映せず、直るまでランナーを減らす操作を保留する)",
 			config.FileName, strings.Join(foreign, "・"), w.machine.Org, w.machine.Org)
 	}
 	w.adopted = a

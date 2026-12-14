@@ -299,6 +299,9 @@ type fixture struct {
 	cfg   *config.Config
 	// listing は Options.Listing が返す値。nil なら Options.Listing を渡さない (newFixture のまま)。
 	listing *Listing
+	// hold は Options.HoldRemovals が返す値。held は、それに渡された設定。
+	hold bool
+	held []*config.Config
 }
 
 type fakeTimer struct {
@@ -341,6 +344,12 @@ func newFixtureOn(t *testing.T, m *machineState, cfg *config.Config) *fixture {
 			l.Names = slices.Clone(l.Names)
 			return l
 		},
+		HoldRemovals: func(cfg *config.Config) bool {
+			f.cfgMu.Lock()
+			defer f.cfgMu.Unlock()
+			f.held = append(f.held, cfg)
+			return f.hold
+		},
 		Now: f.clock.Now,
 		NewTimer: func(at time.Time) (<-chan time.Time, func()) {
 			ft := fakeTimer{at: at, fire: make(chan time.Time, 1)}
@@ -361,6 +370,13 @@ func (f *fixture) setListing(names ...string) {
 	f.cfgMu.Lock()
 	defer f.cfgMu.Unlock()
 	f.listing = &Listing{Org: "lab", MachineID: machine, Names: names, CheckedAt: f.clock.Now()}
+}
+
+// setHold は、Options.HoldRemovals が返す値を変える。
+func (f *fixture) setHold(hold bool) {
+	f.cfgMu.Lock()
+	defer f.cfgMu.Unlock()
+	f.hold = hold
 }
 
 func (f *fixture) setConfig(cfg *config.Config) {

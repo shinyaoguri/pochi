@@ -174,7 +174,7 @@ type Status struct {
 	Runners []Runner
 	// ObservedAt は Runners を読めた時刻。1 度も読めていなければゼロ値 (有効な設定がまだ無い間も読まない)。
 	ObservedAt time.Time
-	// Pending は、まだ済んでいない操作 (Runners に対して Plan が返したもの)。待ち (KindWait) も含む。
+	// Pending は、まだ済んでいない操作 (Runners に対して Plan が返したもの)。待ち (KindWait) と保留 (KindHold) も含む。
 	Pending []Action
 	// Failures は直近の周期の失敗。次の周期で失敗しなければ消える。
 	Failures []Failure
@@ -195,6 +195,11 @@ type Options struct {
 	// Listing は、GitHub の一覧のいまの値を返す。登録が消えたランナー (Runner.Missing) を見つけるのに使う。
 	// nil なら見つけない (印が登録済みのランナーは、GitHub の側で消えても登録済みとして扱う)。
 	Listing func() Listing
+	// HoldRemovals は、Config が返した設定 cfg で、ランナーの台数を減らす操作 (設定に合わない・count を超えたランナーの
+	// 削除と作り直し) を保留するかを返す。true の間は、それらを KindHold に置き換えて実行しない (片付け・start・add は進める)。
+	// 設定の一部の項目を反映できないとき (別の organization を指す scope。docs/decisions/0026・#149) に、
+	// その項目の分のランナーを「設定に無い」として消さないために使う。nil なら保留しない。周期ごとに呼ぶ。
+	HoldRemovals func(cfg *config.Config) bool
 	// MissingAfter は、一覧に続けて見えなかったら登録が消えたとみなす長さ。0 なら DefaultMissingAfter。
 	MissingAfter time.Duration
 	// ListingFreshFor は、一覧を使ってよい長さ。0 なら DefaultListingFreshFor。
@@ -236,6 +241,8 @@ type Reconciler struct {
 	passMu sync.Mutex
 	// logged は直前の周期で記録した失敗。Reconcile だけが触る (passMu で守る)。
 	logged []Failure
+	// loggedHolds は直前の周期で記録した保留 (KindHold)。Reconcile だけが触る (passMu で守る)。
+	loggedHolds []Action
 	// absentSince は、GitHub の一覧に見えなくなったランナーの名前と、見えなかった最初の一覧の時刻。
 	// Reconcile だけが触る (passMu で守る)。メモリにだけ持つので、エージェントが起き直したら数え直す (作り直しが遅れる側に倒れる)。
 	absentSince map[string]time.Time
@@ -473,7 +480,7 @@ func (r *Reconciler) Reconcile(ctx context.Context) error {
 			r.pending, r.failures, r.streak = nil, nil, 0
 			r.passed, r.lastCfg = true, nil
 		})
-		r.logged = nil
+		r.logged, r.loggedHolds = nil, nil
 		return nil
 	}
 
@@ -484,15 +491,15 @@ func (r *Reconciler) Reconcile(ctx context.Context) error {
 	if err != nil {
 		failures = append(failures, Failure{Step: StepObserve, Message: err.Error()})
 	} else {
-		pending = Plan(cfg, actual)
-		if slices.ContainsFunc(pending, func(a Action) bool { return a.Kind != KindWait }) {
+		pending = r.plan(cfg, actual)
+		if slices.ContainsFunc(pending, func(a Action) bool { return a.Kind != KindWait && a.Kind != KindHold }) {
 			r.update(func() { r.applying = true })
 			failures = r.apply(ctx, pending, actual)
 			// 実行したあとの姿を読み直す。残った操作は、次の周期が行うものと同じになる
 			if after, err := r.observe(ctx); err != nil {
 				failures = append(failures, Failure{Step: StepObserve, Message: err.Error()})
 			} else {
-				actual, pending = after, Plan(cfg, after)
+				actual, pending = after, r.plan(cfg, after)
 			}
 		}
 	}
@@ -512,6 +519,8 @@ func (r *Reconciler) Reconcile(ctx context.Context) error {
 		r.passed, r.lastCfg = true, cfg
 
 		admin := slices.ContainsFunc(failures, func(f Failure) bool { return f.NeedsAdmin })
+		// 保留は、設定を人が直すまで進まない
+		held := slices.ContainsFunc(pending, func(a Action) bool { return a.Kind == KindHold })
 		if slices.ContainsFunc(failures, func(f Failure) bool { return !f.NeedsAdmin }) {
 			r.streak++
 		} else {
@@ -520,19 +529,31 @@ func (r *Reconciler) Reconcile(ctx context.Context) error {
 		switch {
 		case len(pending) == 0 && len(failures) == 0:
 			r.state = StateOK
-		case admin || r.streak >= r.opts.ErrorAfter:
+		case admin || held || r.streak >= r.opts.ErrorAfter:
 			r.state = StateError
 		default:
 			r.state = StateSyncing
 		}
 	})
 	r.logFailures(failures)
+	if observed {
+		r.logHolds(pending)
+	}
 
 	errs := make([]error, len(failures))
 	for i, f := range failures {
 		errs[i] = &failureError{f}
 	}
 	return errors.Join(errs...)
+}
+
+// plan は、Plan の操作を、保留を求められていれば台数を減らす操作を KindHold に置き換えて返す (Options.HoldRemovals)。
+func (r *Reconciler) plan(cfg *config.Config, actual []Runner) []Action {
+	actions := Plan(cfg, actual)
+	if r.opts.HoldRemovals != nil && r.opts.HoldRemovals(cfg) {
+		actions = holdRemovals(actions)
+	}
+	return actions
 }
 
 // observe は、pochi のランナーと、それぞれの LaunchDaemon・ジョブの様子を読む。マシンの状態は変えない。
@@ -611,6 +632,21 @@ func (r *Reconciler) logFailures(failures []Failure) {
 		}
 	}
 	r.logged = failures
+}
+
+// logHolds は、直前の周期に無かった保留 (KindHold) だけを記録する。保留している間、周期ごとに同じ行を書かない。
+func (r *Reconciler) logHolds(pending []Action) {
+	var holds []Action
+	for _, a := range pending {
+		if a.Kind != KindHold {
+			continue
+		}
+		holds = append(holds, a)
+		if !slices.ContainsFunc(r.loggedHolds, func(b Action) bool { return b.Name == a.Name && b.Reason == a.Reason }) {
+			r.opts.Logf("ランナー %s は消さずに残します (%s。設定に反映できない項目があるので、直るまで台数を減らす操作を保留します)", a.Name, a.Reason)
+		}
+	}
+	r.loggedHolds = holds
 }
 
 // failureError は Failure を error として返すための包み。
