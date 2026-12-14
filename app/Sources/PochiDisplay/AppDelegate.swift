@@ -5,14 +5,30 @@ import PochiDisplayCore
 let logger = Logger(subsystem: "io.github.shinyaoguri.pochi.display", category: "app")
 
 /// メニューバーの項目と、全画面表示の開始・終了をつなぐ。
+///
+/// 表示専用ユーザーのセッション (docs/decisions/0046) では、メニューバーの項目を出さず、全画面を終えない。
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private let mode: LaunchMode
     private let settings = DisplaySettings(defaults: .standard)
     private let loginItem = LoginItem()
-    private lazy var fullscreen = FullscreenController(settings: settings)
+    private lazy var fullscreen = FullscreenController(settings: settings, mode: mode)
+    private let maintenance = Maintenance()
     private var statusItem: NSStatusItem?
+    /// ログアウト・再起動・電源断の途中か、保守でログアウトを頼んだあと。キオスクでも終了を通す
+    private var sessionEnding = false
+
+    init(mode: LaunchMode) {
+        self.mode = mode
+        super.init()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if case .kiosk(let user) = mode {
+            startKiosk(user: user)
+            return
+        }
+        fullscreen.onEscape = { [weak self] in self?.fullscreen.stop(reason: "Esc") }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "pawprint.fill", accessibilityDescription: "pochi")
         let menu = NSMenu()
@@ -29,8 +45,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return false
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if mode.allowsTermination(sessionEnding: sessionEnding) { return .terminateNow }
+        logger.notice("表示専用ユーザーのセッションなので、アプリの終了を取り消しました")
+        return .terminateCancel
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         fullscreen.stop(reason: "アプリの終了")
+    }
+
+    // MARK: - 表示専用ユーザーのセッション
+
+    private func startKiosk(user: String) {
+        logger.notice("表示専用ユーザー \(user, privacy: .public) のセッションなので、閉じられない全画面で表示します")
+        fullscreen.onEscape = { [weak self] in self?.maintenance.request() }
+        maintenance.onBegin = { [weak self] in self?.fullscreen.lower(true) }
+        maintenance.onCancel = { [weak self] in
+            guard let self else { return }
+            sessionEnding = false
+            fullscreen.lower(false)
+            fullscreen.start(reason: "保守の取り消し")
+        }
+        maintenance.onLogout = { [weak self] in self?.sessionEnding = true }
+
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(
+            self, selector: #selector(sessionWillEnd), name: NSWorkspace.willPowerOffNotification, object: nil)
+        workspace.addObserver(
+            self, selector: #selector(otherAppActivated), name: NSWorkspace.didActivateApplicationNotification,
+            object: nil)
+        fullscreen.start(reason: "表示専用ユーザーのログイン")
+    }
+
+    @objc private func sessionWillEnd(_ notification: Notification) {
+        logger.notice("ログアウト・再起動・電源断が始まったので、アプリの終了を通します")
+        sessionEnding = true
+    }
+
+    /// presentationOptions は前面にある間だけ効くので、ほかのアプリが前に出たら取り返す。
+    /// 保守の認証の画面を出している間とログアウトの途中は、取り返さない。
+    @objc private func otherAppActivated(_ notification: Notification) {
+        let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        guard app?.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+            !maintenance.inProgress, !sessionEnding
+        else { return }
+        logger.notice("\(app?.bundleIdentifier ?? "不明なアプリ", privacy: .public) が前に出たので、全画面を前面に戻します")
+        fullscreen.start(reason: "前面の取り戻し")
     }
 
     // MARK: - メニュー

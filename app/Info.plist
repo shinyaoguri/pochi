@@ -28,5 +28,7 @@
 	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>PochiKioskUser</key>
+	<true/>
 </dict>
 </plist>

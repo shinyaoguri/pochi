@@ -177,7 +177,9 @@ cd website && npm ci && npm test && npm run build && npm run check
   `idle`・`working`・`busy`・`success`・`failure` の筋書きは公式サイトのデモが名前で指す (`renderer/test/scenarios.test.js`)
 - `app/` — 表示アプリの殻 (Swift Package。依存なし。[0029](docs/decisions/0029-display-app-shell.md))。`Sources/PochiDisplayCore` が画面なしでテストできる部分、
   `Sources/PochiDisplay` が AppKit・WebKit に触る薄い部分。renderer のオリジン (`RendererBundle.origin`) は、`cmd/pochi/agent.go` の `displayAppOrigin` と一致させる。
-  `.app` は `scripts/build-app.sh` が `app/build/` に組み立てる。動かすと画面を覆うので、短く済ませて止める (Esc で終わる)。`.go` ファイルは置かない
+  `.app` は `scripts/build-app.sh` が `app/build/` に組み立てる。動かすと画面を覆うので、短く済ませて止める (Esc で終わる)。`.go` ファイルは置かない。
+  `--kiosk-user <名前>` で起こすと、そのユーザーのセッションでだけ閉じられない全画面になる (`KioskPolicy`。[0046](docs/decisions/0046-display-user-kiosk.md))。
+  手元で自分の名前を渡して試すと Esc でも終われないので、バックグラウンドで起こして止める。Info.plist の `PochiKioskUser` はこの動きを知る版の印で、`pochi display-user` が見る
 - `website/` — 公式サイト (Astro + Starlight。[0043](docs/decisions/0043-website.md))。npm の依存はこの中だけに置く。
   ガイドは公開中の最新版のタグの `docs/guide/` をビルドのたびに取り込み (`scripts/import-guide.mjs`)、デモは `renderer/` を写して CSP を足す (`scripts/copy-demo.mjs`)。
   どちらの生成物もコミットしない。手で書くのは概要・デモ・「はじめる」の順路だけで、手順の本文は書き写さない。
