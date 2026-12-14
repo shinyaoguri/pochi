@@ -1,0 +1,118 @@
+// ビルドしたサイト (dist/) の検査 (docs/decisions/0043)。DOM も網も触らない純粋な関数で、入出力は check-site.mjs が持つ。
+
+import { REPO } from "./guide.mjs";
+import { demoCSP } from "./demo.mjs";
+
+const ORIGIN = "https://site.invalid";
+const GH = `https://github.com/${REPO}`;
+
+// collectRefs は、HTML の href・src の値を返す (実体参照は戻す)。
+export function collectRefs(html) {
+  const refs = [];
+  for (const m of html.matchAll(/\s(href|src)\s*=\s*("([^"]*)"|'([^']*)')/gi)) {
+    refs.push(unescapeHTML(m[3] ?? m[4]));
+  }
+  return refs;
+}
+
+// collectIds は、HTML の id の集合を返す。
+export function collectIds(html) {
+  return new Set([...html.matchAll(/\sid\s*=\s*"([^"]*)"/gi)].map((m) => unescapeHTML(m[1])));
+}
+
+function unescapeHTML(s) {
+  return s.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+}
+
+// pageURL は、dist の中のファイルのパス (guide/install/index.html) を、配る URL のパス (/pochi/guide/install/) にする。
+export function pageURL(file, base) {
+  return base + file.replace(/(^|\/)index\.html$/, "$1");
+}
+
+// checkLinks は、内部リンク (同じオリジンへの href・src) がすべて base の下にあり、dist のファイルに解決し、
+// ページ内の位置 (#…) とデモの筋書き (?mock=…) もあることを確かめる。pages は dist の中のパス → HTML、files は全ファイルの集合。
+export function checkLinks({ pages, files, base }) {
+  const errors = [];
+  const idsCache = new Map();
+  const ids = (file) => {
+    if (!idsCache.has(file)) idsCache.set(file, collectIds(pages.get(file) ?? ""));
+    return idsCache.get(file);
+  };
+  for (const [file, html] of pages) {
+    const from = new URL(pageURL(file, base), ORIGIN);
+    for (const ref of collectRefs(html)) {
+      if (ref === "" || /^(mailto|tel|data|javascript):/i.test(ref)) continue;
+      let url;
+      try {
+        url = new URL(ref, from);
+      } catch {
+        errors.push(`${file}: 読めない URL ${ref}`);
+        continue;
+      }
+      if (url.origin !== ORIGIN) continue;
+      const path = decodeURIComponent(url.pathname);
+      if (!path.startsWith(base)) {
+        errors.push(`${file}: base (${base}) の外を指している ${ref}`);
+        continue;
+      }
+      let target = path.slice(base.length);
+      if (target === "" || target.endsWith("/")) target += "index.html";
+      if (!files.has(target)) {
+        errors.push(`${file}: 行き先が無い ${ref}`);
+        continue;
+      }
+      const hash = decodeURIComponent(url.hash.slice(1));
+      if (hash && target.endsWith(".html") && !ids(target).has(hash)) {
+        errors.push(`${file}: ${target} にページ内の位置 #${hash} が無い (${ref})`);
+      }
+      const mock = url.searchParams.get("mock");
+      if (mock !== null && target === "renderer/index.html" && !files.has(`renderer/dev/scenarios/${mock}.json`)) {
+        errors.push(`${file}: デモの筋書き ${mock} が無い (${ref})`);
+      }
+    }
+  }
+  return errors;
+}
+
+// 公開中の版でない手順を指してしまう URL。どれもサイトに出てはいけない
+const FORBIDDEN = [
+  [`${GH}/releases/latest`, "版を固定していない配布物・リリースへのリンク"],
+  [`${GH}/blob/main/docs/guide`, "main の (未リリースかもしれない) ガイドへのリンク"],
+  [`${GH}/tree/main/docs/guide`, "main の (未リリースかもしれない) ガイドへのリンク"],
+  [`https://raw.githubusercontent.com/${REPO}/main/`, "main のファイルの直リンク"],
+];
+
+// checkRelease は、サイトが案内する配布物が公開中の最新版のものであることを確かめる。
+// tag はサイトが取り込んだ版、latest は GitHub の最新のリリースの版、assets はそのリリースの配布物の名前。
+export function checkRelease({ pages, tag, latest, assets }) {
+  const errors = [];
+  if (tag !== latest) errors.push(`取り込んだガイドの版 ${tag} が、公開中の最新版 ${latest} と違う`);
+  const names = new Set(assets);
+  const download = new RegExp(`${GH.replace(/[.]/g, "\\.")}/releases/download/([^/"'\\s<>]+)/([^"'\\s<>)?#]+)`, "g");
+  let found = 0;
+  for (const [file, html] of pages) {
+    for (const [pattern, why] of FORBIDDEN) {
+      if (html.includes(pattern)) errors.push(`${file}: ${why} (${pattern})`);
+    }
+    for (const m of html.matchAll(download)) {
+      found++;
+      if (m[1] !== latest) errors.push(`${file}: ${m[1]} の配布物を案内している (公開中は ${latest}): ${m[2]}`);
+      else if (!names.has(m[2])) errors.push(`${file}: ${latest} のリリースに無い配布物を案内している: ${m[2]}`);
+    }
+  }
+  if (found === 0) errors.push("配布物の URL が 1 つも無い (ガイドを取り込めていない)");
+  return errors;
+}
+
+// checkDemo は、デモの入口が、同じオリジンにしか通信できない CSP を持つことを確かめる。
+export function checkDemo(html) {
+  if (html === undefined) return ["デモ (renderer/index.html) が無い"];
+  const csp = demoCSP(html);
+  if (!csp) return ["デモに CSP が無い"];
+  const directives = new Map(csp.split(";").map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v]));
+  const connect = directives.get("connect-src") ?? directives.get("default-src");
+  if (!connect || connect.length !== 1 || connect[0] !== "'self'") {
+    return [`デモの CSP の connect-src が 'self' だけでない: ${csp}`];
+  }
+  return [];
+}

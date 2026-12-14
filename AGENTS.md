@@ -61,6 +61,13 @@ swift test --package-path app
 `CGO_ENABLED=0 go vet ./...` は、C コンパイラの無い Mac でもビルドが通ること (CI の `go-macos` ジョブ。設定リポジトリの検査が使う) を確かめる。
 Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で、CI はその minor の最新パッチを使う。
 
+`website/` か `renderer/` を変えたときは、公式サイトのビルドと検査も通す (CI の Website ワークフローの `build` ジョブ。必須チェックではない)。
+ガイドは公開中の最新版のタグから取り込むので、タグを取ってある (`git fetch --tags`) こと。網が無ければ `CHECK_OFFLINE=1` で版の照合を飛ばせる:
+
+```bash
+cd website && npm ci && npm test && npm run build && npm run check
+```
+
 ## 構成
 
 置き方の根拠は [0014](docs/decisions/0014-repository-layout.md)。
@@ -135,10 +142,15 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
 - テストは対象と同じディレクトリの `_test.go`
 - `renderer/` — 標準 renderer ([renderer.md](docs/design/renderer.md)・[0027](docs/decisions/0027-renderer-host-and-layer-plugins.md))。
   `runtime/` がホスト (依存ゼロ)、`plugins/` がレイヤープラグインと登録表 (`registry.js`)、`builtin/` が同梱の標準素材 (仮素材)、
-  `dev/scenarios/` がモックの筋書き。`?mock=demo` で、エージェント無しで動かせる。テストは `renderer/test/` (`node --test`)
+  `dev/scenarios/` がモックの筋書き。`?mock=demo` で、エージェント無しで動かせる。テストは `renderer/test/` (`node --test`)。
+  `idle`・`working`・`busy`・`success`・`failure` の筋書きは公式サイトのデモが名前で指す (`renderer/test/scenarios.test.js`)
 - `app/` — 表示アプリの殻 (Swift Package。依存なし。[0029](docs/decisions/0029-display-app-shell.md))。`Sources/PochiDisplayCore` が画面なしでテストできる部分、
   `Sources/PochiDisplay` が AppKit・WebKit に触る薄い部分。renderer のオリジン (`RendererBundle.origin`) は、`cmd/pochi/agent.go` の `displayAppOrigin` と一致させる。
   `.app` は `scripts/build-app.sh` が `app/build/` に組み立てる。動かすと画面を覆うので、短く済ませて止める (Esc で終わる)。`.go` ファイルは置かない
+- `website/` — 公式サイト (Astro + Starlight。[0043](docs/decisions/0043-website.md))。npm の依存はこの中だけに置く。
+  ガイドは公開中の最新版のタグの `docs/guide/` をビルドのたびに取り込み (`scripts/import-guide.mjs`)、デモは `renderer/` を写して CSP を足す (`scripts/copy-demo.mjs`)。
+  どちらの生成物もコミットしない。手で書くのは概要・デモ・「はじめる」の順路だけで、手順の本文は書き写さない。
+  ビルドした `dist/` は `scripts/check-site.mjs` が検査する (内部リンクとサブパス・案内する版と配布物・デモの隔離)。テストは `scripts/test/`
 - `docs/guide/` — 使う人向けの手順 (導入・更新・取り除き、ランナーを使い始める、表示アプリ、別の端末からの閲覧、設定の抜けの検査) と、実機確認の手順 (`real-machine-check.md`)
 - `docs/design/` — 設計の叩き台
 - `docs/decisions/` — ADR (状態 / 文脈 / 決定 / 影響)。設計判断はここへ残す
@@ -151,3 +163,5 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
   タグを手で打たない。**人に頼まれずに起こさない**。`CHANGELOG.md` には書き足さない (変更履歴はリリースノート)
 - `.github/workflows/freshness.yml` — 週次のリンク切れ検知、`templates/config/` と template リポジトリのずれの検知 (`scripts/check-template-drift.sh`)、公式の macOS ランナーの道具の増減の検知 (`scripts/runner-image-tools.mjs`)。
   検知結果は label:freshness の Issue に起票される。`templates/config/` を変えたら template リポジトリへ写す
+- `.github/workflows/website.yml` — 公式サイトのビルド・検査 (PR・main・毎日) と GitHub Pages への公開。公開はリポジトリ変数 `WEBSITE_DEPLOY` が `true` のときだけ。
+  新しいリリースは毎日の schedule で取り込む

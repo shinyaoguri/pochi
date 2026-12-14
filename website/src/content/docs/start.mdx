@@ -1,0 +1,58 @@
+---
+title: はじめる
+description: Mac を pochi のランナーにして、最初のジョブを流すまでの順路
+---
+
+import { Steps } from "@astrojs/starlight/components";
+import GuideLink from "../../components/GuideLink.astro";
+import { GITHUB_DOCS, RELEASE_URL, guideURL, release } from "../../lib/site";
+
+このページは順路だけを示します。手順の本文は、公開中の最新版 <a href={RELEASE_URL}>pochi {release.tag}</a> のタグにあるガイドで、各段のリンク先にあります。
+
+## 用意するもの
+
+- **ランナーにする Mac** — 対応する機種と macOS は、導入の手順の<a href={guideURL("install", "#前提")}>「前提」</a>で確かめます
+- **その Mac の管理者アカウント** — 導入で `sudo` を使います
+- **organization の管理者の権限** — Mac ごとの GitHub App を作ってインストールし、ランナーを登録します
+- **ランナーを使わせるリポジトリの範囲** — organization のどのリポジトリのジョブをこの Mac で流すかを決めておきます (runner group)。
+  ジョブは Mac の上で動くので、信頼できるリポジトリだけに絞ります
+
+## Mac を用意する人
+
+<Steps>
+
+1. **前提を確かめる**
+
+   <a href={guideURL("install", "#前提")}>前提</a>を読み、Mac と権限がそろっているかを確かめます。
+
+2. **pochi を入れて初期設定する**
+
+   <GuideLink name="install" /> の順に、配布物を取ってチェックサムを確かめ、pochi を置いて初期設定します。
+   GitHub App と設定リポジトリの用意、ランナーの登録とサービス化も、この中で行います。
+
+3. **ランナーを使わせるリポジトリを決める**
+
+   <GuideLink name="using-runners" fallback={{ href: GITHUB_DOCS.manageAccess, label: "runner group でランナーへのアクセスを管理する (GitHub のドキュメント)" }} /> に従い、
+   ランナーを使ってよいリポジトリを runner group で絞ります。
+
+4. **最初のワークフローを流す**
+
+   使わせるリポジトリのワークフローで、ジョブの `runs-on` にランナーのラベルを書いて流します
+   (<GuideLink name="using-runners" fallback={{ href: GITHUB_DOCS.useInWorkflow, label: "ワークフローでセルフホストランナーを使う (GitHub のドキュメント)" }} />)。
+   organization の Settings > Actions > Runners でランナーが Active になり、ジョブが成功すれば完了です。
+
+5. **(任意) キャラクターを画面に出す**
+
+   <GuideLink name="display-app" /> を入れると、ランナーの Mac の画面にキャラクターが出ます。
+   別の端末のブラウザから見るときは <GuideLink name="lan-view" />。
+
+</Steps>
+
+困ったときは、<GuideLink name="doctor" /> と、導入の手順の<a href={guideURL("install", "#ログと様子")}>「ログと様子」</a>を見ます。
+
+## ジョブを流す人
+
+管理者がランナーを用意してあれば、自分のリポジトリのワークフローで、ジョブの `runs-on` にランナーのラベルを書くだけで使えます。
+ジョブは `sudo` のできないユーザーで動くので、要る道具は管理者に入れてもらいます。
+
+- <GuideLink name="using-runners" fallback={{ href: GITHUB_DOCS.useInWorkflow, label: "ワークフローでセルフホストランナーを使う (GitHub のドキュメント)" }} />

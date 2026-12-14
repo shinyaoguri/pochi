@@ -1,0 +1,55 @@
+---
+// 標準 renderer をモックで動かすデモ。renderer は public/renderer/ に写したもの (scripts/copy-demo.mjs) で、
+// 筋書きは renderer/dev/scenarios/ にある。ボタンは iframe を名前で指すリンクなので、JS が無くても切り替わる。
+// 閲覧者の Mac のエージェントや GitHub API へはつながない (デモの入口の CSP が同じオリジンにしか通信させない)。
+import { BASE } from "../lib/site";
+
+interface Props {
+  id: string;
+  scenario?: string;
+  controls?: boolean;
+}
+const { id, scenario = "demo", controls = false } = Astro.props;
+const src = (name: string) => `${BASE}renderer/index.html?mock=${name}`;
+// 名前は renderer/test/scenarios.test.js の SITE_DEMO と一致させる
+const states = [
+  { name: "demo", label: "ひととおり" },
+  { name: "idle", label: "待機" },
+  { name: "working", label: "実行中" },
+  { name: "busy", label: "高負荷" },
+  { name: "success", label: "成功" },
+  { name: "failure", label: "失敗" },
+];
+const frame = `pochi-demo-${id}`;
+---
+<div class="pochi-demo not-content" data-demo={frame}>
+  <div class="pochi-demo__frame">
+    <iframe
+      name={frame}
+      src={src(scenario)}
+      title="pochi のデモ (サンプルの状態で動いています)"
+      loading="lazy"
+      referrerpolicy="no-referrer"
+    ></iframe>
+  </div>
+  {controls && (
+    <nav class="pochi-demo__controls" aria-label="デモの状態">
+      {states.map((s) => (
+        <a href={src(s.name)} target={frame} aria-current={s.name === scenario ? "true" : undefined}>{s.label}</a>
+      ))}
+    </nav>
+  )}
+</div>
+
+<script>
+  // 押したボタンを選んだ状態として見せる (切り替え自体はリンクの target で行う)
+  for (const root of document.querySelectorAll<HTMLElement>("[data-demo]")) {
+    const links = root.querySelectorAll<HTMLAnchorElement>(".pochi-demo__controls a");
+    for (const a of links) {
+      a.addEventListener("click", () => {
+        for (const b of links) b.removeAttribute("aria-current");
+        a.setAttribute("aria-current", "true");
+      });
+    }
+  }
+</script>

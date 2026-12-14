@@ -1,0 +1,9 @@
+{
+  "loop": true,
+  "steps": [
+    { "after": 60, "state": "picking_up", "host": { "cpu": 0.2, "mem": 0.4, "thermal": "nominal" },
+      "jobs": [{ "repo": "mylab/paper", "workflow": "build", "actor": "alice", "event": "pull_request", "ref": "feat/figure", "startedAgo": 0 }] },
+    { "after": 2, "state": "working", "host": { "cpu": 0.45, "mem": 0.5, "thermal": "nominal" },
+      "jobs": [{ "repo": "mylab/paper", "workflow": "build", "job": "latex", "actor": "alice", "event": "pull_request", "ref": "feat/figure", "startedAgo": 2 }] }
+  ]
+}

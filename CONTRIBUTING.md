@@ -34,6 +34,13 @@ swift test --package-path app
 `CGO_ENABLED=0 go vet ./...` は、C コンパイラの無い Mac でもビルドが通ること (CI の `go-macos` ジョブ) を確かめる。
 最後の 2 つは macOS でだけ動く (CI の `app` ジョブ)。
 
+公式サイト (`website/`) と renderer を変えたときは、サイトのビルドと検査も通す (CI の Website ワークフロー。[ADR-0043](docs/decisions/0043-website.md))。
+ガイドは公開中の最新版のタグから取り込むので、先に `git fetch --tags` しておく:
+
+```bash
+cd website && npm ci && npm test && npm run build && npm run check
+```
+
 ## PR の出し方
 
 テンプレート (目的・変更点・確認方法) を埋める。CI が green になってからマージする。

@@ -150,7 +150,7 @@ export default {
 ランナーも organization も無い手元の Mac で、表示側だけを動かせます。
 
 - `renderer/` を静的に配り (例: `python3 -m http.server 5173 --directory renderer`。Claude Code の `.claude/launch.json` の `renderer` も同じ)、
-  `http://localhost:5173/?mock=demo` を開く。筋書きは `dev/scenarios/` にあり (`demo`・`four-jobs`・`offline`・`doctor`)、`?debug` で隅に状態を出す
+  `http://localhost:5173/?mock=demo` を開く。筋書きは `dev/scenarios/` にあり (`demo`・`four-jobs`・`offline`・`doctor`。公式サイトのデモが使う状態ごとの `idle`・`working`・`busy`・`success`・`failure`)、`?debug` で隅に状態を出す
 - 実際のエージェントにつなぐなら、手元の設定リポジトリを渡して起動する。`display/` を書き換えて試せる
   (`--config-dir` のときは `sync.revision` が変わらないので、書き換えたらページを読み直す)
 
