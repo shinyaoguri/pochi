@@ -86,7 +86,11 @@ func (d *fakeDirectory) commander() *fakeCommander {
 	return &fakeCommander{users: users.String(), groups: groups.String(), members: members.String(), records: records}
 }
 
-// plistOf は、dscl -plist . -read と同じ形の plist を返す。
+// nativeAttrs は、標準の属性ではないので、dscl -plist が `dsAttrTypeNative:` を付けて出す属性 (#222)。
+// 実機 (macOS・M2 Mac mini) で `dscl -plist . -read /Users/_pochi IsHidden` が `dsAttrTypeNative:IsHidden` を出すのを確かめてある。
+var nativeAttrs = []string{"IsHidden"}
+
+// plistOf は、dscl -plist . -read と同じ形の plist を返す。属性の名前の前置きは、実機と同じく nativeAttrs だけ `dsAttrTypeNative:` にする。
 func plistOf(attrs map[string][]string) string {
 	var b strings.Builder
 	b.WriteString(xml.Header)
@@ -95,7 +99,11 @@ func plistOf(attrs map[string][]string) string {
 	keys := slices.Collect(maps.Keys(attrs))
 	sort.Strings(keys)
 	for _, k := range keys {
-		fmt.Fprintf(&b, "\t<key>dsAttrTypeStandard:%s</key>\n\t<array>\n", k)
+		prefix := "dsAttrTypeStandard:"
+		if slices.Contains(nativeAttrs, k) {
+			prefix = "dsAttrTypeNative:"
+		}
+		fmt.Fprintf(&b, "\t<key>%s%s</key>\n\t<array>\n", prefix, k)
 		for _, v := range attrs[k] {
 			b.WriteString("\t\t<string>")
 			_ = xml.EscapeText(&b, []byte(v))
@@ -277,6 +285,32 @@ func TestPlanSetupRecordReads(t *testing.T) {
 			t.Errorf("err = %v, 番号を読めない誤りのはず", err)
 		}
 	})
+}
+
+// Attr は標準の属性を先に見て、無ければ dsAttrTypeNative の同じ名前を見る (#222)。
+func TestRecordAttr(t *testing.T) {
+	rec := Record{
+		"UniqueID":                   {"450"},
+		"dsAttrTypeNative:IsHidden":  {"1"},
+		"Comment":                    {"standard"},
+		"dsAttrTypeNative:Comment":   {"native"},
+		"dsAttrTypeNative:EmptyAttr": {},
+	}
+	tests := []struct {
+		name string
+		want []string
+	}{
+		{"UniqueID", []string{"450"}},
+		{"IsHidden", []string{"1"}},
+		{"Comment", []string{"standard"}},
+		{"EmptyAttr", []string{}},
+		{"Missing", nil},
+	}
+	for _, tt := range tests {
+		if got := rec.Attr(tt.name); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("Attr(%q) = %q, want %q", tt.name, got, tt.want)
+		}
+	}
 }
 
 // dscl -plist . -read の実際の出力 (この Mac の _www を読んだもの) を読める。
