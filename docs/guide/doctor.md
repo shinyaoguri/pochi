@@ -14,7 +14,8 @@ sudo pochi doctor
 ```
 
 既存のワークフローを pochi のランナーへ移す前の診断 (`pochi doctor --workflows`) は、この Mac ではなくリポジトリを調べるもので、
-[ランナーを使い始める](using-runners.md#移す前に診断する) で説明しています。
+[ランナーを使い始める](using-runners.md#移す前に診断する) で説明しています。ランナーの Mac で `--this-mac` を付けると、
+ワークフローが使う道具がこの Mac のジョブの `PATH` にあるかも探します。
 
 ## 結果の読み方
 
