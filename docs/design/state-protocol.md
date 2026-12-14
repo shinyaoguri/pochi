@@ -127,7 +127,7 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
       "finishedAt": "2026-12-02T12:30:00Z"
     }
   ],
-  "host": { "cpu": 0.82, "mem": 0.61, "thermal": "nominal" },
+  "host": { "cpu": 0.82, "mem": 0.61, "memTotalBytes": 17179869184, "thermal": "nominal" },
   "sync": { "status": "ok", "revision": "9b8e7d6", "checkedAt": "2026-12-02T12:35:00Z" },
   "doctor": { "warnings": ["filevault", "firewall"] },
   "agent": {
@@ -143,7 +143,7 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
 }
 ```
 
-どのキーも省きません。値が無いことは `null` で表し、`null` になりうるのは下に「`null`」と書いたものだけです。
+省略できると明記したものを除き、どのキーも省きません。値が無いことは `null` で表し、`null` になりうるのは下に「`null`」と書いたものだけです。
 配列 (`runners`・`recent`) は、中身が無いとき空の配列になります。時刻は RFC 3339 (UTC) です。
 
 - `machine.id`・`machine.displayName` は `pochi.yaml` の `id`・`display_name` (`display_name` を省いた設定では `id` と同じ)。
@@ -168,6 +168,7 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
 - `runners[].job` と `recent[]` の `actor`・`event`・`ref` は、誰が・何をきっかけに・どのブランチで起こしたジョブかを表す ([誰のジョブか](#誰のジョブか))。
   hook が値を取れなかったときは空文字列
 - `host.cpu`・`host.mem` は 0〜1、`host.thermal` は macOS の `ProcessInfo.ThermalState` に合わせて `nominal` / `fair` / `serious` / `critical`
+- `host.memTotalBytes` は物理メモリの総量 (バイト、正の整数)。総量が分からないときは省略する。使用中のバイト数は `host.mem * host.memTotalBytes` で求める
 - `host` は値が無いとき `null` になる。renderer は `null` を 0 として描かず、負荷の表示を出さない
   - エージェントの起動直後: CPU の使用率は 2 回の計測の差なので、最初の計測から次の計測 (2 秒後) までは値が無い
   - 取得に失敗し続けているとき: 失敗した周期は直前の値を保ち、3 回 (6 秒) 続いたら `null` にする。取れるようになったら、起動直後と同じく 2 回目の計測から値が戻る
@@ -314,8 +315,8 @@ job hooks は「ジョブのステップがすべて終わった」ことは教�
 ## 互換性
 
 - フィールドの追加は同じバージョンのまま行う。renderer は知らないフィールドを無視する (JSON Schema も、知らないキーを誤りにしない)
-- v1 を確定させたあとに足したフィールド (いまは `doctor` だけ) は、JSON Schema の `required` に入れない。足す前のエージェントの `snapshot` も v1 のままだから。
-  新しいエージェントはいつも載せる (上の「どのキーも省きません」) が、renderer はキーが無いことを `null` と同じに扱う
+- v1 を確定させたあとに足したフィールド (`doctor`・`agent`・`agent.update`・`host.memTotalBytes` など) は、JSON Schema の `required` に入れない。足す前のエージェントの `snapshot` も v1 のままだから。
+  renderer はキーが無いときも描画を続ける。`host.memTotalBytes` が無いときはメモリを使用率で示す
 - 語彙 (`state`・`status`・`thermal`) に値を足すのも同じバージョンのまま行う (`conclusion` は GitHub の値のままなので、もともと閉じていない)。renderer は知らない値で落ちないようにする (知らない `state` は `idle` として描くことを推奨)
 - フィールドの削除・意味の変更をするときは、パスを `/v2/` に上げ、しばらく `/v1/` も配信し続ける
 

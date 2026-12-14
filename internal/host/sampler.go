@@ -144,9 +144,10 @@ func (s *Sampler) sample() error {
 	}
 	// 失敗した周期を挟んだときは、最後に取れた計測からの差 (その間の平均) になる
 	s.latest = &protocol.Host{
-		CPU:     CPUUsage(prev, cur.CPU),
-		Mem:     MemoryUsage(cur.Memory),
-		Thermal: thermal,
+		CPU:           CPUUsage(prev, cur.CPU),
+		Mem:           MemoryUsage(cur.Memory),
+		MemTotalBytes: cur.Memory.TotalBytes,
+		Thermal:       thermal,
 	}
 	return nil
 }

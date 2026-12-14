@@ -8,11 +8,11 @@ import (
 
 // キーは docs/design/state-protocol.md の snapshot の例 (host) と一致させる。
 func TestHostJSONMatchesProtocol(t *testing.T) {
-	data, err := json.Marshal(Host{CPU: 0.82, Mem: 0.61, Thermal: ThermalNominal})
+	data, err := json.Marshal(Host{CPU: 0.82, Mem: 0.61, MemTotalBytes: 16 << 30, Thermal: ThermalNominal})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"cpu":0.82,"mem":0.61,"thermal":"nominal"}`; string(data) != want {
+	if want := `{"cpu":0.82,"mem":0.61,"memTotalBytes":17179869184,"thermal":"nominal"}`; string(data) != want {
 		t.Errorf("Marshal = %s, want %s", data, want)
 	}
 }

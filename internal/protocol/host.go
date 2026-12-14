@@ -7,6 +7,8 @@ type Host struct {
 	CPU float64 `json:"cpu"`
 	// Mem はメモリの使用率 (0〜1)。
 	Mem float64 `json:"mem"`
+	// MemTotalBytes は物理メモリの総量。総量が分からないときと古いエージェントでは省く。
+	MemTotalBytes uint64 `json:"memTotalBytes,omitempty"`
 	// Thermal は熱状態。
 	Thermal Thermal `json:"thermal"`
 }
