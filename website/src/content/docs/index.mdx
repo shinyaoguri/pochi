@@ -1,0 +1,50 @@
+---
+title: pochi
+description: Apple シリコンの Mac を GitHub Actions のセルフホストランナーにして、ジョブと負荷をキャラクターの様子で見せる支援ツール
+template: splash
+hero:
+  tagline: Apple シリコンの Mac を、GitHub Actions のセルフホストランナーにします。ランナーの構成は Git で管理し、ジョブの状態とマシンの負荷は、キャラクターが働く様子で見せます。
+  actions:
+    - text: はじめる
+      link: start/
+      icon: right-arrow
+    - text: 設定済みのランナーを使う
+      link: start/#ジョブを流す人
+      variant: secondary
+    - text: デモを見る
+      link: demo/
+      variant: minimal
+---
+
+import { Card, CardGrid } from "@astrojs/starlight/components";
+import Demo from "../../components/Demo.astro";
+import { RELEASE_URL, release } from "../../lib/site";
+
+<Demo id="top" scenario="demo" />
+
+<p style="text-align: center">サンプルの状態で動くデモです。インストールもログインも要りません。</p>
+
+<CardGrid>
+  <Card title="Mac をランナーにする" icon="laptop">
+    手元の Mac を organization のセルフホストランナーにします。ランナーの登録・サービス化・増減は pochi が受け持ち、ジョブは管理者の権限を持たないユーザーで動きます。
+  </Card>
+  <Card title="構成は Git で" icon="github">
+    ランナーの台数・ラベルとキャラクターは、Mac ごとの設定リポジトリが正本です。PR で直して main にマージすれば、Mac のエージェントが取り込んで揃えます。
+  </Card>
+  <Card title="キャラクターで様子を見る" icon="star">
+    待機・実行中・高負荷・成功・失敗が、キャラクターの動きで分かります。全画面の表示アプリと別の端末からの閲覧は任意で、無くてもランナーとして動きます。
+  </Card>
+</CardGrid>
+
+## 入口
+
+<CardGrid>
+  <Card title="はじめる (Mac を用意する人)" icon="rocket">
+    Mac を用意して、最初のジョブが流れるまでの順路です。[はじめる](start/)
+  </Card>
+  <Card title="設定済みのランナーを使う (ジョブを流す人)" icon="document">
+    管理者が用意したランナーで、自分のリポジトリのジョブを流します。[ジョブを流す人](start/#ジョブを流す人)
+  </Card>
+</CardGrid>
+
+このサイトの手順は、公開中の最新版 <a href={RELEASE_URL}>pochi {release.tag}</a> のものです。

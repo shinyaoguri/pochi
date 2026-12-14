@@ -1,0 +1,83 @@
+# 公式サイト (website/) のビルド・検査と、GitHub Pages への公開 (docs/decisions/0043)。
+# ガイドは公開中の最新版のタグから取り込むので、新しいリリースが出たら、サイトに変更が無くても作り直す。
+# リリースは GITHUB_TOKEN で公開されて release イベントが立たないため、毎日の schedule で拾う。
+#
+# 公開 (deploy) は、人が Settings > Pages の Source を GitHub Actions にし、リポジトリ変数 WEBSITE_DEPLOY を true にしてから動く。
+# それまでは build (検査) だけが動き、main を赤くしない。
+name: Website
+
+on:
+  pull_request:
+    paths:
+      - website/**
+      - renderer/**
+      - .github/workflows/website.yml
+  push:
+    branches: [main]
+    paths:
+      - website/**
+      - renderer/**
+      - .github/workflows/website.yml
+  schedule:
+    - cron: '30 0 * * *' # 毎日 09:30 JST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+    working-directory: website
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # ガイドは公開中の最新版のタグから取り込む (scripts/import-guide.mjs)
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - name: 依存を入れる
+        run: npm ci
+      - name: スクリプトのテスト
+        run: npm test
+      - name: ビルド (ガイドの取り込みとデモの写しを含む)
+        run: npm run build
+      - name: 検査 (内部リンク・案内する版と配布物・デモの隔離)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: npm run check
+      # PR でもダウンロードして中を見られる (プレビューの代わり)
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: website/dist
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.WEBSITE_DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    # 2 本が重なったら、後のものが公開する
+    concurrency:
+      group: website-deploy
+      cancel-in-progress: false
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5

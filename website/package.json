@@ -1,0 +1,20 @@
+{
+  "name": "pochi-website",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "prepare-content": "node scripts/import-guide.mjs && node scripts/copy-demo.mjs",
+    "dev": "npm run prepare-content && astro dev",
+    "build": "npm run prepare-content && astro build",
+    "preview": "astro preview",
+    "check": "node scripts/check-site.mjs",
+    "test": "node --test 'scripts/test/*.test.mjs'"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "0.43.3",
+    "astro": "7.5.1"
+  }
+}
