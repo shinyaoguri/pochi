@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/shinyaoguri/pochi/internal/doctor"
@@ -62,4 +65,88 @@ func TestDoctorInterrupted(t *testing.T) {
 	}
 	check(t, "stdout", stdout.String(), "")
 	check(t, "stderr", stderr.String(), "中断しました")
+}
+
+func TestDoctorWorkflows(t *testing.T) {
+	root := t.TempDir()
+	write := func(p, body string) {
+		full := filepath.Join(root, filepath.FromSlash(p))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".github/workflows/ci.yml", `on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install
+        run: npm ci
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y libfoo
+`)
+	write(".github/workflows/broken.yml", "jobs:\n\tx: 1\n")
+
+	// macOS でなくても診断する (deps.run は呼ばない)
+	deps := doctorDeps{goos: "linux", run: func(context.Context) []doctor.Result {
+		t.Error("この Mac の検査を動かした")
+		return nil
+	}}
+	var stdout, stderr bytes.Buffer
+	if code := doctorMain(context.Background(), deps, []string{"--workflows", root}, &stdout, &stderr); code != exitOK {
+		t.Fatalf("終了コード = %d, stderr = %s", code, stderr.String())
+	}
+	out := stdout.String()
+	for _, want := range []string{
+		"この Mac に何が入っているかは調べていません",
+		"ワークフローとスクリプトは実行していません",
+		".github/workflows/broken.yml\n  [要確認] このファイルは読めない\n      .github/workflows/broken.yml:2: タブ文字の字下げ",
+		"  ジョブ test (3 行目。runs-on: ubuntu-latest — いまは GitHub ホスト。3 ステップ)\n",
+		"    [用意が要る] npm [nodejs]\n        Node.js (ワークフローで準備)。前に用意するステップが無い\n" +
+			"        .github/workflows/ci.yml:8 ステップ 2「Install」\n        → 前に actions/setup-node を置く\n",
+		"    [macOS では動かない] ステップ\n",
+		"    [問題なし] actions/checkout@v7 [command-line-tools]\n",
+		"2 ファイル・1 ジョブ・3 ステップを調べました。非対応 0 件、用意が要る 1 件、要確認 1 件、問題なし 1 件 (macOS では動かないもの 1 件)",
+		"静的な診断で分からないこと:",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("出力に %q が無い:\n%s", want, out)
+		}
+	}
+	// macOS では動かないステップの sudo・apt-get は数えない
+	if strings.Contains(out, "[非対応]") {
+		t.Errorf("非対応が出ている:\n%s", out)
+	}
+	// 用意が要るものの対処は出すが、問題なしの対処は出さない
+	if strings.Index(out, "[問題なし]") < strings.Index(out, "[用意が要る]") {
+		t.Errorf("重いものから並んでいない:\n%s", out)
+	}
+}
+
+func TestDoctorWorkflowsErrors(t *testing.T) {
+	deps := doctorDeps{goos: "darwin"}
+	for _, tt := range []struct {
+		name   string
+		args   []string
+		code   int
+		stderr string
+	}{
+		{"ワークフローが無い", []string{"--workflows", t.TempDir()}, exitError, ".github/workflows が見つかりません"},
+		{"リポジトリが 2 つ", []string{"--workflows", "a", "b"}, exitUsage, "1 つだけ"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if code := doctorMain(context.Background(), deps, tt.args, &stdout, &stderr); code != tt.code {
+				t.Errorf("終了コード = %d, want %d", code, tt.code)
+			}
+			check(t, "stderr", stderr.String(), tt.stderr)
+		})
+	}
+	var stdout bytes.Buffer
+	doctorMain(context.Background(), deps, []string{"--help"}, &stdout, &bytes.Buffer{})
+	check(t, "stdout", stdout.String(), "pochi doctor --workflows [<リポジトリ>]")
 }

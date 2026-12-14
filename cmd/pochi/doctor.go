@@ -33,11 +33,16 @@ const doctorUsage = `pochi doctor — この Mac の設定の抜けを調べる
 
 使い方:
   pochi doctor
+  pochi doctor --workflows [<リポジトリ>]
 
 FileVault・共有サービス・ファイアウォール・pochi の置き場と秘密鍵の権限・エージェントに許した sudo・ランナーの版を調べる。
 調べるだけで、何も変えない。警告があっても終了コードは 0。
 
 管理者権限が要る項目は「調べられない」と出る。すべて調べるには sudo pochi doctor を実行する。
+
+--workflows を付けると、この Mac ではなく、リポジトリ (既定はいまのディレクトリ) の .github/workflows を
+pochi のランナーへ移す前に静的に診断する。ランナーの標準環境に照らした見込みで、ワークフローもスクリプトも実行しない。
+macOS 以外でも動く。問題が見つかっても終了コードは 0、ワークフローが無ければ 1。
 `
 
 // doctorLabels は結果の表示名。
@@ -51,6 +56,7 @@ func doctorMain(ctx context.Context, deps doctorDeps, args []string, stdout, std
 	fs := flag.NewFlagSet("pochi doctor", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
+	workflows := fs.Bool("workflows", false, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, doctorUsage)
@@ -58,6 +64,17 @@ func doctorMain(ctx context.Context, deps doctorDeps, args []string, stdout, std
 		}
 		fmt.Fprint(stderr, "\n"+doctorUsage)
 		return exitUsage
+	}
+	if *workflows {
+		if fs.NArg() > 1 {
+			fmt.Fprintf(stderr, "pochi doctor --workflows: リポジトリは 1 つだけ指定します\n\n%s", doctorUsage)
+			return exitUsage
+		}
+		root := "."
+		if fs.NArg() == 1 {
+			root = fs.Arg(0)
+		}
+		return doctorWorkflows(root, stdout, stderr)
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "pochi doctor: 引数は取りません\n\n%s", doctorUsage)

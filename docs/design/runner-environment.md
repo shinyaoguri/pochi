@@ -4,7 +4,7 @@
 #102・#103 では、Git や GNU tar が無いことに実際のジョブを流してから気付いた。方針は [ADR-0041](../decisions/0041-runner-standard-environment.md)。
 
 この表の項目は `internal/runnerenv` の定義と一致させる (ID・分類・順。`go test ./internal/runnerenv/` が確かめる)。
-セットアップ (#132) と診断 (#133) は、この定義を使う。使う人向けの手順は [using-runners.md](../guide/using-runners.md)。
+セットアップ (#132) と、移す前のワークフローの診断 (`pochi doctor --workflows`。[ADR-0042](../decisions/0042-workflow-static-diagnosis.md)) は、この定義を使う。使う人向けの手順は [using-runners.md](../guide/using-runners.md)。
 
 ## 比べたもの
 

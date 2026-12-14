@@ -139,8 +139,10 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `internal/runnerenv/` — ランナーの標準環境の定義 (ジョブが当てにしてよい道具の分類。[0041](docs/decisions/0041-runner-standard-environment.md))。セットアップ (#132) と診断 (#133) が読む。
   表 [runner-environment.md](docs/design/runner-environment.md) と ID・分類・順を一致させる (テストが確かめる)。公式の macOS ランナーの道具の記録 (`docs/design/runner-environment/official-tools.txt`) は、
   週次の freshness が `scripts/runner-image-tools.mjs` で取り直して比べる
-- `internal/workflowcheck/` — 移す前のワークフローの静的な診断 ([0042](docs/decisions/0042-workflow-static-diagnosis.md))。ワークフローの YAML を読む部分集合のパーサー (`yaml.go`) を持つ。
-  `internal/config` のパーサーとは別で、ほかの用途には使わない。読む範囲を変えるときは、ADR の「読む」「誤りにする」とテストを一緒に直す
+- `internal/workflowcheck/` — 移す前のワークフローの静的な診断 (`pochi doctor --workflows`。[0042](docs/decisions/0042-workflow-static-diagnosis.md))。リポジトリのファイルを読むだけで、何も実行しない。
+  ワークフローの YAML を読む部分集合のパーサー (`yaml.go`)・`run` からコマンドを取り出す部分 (`shell.go`)・`if:` を macOS・ARM64 として評価する部分 (`expr.go`)・アクションとコマンドの知識 (`rules.go`。分類の正本は `internal/runnerenv`) を持つ。
+  YAML のパーサーは `internal/config` のものとは別で、ほかの用途には使わない。読む範囲を変えるときは、ADR の「読む」「誤りにする」とテストを一緒に直す。
+  結果に `run` の中身や `with` の値を出さない (テストが確かめる)。表示は `cmd/pochi/doctor_workflows.go`
 - `internal/runner/` — actions/runner の取得・検証・展開と、organization への登録・削除 (`pochi runner`。[0020](docs/decisions/0020-runner-install-and-registration.md))。
   トークンは `_pochi` が取り、ディレクトリを触る部分 (`AddLocal`・`RemoveLocal`) は `Switcher` 越しに `_pochirunner` として動かす (`switch.go`。[0036](docs/decisions/0036-separate-runner-user.md))。
   pochi が作ったディレクトリには印を置く

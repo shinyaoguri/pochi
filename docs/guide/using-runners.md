@@ -97,6 +97,109 @@ GitHub ホストの `ubuntu-latest` で動いていたワークフローを、�
 GitHub ホストの macOS (`macos-latest` など) から移すときも、公式イメージにある道具と sudo を当てにした書き方は動きません。
 道具ごとの扱いと移す例は [ランナーの標準環境](../design/runner-environment.md) にあります。
 
+### 移す前に診断する
+
+`runs-on` を替える前に、移すリポジトリで `pochi doctor --workflows` を実行すると、足りない道具と動かない処理の見込みが分かります
+(`pochi` が入っていれば、ランナーの Mac でなくても、macOS でなくても動きます)。
+
+```bash
+cd 移すリポジトリ
+pochi doctor --workflows
+```
+
+`.github/workflows/` のすべてのジョブを、`runs-on` を pochi のラベルに替えるものとして、ステップの `uses`・`with`・`run` と、
+そこから辿れるローカルのシェルスクリプトと複合アクション (`./` で始まる `uses`) を読み、[ランナーの標準環境](../design/runner-environment.md) に照らします。
+ワークフローもスクリプトも実行せず、何も変えません。出すのはファイル・行・ステップと、コマンドやアクションの名前だけで、`run` の中身や `with` の値は出しません。
+この Mac に何が入っているかは調べないので、結果は見込みです (「管理者が選択」の道具は、管理者に確かめます)。根拠は [ADR-0042](../decisions/0042-workflow-static-diagnosis.md)。
+
+| 表示 | 意味 |
+|---|---|
+| 非対応 | pochi のランナーでは動かない (コンテナ・sudo・apt-get・ジョブの中の `brew install`・`actions/setup-python` など)。道具の不足とは別で、書き換えるか GitHub ホストで動かす |
+| 用意が要る | 管理者が Mac に入れるもの (「管理者が選択」) か、ワークフローで用意するもの (`setup-node` など) が、前のステップに無い |
+| 要確認 | 静的には決めきれない (外部のアクションの中身・式や変数で決まるコマンド・見つからないスクリプト・表に無いコマンド・読めない YAML)。中身を見て判断する |
+| 問題なし | 標準環境で動く見込み (「標準で提供」の道具や、前のステップで用意したもの) |
+| macOS では動かない | `if: runner.os == 'Linux'` などで、pochi のランナー (macOS・ARM64) では外れるステップ。数えない |
+
+`→` に対処が出ます。たとえば、次のワークフローを診断すると、
+
+```yaml
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: true
+      - name: 依存を入れる
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          npm ci
+      - name: サムネイル
+        run: ./scripts/thumbs.sh
+  e2e:
+    runs-on: ubuntu-latest
+    container: mcr.microsoft.com/playwright:v1.58.0
+    steps:
+      - uses: actions/checkout@v7
+      - run: npx playwright test
+```
+
+`scripts/thumbs.sh` は、中で `ffmpeg` を呼ぶシェルスクリプトです。結果は次のとおりです (冒頭の説明と末尾の「分からないこと」は省いた)。
+
+```text
+.github/workflows/ci.yml
+  ジョブ test (3 行目。runs-on: ubuntu-latest — いまは GitHub ホスト。3 ステップ)
+    [非対応] sudo [sudo]
+        ジョブ (_pochirunner) は sudo できない
+        .github/workflows/ci.yml:11 ステップ 2「依存を入れる」
+        .github/workflows/ci.yml:12 ステップ 2「依存を入れる」
+        → sudo の要る準備は管理者が先に済ませる。Linux でだけ要るなら if: runner.os == 'Linux' を付ける
+    [非対応] apt-get [apt]
+        apt は Linux のもの
+        .github/workflows/ci.yml:11 ステップ 2「依存を入れる」
+        .github/workflows/ci.yml:12 ステップ 2「依存を入れる」
+        → 管理者が Homebrew で入れておき、このステップに if: runner.os == 'Linux' を付ける
+    [用意が要る] npm [nodejs]
+        Node.js (ワークフローで準備)。前に用意するステップが無い
+        .github/workflows/ci.yml:13 ステップ 2「依存を入れる」
+        → 前に actions/setup-node を置く
+    [用意が要る] ffmpeg [ffmpeg]
+        FFmpeg (管理者が選択)。この Mac に入っているかを管理者に確かめる
+        scripts/thumbs.sh:4 (ステップ 3「サムネイル」 から)
+        → 管理者が brew install ffmpeg で入れておく (ジョブの中の brew install は動かない)。使う前に ffmpeg -version で確かめるステップを置く
+    [問題なし] actions/checkout@v7 [command-line-tools]
+        Xcode Command Line Tools (git・clang・make・python3) を使う (標準で提供。いまは管理者が入れておく)
+        .github/workflows/ci.yml:6 ステップ 1
+    [問題なし] actions/checkout@v7 (lfs: true) [git-lfs]
+        Git LFS を使う (標準で提供。いまは管理者が入れておく)
+        .github/workflows/ci.yml:6 ステップ 1
+    [問題なし] scripts/thumbs.sh
+        スクリプトを読み、中のコマンドも診断した
+        .github/workflows/ci.yml:15 ステップ 3「サムネイル」
+  ジョブ e2e (16 行目。runs-on: ubuntu-latest — いまは GitHub ホスト。2 ステップ)
+    [非対応] container: [containers]
+        container: は Linux のランナーだけの機能
+        .github/workflows/ci.yml:18
+        → このジョブは GitHub ホストの Linux で動かす (runs-on を ubuntu-latest のままにする)
+    [用意が要る] npx [nodejs]
+        Node.js (ワークフローで準備)。前に用意するステップが無い
+        .github/workflows/ci.yml:21 ステップ 2
+        → 前に actions/setup-node を置く
+    [問題なし] actions/checkout@v7 [command-line-tools]
+        Xcode Command Line Tools (git・clang・make・python3) を使う (標準で提供。いまは管理者が入れておく)
+        .github/workflows/ci.yml:20 ステップ 1
+
+1 ファイル・2 ジョブ・5 ステップを調べました。非対応 3 件、用意が要る 3 件、要確認 0 件、問題なし 4 件
+```
+
+この例なら、`test` は `apt-get` のステップに `if: runner.os == 'Linux'` を付け、`actions/setup-node` を足し、管理者が FFmpeg を入れれば移せます。
+`e2e` は GitHub ホストに残します。
+
+静的な診断なので、外部のアクションの中で使う道具、`${{ }}` や変数で決まるもの、ジョブの中で取ってくる道具は分かりません (「要確認」になります)。
+問題が見つかっても終了コードは 0 で、`.github/workflows/` が無いときだけ 1 です。
+
 | ubuntu-latest では | この Mac では |
 |---|---|
 | `container:`・`services:` が使える | 使えない (Linux のランナーだけの機能)。`container:` は、ランナーが Linux のときだけ付ける形にするか、Mac で直接動かす |

@@ -13,6 +13,9 @@ pochi の置き場や秘密鍵は管理者権限が無いと見えません。�
 sudo pochi doctor
 ```
 
+既存のワークフローを pochi のランナーへ移す前の診断 (`pochi doctor --workflows`) は、この Mac ではなくリポジトリを調べるもので、
+[ランナーを使い始める](using-runners.md#移す前に診断する) で説明しています。
+
 ## 結果の読み方
 
 | 表示 | 意味 |
