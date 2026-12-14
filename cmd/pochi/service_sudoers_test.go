@@ -119,6 +119,58 @@ func TestServiceInstallAgentSkipsSudoersForUntrustedBinary(t *testing.T) {
 	}
 }
 
+// sudoers を置かない警告の直し方は、init と同じに原因で分ける (#191)。sudo の版と置き場の上のディレクトリは、置き直しでは直らない。
+func TestServiceInstallAgentSudoersHelpByCause(t *testing.T) {
+	const bin = "/usr/local/bin/pochi"
+	tests := []struct {
+		name    string
+		setup   func(deps *serviceDeps, cmd *recordingCommander)
+		want    []string
+		notWant string
+	}{
+		{"上のディレクトリを書ける", func(deps *serviceDeps, _ *recordingCommander) {
+			deps.manager.CheckBinary = func(b string) error {
+				return &service.UntrustedPathError{Bin: b, Path: "/usr/local/bin", Problem: service.PathWritable, Perm: 0o775}
+			}
+		}, []string{"上のディレクトリ /usr/local/bin", "pochi を置き直しても直りません", "sudo chmod go-w /usr/local/bin"}, "pochi install"},
+		{"sudo が古い", func(deps *serviceDeps, cmd *recordingCommander) {
+			deps.manager.Cmd = oldSudo{cmd}
+		}, []string{"1.9.10 以降の sudo", "/usr/bin/sudo -V", "pochi を置き直しても直りません"}, "pochi install"},
+		{"バイナリ自身", func(deps *serviceDeps, _ *recordingCommander) {
+			deps.manager.CheckBinary = func(b string) error {
+				return &service.UntrustedPathError{Bin: b, Path: b, Problem: service.PathOwner, UID: 501}
+			}
+		}, []string{"sudo ./pochi install で /usr/local/bin/pochi に置いた pochi"}, "上のディレクトリ"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			deps, cmd := newServiceDeps(t, 0)
+			tt.setup(&deps, cmd)
+			code, _, stderr := svcRun(deps, "install", "--bin", bin, "agent")
+			if code != exitOK {
+				t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+			}
+			for _, w := range append([]string{"警告", "LaunchDaemon を自分では登録・解除できません"}, tt.want...) {
+				if !strings.Contains(stderr, w) {
+					t.Errorf("stderr が %q を含まない:\n%s", w, stderr)
+				}
+			}
+			if strings.Contains(stderr, tt.notWant) {
+				t.Errorf("stderr が %q を含む:\n%s", tt.notWant, stderr)
+			}
+		})
+	}
+}
+
+type oldSudo struct{ *recordingCommander }
+
+func (c oldSudo) Run(ctx context.Context, argv []string) ([]byte, error) {
+	if len(argv) == 2 && argv[0] == "/usr/bin/sudo" && argv[1] == "-V" {
+		return []byte("Sudo version 1.9.5p2\n"), nil
+	}
+	return c.recordingCommander.Run(ctx, argv)
+}
+
 // visudo の検査を通らなければ、sudoers を置かずに止まる (LaunchDaemon の登録へ進まない)。
 func TestServiceInstallAgentStopsWhenVisudoFails(t *testing.T) {
 	deps, cmd := newServiceDeps(t, 0)

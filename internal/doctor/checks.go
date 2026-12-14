@@ -346,7 +346,6 @@ func (c *Checker) checkPrivateKey(context.Context) finding {
 //
 // 文面は root でないと読めない (0440)。読めなければ、既定の置き場のバイナリに問題が無くても「問題なし」とは言わない。
 func (c *Checker) checkSudoers(context.Context) finding {
-	const fix = "sudo pochi install で置き直し、sudo pochi service install agent を実行する"
 	place := c.Layout.SudoersPlacement()
 	info, err := c.lstat(place.Path)
 	switch {
@@ -355,10 +354,11 @@ func (c *Checker) checkSudoers(context.Context) finding {
 			return unknown(hintInit, "エージェントの LaunchDaemon も %s もまだ無い", place.Path)
 		}
 		reason := ""
-		if err := c.checkBinary(c.Layout.BinPath); err != nil {
-			reason = fmt.Sprintf(" (置けない理由: %s)", message(err))
+		binErr := c.checkBinary(c.Layout.BinPath)
+		if binErr != nil {
+			reason = fmt.Sprintf(" (置けない理由: %s)", message(binErr))
 		}
-		return warning(fix, "%s が無い%s。エージェントは、設定の変更に合わせてランナーの LaunchDaemon を増減できない", place.Path, reason)
+		return warning(c.sudoersFix(binErr, true), "%s が無い%s。エージェントは、設定の変更に合わせてランナーの LaunchDaemon を増減できない", place.Path, reason)
 	case isDenied(err):
 		return unknown(hintRoot, "%s を調べる権限が無い", place.Path)
 	case err != nil:
@@ -373,7 +373,7 @@ func (c *Checker) checkSudoers(context.Context) finding {
 		return unknown("", "グループ %s を調べられない: %v", place.Group, err)
 	}
 	if err := place.Check(info, uid, gid); err != nil {
-		return warning(fix, "%s", message(err))
+		return warning(sudoersReinstall, "%s", message(err))
 	}
 
 	bin, readable := c.Layout.BinPath, true
@@ -385,7 +385,7 @@ func (c *Checker) checkSudoers(context.Context) finding {
 		return unknown("", "%s を読めない: %v", place.Path, err)
 	default:
 		if bin, err = service.SudoersBinary(c.Layout, data); err != nil {
-			return warning(fix, "%s が、pochi の置く文面と違う", place.Path)
+			return warning(sudoersReinstall, "%s が、pochi の置く文面と違う", place.Path)
 		}
 	}
 
@@ -395,11 +395,35 @@ func (c *Checker) checkSudoers(context.Context) finding {
 		// 読めない文面が、既定の置き場でないバイナリを指しているかもしれない
 		return unknown(hintRoot, "許しているバイナリを確かめられない: %s", message(err))
 	case err != nil:
-		return warning(fix, "%s に sudo を許したバイナリの条件を満たさない: %s", c.Layout.User, message(err))
+		return warning(c.sudoersFix(err, false), "%s に sudo を許したバイナリの条件を満たさない: %s", c.Layout.User, message(err))
 	case !readable:
 		return unknown(hintRoot, "%s に問題は無いが、%s の文面を読む権限が無い", bin, place.Path)
 	}
 	return ok("%s のランナーの登録・解除と、%s としての導入・削除だけを許している", bin, c.Layout.RunnerUser)
+}
+
+// sudoersReinstall は、sudoers の検査の直し方の既定。置き直すと、置き場のファイルの所有者と権限がそろい、sudoers も書き直される。
+const sudoersReinstall = "sudo pochi install で置き直し、sudo pochi service install agent を実行する"
+
+// sudoersFix は、sudoers の検査の直し方を、バイナリの検査の誤り binErr の原因に合わせて返す (#191。init の sudoersHelp と同じ方針)。
+// missing は sudoers がまだ無いこと。置き直し (pochi install) で直るのは、置き場のファイル自身か、別の場所のバイナリを許しているときだけ。
+// 置き場の上のディレクトリ (/usr/local/bin) は共有のもので、置き直しでは変わらず、pochi も変えない。直すかは管理者が決める。
+// doctor は sudo を呼ばないので、sudo の版 (service.SudoTooOldError) はここでは分からない。
+func (c *Checker) sudoersFix(binErr error, missing bool) string {
+	var path *service.UntrustedPathError
+	if !errors.As(binErr, &path) || !path.InParent() || path.Bin != c.Layout.BinPath || path.Problem == service.PathUnreadable {
+		return sudoersReinstall
+	}
+	b := fmt.Sprintf("原因は上のディレクトリ %s で、置き直しでは直らない (共有のディレクトリなので、pochi は所有者も権限も変えない)。", path.Path)
+	if fix := path.FixCommand(); fix != "" {
+		b += fmt.Sprintf("管理者の権限 (sudo なし) でそこへ書くソフト (Intel 版の Homebrew など) が無いと確かめてから、管理者が %s で直す", fix)
+	} else {
+		b += "この Mac の管理者と相談して、root の所有の (リンクでない) ディレクトリにする"
+	}
+	if missing {
+		b += "。そのあと sudo pochi service install agent を実行する"
+	}
+	return b
 }
 
 // RunnerUpdateGrace は、新しい版が公開されてから、古いランナーを警告にするまでの猶予。

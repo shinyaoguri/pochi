@@ -300,11 +300,12 @@ func planInstall(ctx context.Context, deps serviceDeps, target, bin, dir string,
 func planSudoers(ctx context.Context, m *service.Manager, bin string, w io.Writer) []service.Step {
 	steps, err := m.PlanSudoers(ctx, bin)
 	if err != nil {
+		// 直し方は init と同じに、原因 (sudo の版・置き場の上のディレクトリ・それ以外) で分ける (#191)
 		fmt.Fprintf(w, `警告: %s に sudo の許可 (%s) を置きません: %v
   エージェントは、設定の変更に合わせてランナーの LaunchDaemon を自分では登録・解除できません
   (そのたびに sudo pochi service install runner/<名前> を手で実行することになります)。
-  sudo が 1.9.10 以降で、pochi のバイナリが root の所有で管理者以外が書き換えられない場所 (例: /usr/local/bin/pochi) にあることが要ります。
-`, m.Layout.User, m.Layout.SudoersFile, err)
+%s
+`, m.Layout.User, m.Layout.SudoersFile, err, sudoersHelp(m.Layout, bin, err))
 		return nil
 	}
 	return steps
