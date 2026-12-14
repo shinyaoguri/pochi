@@ -41,6 +41,31 @@ swift test --package-path app
 cd website && npm ci && npm test && npm run build && npm run check
 ```
 
+## カバレッジ
+
+CI の `go-coverage` ジョブが、PR と main への push のたびに Go の文カバレッジを測り、run の Summary に表で出す (#174)。
+数値はテストの合否に使わない (下がってもジョブは落ちない)。テストが落ちたときは、レポートを出したあとでジョブが落ちる。
+
+- 計測の条件: ubuntu-latest (linux/amd64)・`go.mod` の Go・cgo 有効・`go test -coverprofile` の既定 (パッケージごとに、そのパッケージのテストで実行された文の割合)。
+  darwin 専用のファイル (`_darwin.go`) は Linux ではビルドされないので数えない。Summary の冒頭に、OS・Go の版・cgo の有無を出す
+- 比較元: PR では base ブランチの先端。CI が測るのは PR を base に取り込んだ merge commit なので、比較元との差がその PR の増減になる。
+  main への push では 1 つ前の main。比較元も同じジョブの中で、同じランナー・同じ Go で測る。
+  比較元が無い・取り出せない・テストが落ちたときは「比較元なし」と理由を出し、この変更の値だけを並べる
+- 表の読み方: 全体の割合と増減、増減のあったパッケージ (すべてのパッケージは畳んである)、カバレッジが下がった関数、
+  この変更で 1 度も実行されない関数 (新しく足したもの・0 % に落ちたもの)。増減は割合のポイント差で、0.05 ポイント未満は「±0」
+- 未実行の行: run の artifact `go-coverage` の `cover.html` をブラウザで開く (実行されなかった文は赤)
+
+手元で測るとき:
+
+```bash
+go test -coverprofile=cover.out ./...
+go tool cover -func=cover.out    # 関数ごとの割合。最後の行が全体
+go tool cover -html=cover.out    # 未実行の行をブラウザで見る
+```
+
+比較元とも比べるときは、比較元のコミットでも同じように測り、`go tool cover -func` の出力と一緒に 2 組を `scripts/coverage-diff.mjs` に渡す
+(引数はスクリプトの冒頭にある)。手元の Mac の数値は、darwin 専用のファイルも数えるので CI と変わる。
+
 ## PR の出し方
 
 テンプレート (目的・変更点・確認方法) を埋める。CI が green になってからマージする。
