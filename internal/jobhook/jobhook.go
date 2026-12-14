@@ -6,6 +6,9 @@
 //   - ランナーを登録する側 (#6) は Install でスクリプトを置き、WriteEnv でランナーの .env に設定する
 //   - エージェント (#15) は EnsureInbox で受け口を用意し、Reader.Poll を定期的に呼ぶ
 //
+// hook は追記のあとで、ジョブの作業領域の片付け (`pochi job-clean`。internal/jobclean・docs/decisions/0040) も呼ぶ。
+// 開始の hook は、片付けられなければ 0 以外で終わり、そのジョブのステップを始めさせない。
+//
 // 結果 (conclusion)・ジョブ名・URL は hook からは取れないので、API で補う (#13)。
 package jobhook
 

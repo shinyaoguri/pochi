@@ -1,19 +1,23 @@
 #!/bin/sh
-# actions/runner の job hook (docs/decisions/0007・0018)。ジョブの開始時と終了時にランナーから呼ばれ、
-# GITHUB_* の値を 1 行の JSON にしてエージェントの受け口へ追記する。
+# actions/runner の job hook (docs/decisions/0007・0018・0040)。ジョブの開始時と終了時にランナーから呼ばれ、
+# GITHUB_* の値を 1 行の JSON にしてエージェントの受け口へ追記し、そのあとジョブの作業領域を片付ける (pochi job-clean)。
 #
-# このファイルは本体だけで、pochi (internal/jobhook の Install) が先頭に次の 2 つの代入を足して配置する。
-#   POCHI_JOBHOOK_KIND   started か completed
-#   POCHI_JOBHOOK_INBOX  受け口のディレクトリの絶対パス
+# このファイルは本体だけで、pochi (internal/jobhook の Install) が先頭に次の 3 つの代入を足して配置する。
+#   POCHI_JOBHOOK_KIND     started か completed
+#   POCHI_JOBHOOK_INBOX    受け口のディレクトリの絶対パス
+#   POCHI_JOBHOOK_CLEANER  片付けに呼ぶ pochi の絶対パス。空なら片付けない
 #
 # 守ること:
-#   - 必ず exit 0 で終える。hook の失敗はジョブの失敗になる。受け口に書けないときは黙って諦める
-#   - 何も出力しない。hook の出力はジョブのログに載る
+#   - 受け口への追記を先に行う。片付けがどうなっても、状態の通知は今までどおり届く
+#   - 開始 hook は、片付けられなかったときだけ 0 以外で終える。そのジョブのステップを始めさせない (docs/decisions/0040)。
+#     ほかは必ず exit 0 で終える。hook の失敗はジョブの失敗になる。受け口に書けないときは黙って諦める
+#   - うまくいったときは何も出力しない。hook の出力はジョブのログに載る。片付けられなかったときだけ、原因と直し方を出す
 #   - /bin/sh と POSIX の標準コマンドだけで動く (macOS にも Linux にも jq は無い)
 
 # ランナーは bash -e (無ければ sh -e) で呼ぶので、途中の失敗で止まらないようにする
 set +e
-trap 'exit 0' EXIT
+status=0
+trap 'exit $status' EXIT
 
 # 値をバイト列として扱う。UTF-8 として壊れた値でも sed・tr が止まらない
 LC_ALL=C
@@ -89,5 +93,34 @@ main() {
   return 0
 }
 
+# clean は、ジョブの作業領域と作業ディレクトリを初期状態に戻す (pochi job-clean。docs/decisions/0040)。
+# 開始 hook で片付けられなければ status を 1 にする。終了 hook では、片付けられなくても成功したジョブを失敗にしない
+# (次のジョブの開始 hook がやり直す)。
+clean() {
+  [ -n "${POCHI_JOBHOOK_CLEANER:-}" ] || return 0
+  case ${POCHI_JOBHOOK_KIND:-} in
+    started) level=error ;;
+    completed) level=warning ;;
+    *) return 0 ;;
+  esac
+  if [ ! -x "$POCHI_JOBHOOK_CLEANER" ]; then
+    printf '::%s::pochi (%s) が無いので、ジョブの作業領域を片付けられません。この Mac の管理者が sudo pochi setup をやり直してください\n' \
+      "$level" "$POCHI_JOBHOOK_CLEANER"
+  else
+    # 出力 (うまくいけば無い) は、そのままジョブのログに載せる
+    "$POCHI_JOBHOOK_CLEANER" job-clean "$POCHI_JOBHOOK_KIND" </dev/null 2>&1
+    code=$?
+    [ "$code" -ne 0 ] || return 0
+    # 2 は使い方の誤り。job-clean を知らない古い pochi に戻したときもここに来る
+    if [ "$code" -eq 2 ]; then
+      printf '::%s::hook と pochi (%s) の版が合っていません。この Mac の管理者が sudo pochi setup をやり直してください\n' \
+        "$level" "$POCHI_JOBHOOK_CLEANER"
+    fi
+  fi
+  [ "$level" = warning ] || status=1
+  return 0
+}
+
 main
-exit 0
+clean
+exit $status
