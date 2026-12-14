@@ -1,4 +1,4 @@
-// Package host はマシンの負荷 (CPU・メモリ・熱状態) を取る。
+// Package host はマシンの負荷 (CPU・メモリ・熱状態) と、OS の起動時刻 (BootTime) を取る。
 //
 // OS の API を呼ぶのは darwin かつ cgo を使えるビルドのファイルだけにし、生値を 0〜1 や熱状態の語彙に直す計算は
 // OS に依存しない関数にして Linux でもテストする (docs/decisions/0013)。
