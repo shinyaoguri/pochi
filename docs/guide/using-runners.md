@@ -129,7 +129,8 @@ pochi doctor --workflows
 `.github/workflows/` のすべてのジョブを、`runs-on` を pochi のラベルに替えるものとして、ステップの `uses`・`with`・`run` と、
 そこから辿れるローカルのシェルスクリプトと複合アクション (`./` で始まる `uses`) を読み、[ランナーの標準環境](../design/runner-environment.md) に照らします。
 ワークフローもスクリプトも実行せず、何も変えません。出すのはファイル・行・ステップと、コマンドやアクションの名前だけで、`run` の中身や `with` の値は出しません。
-この Mac に何が入っているかは調べないので、結果は見込みです (「管理者が選択」の道具は、管理者に確かめます)。根拠は [ADR-0042](../decisions/0042-workflow-static-diagnosis.md)。
+この Mac に何が入っているかは調べないので、結果は見込みです (「管理者が選択」の道具は、管理者に確かめます。ランナーの Mac で打てるなら、下の `--this-mac` で探せます)。
+根拠は [ADR-0042](../decisions/0042-workflow-static-diagnosis.md)。
 
 | 表示 | 意味 |
 |---|---|
@@ -218,6 +219,49 @@ jobs:
 
 静的な診断なので、外部のアクションの中で使う道具、`${{ }}` や変数で決まるもの、ジョブの中で取ってくる道具は分かりません (「要確認」になります)。
 問題が見つかっても終了コードは 0 で、`.github/workflows/` が無いときだけ 1 です。
+
+#### この Mac に入っているかも見る
+
+ランナーの Mac で `--this-mac` を付けると、「標準で提供」「管理者が選択」の道具の実行ファイルが、この Mac のジョブの `PATH`
+(`/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`) にあるかも探します。`stat` で探すだけで、実行はせず (`--version` も起こしません)、sudo も要りません。
+
+```bash
+cd 移すリポジトリ
+pochi doctor --workflows --this-mac
+```
+
+`[用意が要る]` などの判定 (見込み) はそのままで、その下に「この Mac (実測)」の行が付きます。
+
+| 実測 | 意味 |
+|---|---|
+| ある | 項目の実行ファイルがすべて見つかった。TeX (`/Library/TeX/texbin`) や Chrome のように、ジョブの `PATH` の外にあるものは「(ジョブの `PATH` の外)」と添える (ワークフローで `$GITHUB_PATH` に足すか、絶対パスで呼ぶ) |
+| 無い | 見つからないものがある。「標準で提供」のものなら、管理者が `sudo pochi setup` で揃える |
+| 調べられない | 権限が無いなどで、探しきれない場所があった。ある・無いとは言い切らない |
+
+冒頭に、調べた Mac の名前・ジョブの `PATH`・時刻が出ます。結果はその Mac のその時点のもので、ほかの Mac には当てはまりません。
+探すのは打った人の権限で、ジョブ (`_pochirunner`) の権限ではありません。版や、実際に動くかは分かりません。
+ジョブと同じユーザーで道具を起動して確かめるのは `sudo pochi setup` の確かめる段です。
+
+上の例を、FFmpeg を入れ、Git LFS を入れていない Mac で診断すると、`test` のジョブに次の行が付きます (抜粋)。
+
+```text
+    [用意が要る] ffmpeg [ffmpeg]
+        FFmpeg (管理者が選択)。この Mac に入っているかを管理者に確かめる
+        scripts/thumbs.sh:4 (ステップ 3「サムネイル」 から)
+        この Mac (実測): ある — /opt/homebrew/bin/ffmpeg・/opt/homebrew/bin/ffprobe
+        → 管理者が brew install ffmpeg で入れておく (ジョブの中の brew install は動かない)。使う前に ffmpeg -version で確かめるステップを置く
+    [問題なし] actions/checkout@v7 [command-line-tools]
+        Xcode Command Line Tools (git・clang・make・python3) を使う (標準で提供。いまは管理者が入れておく)
+        .github/workflows/ci.yml:6 ステップ 1
+        この Mac (実測): ある — /usr/bin/git・/usr/bin/clang・/usr/bin/make
+    [問題なし] actions/checkout@v7 (lfs: true) [git-lfs]
+        Git LFS を使う (標準で提供。いまは管理者が入れておく)
+        .github/workflows/ci.yml:6 ステップ 1
+        この Mac (実測): 無い — git-lfs が見つからない。標準で提供のものなので、管理者が sudo pochi setup で揃える
+```
+
+末尾の集計の下に「この Mac (実測) では、道具 N 項目のうち、ある N 項目・無い N 項目・調べられない N 項目でした」が出ます。
+`--this-mac` は macOS でだけ使え、`--workflows` と一緒に付けます。
 
 | ubuntu-latest では | この Mac では |
 |---|---|

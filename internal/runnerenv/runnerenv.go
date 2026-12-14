@@ -2,15 +2,17 @@
 // (docs/decisions/0041・docs/design/runner-environment.md)。
 //
 // セットアップ (揃える・ジョブのユーザーで確かめる。#132)・診断 (ワークフローが求めるものと照らす。internal/workflowcheck)・ガイドが、
-// 同じ一覧を見るために置く。値と、実行ファイルを stat だけで探す Find を持つ (何も実行しない)。表 (design doc) との一致はテストが確かめる。
+// 同じ一覧を見るために置く。値と、実行ファイルを stat だけで探す Find・Locate を持つ (何も実行しない)。表 (design doc) との一致はテストが確かめる。
 package runnerenv
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // ID は項目の安定した名前。表示名を変えても変えない (診断の結果や設定から指すため)。
@@ -154,6 +156,63 @@ func Find(command, path string, stat func(string) (fs.FileInfo, error)) (string,
 		}
 	}
 	return "", false
+}
+
+// Presence は、ある Mac で、1 項目の実行ファイルを探した結果 (#170)。ゼロ値は PresenceUnknown
+// (結果を入れ忘れても「ある」にも「無い」にもならない)。
+type Presence int
+
+const (
+	// PresenceUnknown は、調べられなかった (権限が無いなど)。
+	PresenceUnknown Presence = iota
+	// Present は、Commands がすべて見つかった。
+	Present
+	// Absent は、見つからないものがあり、調べられなかった場所は無い。
+	Absent
+)
+
+// Location は Locate の結果。
+type Location struct {
+	Status Presence
+	// Found は見つけた実行ファイルのパス、Missing は見つからなかった Commands (Commands の順)。
+	Found, Missing []string
+	// Errs は、見つからなかった Commands を探す途中で、調べられなかった場所 (無い、以外の誤り)。
+	Errs []error
+}
+
+// Locate は、項目の Commands を 1 つずつ Find で探す。何も実行しない。
+// 見つからない Commands のうち、探す途中で「無い」以外の誤り (権限が無いなど) に当たったものがあれば、
+// 「無い」と言い切らず PresenceUnknown にする。Commands の無い項目も PresenceUnknown。
+func Locate(it Item, path string, stat func(string) (fs.FileInfo, error)) Location {
+	var loc Location
+	unknown := false
+	for _, c := range it.Commands {
+		var errs []error
+		p, ok := Find(c, path, func(name string) (fs.FileInfo, error) {
+			info, err := stat(name)
+			if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+				errs = append(errs, err)
+			}
+			return info, err
+		})
+		switch {
+		case ok:
+			loc.Found = append(loc.Found, p)
+		default:
+			loc.Missing = append(loc.Missing, c)
+			loc.Errs = append(loc.Errs, errs...)
+			unknown = unknown || len(errs) > 0
+		}
+	}
+	switch {
+	case len(it.Commands) == 0 || unknown:
+		loc.Status = PresenceUnknown
+	case len(loc.Missing) == 0:
+		loc.Status = Present
+	default:
+		loc.Status = Absent
+	}
+	return loc
 }
 
 // Items は定義の一覧。順は design doc の表と同じ。

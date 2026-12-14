@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shinyaoguri/pochi/internal/doctor"
 )
@@ -148,5 +150,157 @@ func TestDoctorWorkflowsErrors(t *testing.T) {
 	}
 	var stdout bytes.Buffer
 	doctorMain(context.Background(), deps, []string{"--help"}, &stdout, &bytes.Buffer{})
-	check(t, "stdout", stdout.String(), "pochi doctor --workflows [<リポジトリ>]")
+	check(t, "stdout", stdout.String(), "pochi doctor --workflows [--this-mac] [<リポジトリ>]")
+
+	// --this-mac は --workflows と一緒のときだけ、macOS でだけ
+	called := false
+	macDeps := func(goos string) doctorDeps {
+		return doctorDeps{goos: goos, thisMac: func() thisMac { called = true; return thisMac{} }}
+	}
+	for _, tt := range []struct {
+		name, goos string
+		args       []string
+		code       int
+		stderr     string
+	}{
+		{"--workflows が無い", "darwin", []string{"--this-mac"}, exitUsage, "--this-mac は --workflows と一緒に使います"},
+		{"macOS でない", "linux", []string{"--workflows", "--this-mac", t.TempDir()}, exitError, "macOS でだけ使えます"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if code := doctorMain(context.Background(), macDeps(tt.goos), tt.args, &stdout, &stderr); code != tt.code {
+				t.Errorf("終了コード = %d, want %d", code, tt.code)
+			}
+			check(t, "stderr", stderr.String(), tt.stderr)
+		})
+	}
+	if called {
+		t.Error("誤りなのにこの Mac を調べた")
+	}
 }
+
+// --this-mac を付けると、「標準で提供」「管理者が選択」の道具を、この Mac のジョブの PATH で探し、見込みとは別の行に出す (#170)。
+func TestDoctorWorkflowsThisMac(t *testing.T) {
+	root := t.TempDir()
+	full := filepath.Join(root, ".github", "workflows", "ci.yml")
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(`on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: ffmpeg -version
+      - run: latexmk -pdf main.tex
+      - run: jq . a.json
+      - run: xcodebuild -version
+      - run: ffprobe x.mp4
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const path = "/opt/homebrew/bin:/usr/bin:/bin"
+	files := map[string]fs.FileMode{
+		"/opt/homebrew/bin/ffmpeg":    0o755,
+		"/opt/homebrew/bin/ffprobe":   0o755,
+		"/Library/TeX/texbin/latexmk": 0o755, "/Library/TeX/texbin/lualatex": 0o755,
+		"/usr/bin/git": 0o755, "/usr/bin/clang": 0o755, "/usr/bin/make": 0o755,
+		"/usr/bin/xcrun": 0o755,
+	}
+	stats := 0
+	stat := func(p string) (fs.FileInfo, error) {
+		stats++
+		if p == "/opt/homebrew/bin/xcodebuild" {
+			return nil, &fs.PathError{Op: "stat", Path: p, Err: fs.ErrPermission}
+		}
+		if m, ok := files[p]; ok {
+			return fakeMode(m), nil
+		}
+		return nil, &fs.PathError{Op: "stat", Path: p, Err: fs.ErrNotExist}
+	}
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	run := func(noMachine bool, args ...string) string {
+		deps := doctorDeps{goos: "darwin", thisMac: func() thisMac {
+			return thisMac{Host: "mac-mini-1", Path: path, Now: now, Stat: stat, NoMachine: noMachine, MachineFile: "/var/pochi/machine.json"}
+		}}
+		var stdout, stderr bytes.Buffer
+		if code := doctorMain(context.Background(), deps, args, &stdout, &stderr); code != exitOK {
+			t.Fatalf("終了コード = %d, stderr = %s", code, stderr.String())
+		}
+		return stdout.String()
+	}
+
+	out := run(false, "--workflows", "--this-mac", root)
+	for _, want := range []string{
+		"[用意が要る] などの判定は、ランナーの標準環境 (docs/design/runner-environment.md) に照らした見込みです",
+		"  この Mac: mac-mini-1\n  ジョブの PATH: " + path + "\n  調べた時刻: 2026-12-14 10:00:00 UTC\n",
+		"実行はしていません", "ほかの Mac には当てはまりません", "ジョブ (_pochirunner) の権限ではありません",
+		// 見込みはそのままで、実測を別の行に出す
+		"    [用意が要る] ffmpeg [ffmpeg]\n        FFmpeg (管理者が選択)。この Mac に入っているかを管理者に確かめる\n" +
+			"        .github/workflows/ci.yml:7 ステップ 2\n" +
+			"        この Mac (実測): ある — /opt/homebrew/bin/ffmpeg・/opt/homebrew/bin/ffprobe\n        → 管理者が brew install ffmpeg",
+		// PATH の外にあるもの
+		"この Mac (実測): ある — /Library/TeX/texbin/latexmk (ジョブの PATH の外)・/Library/TeX/texbin/lualatex (ジョブの PATH の外)",
+		// 標準で提供でも、無ければ無いと出す
+		"    [問題なし] jq [jq]\n        jq を使う",
+		"この Mac (実測): 無い — jq が見つからない。標準で提供のものなので、管理者が sudo pochi setup で揃える",
+		// 権限で探しきれないものは、ある・無いと言い切らない
+		"この Mac (実測): 調べられない — xcodebuild を探しきれない: stat /opt/homebrew/bin/xcodebuild: permission denied",
+		"この Mac (実測): ある — /usr/bin/git・/usr/bin/clang・/usr/bin/make",
+		"この Mac (実測) では、道具 5 項目のうち、ある 3 項目・無い 1 項目・調べられない 1 項目でした",
+		"ほかの Mac に入っているもの",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("出力に %q が無い:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "この Mac に何が入っているかは調べていません") || strings.Contains(out, "マシン側の設定") {
+		t.Errorf("照らしたのに、照らさないときの文面が出た:\n%s", out)
+	}
+	// 同じ項目 (ffmpeg と ffprobe は FFmpeg) は、何度出ても 1 回だけ探し、どの判定にも実測の行を付ける
+	if n := strings.Count(out, "/opt/homebrew/bin/ffmpeg・/opt/homebrew/bin/ffprobe"); n != 2 {
+		t.Errorf("FFmpeg の実測の行が %d 回 (想定は 2):\n%s", n, out)
+	}
+	countStats := func(steps string) int {
+		repo := t.TempDir()
+		wf := filepath.Join(repo, ".github", "workflows", "ci.yml")
+		if err := os.MkdirAll(filepath.Dir(wf), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(wf, []byte("on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n"+steps), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		stats = 0
+		run(false, "--workflows", "--this-mac", repo)
+		return stats
+	}
+	once := countStats("      - run: ffmpeg -version\n")
+	if twice := countStats("      - run: ffmpeg -version\n      - run: ffprobe a.mp4\n      - run: ffmpeg -i a\n"); once == 0 || twice != once {
+		t.Errorf("FFmpeg を 1 回で stat %d 回、3 か所で %d 回 (項目ごとに 1 回だけ探していない)", once, twice)
+	}
+
+	// pochi の設定が無い Mac では、ランナーの Mac でないかもしれないと添える
+	if out := run(true, "--workflows", "--this-mac", root); !strings.Contains(out, "マシン側の設定 (/var/pochi/machine.json) がありません") {
+		t.Errorf("設定が無いことを出さない:\n%s", out)
+	}
+
+	// 照らさないときは今のまま: 見込みと明示し、実測の行も出さず、この Mac も調べない
+	stats = 0
+	out = run(false, "--workflows", root)
+	if !strings.Contains(out, "この Mac に何が入っているかは調べていません") || strings.Contains(out, "この Mac (実測)") || stats != 0 {
+		t.Errorf("照らさないのに実測を出した (stat %d 回):\n%s", stats, out)
+	}
+	if !strings.Contains(out, "ランナーの Mac で --this-mac を付けると探す") {
+		t.Errorf("--this-mac を案内しない:\n%s", out)
+	}
+}
+
+type fakeMode fs.FileMode
+
+func (m fakeMode) Name() string       { return "" }
+func (m fakeMode) Size() int64        { return 0 }
+func (m fakeMode) Mode() fs.FileMode  { return fs.FileMode(m) }
+func (m fakeMode) ModTime() time.Time { return time.Time{} }
+func (m fakeMode) IsDir() bool        { return fs.FileMode(m).IsDir() }
+func (m fakeMode) Sys() any           { return nil }
