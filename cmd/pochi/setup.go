@@ -35,6 +35,8 @@ type setupDeps struct {
 	hostSupported bool
 	euid          int
 	username      func() (string, error)
+	// hostname は、マシン ID の既定を作るホスト名を返す (init の同名のものと同じ)。
+	hostname func() (string, error)
 	// executable は、いま動いている pochi の場所を返す (計画だけを見せるときに、init をこれで起こす)。
 	executable func() (string, error)
 	layout     service.Layout
@@ -76,6 +78,7 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 			}
 			return u.Username, nil
 		},
+		hostname:   os.Hostname,
 		executable: os.Executable,
 		layout:     layout,
 		legacyRunners: func() (bool, error) {
@@ -146,7 +149,8 @@ sudo を付けずに実行するか --dry-run を付けると、行う操作を�
   --verify-timeout <時間>  4 の段で待つ時間 (既定は 5m)
   --dry-run               行う操作を表示するだけで、何も変えない
 
-次のフラグは pochi init にそのまま渡す (意味は pochi init --help):
+次のフラグは pochi init にそのまま渡す (意味は pochi init --help)。GitHub に問い合わせずに分かる誤り (書式・organization 名・
+マシン ID・App の名前の長さなど) は、どの段より前に init と同じ規則で確かめて止まる:
   --id・--app-name・--config-repo・--config-branch・--template・--app-id・--key・--allow-existing-runners・--timeout
 `
 
@@ -164,7 +168,7 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 	allowDowngrade := flags.Bool("allow-downgrade", false, "")
 	toolsFlag := flags.String("tools", "", "")
 	cltTimeout := flags.Duration("clt-timeout", envsetup.DefaultCLTTimeout, "")
-	// init に渡すものは、ここでは文字列として受けるだけで、確かめるのは init に任せる (確かめ方を 2 か所に持たない)
+	// init に渡すものは、ここでは文字列として受け、組み立てた init の引数を init と同じ関数で確かめる (checkInitArgs。確かめ方を 2 か所に持たない)
 	for _, name := range setupInitFlags {
 		if name == "allow-existing-runners" {
 			flags.Bool(name, false, "")
@@ -234,6 +238,10 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 	}
 	saved, err := deps.loadMachine(layout.MachineFile)
 	initialized := err == nil
+	var known *machine.Machine
+	if initialized {
+		known = &saved
+	}
 	switch {
 	case err == nil:
 		if !toolsSet {
@@ -263,14 +271,6 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 		return fail(err)
 	}
 
-	// 適用する版がいまの版と違えば、その版を取って引き継ぐ (docs/decisions/0039)
-	if done, code := setupFetch(ctx, deps.fetch, setupFetchRequest{
-		pin: *pin, allowDowngrade: *allowDowngrade, apply: !*dryRun && deps.euid == 0, dryRun: *dryRun,
-		initialized: initialized, flags: flags,
-	}, stdout, stderr); done {
-		return code
-	}
-
 	initArgs := []string{"init", "--org", *org}
 	flags.Visit(func(f *flag.Flag) {
 		for _, name := range setupInitFlags {
@@ -279,11 +279,24 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 			}
 		}
 	})
+	// GitHub に問い合わせずに分かる init の引数の誤りは、取得・置く・標準環境を揃えるより前に止める (#180)
+	target, appName, err := checkInitArgs(initArgs[1:], known, deps.hostname)
+	if err != nil {
+		return usageError("%v", err)
+	}
+
+	// 適用する版がいまの版と違えば、その版を取って引き継ぐ (docs/decisions/0039)
+	if done, code := setupFetch(ctx, deps.fetch, setupFetchRequest{
+		pin: *pin, allowDowngrade: *allowDowngrade, apply: !*dryRun && deps.euid == 0, dryRun: *dryRun,
+		initialized: initialized, flags: flags,
+	}, stdout, stderr); done {
+		return code
+	}
 
 	envReq := envRequest{tools: tools, cltTimeout: *cltTimeout}
 	if *dryRun || deps.euid != 0 {
 		envReq.plan = true
-		return setupPlan(ctx, deps, initArgs, envReq, *dryRun, stdout, stderr)
+		return setupPlan(ctx, deps, setupPlanRequest{initArgs: initArgs, target: target, appName: appName, env: envReq, dryRun: *dryRun}, stdout, stderr)
 	}
 
 	// 同じ Mac の setup を重ねない (Homebrew の導入や brew install を二重に走らせない)。init は自分の鍵を持つので、別の鍵にする
@@ -345,6 +358,22 @@ pochi setup: ランナーがジョブを受け取れる環境か確かめられ�
 	return exitOK
 }
 
+// checkInitArgs は、init に渡す引数 (init の後ろ) を、init と同じ関数 (parseInitArgs・initTarget) で確かめ、
+// 初期設定で使うマシン ID・設定リポジトリ・GitHub App の名前を返す (#180)。外へは問い合わせない。
+// organization が GitHub にあるか・App や設定リポジトリを作れるかは、置いたあとの初期設定でしか分からない。
+// saved は保存済みのマシン側の設定 (無いか読めなければ nil。init と同じく、マシン ID の既定はホスト名から作る)。
+func checkInitArgs(args []string, saved *machine.Machine, hostname func() (string, error)) (machine.Machine, string, error) {
+	o, err := parseInitArgs(args, io.Discard)
+	var syntax *initSyntaxError
+	switch {
+	case errors.As(err, &syntax):
+		return machine.Machine{}, "", fmt.Errorf("init に渡すフラグの書式: %v", err)
+	case err != nil:
+		return machine.Machine{}, "", err
+	}
+	return initTarget(o, saved, hostname)
+}
+
 // probeRunners は、置いてあるランナーごとに、ジョブのユーザーとして `pochi runner-user probe` を起こし、
 // 実際の HOME・PATH・TMPDIR で書き込み・Git・道具の起動を確かめる (docs/decisions/0044)。
 // 新しく作るランナーは AddLocal が登録の前に同じことを確かめるので、ここで見るのは前からあるランナーのため。
@@ -390,12 +419,22 @@ func saveTools(deps setupDeps, tools []runnerenv.ID) error {
 	return deps.saveMachine(deps.layout.MachineFile, m)
 }
 
+// setupPlanRequest は、計画の表示が受け取るもの。
+type setupPlanRequest struct {
+	// initArgs は init に渡す引数。target・appName は、それを checkInitArgs で確かめた結果。
+	initArgs []string
+	target   machine.Machine
+	appName  string
+	env      envRequest
+	dryRun   bool
+}
+
 // setupPlan は、1〜3 の段で行う操作を表示する (何も変えない)。
 //
 // init の計画は、置き場の pochi (/usr/local/bin/pochi) から実行しているときだけ、init 自身に表示させる。
 // init は計画の表示でも、sudoers に書く自分自身が root の所有の置き場にあるかを確かめるので、展開しただけの ./pochi では
 // 「置けない」で止まる (実際の実行では、1 の段で置いてから、置いた pochi で init を起こすので起きない)。
-func setupPlan(ctx context.Context, deps setupDeps, initArgs []string, envReq envRequest, dryRun bool, stdout, stderr io.Writer) int {
+func setupPlan(ctx context.Context, deps setupDeps, req setupPlanRequest, stdout, stderr io.Writer) int {
 	bin, err := deps.executable()
 	if err != nil {
 		fmt.Fprintf(stderr, "pochi setup: pochi 自身の場所が分からない: %v\n", err)
@@ -406,21 +445,27 @@ func setupPlan(ctx context.Context, deps setupDeps, initArgs []string, envReq en
 		return code
 	}
 	fmt.Fprintln(stdout, "\n== setup 2/4. ランナーの標準環境を揃える (計画)")
-	if err := deps.environ(ctx, envReq, stdout); err != nil {
+	if err := deps.environ(ctx, req.env, stdout); err != nil {
 		fmt.Fprintf(stderr, "pochi setup: ランナーの標準環境を調べられません (%v)\n", err)
 		return exitError
 	}
 	fmt.Fprintln(stdout, "\n== setup 3/4. 初期設定 (計画)")
 	if resolvePath(bin) != resolvePath(deps.layout.BinPath) {
+		// まだ置いていないこと自体は誤りにしない。確かめられたものと、置いたあとでしか確かめられないものを分けて見せる
 		fmt.Fprintf(stdout, `置いた %s で %s を行います (GitHub App・設定リポジトリ・%s ユーザー・ランナー・LaunchDaemon。済んでいるものは飛ばします)。
-初期設定の詳しい計画は、置いたあとの pochi で表示します (sudo pochi setup --dry-run)
-`, deps.layout.BinPath, strings.Join(initArgs, " "), deps.layout.User)
-	} else if err := deps.runBinary(ctx, append(append([]string{deps.layout.BinPath}, initArgs...), "--dry-run"), stdout, stderr); err != nil {
+確かめた引数:
+  マシン ID:          %s
+  設定リポジトリ:     %s
+  GitHub App の名前:  %s
+置いたあとの初期設定で確かめるもの: organization が GitHub にあるか・App と設定リポジトリを作れるか・同じ名前のランナーが無いか。
+初期設定の詳しい計画は、置いたあとの pochi で表示します (置いたあとで、同じ引数に --dry-run を付けて sudo pochi setup を実行する)
+`, deps.layout.BinPath, strings.Join(req.initArgs, " "), deps.layout.User, req.target.ID, repoString(req.target.ConfigRepo), req.appName)
+	} else if err := deps.runBinary(ctx, append(append([]string{deps.layout.BinPath}, req.initArgs...), "--dry-run"), stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "pochi setup: 初期設定の計画を表示できません (%v)\n", err)
 		return exitError
 	}
 	fmt.Fprintf(stdout, "\n== setup 4/4. 動作を確かめる\n%s として、置いたランナーごとに作業領域・キャッシュへの書き込み・Git・道具の起動を確かめ、\n%s として、エージェントの応答・設定の同期・ランナーが GitHub に接続したことを確かめます\n", deps.layout.RunnerUser, deps.layout.User)
-	if dryRun {
+	if req.dryRun {
 		return exitOK
 	}
 	fmt.Fprintln(stderr, "\npochi setup: 管理者権限が要るので何も実行していません。上の内容でよければ sudo を付けて実行し直してください")

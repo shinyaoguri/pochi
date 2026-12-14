@@ -82,7 +82,7 @@ type fetchFixture struct {
 func newFetchFixture(current string) *fetchFixture {
 	ff := &fetchFixture{setupFixture: newSetupFixture()}
 	f := ff.setupFixture
-	f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab"}, nil
+	f.saved, f.savedErr = machine.Machine{ID: "mac-1", Org: "mylab", ConfigRepo: machine.DefaultConfigRepo("mylab", "mac-1")}, nil
 	ff.rel = &fakeReleases{f: f, latest: "0.4.0", tags: []string{"0.2.1", "0.3.0", "0.4.0"}}
 	f.deps.fetch = setupFetchDeps{
 		version:  current,
