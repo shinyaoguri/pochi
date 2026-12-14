@@ -35,6 +35,8 @@ type setupDeps struct {
 	hostSupported bool
 	euid          int
 	username      func() (string, error)
+	// admin は、sudo を付けずに打たれたときの案内に使う、管理者グループへの所属 (sudo_hint.go)。
+	admin adminCheck
 	// executable は、いま動いている pochi の場所を返す (計画だけを見せるときに、init をこれで起こす)。
 	executable func() (string, error)
 	layout     service.Layout
@@ -69,6 +71,7 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 		goarch:        runtime.GOARCH,
 		hostSupported: host.Supported,
 		euid:          os.Geteuid(),
+		admin:         currentAdmin,
 		username: func() (string, error) {
 			u, err := user.Current()
 			if err != nil {
@@ -266,7 +269,7 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 	// 適用する版がいまの版と違えば、その版を取って引き継ぐ (docs/decisions/0039)
 	if done, code := setupFetch(ctx, deps.fetch, setupFetchRequest{
 		pin: *pin, allowDowngrade: *allowDowngrade, apply: !*dryRun && deps.euid == 0, dryRun: *dryRun,
-		initialized: initialized, flags: flags,
+		initialized: initialized, flags: flags, admin: deps.admin,
 	}, stdout, stderr); done {
 		return code
 	}
@@ -423,7 +426,7 @@ func setupPlan(ctx context.Context, deps setupDeps, initArgs []string, envReq en
 	if dryRun {
 		return exitOK
 	}
-	fmt.Fprintln(stderr, "\npochi setup: 管理者権限が要るので何も実行していません。上の内容でよければ sudo を付けて実行し直してください")
+	printNeedRoot(stderr, "pochi setup", "上の内容", deps.admin)
 	return exitError
 }
 

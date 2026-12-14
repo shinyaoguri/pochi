@@ -7,7 +7,8 @@ pochi を Mac に入れて、organization のセルフホストランナーに�
 
 - macOS 13 以上の Apple シリコン (M1 以上) の Mac。Intel の Mac は対象にしていません ([ADR-0037](../decisions/0037-apple-silicon-only.md))。
   ランナーにする Mac ごとに 1 回ずつ行う。CI で確かめているのは macOS 26 だけ
-- その Mac の管理者アカウント (`sudo` を使う)
+- その Mac で `sudo` を使えるアカウント (macOS の管理者)。導入する人が自分のアカウントでログインし、自分のパスワードで `sudo` します。
+  `sudo` を使えないアカウントなら、この Mac の管理者に導入を依頼してください
 - ランナーを登録する organization の管理者 (GitHub App を作ってインストールする)
 - (推奨) その管理者として、Mac の [GitHub CLI (`gh`)](https://cli.github.com/) にログインしていること (`gh auth login`)。
   init が設定リポジトリを作り、`pochi.yaml` を書くのに使います。無くても導入できます (設定リポジトリを手で作る流れになります)
@@ -30,7 +31,9 @@ curl -fsSL https://github.com/shinyaoguri/pochi/releases/latest/download/setup.s
 1. Apple シリコンの Mac であることを確かめます。macOS 以外や Intel の Mac では、何も取らずに止まります
 2. `setup.sh` と同じリリースの `pochi-macos-arm64.tar.gz` と `SHA256SUMS` を一時ディレクトリに取り、チェックサムを照合します。
    取れない・合わないときは、何も置かずに止まります
-3. 取り出した pochi で `sudo pochi setup --org <org> --version <その版>` を行います (管理者のパスワードを聞かれます)。
+3. 取り出した pochi で `sudo pochi setup --org <org> --version <その版>` を行います。`sudo` は、いまログインしているアカウントのパスワードを聞きます。
+   `sudo` で認証できなければ (このアカウントで `sudo` を使えない・パスワードの誤り・パスワードを聞く端末が無い)、`sudo` のエラーと終了コードのまま、
+   次にすることを示して止まります (何も置きません)。
    ここからの進み方と表示は「2. セットアップする」と同じです。終わると一時ディレクトリは消えます
 
 `sh -s --` のあとに書いた引数は、そのまま `pochi setup` に渡ります (`--app-id`・`--key` なども同じ。`pochi setup --help`)。

@@ -55,6 +55,7 @@ shim="$work/shim"
 mkdir "$shim"
 cat > "$shim/sudo" <<'SHIM'
 #!/bin/sh
+[ "$1" = -v ] && exit 0 # setup.sh は先に認証だけを済ませる
 pochi="$1"
 shift
 { "$pochi" --version; echo "$*"; } > "$SETUP_RESULT"
