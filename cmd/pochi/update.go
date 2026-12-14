@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"runtime"
@@ -98,15 +97,9 @@ func newUpdateDeps() updateDeps {
 			}
 			return nil
 		},
-		lock:   flockFile,
-		exists: fileExists,
-		agentUpdate: func(ctx context.Context) (*protocol.Update, error) {
-			snap, err := fetchSnapshot(ctx, &http.Client{Timeout: 2 * time.Second}, "http://"+defaultListen+"/v1/state")
-			if err != nil || snap.Agent == nil {
-				return nil, err
-			}
-			return snap.Agent.Update, nil
-		},
+		lock:        flockFile,
+		exists:      fileExists,
+		agentUpdate: agentUpdateAt("http://" + defaultListen + "/v1/state"),
 	}
 }
 

@@ -166,7 +166,7 @@ update:
 - snapshot の `agent` に `update` を足す (v1 への追加。JSON Schema の `required` に入れない。[state-protocol.md](../design/state-protocol.md) の互換性)。
   適用する版・最後の結果・`reason` を載せ、`detail` は載せない (別の端末にも配るため)。renderer は使わなくてよい
 - `pochi update status` は、エージェントの状態と結果のファイルを読んで表示する。sudo は要らない
-- `pochi doctor` の項目 (「設定で選んだ版に、しない失敗で届いていない」) は、doctor の作業 (#170・#191) が入ったあとで足す
+- `pochi doctor` の項目 `update-held` (「設定で選んだ版に、しない失敗で届いていない」) で警告する (#214。[0032](0032-doctor.md) の表)。エージェントの `agent.update` を読み、`status` が `held` で、`last` が同じ版の `failed` なら警告
 
 ### 手動の移行が要る版
 

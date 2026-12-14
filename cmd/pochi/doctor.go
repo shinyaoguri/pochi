@@ -6,11 +6,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"runtime"
+	"time"
 
 	"github.com/shinyaoguri/pochi/internal/doctor"
+	"github.com/shinyaoguri/pochi/internal/protocol"
 	"github.com/shinyaoguri/pochi/internal/service"
 )
 
@@ -25,7 +28,7 @@ type doctorDeps struct {
 
 // runDoctor は `pochi doctor` の入口。
 func runDoctor(args []string, stdout, stderr io.Writer) int {
-	deps := doctorDeps{goos: runtime.GOOS, run: doctor.New(service.DefaultLayout()).Run, thisMac: realThisMac}
+	deps := doctorDeps{goos: runtime.GOOS, run: newDoctor(service.DefaultLayout()).Run, thisMac: realThisMac}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	return doctorMain(ctx, deps, args, stdout, stderr)
@@ -37,7 +40,7 @@ const doctorUsage = `pochi doctor — この Mac の設定の抜けを調べる
   pochi doctor
   pochi doctor --workflows [--this-mac] [<リポジトリ>]
 
-FileVault・共有サービス・ファイアウォール・pochi の置き場と秘密鍵の権限・エージェントに許した sudo・ランナーの版を調べる。
+FileVault・共有サービス・ファイアウォール・pochi の置き場と秘密鍵の権限・エージェントに許した sudo・ランナーの版・設定で選んだ pochi の版を調べる。
 調べるだけで、何も変えない。警告があっても終了コードは 0。
 
 管理者権限が要る項目は「調べられない」と出る。すべて調べるには sudo pochi doctor を実行する。
@@ -49,6 +52,25 @@ macOS 以外でも動く。問題が見つかっても終了コードは 0、ワ
 --this-mac を付けると、「標準で提供」「管理者が選択」の道具の実行ファイルが、この Mac のジョブの PATH にあるかも探し、
 見込みとは別の行 (「この Mac (実測)」) に出す。stat で探すだけで、実行はせず、sudo も要らない。ランナーの Mac で打つ。macOS でだけ使える。
 `
+
+// newDoctor は、この Mac を調べる doctor.Checker を作る。pochi 本体の更新の項目は、エージェントの状態の配信
+// (/v1/state の agent.update) を読む (sudo は要らない)。エージェントの定期検査も、自分の配信を同じように読む。
+func newDoctor(layout service.Layout) *doctor.Checker {
+	c := doctor.New(layout)
+	c.Update = agentUpdateAt("http://" + defaultListen + "/v1/state")
+	return c
+}
+
+// agentUpdateAt は、url の状態の配信を読み、agent.update を返す関数を作る。古いエージェント (agent か update が無い) なら nil。
+func agentUpdateAt(url string) func(ctx context.Context) (*protocol.Update, error) {
+	return func(ctx context.Context) (*protocol.Update, error) {
+		snap, err := fetchSnapshot(ctx, &http.Client{Timeout: 2 * time.Second}, url)
+		if err != nil || snap.Agent == nil {
+			return nil, err
+		}
+		return snap.Agent.Update, nil
+	}
+}
 
 // doctorLabels は結果の表示名。
 var doctorLabels = map[doctor.Status]string{

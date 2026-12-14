@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/shinyaoguri/pochi/internal/ghauth"
+	"github.com/shinyaoguri/pochi/internal/protocol"
 	"github.com/shinyaoguri/pochi/internal/runner"
 	"github.com/shinyaoguri/pochi/internal/service"
 )
@@ -38,6 +39,7 @@ const (
 	PrivateKey       ID = "private-key"
 	Sudoers          ID = "sudoers"
 	RunnerVersion    ID = "runner-version"
+	UpdateHeld       ID = "update-held"
 	ForkPRApproval   ID = "fork-pr-approval"
 )
 
@@ -87,6 +89,9 @@ type Checker struct {
 	Runners Runners
 	// Timeout は 1 回の検査を打ち切る時間。
 	Timeout time.Duration
+	// Update は、エージェントの状態の配信の agent.update (pochi 本体の更新の様子。docs/decisions/0045) を読む。
+	// エージェントが更新を扱っていなければ nil で、誤りも nil。nil の関数なら、その項目は「調べられない」。
+	Update func(ctx context.Context) (*protocol.Update, error)
 
 	// 以下は時計と、ファイルとユーザーの読み取りの境界。テストで差し替える。
 	now       func() time.Time
@@ -185,6 +190,7 @@ func (c *Checker) items() []item {
 		{PrivateKey, "GitHub App の秘密鍵の所有者と権限", c.checkPrivateKey},
 		{Sudoers, "エージェントに許した sudo", c.checkSudoers},
 		{RunnerVersion, "ランナーの版", c.checkRunnerVersion},
+		{UpdateHeld, "設定で選んだ pochi の版", c.checkUpdateHeld},
 		{ForkPRApproval, "fork からの PR の承認設定", c.checkForkPRApproval},
 	}
 }
