@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shinyaoguri/pochi/internal/config"
 	"github.com/shinyaoguri/pochi/internal/configrepo"
@@ -304,6 +305,112 @@ func TestInitAdminFailuresFallBack(t *testing.T) {
 				t.Fatalf("終了コード %d・events %q・ランナー %d\n%s\n%s", code, *events, len(f.gh.added), out, errOut)
 			}
 		})
+	}
+}
+
+// 設定リポジトリを作れなかったとき、理由に合わせて考えられることを示す (#182)。GitHub の状態だけで原因を決めつけない。
+func TestInitAdminFailureHints(t *testing.T) {
+	forbidden := &configrepo.APIError{Op: "リポジトリを作る", Status: "403 Forbidden", StatusCode: 403, Message: "You need admin access to the organization"}
+	candidates := "GitHub の応答だけでは、どれかは決まりません"
+	for _, tt := range []struct {
+		name    string
+		setup   func(f *initFixture)
+		want    []string
+		notWant []string
+	}{
+		{"gh の認証を使えない", func(f *initFixture) {
+			f.deps.adminToken = func(context.Context) (string, error) {
+				return "", fmt.Errorf("%w: %s として gh auth token が失敗した", errNoAdminAuth, "admin")
+			}
+		}, []string{"設定リポジトリは用意しません", "gh auth login でログインしてから同じコマンドをやり直す"}, []string{candidates}},
+		{"403", func(f *initFixture) { a, _ := withAdmin(f); a.createErr = forbidden },
+			[]string{"You need admin access", candidates, "リポジトリを作る権限が無い", "gh auth refresh -s repo", "SAML SSO",
+				"template shinyaoguri/pochi-config-template を、あなたのアカウントで読めない", "作れる人に頼めます"},
+			[]string{"ログインが切れている", "一時的な失敗"}},
+		{"404 (template を使わない)", func(f *initFixture) {
+			a, _ := withAdmin(f)
+			a.createErr = &configrepo.APIError{Op: "リポジトリを作る", Status: "404 Not Found", StatusCode: 404, Message: "Not Found"}
+		}, []string{candidates}, []string{"template shinyaoguri"}},
+		{"401", func(f *initFixture) {
+			a, _ := withAdmin(f)
+			a.createErr = &configrepo.APIError{Op: "リポジトリを作る", Status: "401 Unauthorized", StatusCode: 401, Message: "Bad credentials"}
+		}, []string{"ログインが切れているかもしれません", "gh auth status"}, []string{candidates}},
+		{"届かない", func(f *initFixture) {
+			a, _ := withAdmin(f)
+			a.createErr = errors.New("configrepo: リポジトリを作る: GitHub に届かない: dial tcp: i/o timeout")
+		}, []string{"一時的な失敗かもしれません"}, []string{candidates}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newInitFixture(t)
+			tt.setup(f)
+			args := []string{"--org", "mylab"}
+			if strings.Contains(tt.name, "template を使わない") {
+				args = append(args, "--template", "")
+			}
+			code, out, errOut := f.run(args...)
+			if code != exitOK || len(f.gh.added) != 1 {
+				t.Fatalf("終了コード %d・ランナー %d\n%s\n%s", code, len(f.gh.added), out, errOut)
+			}
+			// 2 の段の表示だけを見る (4 の段の案内と混ぜない)
+			stage2, _, _ := strings.Cut(out, "== 3〜5.")
+			checkAll(t, "2 の段", stage2, append(tt.want, "作れる人に頼む内容を表示して待ちます")...)
+			for _, s := range tt.notWant {
+				if strings.Contains(stage2, s) {
+					t.Errorf("2 の段に %q がある:\n%s", s, stage2)
+				}
+			}
+		})
+	}
+}
+
+// 作れない人には、作れる人に頼む内容と待つ期限を示す。待っている間に別の人が用意すれば、そのまま続きから進む (#182)。
+func TestInitConfigRepoPreparedBySomeoneElse(t *testing.T) {
+	f := newInitFixture(t)
+	admin, events := withAdmin(f)
+	admin.createErr = &configrepo.APIError{Op: "リポジトリを作る", Status: "403 Forbidden", StatusCode: 403}
+	f.gh.sync = []func() (*config.Config, error){accessFailure, accessFailure, goodConfig}
+	code, out, errOut := f.run("--org", "mylab", "--timeout", "20m")
+	if code != exitOK || len(f.gh.added) != 1 || f.gh.synced != 3 {
+		t.Fatalf("終了コード %d・ランナー %d・確認 %d 回\n%s\n%s", code, len(f.gh.added), f.gh.synced, out, errOut)
+	}
+	checkAll(t, "stdout", out,
+		"自分で作れるとき", "自分で作れないとき: mylab にリポジトリを作れる人 (organization の owner など) に、次を頼んでください",
+		"トークンや秘密鍵を渡す必要はありません",
+		"organization mylab に、private なリポジトリ pochi-config-mac-mini を作る。template shinyaoguri/pochi-config-template から作ってよい",
+		"ブランチ main の直下に、下の pochi.yaml を置く",
+		"GitHub App "+testApp.Slug+" のインストール先に、このリポジトリを足す", "https://github.com/organizations/mylab/settings/installations/777",
+		"最長 20m0s 待ちます", "--timeout で変えられます", "--verify-timeout とは別", "待っている間に用意されれば、そのまま続きから進みます",
+		"pochi.yaml を確かめました")
+	// 頼む内容に、トークンや秘密鍵の受け渡しを求める文言を入れない
+	for _, bad := range []string{"トークンを渡", "秘密鍵を渡して", testAdminToken, "PRIVATE KEY"} {
+		if strings.Contains(out+errOut, bad) {
+			t.Errorf("出力に %q がある", bad)
+		}
+	}
+	if indexOf(*events, "PutFile") >= 0 {
+		t.Errorf("作れなかったリポジトリに書こうとした: %q", *events)
+	}
+}
+
+// 期限までに用意されなければ止まり (ランナーは登録しない)、延ばし方と再開の仕方を示す。やり直せば App を作り直さずに続きから進む (#182)。
+func TestInitConfigRepoRequestTimeout(t *testing.T) {
+	f := newInitFixture(t)
+	admin, _ := withAdmin(f)
+	admin.createErr = &configrepo.APIError{Op: "リポジトリを作る", Status: "403 Forbidden", StatusCode: 403}
+	f.gh.sync = []func() (*config.Config, error){accessFailure}
+	f.deps.after = func(time.Duration) <-chan time.Time { return nil }
+	code, out, errOut := f.run("--org", "mylab", "--timeout", "30ms")
+	if code != exitError || len(f.gh.added) != 0 || f.hasCall("launchctl bootstrap") {
+		t.Fatalf("終了コード %d・ランナー %d\n%s\n%s", code, len(f.gh.added), out, errOut)
+	}
+	checkAll(t, "stdout", out, "最長 30ms 待ちます", "時間切れや Ctrl-C で止まったときは、用意してから同じコマンドをやり直してください")
+	checkAll(t, "stderr", errOut, "待つのをやめました", "context deadline exceeded", "用意されてから)、同じコマンドをやり直してください",
+		"--timeout 1h の形で指定します (いまは 30ms)")
+
+	// 別の人が用意したあとのやり直し: 2 の段は作るのをもう一度試み (まだ作れない)、4 の段で読めて進む
+	f.gh.sync = []func() (*config.Config, error){goodConfig}
+	if code, out, errOut := f.run("--org", "mylab"); code != exitOK || len(f.created) != 1 || len(f.gh.added) != 1 {
+		t.Fatalf("やり直し: 終了コード %d・createApp %d 回・ランナー %d\n%s\n%s", code, len(f.created), len(f.gh.added), out, errOut)
 	}
 }
 

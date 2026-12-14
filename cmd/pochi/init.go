@@ -139,7 +139,7 @@ sudo を付けずに実行するか --dry-run を付けると、行う操作を�
 GitHub App の作成とインストールは、この Mac のブラウザで行う (GitHub の画面を 2 回進める)。
 設定リポジトリは、sudo した管理者の gh の認証 (gh auth token) で、App を作る前に organization に作り、
 App ID が決まったら pochi.yaml を書いて、App のインストール先に入れる。認証は init の間だけ使い、どこにも保存しない。
-gh が無い・ログインしていない・権限が足りないときは、作り方を表示して、用意されるのを待つ。
+gh が無い・ログインしていない・作れないときは、作り方と、作れる人に頼む内容を表示して、用意されるのを待つ (--timeout まで)。
 管理者権限の要らない段 (GitHub への問い合わせ・ランナーの導入と登録) は、_pochi に切り替えて行う。
 ランナーのディレクトリを触る部分は、さらに sudoers の規則で _pochirunner に切り替える。そのため pochi は、
 root の所有で管理者以外が書き換えられない場所 (sudo ./pochi install で置く /usr/local/bin/pochi) から実行する。
@@ -1014,8 +1014,10 @@ func (c *initCmd) waitConfig(ctx context.Context, gh initGitHub, m machine.Machi
 		}
 		break
 	}
-	return nil, fmt.Errorf("設定リポジトリ %s が用意されるのを待つのをやめました (%w)。用意してから、同じコマンドをやり直してください",
-		repoString(m.ConfigRepo), context.Cause(ctx))
+	return nil, fmt.Errorf(`設定リポジトリ %s が用意されるのを待つのをやめました (%w)。
+用意してから (作れる人に頼んだときは、用意されてから)、同じコマンドをやり直してください。済んだ段は飛ばし、この確認から続けます。
+待つ時間を延ばすなら、--timeout 1h の形で指定します (いまは %s)`,
+		repoString(m.ConfigRepo), context.Cause(ctx), c.o.timeout)
 }
 
 // initialConfig は、このマシンの pochi.yaml の雛形を返す (organization にランナーを 1 つ置く)。
@@ -1081,35 +1083,53 @@ func (c *initCmd) configHelp(m machine.Machine, installationID int64, cause erro
 		fmt.Fprintf(&b, `
 4. 設定リポジトリ %s を読めません:
      %v
-   2 の段で作れなかったときは (管理者の gh の認証を使えない・権限が足りない)、ブラウザで、
-   次のどちらかの方法で private なリポジトリを作ってください (GitHub App には、リポジトリを作る権限を持たせていません)。
+   2 の段で用意できなかったときは (管理者の gh の認証を使えない・作れなかった)、次のどちらかで用意してください。
+   GitHub App には、リポジトリを作る権限を持たせていません。
+
+   自分で作れるとき: ブラウザで、次のどちらかの方法で private なリポジトリを作ってください。
 `, repoString(repo), cause)
 		newURL := fmt.Sprintf("https://github.com/new?owner=%s&name=%s&visibility=private", repo.Owner, repo.Name)
+		installURL := fmt.Sprintf("https://github.com/organizations/%s/settings/installations/%d", m.Org, installationID)
+		template := ""
 		if owner, name, ok := strings.Cut(c.o.template, "/"); ok {
-			fmt.Fprintf(&b, `
-   A. template から作る (README と、pochi validate を回す CI が付く):
-        %s&template_owner=%s&template_name=%s
-      作ったら、pochi.yaml を下の内容に書き換える
-   B. 空のリポジトリを作り、下の pochi.yaml を置く (template がまだ無い・使えないとき):
-        %s
-      README と CI の雛形は https://github.com/shinyaoguri/pochi/tree/main/templates/config にある
+			template = fmt.Sprintf("。template %s から作ってよい", c.o.template)
+			fmt.Fprintf(&b, `     A. template から作る (README と、pochi validate を回す CI が付く):
+          %s&template_owner=%s&template_name=%s
+        作ったら、pochi.yaml を下の内容に書き換える
+     B. 空のリポジトリを作り、下の pochi.yaml を置く (template がまだ無い・使えないとき):
+          %s
+        README と CI の雛形は https://github.com/shinyaoguri/pochi/tree/main/templates/config にある
 `, newURL, owner, name, newURL)
 		} else {
-			fmt.Fprintf(&b, `
-   空のリポジトリを作り、下の pochi.yaml を置く:
-        %s
-      README と CI の雛形は https://github.com/shinyaoguri/pochi/tree/main/templates/config にある
+			fmt.Fprintf(&b, `     空のリポジトリを作り、下の pochi.yaml を置く:
+          %s
+        README と CI の雛形は https://github.com/shinyaoguri/pochi/tree/main/templates/config にある
 `, newURL)
 		}
-		fmt.Fprintf(&b, `
+		app := "GitHub App"
+		if m.AppSlug != "" {
+			app = "GitHub App " + m.AppSlug
+		}
+		fmt.Fprintf(&b, `     作ったあとで、%s のインストール先にこのリポジトリを足す ("Only select repositories" のとき):
+          %s
+
+   自分で作れないとき: %s にリポジトリを作れる人 (organization の owner など) に、次を頼んでください。
+   トークンや秘密鍵を渡す必要はありません:
+     - organization %s に、private なリポジトリ %s を作る%s
+     - ブランチ %s の直下に、下の %s を置く
+     - %s のインストール先に、このリポジトリを足す ("Only select repositories" のとき):
+         %s
+
    既にあるのに読めないときは、次を確かめてください:
-     - GitHub App のインストール先に、このリポジトリが入っている ("Only select repositories" にしたときは追加する):
-         https://github.com/organizations/%s/settings/installations/%d
+     - %s のインストール先に、このリポジトリが入っている (上の画面)
      - ブランチ %s がある (空のリポジトリには、まだブランチが無い)
-`, m.Org, installationID, repo.Branch)
+`, app, installURL, m.Org, m.Org, repo.Name, template, repo.Branch, config.FileName, app, installURL, app, repo.Branch)
 		printYAML()
 	}
-	fmt.Fprintf(&b, "\n用意できるまで待ちます (%s ごとに確かめます。Ctrl-C で止めても、やり直せば続きから進みます)\n", configPollInterval)
+	fmt.Fprintf(&b, `
+用意されるまで、最長 %s 待ちます (%s ごとに確かめます。--timeout で変えられます。setup の最後の確認の --verify-timeout とは別です)。
+待っている間に用意されれば、そのまま続きから進みます。時間切れや Ctrl-C で止まったときは、用意してから同じコマンドをやり直してください (済んだ段は飛ばします)。
+`, c.o.timeout, configPollInterval)
 	return b.String()
 }
 
