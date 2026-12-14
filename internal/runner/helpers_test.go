@@ -18,7 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shinyaoguri/pochi/internal/envprobe"
 	"github.com/shinyaoguri/pochi/internal/ghauth"
+	"github.com/shinyaoguri/pochi/internal/runnerenv"
 	"github.com/shinyaoguri/pochi/internal/service"
 )
 
@@ -240,7 +242,13 @@ func newTestManager(t *testing.T) (*Manager, *fakeGitHub, *fakeCommander) {
 		APIBaseURL: gh.srv.URL,
 		ReleaseURL: gh.srv.URL + "/release",
 		Platform:   testPlatform,
+		Probe:      okProbe,
 	}, gh, cmd
+}
+
+// okProbe は、確かめたことにして合格を返す Probe (確かめる中身は internal/envprobe のテストが見る)。
+func okProbe(context.Context, envprobe.Env, []runnerenv.Item) envprobe.Result {
+	return envprobe.Result{{Name: "テスト", State: envprobe.OK, Detail: "合格"}}
 }
 
 func mustNotExist(t *testing.T, path string) {

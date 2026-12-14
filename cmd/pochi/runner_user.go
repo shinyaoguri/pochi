@@ -10,13 +10,14 @@ import (
 	"strconv"
 	"syscall"
 
+	"github.com/shinyaoguri/pochi/internal/envprobe"
 	"github.com/shinyaoguri/pochi/internal/runner"
 	"github.com/shinyaoguri/pochi/internal/service"
 )
 
 // runnerLocalOps は、ランナーのユーザーとして行うランナーの操作。*runner.Manager が満たす。テストで差し替える。
 type runnerLocalOps interface {
-	AddLocal(ctx context.Context, spec runner.Spec, token string) (runner.Instance, error)
+	AddLocal(ctx context.Context, spec runner.Spec, token string, tools []string) (runner.Instance, error)
 	RemoveLocal(ctx context.Context, name string, unregister bool, token func(context.Context) (string, error)) error
 }
 
@@ -27,6 +28,27 @@ type runnerUserDeps struct {
 	lookupUID func(name string) (int, error)
 	layout    service.Layout
 	ops       runnerLocalOps
+	// probe は、name のランナーのジョブの環境を確かめる (runner-user probe)。
+	probe func(ctx context.Context, name string, tools []string) (envprobe.Result, error)
+}
+
+// probeRunner は、置き場の name のランナーを、ジョブと同じ環境で確かめる。
+func probeRunner(layout service.Layout) func(ctx context.Context, name string, tools []string) (envprobe.Result, error) {
+	return func(ctx context.Context, name string, tools []string) (envprobe.Result, error) {
+		items, err := runner.ProbeTargets(tools)
+		if err != nil {
+			return nil, err
+		}
+		dir := layout.RunnerDir(name)
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			return nil, fmt.Errorf("ランナー %s のディレクトリ %s が無い", name, dir)
+		}
+		env, err := runner.ProbeEnv(layout, name, dir)
+		if err != nil {
+			return nil, err
+		}
+		return runner.LiveProbe(ctx, env, items), nil
+	}
 }
 
 // runRunnerUser は隠しサブコマンド `pochi runner-user` の入口 (docs/decisions/0036)。
@@ -40,7 +62,8 @@ func runRunnerUser(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 		euid:      os.Geteuid(),
 		lookupUID: lookupUserID,
 		layout:    layout,
-		ops:       &runner.Manager{Layout: layout, Cmd: runner.ExecCommander{}},
+		ops:       &runner.Manager{Layout: layout, Cmd: runner.ExecCommander{}, Probe: runner.LiveProbe},
+		probe:     probeRunner(layout),
 	}
 	// エージェントは取り消すときに SIGTERM を送り、sudo がここへ中継する (internal/reconcile の ExecRunnerUser)。
 	// 受けたら ctx を取り消し、取得の一時ファイルを片付けて終わる
@@ -64,9 +87,16 @@ func runnerUserMain(ctx context.Context, deps runnerUserDeps, args []string, std
 		return exitError
 	}
 	var verb, name string
+	var tools []string
 	switch {
 	case len(args) == 1 && args[0] == runner.SwitchAdd:
 		verb = args[0]
+	case len(args) >= 2 && args[0] == runner.SwitchProbe:
+		verb, name, tools = args[0], args[1], args[2:]
+		if !service.ManagedRunnerName(name) {
+			fmt.Fprintf(stderr, "pochi %s: %q は pochi が付ける名前のランナーでない\n", service.RunnerUserCommand, name)
+			return exitUsage
+		}
 	case len(args) == 2 && (args[0] == runner.SwitchRemove || args[0] == runner.SwitchForget):
 		verb, name = args[0], args[1]
 		if !service.ManagedRunnerName(name) {
@@ -93,7 +123,7 @@ func runnerUserMain(ctx context.Context, deps runnerUserDeps, args []string, std
 		if err != nil {
 			return fail("%v", err)
 		}
-		inst, err := deps.ops.AddLocal(ctx, req.Spec(), req.Token)
+		inst, err := deps.ops.AddLocal(ctx, req.Spec(), req.Token, req.Tools)
 		if err != nil {
 			return fail("%v", err)
 		}
@@ -106,6 +136,15 @@ func runnerUserMain(ctx context.Context, deps runnerUserDeps, args []string, std
 		}
 		if err := deps.ops.RemoveLocal(ctx, name, true, func(context.Context) (string, error) { return token, nil }); err != nil {
 			return fail("%v", err)
+		}
+	case runner.SwitchProbe:
+		res, err := deps.probe(ctx, name, tools)
+		if err != nil {
+			return fail("%v", err)
+		}
+		fmt.Fprintf(stdout, "%s (%s として、ジョブと同じ HOME・PATH・TMPDIR で):\n%s", name, deps.layout.RunnerUser, res)
+		if !res.OK() {
+			return fail("%s はジョブの環境の確認に通らない", name)
 		}
 	case runner.SwitchForget:
 		if err := deps.ops.RemoveLocal(ctx, name, false, func(context.Context) (string, error) {

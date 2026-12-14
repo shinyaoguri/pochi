@@ -1194,6 +1194,7 @@ func openInitGitHub(layout service.Layout, apiBaseURL string, bin func() (string
 			runners: &runner.Manager{
 				Layout: layout, Tokens: tokens, APIBaseURL: apiBaseURL,
 				AsRunner: &reconcile.SudoRunnerUser{RunnerUser: layout.RunnerUser, Pochi: bin},
+				Tools:    m.Tools,
 			},
 			syncer: syncer,
 			tmp:    tmp,

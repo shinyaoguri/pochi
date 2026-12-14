@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shinyaoguri/pochi/internal/envprobe"
 	"github.com/shinyaoguri/pochi/internal/runner"
 	"github.com/shinyaoguri/pochi/internal/service"
 )
@@ -19,7 +20,7 @@ type fakeLocalOps struct {
 	fail    error
 }
 
-func (o *fakeLocalOps) AddLocal(_ context.Context, spec runner.Spec, token string) (runner.Instance, error) {
+func (o *fakeLocalOps) AddLocal(_ context.Context, spec runner.Spec, token string, _ []string) (runner.Instance, error) {
 	o.added = append(o.added, spec)
 	o.tokens = append(o.tokens, token)
 	return runner.Instance{Name: spec.MachineID + "-1"}, o.fail
@@ -146,5 +147,77 @@ func TestRunnerUserFailure(t *testing.T) {
 	code, out, errOut := runnerUserRun(deps, `{"token":"REG","machine_id":"mac-mini","scope":"org:mylab"}`, "add")
 	if code != exitError || !strings.Contains(errOut, "config.sh が失敗した") || out != "" {
 		t.Errorf("終了コード = %d, stdout = %q, stderr = %q", code, out, errOut)
+	}
+}
+
+// probe: ランナーのユーザーとして、名前と選んだ道具を渡して確かめ、結果を表示する。通らなければ失敗で終わる。
+func TestRunnerUserProbe(t *testing.T) {
+	type call struct {
+		name  string
+		tools []string
+	}
+	for _, tc := range []struct {
+		name     string
+		result   envprobe.Result
+		err      error
+		wantCode int
+		wantOut  string
+		wantErr  string
+	}{
+		{name: "通る", result: envprobe.Result{{Name: "git", State: envprobe.OK, Detail: "git 2.50"}},
+			wantCode: exitOK, wantOut: "✓ git"},
+		{name: "失敗がある", result: envprobe.Result{{Name: "git", State: envprobe.Failed, Detail: "無い"}},
+			wantCode: exitError, wantOut: "× git", wantErr: "確認に通らない"},
+		{name: "未確認がある", result: envprobe.Result{{Name: "ffmpeg", State: envprobe.Unknown}},
+			wantCode: exitError, wantOut: "? ffmpeg", wantErr: "確認に通らない"},
+		{name: "確かめられない", err: errors.New("ランナー mac-1-1 のディレクトリが無い"),
+			wantCode: exitError, wantErr: "ディレクトリが無い"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps, _ := newRunnerUserDeps(testRunnerUID)
+			var calls []call
+			deps.probe = func(_ context.Context, name string, tools []string) (envprobe.Result, error) {
+				calls = append(calls, call{name, tools})
+				return tc.result, tc.err
+			}
+			code, out, errOut := runnerUserRun(deps, "", "probe", "mac-1-1", "ffmpeg", "tex")
+			if code != tc.wantCode {
+				t.Fatalf("終了コード = %d (%s)", code, errOut)
+			}
+			if len(calls) != 1 || calls[0].name != "mac-1-1" || strings.Join(calls[0].tools, ",") != "ffmpeg,tex" {
+				t.Errorf("確かめたもの = %+v", calls)
+			}
+			if !strings.Contains(out, tc.wantOut) {
+				t.Errorf("stdout = %q (want %q)", out, tc.wantOut)
+			}
+			if !strings.Contains(errOut, tc.wantErr) {
+				t.Errorf("stderr = %q (want %q)", errOut, tc.wantErr)
+			}
+		})
+	}
+}
+
+// probe は、ランナーのユーザーのほかでは動かず、pochi が付ける名前のランナーだけを確かめる。
+func TestRunnerUserProbeRefuses(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		euid     int
+		args     []string
+		wantCode int
+	}{
+		{"root で動かす", 0, []string{"probe", "mac-1-1"}, exitError},
+		{"名前が無い", testRunnerUID, []string{"probe"}, exitUsage},
+		{"名前の形が違う", testRunnerUID, []string{"probe", "../etc"}, exitUsage},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps, _ := newRunnerUserDeps(tc.euid)
+			deps.probe = func(context.Context, string, []string) (envprobe.Result, error) {
+				t.Error("確かめてはいけない")
+				return nil, nil
+			}
+			if code, _, errOut := runnerUserRun(deps, "", tc.args...); code != tc.wantCode {
+				t.Errorf("終了コード = %d (%s)", code, errOut)
+			}
+		})
 	}
 }

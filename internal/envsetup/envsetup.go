@@ -91,37 +91,6 @@ func (inv Inventory) Done() bool {
 	return true
 }
 
-// Targets は、揃える対象の項目を返す: 「標準で提供」と、tools で選んだもの (runnerenv.Items の順)。
-// tools に選べない ID があれば誤り。
-func Targets(tools []runnerenv.ID) ([]runnerenv.Item, error) {
-	for _, id := range tools {
-		it, ok := runnerenv.Lookup(id)
-		if !ok {
-			return nil, fmt.Errorf("道具 %q を知らない (選べるのは %s)", id, strings.Join(selectable(), "・"))
-		}
-		if !it.Selectable() {
-			return nil, fmt.Errorf("道具 %q は選べない (選べるのは %s)", id, strings.Join(selectable(), "・"))
-		}
-	}
-	var items []runnerenv.Item
-	for _, it := range runnerenv.Items {
-		if it.Class == runnerenv.Standard || slices.Contains(tools, it.ID) {
-			items = append(items, it)
-		}
-	}
-	return items, nil
-}
-
-func selectable() []string {
-	var ids []string
-	for _, it := range runnerenv.Items {
-		if it.Selectable() {
-			ids = append(ids, string(it.ID))
-		}
-	}
-	return ids
-}
-
 // ParseTools は `--tools` の値 (`,` 区切り) を ID の列にする。空なら何も選ばない。重なりは 1 つにまとめる。
 func ParseTools(s string) ([]runnerenv.ID, error) {
 	var ids []runnerenv.ID
@@ -132,7 +101,7 @@ func ParseTools(s string) ([]runnerenv.ID, error) {
 		}
 		ids = append(ids, id)
 	}
-	if _, err := Targets(ids); err != nil {
+	if _, err := runnerenv.Targets(ids); err != nil {
 		return nil, err
 	}
 	return ids, nil
@@ -153,7 +122,7 @@ type Setup struct {
 
 // Inspect は、揃える対象を調べる。何も変えない。
 func (s *Setup) Inspect(ctx context.Context) (Inventory, error) {
-	items, err := Targets(s.Tools)
+	items, err := runnerenv.Targets(s.Tools)
 	if err != nil {
 		return Inventory{}, err
 	}
