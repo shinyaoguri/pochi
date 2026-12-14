@@ -99,7 +99,7 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
   ([character-pack.md](docs/design/character-pack.md)・[0030](docs/decisions/0030-pack-format-v1.md))。書式を変えるときは、スキーマ・例・`internal/displaypack`・
   `renderer/runtime/packs.js` と `conditions.js` を一緒に直す (Go と JS のテストが同じ例を読むので、忘れると落ちる)
 - `internal/displaypack/` — `display/` のパックの検査 (構造と、参照する画像・Aseprite の JSON)。呼ぶのは `cmd/pochi/validate.go` だけ
-- `internal/host/` — CPU・メモリ・熱状態の取得 (darwin だけ cgo) と、定期的に取る sampler
+- `internal/host/` — CPU・メモリ・熱状態と OS の起動時刻の取得 (darwin だけ cgo) と、定期的に取る sampler
 - `internal/ghauth/` — GitHub App の秘密鍵の保管と、インストールトークンの取得元 (`TokenSource`)。
   GitHub API を呼ぶパッケージは `TokenSource` を受け取る ([0015](docs/decisions/0015-app-key-storage-and-token-source.md))
 - `internal/jobhook/` — job hooks でジョブの開始・終了を受け取る。hook スクリプト (`hook.sh`。バイナリに埋め込む) と、受け口の読み取り ([0018](docs/decisions/0018-job-hook-inbox.md))
