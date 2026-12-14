@@ -234,6 +234,7 @@ sudo pochi setup
 ## 更新する
 
 導入済みの Mac では、直すときと同じコマンドで、[Releases](https://github.com/shinyaoguri/pochi/releases) の最新の版へ更新します。いまの版は `pochi --version` で見られます。
+設定リポジトリの `pochi.yaml` に版を書いて、Mac ごとに自動で更新させることもできます ([設定リポジトリで更新する](update.md))。
 
 ```bash
 sudo pochi setup

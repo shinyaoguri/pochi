@@ -156,6 +156,67 @@ type Agent struct {
 	Version string `json:"version"`
 	// StartedAt はプロセスが動き始めた時刻 (UTC・秒単位)。
 	StartedAt time.Time `json:"startedAt"`
+	// Update は pochi 本体の更新の様子 (docs/decisions/0045)。マシン側の設定が無いなど、更新を扱わない動かし方では null。
+	// v1 にあとから足したので、古いエージェントの snapshot には無い。
+	Update *Update `json:"update"`
+}
+
+// Update は、設定リポジトリの update.version による pochi 本体の更新の様子 (docs/decisions/0045)。
+// 別の端末にも配るので、人が読む説明 (誤りの文言) は載せない。知りたい人はその Mac で pochi update status を打つ。
+type Update struct {
+	Mode UpdateMode `json:"mode"`
+	// Target は適用する版 (先頭の v は付けない)。手動のときと、最新の版をまだ調べられていないときは null。
+	Target *string      `json:"target"`
+	Status UpdateStatus `json:"status"`
+	// Last は更新ジョブの最後の結果。まだ 1 度も更新していなければ null。
+	Last *UpdateResult `json:"last"`
+}
+
+// UpdateMode は update.version で選んだ更新のしかた。
+type UpdateMode string
+
+const (
+	UpdateManual UpdateMode = "manual"
+	UpdatePinned UpdateMode = "pinned"
+	UpdateLatest UpdateMode = "latest"
+)
+
+// UpdateStatus は、エージェントがいま更新をどう扱っているか (internal/selfupdate の Status と同じ語彙)。
+type UpdateStatus string
+
+const (
+	// UpdateIdle は、することが無い (手動・適用する版が動いている・最新がいまより古い)。
+	UpdateIdle UpdateStatus = "idle"
+	// UpdateWaiting は、ランナーが空くのか、やり直しの待ち時間が過ぎるのを待っている。
+	UpdateWaiting UpdateStatus = "waiting"
+	// UpdateApplying は、要求した・更新ジョブが動いている。
+	UpdateApplying UpdateStatus = "applying"
+	// UpdateHeld は、この版では自動で要求しない (やり直さない失敗・手元のビルド)。
+	UpdateHeld UpdateStatus = "held"
+	// UpdateUnknown は、適用する版がまだ分からない。
+	UpdateUnknown UpdateStatus = "unknown"
+)
+
+// UpdateModes は語彙のすべての更新のしかたを返す。
+func UpdateModes() []UpdateMode {
+	return []UpdateMode{UpdateManual, UpdatePinned, UpdateLatest}
+}
+
+// UpdateStatuses は語彙のすべての更新の様子を返す。
+func UpdateStatuses() []UpdateStatus {
+	return []UpdateStatus{UpdateIdle, UpdateWaiting, UpdateApplying, UpdateHeld, UpdateUnknown}
+}
+
+// UpdateResult は、更新ジョブの最後の結果。
+type UpdateResult struct {
+	// Target は要求された版 (先頭の v は付けない)。
+	Target string `json:"target"`
+	// Outcome は running・applied・deferred・failed。
+	Outcome string `json:"outcome"`
+	// Reason は deferred・failed の種類 (docs/decisions/0045 の表)。それ以外は null。種類は増えることがある。
+	Reason *string `json:"reason"`
+	// At は終わった時刻 (UTC・秒単位)。running の間は始まった時刻。
+	At time.Time `json:"at"`
 }
 
 // Doctor は設定の抜けの検査の結果。読み取り専用で広く配るものなので、説明・パス・直し方は載せない (docs/decisions/0032)。

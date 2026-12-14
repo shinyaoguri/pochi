@@ -102,6 +102,8 @@ type wiring struct {
 	syncer  *configsync.Syncer
 	tracker *jobinfo.Tracker
 	rec     *reconcile.Reconciler
+	// upd は pochi 本体の更新。agentDeps.selfUpdate が無ければ nil
+	upd *selfUpdater
 
 	// 合図。Run を始める前に購読しておく (始めてから購読するまでの間の合図を取りこぼさない)
 	syncChanged, jobsChanged, recChanged, modelChanged <-chan struct{}
@@ -193,7 +195,7 @@ func newWiring(deps agentDeps, m machine.Machine, model *state.Model, logger *lo
 	// sudoers の規則に書いたパス (pochi init・pochi service install agent が os.Executable で決めたもの) と、同じ決め方にする。
 	// パスが空のままだと、sudo を使う操作 (ランナーの導入と削除・LaunchDaemon) を断り、リコンサイルの失敗として状態に出る
 	var bin string
-	if deps.runners == nil || deps.services == nil {
+	if deps.runners == nil || deps.services == nil || deps.selfUpdate != nil {
 		executable := deps.executable
 		if executable == nil {
 			executable = os.Executable
@@ -237,6 +239,11 @@ func newWiring(deps agentDeps, m machine.Machine, model *state.Model, logger *lo
 		return nil, err
 	}
 
+	if deps.selfUpdate != nil {
+		// 更新の要求も、sudoers の規則に書いたパスで行う
+		w.upd = newSelfUpdater(deps.selfUpdate, bin, func() *config.Config { return w.adopt().cfg }, model, deps.clock, logger)
+	}
+
 	subscribe := func(sub func() (<-chan struct{}, func())) <-chan struct{} {
 		ch, cancel := sub()
 		w.cancels = append(w.cancels, cancel)
@@ -257,6 +264,9 @@ func (w *wiring) start(ctx context.Context, run func(func())) {
 	run(func() { _ = w.syncer.Run(ctx) })
 	run(func() { _ = w.tracker.Run(ctx) })
 	run(func() { _ = w.rec.Run(ctx) })
+	if w.upd != nil {
+		run(func() { w.upd.run(ctx) })
+	}
 	run(func() {
 		defer func() {
 			for _, cancel := range w.cancels {

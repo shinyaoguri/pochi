@@ -81,6 +81,9 @@ type agentDeps struct {
 	// doctor は設定の抜けの検査 (agent_doctor.go)。nil なら調べない
 	// (テストがこの Mac の設定を調べないように、ゼロ値を「調べない」にしてある)。
 	doctor func(ctx context.Context) []doctor.Result
+	// selfUpdate は pochi 本体の更新 (agent_update.go。docs/decisions/0045)。nil なら更新を扱わない (snapshot の agent.update は null)
+	// (テストがこの Mac の pochi を更新しないように、ゼロ値を「扱わない」にしてある)。
+	selfUpdate *selfUpdateDeps
 
 	// 以下は、別の端末からの閲覧 (agent_lan.go) が使う。
 
@@ -128,6 +131,7 @@ func runAgent(args []string, stdout, stderr io.Writer) int {
 		pollInterval: defaultPollInterval, bootTime: host.BootTime, layout: layout, executable: os.Executable,
 		localNames: localNames(lookupLocalNames, time.Now),
 		doctor:     agentDoctor(runtime.GOOS, layout),
+		selfUpdate: agentSelfUpdate(runtime.GOOS, version, layout),
 	}
 	return agentMain(ctx, deps, args, stdout, stderr)
 }

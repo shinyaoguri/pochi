@@ -120,7 +120,34 @@
       "required": ["version", "startedAt"],
       "properties": {
         "version": { "type": "string", "description": "pochi の版 (先頭の v は付けない。pochi --version と同じ)。版の分からないビルドは 0.0.0" },
-        "startedAt": { "type": "string", "format": "date-time", "description": "プロセスが動き始めた時刻" }
+        "startedAt": { "type": "string", "format": "date-time", "description": "プロセスが動き始めた時刻" },
+        "update": {
+          "description": "pochi 本体の更新の様子 (docs/decisions/0045)。更新を扱わない動かし方 (マシン側の設定が無いなど) では null。v1 にあとから足したので、古いエージェントの snapshot には無い (required に入れない)",
+          "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/update" }]
+        }
+      }
+    },
+    "update": {
+      "type": "object",
+      "required": ["mode", "target", "status", "last"],
+      "properties": {
+        "mode": { "enum": ["manual", "pinned", "latest"], "description": "設定リポジトリの update.version で選んだ更新のしかた" },
+        "target": { "type": ["string", "null"], "description": "適用する版 (先頭の v は付けない)。手動のときと、最新の版をまだ調べられていないときは null" },
+        "status": { "enum": ["idle", "waiting", "applying", "held", "unknown"] },
+        "last": {
+          "description": "更新ジョブの最後の結果。まだ 1 度も更新していなければ null",
+          "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/updateResult" }]
+        }
+      }
+    },
+    "updateResult": {
+      "type": "object",
+      "required": ["target", "outcome", "reason", "at"],
+      "properties": {
+        "target": { "type": "string", "description": "要求された版 (先頭の v は付けない)" },
+        "outcome": { "enum": ["running", "applied", "deferred", "failed"] },
+        "reason": { "type": ["string", "null"], "description": "deferred・failed の種類 (docs/decisions/0045 の表)。それ以外は null。種類は増えることがある" },
+        "at": { "type": "string", "format": "date-time", "description": "終わった時刻。running の間は始まった時刻" }
       }
     }
   }

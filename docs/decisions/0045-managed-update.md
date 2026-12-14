@@ -202,7 +202,7 @@ update:
 
 ## 影響
 
-- 管理者は、Mac ごとの設定リポジトリの `pochi.yaml` に `update.version` を書くだけで、その Mac の pochi を更新できる。手順は `docs/guide/update.md` に書く (#118 の最後の PR)
+- 管理者は、Mac ごとの設定リポジトリの `pochi.yaml` に `update.version` を書くだけで、その Mac の pochi を更新できる。手順は [update.md](../guide/update.md)
 - sudoers の規則が 1 つ増える (`update start`)。root で動く LaunchDaemon が 1 つ増える (更新ジョブ)
 - リリースに `SHA256SUMS.sig` が増え、署名の鍵の管理 (作る・secret に置く・入れ替える) が要る。鍵が無いとリリースが止まる
 - 導入済みの Mac の `pochi setup` も、署名を確かめられない版へは移らなくなる

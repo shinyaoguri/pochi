@@ -18,6 +18,7 @@ package state
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"sort"
 	"sync"
@@ -138,6 +139,8 @@ type Model struct {
 
 	mu      sync.Mutex
 	machine protocol.Machine
+	// update は snapshot の agent.update。agent が無ければ載らない。
+	update *protocol.Update
 	// configured は設定で決まっているランナー。known が false の間は、hook と API で見えたランナーを出す。
 	configured []RunnerConfig
 	known      bool
@@ -237,6 +240,7 @@ func New(opts Options) *Model {
 	if opts.Agent != nil {
 		a := *opts.Agent
 		a.StartedAt = a.StartedAt.UTC().Truncate(time.Second)
+		a.Update = nil // 更新の様子は変わるので、SetUpdate で入れてロックの中で持つ
 		m.agent = &a
 	}
 	if !opts.BootTime.IsZero() {
@@ -414,6 +418,41 @@ func (m *Model) SetDoctor(d *protocol.Doctor) {
 	}
 	m.doctor = d
 	m.notify()
+}
+
+// SetUpdate は pochi 本体の更新の様子を入れる (snapshot の agent.update。docs/decisions/0045)。
+// nil は更新を扱わない (null になる)。Options.Agent が無ければ snapshot には載らない。state には影響しない。
+func (m *Model) SetUpdate(u *protocol.Update) {
+	u = copyUpdate(u)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if reflect.DeepEqual(u, m.update) {
+		return
+	}
+	m.update = u
+	m.notify()
+}
+
+// copyUpdate は u の写しを返す。時刻は秒単位の UTC にする。
+func copyUpdate(u *protocol.Update) *protocol.Update {
+	if u == nil {
+		return nil
+	}
+	c := *u
+	if u.Target != nil {
+		v := *u.Target
+		c.Target = &v
+	}
+	if u.Last != nil {
+		last := *u.Last
+		last.At = last.At.UTC().Truncate(time.Second)
+		if u.Last.Reason != nil {
+			v := *u.Last.Reason
+			last.Reason = &v
+		}
+		c.Last = &last
+	}
+	return &c
 }
 
 // copyDoctor は d の写しを返す。警告が無いときも、JSON で null にならないよう空の配列にする。
@@ -723,6 +762,7 @@ func (m *Model) Snapshot() protocol.Snapshot {
 	snap.Doctor = copyDoctor(m.doctor)
 	if m.agent != nil {
 		a := *m.agent
+		a.Update = copyUpdate(m.update)
 		snap.Agent = &a
 	}
 
