@@ -162,7 +162,8 @@ func restarts(steps []service.Step) bool {
 
 // rollbackAgent は、更新した版が動かなかったときに、直前の版へ戻してエージェントを動かし直す (docs/decisions/0028)。
 // 戻せても更新は失敗なので、いつも exitError を返す。戻せたら更新中の印を消す。戻せなければ印を残し、同じコマンドでやり直せるようにする。
-func rollbackAgent(ctx context.Context, m *service.Manager, d verifyDeps, cause error, clearMarker service.Step, stdout, stderr io.Writer) int {
+// fromSetup は、`pochi setup` の段として呼ばれたか。戻せたあとにやり直すコマンドの案内を、呼んだ入口に合わせる (#225)。
+func rollbackAgent(ctx context.Context, m *service.Manager, d verifyDeps, cause error, clearMarker service.Step, fromSetup bool, stdout, stderr io.Writer) int {
 	dst := m.Layout.BinPath
 	logPath := m.Layout.LogPath(service.AgentLabel())
 	fmt.Fprintf(stderr, "\npochi install: 更新した版のエージェントが動いていません: %v\n", cause)
@@ -213,7 +214,16 @@ func rollbackAgent(ctx context.Context, m *service.Manager, d verifyDeps, cause 
 	}
 	fmt.Fprintf(stderr, `
 pochi install: 更新に失敗したので、直前の版に戻しました。いま動いているエージェント: %s
-更新した版が動かなかった理由はログ (%s) で確かめられます。直してから、新しい版でもう一度 sudo ./pochi install を実行してください
-`, running, logPath)
+更新した版が動かなかった理由はログ (%s) で確かめられます。直してから、%s
+`, running, logPath, rollbackRetryHint(fromSetup))
 	return exitError
+}
+
+// rollbackRetryHint は、直前の版に戻せたあとに、新しい版でやり直すコマンドの案内を返す。
+// setup の段なら、直後に setup が出す「同じコマンドをやり直す」と食い違わないよう、setup をやり直させる。
+func rollbackRetryHint(fromSetup bool) string {
+	if fromSetup {
+		return "新しい版の pochi で、同じ sudo ./pochi setup のコマンドをやり直してください"
+	}
+	return "新しい版でもう一度 sudo ./pochi install を実行してください"
 }

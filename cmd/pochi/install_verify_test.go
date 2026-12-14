@@ -117,6 +117,42 @@ func TestInstallRollsBackWhenAgentDoesNotRespond(t *testing.T) {
 	}
 }
 
+// 直前の版に戻したあとの案内は、呼んだ入口に合わせる。setup の段なら、直後に出る setup の案内と同じく setup をやり直させる (#225)。
+func TestInstallRollbackHintFollowsEntry(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		fromSetup bool
+		want      string
+		notWant   string
+	}{
+		{"install 単独", false, "新しい版でもう一度 sudo ./pochi install を実行してください", "pochi setup"},
+		{"setup の段", true, "新しい版の pochi で、同じ sudo ./pochi setup のコマンドをやり直してください", "pochi install を実行"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newInstallFixture(t)
+			f.deps.fromSetup = tt.fromSetup
+			writeFile(t, f.layout.BinPath, "古い pochi")
+			writeFile(t, f.layout.PreviousBinPath(), "古い pochi")
+			f.installAgent(t, f.layout.BinPath)
+			f.deps.verify.fetchAgent = func(context.Context) (*protocol.Agent, error) {
+				if len(f.ran) == 0 {
+					return nil, errors.New("connection refused")
+				}
+				return &protocol.Agent{Version: "0.2.1", StartedAt: f.now}, nil
+			}
+			code, _, stderr := f.install()
+			if code != exitError {
+				t.Fatalf("終了コード = %d、戻せても失敗のはず (stderr: %s)", code, stderr)
+			}
+			check(t, "stderr", stderr, "直前の版に戻しました")
+			check(t, "stderr", stderr, tt.want)
+			if strings.Contains(stderr, tt.notWant) {
+				t.Errorf("入口と違うコマンド (%q) を案内した: %s", tt.notWant, stderr)
+			}
+		})
+	}
+}
+
 // 古いプロセスの応答は、更新が済んだことにしない (起こし直す前に動き始めたもの・版が違うもの)。戻した版の版を表示する。
 func TestInstallRejectsStaleAgent(t *testing.T) {
 	for name, tt := range map[string]struct {
