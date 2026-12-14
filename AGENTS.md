@@ -124,6 +124,9 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
   ジョブの `HOME`・`TMPDIR` はランナーごとの作業領域 (`Layout.JobArea`。`/var/pochi/jobs/<名前>`) で、中はジョブの持ち物として root が辿らない。
   作るのは `_pochirunner` 自身 (`internal/runner` の `AddLocal` と、置き直すときの `Layout.JobAreaSteps`) ([0040](docs/decisions/0040-per-runner-job-area.md))
 - `internal/machine/` — マシン側の設定 (`/var/pochi/machine.json`: マシン ID・organization・App ID・設定リポジトリ・別の端末に見せるポート) の読み書き。秘密は入れない
+- `internal/runnerenv/` — ランナーの標準環境の定義 (ジョブが当てにしてよい道具の分類。[0041](docs/decisions/0041-runner-standard-environment.md))。セットアップ (#132) と診断 (#133) が読む。
+  表 [runner-environment.md](docs/design/runner-environment.md) と ID・分類・順を一致させる (テストが確かめる)。公式の macOS ランナーの道具の記録 (`docs/design/runner-environment/official-tools.txt`) は、
+  週次の freshness が `scripts/runner-image-tools.mjs` で取り直して比べる
 - `internal/runner/` — actions/runner の取得・検証・展開と、organization への登録・削除 (`pochi runner`。[0020](docs/decisions/0020-runner-install-and-registration.md))。
   トークンは `_pochi` が取り、ディレクトリを触る部分 (`AddLocal`・`RemoveLocal`) は `Switcher` 越しに `_pochirunner` として動かす (`switch.go`。[0036](docs/decisions/0036-separate-runner-user.md))。
   pochi が作ったディレクトリには印を置く
@@ -146,5 +149,5 @@ Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で
   `build-release.sh` が版を埋め込んで配布物に入れる。テストは `scripts/test/setup-sh.test.mjs`
 - `.github/workflows/release.yml` — 人が起こすリリース (既定は `dry_run`)。版の正本は git のタグで、リリースはリポジトリのファイルを変えない。
   タグを手で打たない。**人に頼まれずに起こさない**。`CHANGELOG.md` には書き足さない (変更履歴はリリースノート)
-- `.github/workflows/freshness.yml` — 週次のリンク切れ検知と、`templates/config/` と template リポジトリのずれの検知 (`scripts/check-template-drift.sh`)。
+- `.github/workflows/freshness.yml` — 週次のリンク切れ検知、`templates/config/` と template リポジトリのずれの検知 (`scripts/check-template-drift.sh`)、公式の macOS ランナーの道具の増減の検知 (`scripts/runner-image-tools.mjs`)。
   検知結果は label:freshness の Issue に起票される。`templates/config/` を変えたら template リポジトリへ写す

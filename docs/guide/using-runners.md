@@ -49,6 +49,10 @@ private リポジトリの Settings > Actions > General の **"Run workflows fro
 ジョブは隠しユーザー `_pochirunner` で動き、`sudo` はできません ([ADR-0036](../decisions/0036-separate-runner-user.md))。
 ジョブが使う道具は、管理者が先に Mac に入れておきます。
 
+何を Mac に入れ、何をワークフローに任せるかは、[ランナーの標準環境](../design/runner-environment.md) の表にまとめてあります
+(GitHub 公式の macOS ランナーとの比較と、「標準で提供」「管理者が選択」「ワークフローで準備」「非対応」の分類)。
+「標準で提供」のもの (Command Line Tools・Homebrew・gh・git-lfs・GNU tar・jq) は、どの Mac にも入れておきます。主なものは次のとおりです。
+
 - **Xcode Command Line Tools** (`xcode-select --install`。画面にログインした状態で行う)。無いと、`git`・`python3`・`clang`・`make` がジョブから使えず、
   `actions/checkout` は REST API で取るので `.git` がありません (`git diff` やコミットの SHA を git から取る処理が動かない)。
   `sudo pochi doctor` の「Xcode Command Line Tools」の項目 (id は `command-line-tools`) が、入っていないことを知らせます ([doctor.md](doctor.md))
@@ -76,6 +80,8 @@ sudo ls -A /var/pochi/runner-home
 ## 6. ubuntu-latest から移すときの注意
 
 GitHub ホストの `ubuntu-latest` で動いていたワークフローを、そのまま `runs-on` だけ替えても動かないことがあります。
+GitHub ホストの macOS (`macos-latest` など) から移すときも、公式イメージにある道具と sudo を当てにした書き方は動きません。
+道具ごとの扱いと移す例は [ランナーの標準環境](../design/runner-environment.md) にあります。
 
 | ubuntu-latest では | この Mac では |
 |---|---|
@@ -108,5 +114,5 @@ organization の Settings > Secrets and variables > Actions > Variables に、`R
 
 ## 8. 使う人への案内
 
-ランナーを使う人 (organization のメンバー) には、`runs-on` の書き方・入っている道具・使えないもの (上の 6) を伝えます。
+ランナーを使う人 (organization のメンバー) には、`runs-on` の書き方・入っている道具 ([ランナーの標準環境](../design/runner-environment.md) と、管理者が選んで入れたもの)・使えないもの (上の 6) を伝えます。
 organization のメンバーだけに見せるなら、`.github-private` リポジトリの `profile/README.md` (organization のページにメンバーにだけ出る) が置き場になります。
