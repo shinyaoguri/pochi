@@ -57,17 +57,20 @@ GitHub への問い合わせは `_pochi` の段で行う。
 pochi がまだ無い Mac では、リリースに添付した `setup.sh` を 1 行で実行する。
 
 ```bash
-curl -fsSL https://github.com/shinyaoguri/pochi/releases/latest/download/setup.sh | sh -s -- --org <org>
+curl -fsSL -o pochi-setup.sh https://github.com/shinyaoguri/pochi/releases/latest/download/setup.sh && sh pochi-setup.sh --org <org>
 ```
 
 スクリプトは、同じリリースの配布物と `SHA256SUMS` を取って確かめ、一時ディレクトリに展開して、展開した pochi の `sudo ./pochi setup` を呼ぶ。
 
+- **1 行は `curl | sh` にしない** (#176)。パイプラインの終了コードは最後の `sh` のもので、取得に失敗しても空の入力を受けた `sh` が 0 で終わる。
+  `pipefail` は利用者のシェルの設定に依存するので頼らない。取ってから `&&` で動かせば、取れない・途中で切れた (`curl` が非 0) ときは何も起動せず、
+  `curl` の終了コードで終わる。どのシェル (sh・bash・zsh・fish) でも同じ意味になる。取ったファイルはいまのディレクトリに残る
 - 雛形は `scripts/setup.sh` で、`scripts/build-release.sh` が版を埋め込んで配布物に入れる (`SHA256SUMS` にも載せる)。
   取得元はその版のリリースに固定されるので、`releases/latest/download/setup.sh` は最新の版を、`releases/download/vX.Y.Z/setup.sh` はその版を入れる
 - 利用者が `--version` を渡さなければ、`--version v<その版>` を足して `pochi setup` に渡す。足さないと、古い版の `setup.sh` で取った pochi が、
   0 の段で最新の版へ引き継いでしまう。渡していれば足さず、`pochi setup` の判定 (下げる確認など) に任せる
 - 何かを取る前に、macOS 以外と Intel の Mac を止める (Rosetta の端末は `hw.optional.arm64` で Apple シリコンと分かる)。
-  取得・照合・展開のどれかに失敗したら、sudo を呼ばずに止まる。本体を関数にして最後の行で呼び、途中までしか届かなかったスクリプトは動かさない
+  取得・照合・展開のどれかに失敗したら、sudo を呼ばずに止まる。本体を 1 つの `{ … }` で包み、途中までしか届かなかったスクリプトは構文エラーで何も動かさない (`curl | sh` で取った人にも効く)
 **限界**: チェックサムは同じ配布元から取るので、転送の破損や取り違えは防げるが、リリースそのものの差し替えは防げない。
 配布物の署名は、設定リポジトリからの自動更新 (#118) とあわせて決める。
 
@@ -117,7 +120,7 @@ curl -fsSL https://github.com/shinyaoguri/pochi/releases/latest/download/setup.s
 
 - 新しい Mac で `sudo ./pochi setup --org <org>` を最後まで通し、2 回目の実行で何も変わらない (App・リポジトリ・ランナーが増えず、エージェントが起こし直されない) こと
 - 登録したばかりのランナーが、既定の期限 (5 分) の中で GitHub に `online` と出ること
-- pochi の無い新しい Mac で、取得用スクリプトの 1 行 (`curl … | sh -s -- --org <org>`) から最後まで通ること (`sudo` のパスワードを端末から聞けることを含む)
+- pochi の無い新しい Mac で、取得用スクリプトの 1 行 (`curl … && sh pochi-setup.sh --org <org>`) から最後まで通ること (`sudo` のパスワードを端末から聞けることを含む)
 - 実際のリリースからの更新 (setup を持つ版が 2 つ以上リリースされてから): 最新への引き継ぎ・同じ版の再実行・古い版への確認・ジョブ中の停止・ネットワークの無いとき
 
 ## 影響

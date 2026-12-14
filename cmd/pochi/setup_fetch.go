@@ -58,12 +58,20 @@ func newSetupFetchDeps() setupFetchDeps {
 // エージェントに届かない・読めないときは誤り (ジョブを実行中かは分からない)。
 // 取得の段 (setupFetch) の早めの確認と、init の 6 の段 (ランナーを入れ直す直前) の両方が使う。
 func agentBusyRunners(ctx context.Context) ([]string, error) {
-	client := &http.Client{Timeout: 2 * time.Second}
-	snap, err := fetchSnapshot(ctx, client, "http://"+defaultListen+"/v1/state")
-	if err != nil {
-		return nil, err
+	return agentBusyRunnersAt("http://" + defaultListen + "/v1/state")(ctx)
+}
+
+// agentBusyRunnersAt は、url の状態の配信 (/v1/state) を読み、ジョブを実行しているランナーの名前を返す関数を作る。
+// テストは、偽の配信を指して、応答のデコードから名前の抽出までを通す (#173)。
+func agentBusyRunnersAt(url string) func(ctx context.Context) ([]string, error) {
+	return func(ctx context.Context) ([]string, error) {
+		client := &http.Client{Timeout: 2 * time.Second}
+		snap, err := fetchSnapshot(ctx, client, url)
+		if err != nil {
+			return nil, err
+		}
+		return busyRunnerNames(snap), nil
 	}
-	return busyRunnerNames(snap), nil
 }
 
 // busyRunnerNames は、snapshot でジョブを実行しているランナーの名前を返す。
