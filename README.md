@@ -23,10 +23,11 @@ Mac ごとに次の 2 つを organization に用意します。
 このリポジトリの `docs/` は main の版で、次のリリースに合わせて書き換わるため、配布物の名前などが公開中の版と違うことがあります。
 
 1. ランナーにする Mac で、次の 1 行を実行する。配布物を取ってチェックサムを確かめ、`pochi setup` で pochi を置き、GitHub App の作成、設定リポジトリの用意、
-   ランナーの登録とサービス化を行い、ランナーが GitHub に接続したことまで確かめます。途中で止まっても、同じコマンドで続きから進みます
+   ランナーの登録とサービス化を行い、ランナーが GitHub に接続したことまで確かめます。途中で止まっても、同じコマンドで続きから進みます。
+   `setup.sh` を添付していない版 (v0.2.1 まで) では `curl: (22) ... 404` で止まるので、上のとおり、その版のタグの手順に従います
 
    ```bash
-   curl -fsSL https://github.com/shinyaoguri/pochi/releases/latest/download/setup.sh | sh -s -- --org <org>
+   curl -fsSL -o pochi-setup.sh https://github.com/shinyaoguri/pochi/releases/latest/download/setup.sh && sh pochi-setup.sh --org <org>
    ```
 
 2. 任意で、キャラクターを画面に出す表示アプリを入れる。同じ画面を別の端末のブラウザから見ることもできます (既定では見せません)

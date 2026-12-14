@@ -80,12 +80,28 @@ sudo -u _pochirunner -H git --version
 | ジョブの `HOME` (`~/.gitconfig`・`~/.local/bin` に入れたコマンド・`~/.npm`・`Library` の中身など) | 残らない。毎回 `Documents`・`Library` だけの状態から始まる |
 | `TMPDIR` | 残らない |
 | 作業ディレクトリ (`actions/checkout` の取得先・ビルドの成果物・`node_modules`・仮想環境) | 残らない |
-| `_work/_tool` (`actions/setup-node` などが入れる道具のキャッシュ) | まだ残る (容量と期限で回収するのは #135 で進めている) |
+| `_work/_tool` (`actions/setup-node` などが入れる道具のキャッシュ) | 入れてから 7 日まで、ランナー 1 つにつき 5 GiB まで残る (下の「道具のキャッシュ」) |
 | Homebrew などで Mac に入れた道具 | 残る (管理者が入れたもの) |
 
 Playwright のブラウザのように `HOME` に入るものは、ジョブのたびに取り直しになります。
 片付けられないもの (`chflags uchg` で消せなくしたファイルなど) が残ると、そのランナーのジョブは「Set up runner」で失敗します。
 ログに原因と直し方が出るので、この Mac の管理者が直してからジョブを再実行してください ([ADR-0040](../decisions/0040-per-runner-job-area.md))。
+
+### 道具のキャッシュ
+
+`actions/setup-node`・`actions/setup-go`・`astral-sh/setup-uv` などが入れる道具は、ランナーごとの `_work/_tool` に残り、次のジョブが同じ版を取り直さずに使います。
+前のジョブが入れたものでも、ワークフローが setup-* に版を書かなければ `PATH` には入りません。
+pochi はジョブの前後に、入れてから 7 日を過ぎたものと、5 GiB を超えた分 (古いものから) を消します ([ADR-0040](../decisions/0040-per-runner-job-area.md))。
+npm・pip・Go のパッケージのキャッシュは手元に残らないので、ジョブをまたいで使うときは `actions/cache` か setup-* の `cache:` を書いてください。
+
+- 範囲で指定した版 (`node-version: 24`) は、手元にある版を最大 7 日使います。新しいパッチをすぐ使いたいときは `check-latest: true` を付けます
+- そのジョブで手元のキャッシュを使いたくないときは、最初のステップで `find "$RUNNER_TOOL_CACHE" -mindepth 1 -delete` を流します (そのランナーの分だけが消えます)。
+  ワークフローの `env:` で `RUNNER_TOOL_CACHE` を変えても、ランナーが上書きするので効きません
+- この Mac の管理者がランナーのキャッシュを空にするときは、次のようにします
+
+```bash
+sudo -u _pochirunner find /var/pochi/runners/<ランナー名>/_work/_tool -mindepth 1 -delete
+```
 
 前の版から更新した Mac では、これまでのジョブが `/var/pochi/runner-home` に残したもの (`~/.npm`・`Library/Caches` など) がそのまま残っています。
 pochi はもう使わず、自動では消しません。中身を確かめてから、要らなければ消してください。
@@ -209,7 +225,7 @@ jobs:
 | `sudo apt-get install …` で道具を入れる | 使えない。Homebrew で Mac に先に入れておき、ステップに `if: runner.os == 'Linux'` を付ける |
 | `actions/setup-python` が使える | 使えない (macOS では `sudo installer` で入れるため)。`astral-sh/setup-uv` で Python を入れるなど、ユーザーの権限で入るものを使う |
 | `gh`・Node.js・`ffmpeg`・`git-lfs`・GNU tar・Chrome などが最初からある | 入れたものしか無い。`cloudflare/wrangler-action` は Node.js を、`actions/upload-pages-artifact` は GNU tar (`gtar`) を、`actions/checkout` の `lfs: true` は `git-lfs` を使う |
-| ジョブごとに新しいマシン | 作業ディレクトリと `HOME`・`TMPDIR` は、ジョブのたびに片付ける。ただしマシンは同じで、Homebrew で入れた道具・`_work/_tool`・`/var/folders` の一時ディレクトリなどは残る。ジョブの間で Unix のユーザーも同じ。secrets を使うデプロイのジョブを移すかは、そのことを踏まえて決める |
+| ジョブごとに新しいマシン | 作業ディレクトリと `HOME`・`TMPDIR` は、ジョブのたびに片付ける。ただしマシンは同じで、Homebrew で入れた道具・`_work/_tool` (7 日・5 GiB まで)・`/var/folders` の一時ディレクトリなどは残る。ジョブの間で Unix のユーザーも同じ。secrets を使うデプロイのジョブを移すかは、そのことを踏まえて決める |
 
 `actions/setup-node`・Playwright のブラウザの取得 (`npx playwright install`) は、そのまま動きます (ブラウザはジョブの `HOME` の `Library/Caches` に入るので、ジョブのたびに取ります)。
 時間に頼るテストは、遅い Mac で落ちることがあります。

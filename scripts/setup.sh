@@ -1,7 +1,8 @@
 #!/bin/sh
+{ # 全体を 1 つの { } で包む。途中までしか届かなかったファイルは構文エラーになり、何も動かさない (#176)
 # pochi の無い Mac で最初に打つ取得用スクリプト (docs/decisions/0039・#138)。リリースに setup.sh として添付する。
 #
-#   curl -fsSL https://github.com/shinyaoguri/pochi/releases/latest/download/setup.sh | sh -s -- --org <org>
+#   curl -fsSL -o pochi-setup.sh https://github.com/shinyaoguri/pochi/releases/latest/download/setup.sh && sh pochi-setup.sh --org <org>
 #
 # このスクリプトと同じリリースの配布物 (pochi-macos-arm64.tar.gz) と SHA256SUMS を取って照合し、展開した pochi で
 # `sudo ./pochi setup <引数>` を行う。引数はそのまま pochi setup に渡す (意味は pochi setup --help)。
@@ -94,5 +95,5 @@ main() {
   exit "$status"
 }
 
-# 途中までしか届かなかったスクリプトを動かさないよう、最後の行で呼ぶ
 main "$@"
+}

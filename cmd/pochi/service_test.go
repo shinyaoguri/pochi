@@ -27,6 +27,8 @@ type recordingCommander struct {
 	disabled map[string]bool
 	// failOn が空でなければ、それを含むコマンドを失敗させる。
 	failOn string
+	// sudoVersion は `sudo -V` の出力。空なら対応している版を返す。
+	sudoVersion string
 }
 
 func (c *recordingCommander) Run(_ context.Context, argv []string) ([]byte, error) {
@@ -60,6 +62,8 @@ func (c *recordingCommander) Run(_ context.Context, argv []string) ([]byte, erro
 		if err := os.WriteFile(argv[len(argv)-1], nil, 0o644); err != nil {
 			return nil, err
 		}
+	case line == "/usr/bin/sudo -V" && c.sudoVersion != "":
+		return []byte(c.sudoVersion), nil
 	case line == "/usr/bin/sudo -V":
 		return []byte("Sudo version 1.9.17p2\nSudoers policy plugin version 1.9.17p2\n"), nil
 	case strings.Contains(line, "-list /Users"):

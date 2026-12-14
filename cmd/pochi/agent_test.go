@@ -140,6 +140,8 @@ type eventStream struct {
 	body   io.ReadCloser
 	br     *bufio.Reader
 	schema *schematest.Schema
+	// stderr は、エージェントの stderr (until が落ちたときに出す)。nil なら出さない。
+	stderr *lockedBuffer
 }
 
 func (a *testAgent) events() *eventStream {
@@ -152,7 +154,7 @@ func (a *testAgent) events() *eventStream {
 	if resp.StatusCode != http.StatusOK {
 		a.t.Fatalf("GET /v1/events = %d", resp.StatusCode)
 	}
-	return &eventStream{t: a.t, body: resp.Body, br: bufio.NewReader(resp.Body), schema: schematest.LoadSnapshot(a.t)}
+	return &eventStream{t: a.t, body: resp.Body, br: bufio.NewReader(resp.Body), schema: schematest.LoadSnapshot(a.t), stderr: a.stderr}
 }
 
 // next は次の snapshot を読む。送られたメッセージがスキーマに合うことも確かめる。
@@ -178,18 +180,61 @@ func (s *eventStream) next() (protocol.Snapshot, error) {
 	}
 }
 
-// until は、cond を満たす snapshot が届くまで読む。届かなければテストの時間切れで落ちる。
+// untilTimeout は、until が 1 つの条件を待つ実時間の上限。配線のテストの時計は clockScale 倍で進むので、
+// 偽の時計ではこの何百倍にもなる。条件を満たす snapshot が来ないまま、テストの時間切れ (既定 10 分) まで読み続けないための上限 (#168)。
+const untilTimeout = time.Minute
+
+// until は、cond を満たす snapshot が届くまで読む。untilTimeout のうちに届かなければ、何を待っていたかと、
+// 最後に届いた snapshot・エージェントの stderr を出して落ちる (期限を過ぎた接続は閉じるので、そのあとは読めない)。
 func (s *eventStream) until(what string, cond func(protocol.Snapshot) bool) protocol.Snapshot {
 	s.t.Helper()
+	var mu sync.Mutex
+	done, expired := false, false
+	timer := time.AfterFunc(untilTimeout, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if !done {
+			expired = true
+			s.body.Close() // 読み待ちを解く
+		}
+	})
+	defer timer.Stop()
+	var last []byte
+	count := 0
 	for {
 		snap, err := s.next()
 		if err != nil {
-			s.t.Fatalf("%s を待つ間に接続が切れた: %v", what, err)
+			mu.Lock()
+			timedOut := expired
+			mu.Unlock()
+			if timedOut {
+				s.t.Fatalf("%s を %s 待っても届かない (届いた snapshot は %d 件)\n最後の snapshot: %s\nstderr: %s",
+					what, untilTimeout, count, last, s.stderrText())
+			}
+			s.t.Fatalf("%s を待つ間に接続が切れた: %v\nstderr: %s", what, err, s.stderrText())
 		}
+		count++
 		if cond(snap) {
+			mu.Lock()
+			done = true
+			timedOut := expired
+			mu.Unlock()
+			if timedOut {
+				// 期限と同時に届いた。接続はもう閉じたので、続きを読めない
+				s.t.Fatalf("%s が届いたのは期限 (%s) ちょうどで、接続はもう閉じた", what, untilTimeout)
+			}
 			return snap
 		}
+		last, _ = json.Marshal(snap)
 	}
+}
+
+// stderrText は、エージェントの stderr (分かれば) を返す。
+func (s *eventStream) stderrText() string {
+	if s.stderr == nil {
+		return "(記録していない)"
+	}
+	return s.stderr.String()
 }
 
 // sampler・job hook の受け口・状態モデル・HTTP サーバーが、起動から終了までつながっていること。

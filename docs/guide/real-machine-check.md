@@ -257,6 +257,36 @@ jobs:
   次のジョブが「Set up runner」で `::error` を出して失敗し、ステップが走らない。表示された直し方 (`sudo chflags -R nouchg <パス>`) のあとジョブを再実行すると通る `[0040]`
 - [ ] 更新した Mac で、`sudo pochi setup` のあと `/var/pochi/hooks/job-started.sh` に `POCHI_JOBHOOK_CLEANER='/usr/local/bin/pochi'` があり、ランナーを起こし直さなくても次のジョブから片付く `[0040]`
 
+### 道具のキャッシュ
+
+ランナーを 1 つにし、次のワークフローを 2 回続けて起こす。
+
+```yaml
+name: pochi-tool-cache
+on: workflow_dispatch
+jobs:
+  tool-cache:
+    runs-on: [self-hosted, macOS]
+    steps:
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/setup-go@v7
+        with: { go-version: '1.27', cache: false }
+      - uses: astral-sh/setup-uv@v10
+      - run: |
+          echo "$RUNNER_TOOL_CACHE"
+          find "$RUNNER_TOOL_CACHE" -maxdepth 3 | sort
+```
+
+- [ ] 1 回目のあと `sudo -u _pochirunner find /var/pochi/runners/<ランナー名>/_work/_tool -maxdepth 3` で、どの道具も `<tool>/<version>/<arch>` と `<arch>.complete` の形 (setup-go・setup-uv も) `[0040]`
+- [ ] 2 回目の setup-node・setup-go のログに「Found in cache」が出て、取り直していない `[0040]`
+- [ ] 期限: `sudo -u _pochirunner touch -t <8 日前の日時> /var/pochi/runners/<ランナー名>/_work/_tool/node/<版>/arm64.complete` のあと 3 回目を起こすと、
+  「Set up runner」のあとで node が消えていて、setup-node が取り直す。go は残る `[0040]`
+- [ ] 入れかけ: 1 回目の setup-node の取得中にジョブをキャンセルし、印の無い `<arch>` が残っていたら、次のジョブの開始で消える `[0040]`
+- [ ] 容量: 上限 (5 GiB) は定数なので、`mkfile` で大きなファイルを古い版の `<arch>` に足して (`sudo -u _pochirunner mkfile 5g .../_work/_tool/node/<古い版>/arm64/big`)、
+  次のジョブの終了 hook のあとで、その版から消える `[0040]`
+- [ ] 2 つのランナーで同時に流しても、片方の回収がもう片方の `_work/_tool` に触らない (両方の 2 回目で「Found in cache」) `[0040]`
+
 ### ジョブから届かないこと
 
 `sleep` のジョブの代わりに次のステップを流す。`id` と `ls /var/pochi` のほかは**失敗する (拒否される) のが正しい**ので、`continue-on-error: true` を付け、出力を記録する。
