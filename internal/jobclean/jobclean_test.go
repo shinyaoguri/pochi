@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fixture は、置き場・ランナーのディレクトリ・領域の外を一時ディレクトリに用意する。
@@ -325,6 +326,11 @@ func TestValidate(t *testing.T) {
 	if err := ok.Validate(); err != nil {
 		t.Fatal(err)
 	}
+	withCache := ok
+	withCache.ToolCache = &CachePolicy{MaxBytes: DefaultToolCacheMaxBytes, MaxAge: DefaultToolCacheMaxAge, Now: testNow}
+	if err := withCache.Validate(); err != nil {
+		t.Fatal(err)
+	}
 	for name, mutate := range map[string]func(*Target){
 		"相対パス":                func(t *Target) { t.Work = "runners/mac-1/_work" },
 		"浅すぎる":                func(t *Target) { t.Work = "/_work" },
@@ -336,6 +342,9 @@ func TestValidate(t *testing.T) {
 		"workspace が 3 段":     func(t *Target) { t.Workspace = "/var/pochi/runners/mac-1/_work/a/b/c" },
 		"workspace が外":        func(t *Target) { t.Workspace = "/var/pochi/runners/mac-2/_work/paper/paper" },
 		"workspace がランナーの管理下": func(t *Target) { t.Workspace = "/var/pochi/runners/mac-1/_work/_temp/x" },
+		"キャッシュの容量が負":          func(t *Target) { t.ToolCache = &CachePolicy{MaxBytes: -1, MaxAge: time.Hour, Now: testNow} },
+		"キャッシュの期限が負":          func(t *Target) { t.ToolCache = &CachePolicy{MaxBytes: 1, MaxAge: -time.Hour, Now: testNow} },
+		"キャッシュの時刻が無い":         func(t *Target) { t.ToolCache = &CachePolicy{MaxBytes: 1, MaxAge: time.Hour} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			tg := ok

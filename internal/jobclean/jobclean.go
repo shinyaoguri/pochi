@@ -27,7 +27,7 @@ const DirMode fs.FileMode = 0o700
 // RunnerManaged は、作業ディレクトリ (`_work`) の直下にある、actions/runner が自分で管理するもの。片付けでは残す。
 //   - `_actions`: ジョブの開始時にランナーが丸ごと消して取り直す (ActionManager.PrepareActionsAsync)
 //   - `_temp`: ジョブの開始時と終了時にランナーが中身を消す (TempDirectoryManager)。開始 hook の時点では、そのジョブのファイルがある
-//   - `_tool`: setup-* の action が使う道具のキャッシュ。分けて上限を付けるのは #135 の 3 本目
+//   - `_tool` (ToolCacheDir): setup-* の action が使う道具のキャッシュ。ジョブをまたいで残し、Target.ToolCache の上限で回収する
 //   - `_PipelineMapping`: リポジトリと作業ディレクトリの対応 (ランナーが読む)
 //   - `_update`: ランナーの自己更新の置き場
 var RunnerManaged = []string{"_actions", "_temp", "_tool", "_PipelineMapping", "_update"}
@@ -50,6 +50,8 @@ type Target struct {
 	// 空でなければ、そのディレクトリと親 (`Work/<p>`) を残して中身を消す。ランナーが開始 hook の前に作ったもので、
 	// 消すとステップが作業ディレクトリを失う。空なら `Work/<p>` も丸ごと消す (ランナーが次のジョブで作り直す)。
 	Workspace string
+	// ToolCache は、作業ディレクトリの中の道具のキャッシュ (`Work/_tool`) を残す上限。nil なら tool cache には触らない。
+	ToolCache *CachePolicy
 }
 
 // Validate は t のパスの形を確かめる。何も触らない。
@@ -72,6 +74,9 @@ func (t Target) Validate() error {
 			return err
 		}
 	}
+	if t.ToolCache != nil {
+		return t.ToolCache.validate()
+	}
 	return nil
 }
 
@@ -88,7 +93,7 @@ func (t Target) workspaceNames() (pipeline, workspace string, err error) {
 	return parts[0], parts[1], nil
 }
 
-// Reset は t の作業領域と作業ディレクトリを初期状態に戻す。消せないものがあっても、ほかのものは消し続け、最後にまとめて誤りを返す。
+// Reset は t の作業領域と作業ディレクトリを初期状態に戻し、道具のキャッシュを上限に収める。消せないものがあっても、ほかのものは消し続け、最後にまとめて誤りを返す。
 func Reset(t Target) error {
 	if err := t.Validate(); err != nil {
 		return err
@@ -184,6 +189,9 @@ func resetWork(t Target) error {
 			p.Close()
 		}
 	}
+	if t.ToolCache != nil {
+		c.pruneToolCache(work, t.Work, *t.ToolCache)
+	}
 	return errors.Join(c.errs...)
 }
 
@@ -258,20 +266,20 @@ func (c *cleaner) emptyExcept(r *os.Root, dir string, keep func(name string) boo
 	}
 }
 
-// remove は r の中の name を消す。ディレクトリなら中から消す。リンクはたどらない。
-func (c *cleaner) remove(r *os.Root, dir, name string) {
+// remove は r の中の name を消す。ディレクトリなら中から消す。リンクはたどらない。消せた (もう無い) なら true。
+func (c *cleaner) remove(r *os.Root, dir, name string) bool {
 	path := filepath.Join(dir, name)
 	info, err := r.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
-		return
+		return true
 	}
 	if err != nil {
 		c.fail(fmt.Errorf("jobclean: %s を調べられない: %w", path, err))
-		return
+		return false
 	}
 	if info.IsDir() {
 		if err := c.checkDevice(info, path); err != nil {
-			return
+			return false
 		}
 		// 読めない・入れないよう絞ったディレクトリも消せるよう、先に権限を戻す。戻せなくても、開けるかどうかで分かる
 		if info.Mode().Perm()&0o700 != 0o700 {
@@ -280,14 +288,16 @@ func (c *cleaner) remove(r *os.Root, dir, name string) {
 		sub, err := r.OpenRoot(name)
 		if err != nil {
 			c.fail(fmt.Errorf("jobclean: %s を開けない: %w", path, err))
-			return
+			return false
 		}
 		c.emptyExcept(sub, path, nil)
 		sub.Close()
 	}
 	if err := r.Remove(name); err != nil {
 		c.fail(fmt.Errorf("jobclean: %s を消せない: %w", path, err))
+		return false
 	}
+	return true
 }
 
 // checkDevice は、ディレクトリ info が木と同じボリュームにあるかを確かめる。別のボリューム (mount 先) なら降りない。
