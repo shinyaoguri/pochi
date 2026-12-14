@@ -155,6 +155,18 @@ func (e *UntrustedPathError) Unwrap() error { return e.Err }
 // ディレクトリは置き直し (pochi install) では変わらない (既にあるディレクトリの所有者と権限は変えない)。
 func (e *UntrustedPathError) InParent() bool { return e.Path != e.Bin }
 
+// FixCommand は、Path を CheckSudoersBinary に通る形にするコマンド。コマンド 1 つで直せない理由 (リンク・ディレクトリでない・
+// 確かめられない など) では空。pochi はこれを実行しない: 上のディレクトリは共有のもので、直すかはこの Mac の管理者が決める (#184・#191)。
+func (e *UntrustedPathError) FixCommand() string {
+	switch e.Problem {
+	case PathWritable:
+		return "sudo chmod go-w " + e.Path
+	case PathOwner:
+		return "sudo chown root:wheel " + e.Path
+	}
+	return ""
+}
+
 // checkTrustedPath は CheckSudoersBinary の本体。テストできるよう、確かめる範囲の上端 (top) と、
 // 期待する所有者 (wantUID) を引数で受け取る。誤りは *UntrustedPathError。
 func checkTrustedPath(bin, top string, wantUID int) error {

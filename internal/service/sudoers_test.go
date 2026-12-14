@@ -463,3 +463,19 @@ func TestPlanSudoersRefusesUntrustedBinary(t *testing.T) {
 		t.Errorf("root の所有でないバイナリを許した: %+v, %v", steps, err)
 	}
 }
+
+func TestUntrustedPathErrorFixCommand(t *testing.T) {
+	tests := map[PathProblem]string{
+		PathWritable:   "sudo chmod go-w /usr/local/bin",
+		PathOwner:      "sudo chown root:wheel /usr/local/bin",
+		PathSymlink:    "",
+		PathNotDir:     "",
+		PathUnreadable: "",
+	}
+	for problem, want := range tests {
+		e := &UntrustedPathError{Bin: "/usr/local/bin/pochi", Path: "/usr/local/bin", Problem: problem}
+		if got := e.FixCommand(); got != want {
+			t.Errorf("Problem %d の FixCommand = %q、想定は %q", problem, got, want)
+		}
+	}
+}
