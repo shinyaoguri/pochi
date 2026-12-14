@@ -66,6 +66,12 @@ type Options struct {
 
 	// Agent は、snapshot の agent に載せるエージェントのプロセス。nil なら null。
 	Agent *protocol.Agent
+
+	// BootTime は OS の起動時刻 (darwin では kern.boottime)。ゼロ値なら使わない。
+	// これより前に始まった実行中のジョブは、電源断や OS の再起動で終わっている (終了の hook は残らない) ので、
+	// ApplyHookEvents が起動時刻に終わったものとして片付ける。エージェントだけの再起動や通信断では変わらない値なので、
+	// 続いているジョブを終わらせることはない。
+	BootTime time.Time
 }
 
 // RunnerConfig は、このマシンに置くと決まっているランナー 1 つ。
@@ -128,6 +134,7 @@ type Model struct {
 	runnerStaleAfter time.Duration
 	recentLimit      int
 	agent            *protocol.Agent // 変わらないので、ロックの外で持つ
+	bootTime         time.Time       // 秒に丸めた OS の起動時刻。ゼロ値なら使わない
 
 	mu      sync.Mutex
 	machine protocol.Machine
@@ -231,6 +238,9 @@ func New(opts Options) *Model {
 		a := *opts.Agent
 		a.StartedAt = a.StartedAt.UTC().Truncate(time.Second)
 		m.agent = &a
+	}
+	if !opts.BootTime.IsZero() {
+		m.bootTime = opts.BootTime.UTC().Truncate(time.Second)
 	}
 	return m
 }
@@ -420,6 +430,10 @@ func copyDoctor(d *protocol.Doctor) *protocol.Doctor {
 // 作り直した Model は同じ順に反映して同じ状態に着き、動いている Model は、ランナーごとに
 // 「最後に反映したイベントより古いもの・同じもの」を捨てるので、何度届いても結果は変わらない。
 // 古いイベントで一瞬の状態が出直すこともない (どれも時刻で決まる)。
+//
+// Options.BootTime があれば、渡されたイベントを反映したあとで、OS の起動より前に始まった実行中のジョブを片付ける
+// (finishBeforeBoot)。終了のイベントより先に片付けないよう、1 回に渡された分をすべて反映してから行う。
+// 1 つのランナーの受け口に残っている分は、jobhook.Reader が 1 回の Poll でまとめて返す。
 func (m *Model) ApplyHookEvents(events []jobhook.Event) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -431,8 +445,34 @@ func (m *Model) ApplyHookEvents(events []jobhook.Event) {
 		}
 	}
 	if changed {
+		m.finishBeforeBoot(now)
 		m.prune(now)
 		m.notify()
+	}
+}
+
+// finishBeforeBoot は、OS の起動時刻より前に始まった実行中のジョブを、起動時刻に終わったものとして recent へ移す。mu を持って呼ぶ。
+//
+// 電源断や OS の再起動でジョブが途中で終わると、終了の hook は書かれない。エージェントは起動時に受け口を読み直して
+// 開始の hook からジョブを復元するので、片付けなければランナーは busy のまま残り、API の idle が来るまで
+// (GitHub から登録が消えたランナーでは、いつまでも) 終わらない (#146)。ジョブはどれも起動より前に終わっているので、
+// 終わった時刻には起動時刻を充てる。結果は分からないので空のまま、API の補完 (ApplyJobInfo) に任せる。
+//
+// 起動時刻が先の時刻 (時計が戻った) なら、どちらの時刻も信じられないので片付けない。
+func (m *Model) finishBeforeBoot(now time.Time) {
+	if m.bootTime.IsZero() || m.bootTime.After(now) {
+		return
+	}
+	names := make([]string, 0, len(m.runners))
+	for name, r := range m.runners {
+		if r.job != nil && r.job.startedAt.Before(m.bootTime) {
+			names = append(names, name)
+		}
+	}
+	// 同じ時刻に終わるジョブの recent での並びが毎回同じになるよう、ランナーの名前の順に片付ける
+	sort.Strings(names)
+	for _, name := range names {
+		m.finish(m.runners[name], m.bootTime, now)
 	}
 }
 

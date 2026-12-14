@@ -671,6 +671,94 @@ func TestEventTimeIsClamped(t *testing.T) {
 	}
 }
 
+// newBootFixture は、OS の起動時刻を boot にした Model の fixture を返す。
+func newBootFixture(t *testing.T, boot time.Time) *fixture {
+	t.Helper()
+	f := newFixture(t)
+	f.m = New(Options{Now: f.clock.Now, BootTime: boot})
+	f.m.SetSync(protocol.Sync{Status: protocol.SyncOK})
+	return f
+}
+
+// 電源断や OS の再起動で終わったジョブは、終了の hook が残らない。起動より前に始まった実行中のジョブは、
+// 起動時刻に終わったものとして片付ける (#146)。起動より後に始まったジョブには触れない。
+func TestJobsStartedBeforeBootAreFinished(t *testing.T) {
+	const day = 24 * 60 * 60
+	t.Run("起動より前に始まったジョブは、起動時刻に結果不明で終わる", func(t *testing.T) {
+		// 起動は t0。エージェントは起動の 100 秒後に受け口を読み直す
+		f := newBootFixture(t, t0.Add(400*time.Millisecond))
+		f.clock.set(at(100))
+		history := []jobhook.Event{
+			started("r1", 1, -15*day),
+			// 起動より前に、終了まで済んだジョブ。終了の時刻のまま残る
+			started("r3", 3, -200),
+			completed("r3", 3, -100),
+		}
+		f.m.ApplyHookEvents(history)
+		s := f.snap()
+		if s.State != protocol.Idle || s.Runners[0].Name != "r1" || s.Runners[0].Status != protocol.RunnerIdle || s.Runners[0].Job != nil {
+			t.Fatalf("起動より前に始まったジョブを片付けていない: %s", asJSON(t, s))
+		}
+		if len(s.Recent) != 2 || !s.Recent[0].FinishedAt.Equal(t0) || s.Recent[0].Conclusion != nil || !s.Recent[1].FinishedAt.Equal(at(-100)) {
+			t.Fatalf("recent = %s", asJSON(t, s.Recent))
+		}
+		want := asJSON(t, s)
+
+		// 受け口の読み直し (同じイベントがもう一度届く) でも、作り直した Model でも、同じ状態に着く
+		f.m.ApplyHookEvents(history)
+		if got := asJSON(t, f.snap()); got != want {
+			t.Errorf("読み直しで変わった:\n got %s\nwant %s", got, want)
+		}
+		g := newBootFixture(t, t0)
+		g.clock.set(at(100))
+		g.m.ApplyHookEvents(history)
+		if got := asJSON(t, g.snap()); got != want {
+			t.Errorf("作り直した Model が別の状態に着いた:\n got %s\nwant %s", got, want)
+		}
+
+		// 結果は API の補完に任せる。起動から時間が経っているので、一瞬の状態は出さない
+		f.m.ApplyJobInfo(JobInfo{ID: JobID{Runner: "r1", RunID: 1, RunAttempt: 1, StartedAt: at(-15 * day)}, Conclusion: protocol.ConclusionFailure})
+		s = f.snap()
+		if s.Recent[0].Conclusion == nil || *s.Recent[0].Conclusion != protocol.ConclusionFailure || s.State != protocol.Idle {
+			t.Errorf("結果を補えるはず: %s", asJSON(t, s))
+		}
+	})
+	t.Run("起動より後に始まったジョブは続いている", func(t *testing.T) {
+		// hook の時刻は秒単位なので、起動と同じ秒に始まったジョブは起動より後とみなす
+		f := newBootFixture(t, t0.Add(400*time.Millisecond))
+		f.clock.set(at(100))
+		f.m.ApplyHookEvents([]jobhook.Event{started("r1", 1, 0)})
+		s := f.snap()
+		if s.State != protocol.Working || s.Runners[0].Status != protocol.RunnerBusy || len(s.Recent) != 0 {
+			t.Errorf("続いているジョブを終わらせた: %s", asJSON(t, s))
+		}
+		// 起動より前のジョブと並んでいても、片付けるのは前のものだけ
+		f.m.ApplyHookEvents([]jobhook.Event{started("r0", 9, -day)})
+		s = f.snap()
+		if s.Runners[0].Name != "r0" || s.Runners[0].Status != protocol.RunnerIdle || s.Runners[1].Status != protocol.RunnerBusy || len(s.Recent) != 1 {
+			t.Errorf("snapshot = %s", asJSON(t, s))
+		}
+	})
+	t.Run("起動時刻が無ければ従来どおり", func(t *testing.T) {
+		f := newFixture(t)
+		f.m.SetSync(protocol.Sync{Status: protocol.SyncOK})
+		f.clock.set(at(100))
+		f.m.ApplyHookEvents([]jobhook.Event{started("r1", 1, -15*day)})
+		if s := f.snap(); s.Runners[0].Status != protocol.RunnerBusy || len(s.Recent) != 0 {
+			t.Errorf("snapshot = %s", asJSON(t, s))
+		}
+	})
+	t.Run("起動時刻が先の時刻なら片付けない", func(t *testing.T) {
+		// 時計が戻った。どちらの時刻も信じられない
+		f := newBootFixture(t, at(500))
+		f.clock.set(at(100))
+		f.m.ApplyHookEvents([]jobhook.Event{started("r1", 1, 30)})
+		if s := f.snap(); s.Runners[0].Status != protocol.RunnerBusy || len(s.Recent) != 0 {
+			t.Errorf("snapshot = %s", asJSON(t, s))
+		}
+	})
+}
+
 func TestApplyRunners(t *testing.T) {
 	t.Run("hook が届かないときは API の online / busy で出す", func(t *testing.T) {
 		f := newFixture(t)

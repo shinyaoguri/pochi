@@ -56,6 +56,9 @@ type agentDeps struct {
 	pollInterval time.Duration
 	// samplerOptions は負荷の sampler に渡すオプション。
 	samplerOptions []host.Option
+	// bootTime は OS の起動時刻を返す (host.BootTime)。stateOptions.BootTime が空のときに、起動時に 1 度だけ読む。
+	// nil なら読まない (テストが、動かしている Mac の起動時刻で状態を変えないように、ゼロ値を「読まない」にしてある)。
+	bootTime func() (time.Time, error)
 
 	// 以下は、設定の同期・API の補完・リコンサイルの配線 (agent_wiring.go) が使う。
 
@@ -122,7 +125,7 @@ func runAgent(args []string, stdout, stderr io.Writer) int {
 	defer stop()
 	layout := service.DefaultLayout()
 	deps := agentDeps{
-		pollInterval: defaultPollInterval, layout: layout, executable: os.Executable,
+		pollInterval: defaultPollInterval, bootTime: host.BootTime, layout: layout, executable: os.Executable,
 		localNames: localNames(lookupLocalNames, time.Now),
 		doctor:     agentDoctor(runtime.GOOS, layout),
 	}
@@ -178,6 +181,9 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 	if stateOptions.Agent == nil {
 		// pochi install が、起こし直した版が動いているかを確かめるのに使う (docs/decisions/0028)
 		stateOptions.Agent = &protocol.Agent{Version: version, StartedAt: deps.clock.now()}
+	}
+	if stateOptions.BootTime.IsZero() {
+		stateOptions.BootTime = agentBootTime(deps.bootTime, logger)
 	}
 	model := state.New(stateOptions)
 	// wire は、設定の同期・API の補完・リコンサイルの配線。作れるまで nil。起動時に作れなかったときは、
@@ -373,6 +379,24 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 	}
 	logger.Print("終了しました")
 	return exitOK
+}
+
+// agentBootTime は、状態モデルに渡す OS の起動時刻を read で読む。read が nil か、読めなければゼロ値 (起動より前に始まった
+// ジョブを片付けない。いままでどおり、API の idle が来るまで busy のまま) を返す (#146)。
+// 取れないビルド (darwin 以外か、cgo 無し) では記録しない (負荷を取れないことを、sampler の側が 1 行記録する)。
+func agentBootTime(read func() (time.Time, error), logger *log.Logger) time.Time {
+	if read == nil {
+		return time.Time{}
+	}
+	boot, err := read()
+	switch {
+	case errors.Is(err, host.ErrUnsupported):
+		return time.Time{}
+	case err != nil:
+		logger.Printf("OS の起動時刻を取れません: %v。起動より前に始まったジョブを、終わったものとして片付けません", err)
+		return time.Time{}
+	}
+	return boot
 }
 
 // repeated は、同じ失敗が続く間は最初の 1 回だけ記録する (ログは回していないので、周期ごとに書くと育ち続ける)。
