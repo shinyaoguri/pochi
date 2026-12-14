@@ -28,6 +28,8 @@ type installDeps struct {
 	// hostSupported は、この pochi が負荷を取れるビルドか (host.Supported)。
 	hostSupported bool
 	euid          int
+	// admin は、sudo を付けずに打たれたときの案内に使う、管理者グループへの所属 (sudo_hint.go)。
+	admin adminCheck
 	// executable は、いま動いている pochi の場所を返す。
 	executable func() (string, error)
 	service    *service.Manager
@@ -55,6 +57,7 @@ func newInstallDeps() installDeps {
 		goarch:        runtime.GOARCH,
 		hostSupported: host.Supported,
 		euid:          os.Geteuid(),
+		admin:         currentAdmin,
 		executable:    os.Executable,
 		service:       &service.Manager{Layout: layout, Cmd: service.ExecCommander{}},
 		local:         &runner.Manager{Layout: layout},
@@ -221,7 +224,7 @@ func installMain(ctx context.Context, deps installDeps, args []string, stdout, s
 		return exitOK
 	}
 	if deps.euid != 0 {
-		fmt.Fprintln(stderr, "\npochi install: 管理者権限が要るので何も実行していません。上の操作でよければ sudo を付けて実行し直してください")
+		printNeedRoot(stderr, "pochi install", "上の操作", deps.admin)
 		return exitError
 	}
 	fmt.Fprintln(stdout, "\n実行します")

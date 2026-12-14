@@ -78,6 +78,11 @@ curl -fsSL -o pochi-setup.sh https://github.com/shinyaoguri/pochi/releases/lates
 **限界**: チェックサムは同じ配布元から取るので、転送の破損や取り違えは防げるが、リリースそのものの差し替えは防げない。
 配布物の署名は、設定リポジトリからの自動更新 (#118) とあわせて決める。
 
+**sudo の失敗を見分ける** (#178): `sudo pochi setup` の前に `sudo -v` で認証だけを済ませる。sudo の失敗と pochi setup の失敗はどちらも終了 1 になりうるので、
+分けないと次にすることを示せない。認証できなければ sudo のエラーと終了コードをそのまま返し、パスワードを聞く端末が無い・admin グループに入っていない・
+それ以外 (打ち間違いか、sudo を許されていない) で案内を足す。sudo を使えない人には、この Mac の管理者に導入を依頼するよう伝える (他人のパスワードを借りるとは読めないように)。
+`pochi setup`・`pochi install` を sudo なしで打ったときも、sudo を付け直す道と、管理者に頼む道の両方を示す (admin グループに入っていないと分かったときは、それも伝える)。
+
 ### 版の選び方 (#137)
 
 - 導入済みの Mac で `sudo pochi setup` を打つと、GitHub Releases の最新の版を取って確かめ、その版の setup に引き継ぐ。`--version vX.Y.Z` で版を固定できる

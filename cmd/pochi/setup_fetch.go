@@ -97,6 +97,8 @@ type setupFetchRequest struct {
 	initialized bool
 	// flags は、setup が受け取ったフラグ (引き継ぐときに、そのまま渡す)。
 	flags *flag.FlagSet
+	// admin は、sudo を付けずに打たれたときの案内に使う (setupDeps.admin)。
+	admin adminCheck
 }
 
 // setupFetch は取得の段 (docs/decisions/0039 の「版の選び方」)。何かを変える前に行う。
@@ -163,7 +165,7 @@ func setupFetch(ctx context.Context, deps setupFetchDeps, req setupFetchRequest,
 		if req.dryRun {
 			return true, exitOK
 		}
-		fmt.Fprintln(stderr, "\npochi setup: 管理者権限が要るので何も実行していません。上の内容でよければ sudo を付けて実行し直してください")
+		printNeedRoot(stderr, "pochi setup", "上の内容", req.admin)
 		return true, exitError
 	}
 
