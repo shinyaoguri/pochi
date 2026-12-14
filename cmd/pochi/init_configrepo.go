@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/shinyaoguri/pochi/internal/config"
 	"github.com/shinyaoguri/pochi/internal/configrepo"
@@ -52,7 +54,10 @@ func (c *initCmd) prepareConfigRepo(ctx context.Context) (a *adminStage, code in
 	}
 	token, err := c.deps.adminToken(ctx)
 	if err != nil {
-		fmt.Fprintf(c.stdout, "設定リポジトリは用意しません (%v)。4 の段で、作り方を表示して待ちます\n", err)
+		fmt.Fprintf(c.stdout, `設定リポジトリは用意しません (%v)。
+  sudo した管理者として gh auth login でログインしてから同じコマンドをやり直すと、pochi が作ります。
+  このまま進むと、4 の段で、作り方と、作れる人に頼む内容を表示して待ちます
+`, err)
 		return nil, exitOK, true
 	}
 	a = &adminStage{c: c, repos: c.deps.adminRepos(token)}
@@ -91,8 +96,35 @@ func (c *initCmd) prepareConfigRepo(ctx context.Context) (a *adminStage, code in
 
 // giveUp は、管理者の認証で行うことをやめた理由を表示する。返す nil は、以後の手順を飛ばすことを表す。
 func (a *adminStage) giveUp(what string, err error) *adminStage {
-	fmt.Fprintf(a.c.stdout, "%s (%v)。4 の段で、作り方を表示して待ちます\n", what, err)
+	fmt.Fprintf(a.c.stdout, "%s (%v)。\n%s  4 の段で、作り方と、作れる人に頼む内容を表示して待ちます\n", what, err, adminFailureHint(err, a.c.o.template))
 	return nil
+}
+
+// adminFailureHint は、管理者の認証で設定リポジトリを用意できなかった理由 err から、考えられることを返す (#182)。
+// GitHub の状態だけでは原因が 1 つに決まらない (403 は、権限・トークンの scope・organization の SSO や設定のどれでも返る) ので、
+// 候補を並べ、決めつけない。
+func adminFailureHint(err error, template string) string {
+	var apiErr *configrepo.APIError
+	if !errors.As(err, &apiErr) {
+		return "  GitHub に届かなかったか、一時的な失敗かもしれません。時間をおいて同じコマンドをやり直すと、作るところから進みます。\n"
+	}
+	switch apiErr.StatusCode {
+	case http.StatusUnauthorized:
+		return "  gh のログインが切れているかもしれません。sudo した管理者として gh auth status で確かめ、gh auth login でログインし直してからやり直してください。\n"
+	case http.StatusForbidden, http.StatusNotFound:
+		var b strings.Builder
+		b.WriteString(`  考えられることは次のとおりです (GitHub の応答だけでは、どれかは決まりません):
+    - あなたのアカウントに、organization にリポジトリを作る権限が無い (organization の設定で、owner だけに許されているなど)
+    - gh のトークンに repo の scope が無い (gh auth status で確かめ、gh auth refresh -s repo で足せます)
+    - organization が SAML SSO を使っていて、gh のトークンがまだ承認されていない
+`)
+		if template != "" {
+			fmt.Fprintf(&b, "    - template %s を、あなたのアカウントで読めない (--template で別の template を指すか、--template= で使わない)\n", template)
+		}
+		b.WriteString("  直せるものがあれば、直してから同じコマンドをやり直してください。直せなければ、作れる人に頼めます。\n")
+		return b.String()
+	}
+	return "  一時的な失敗かもしれません。時間をおいて同じコマンドをやり直すと、作るところから進みます。\n"
 }
 
 // finish は、App ID が決まった後に、pochi.yaml を書き、設定リポジトリを App のインストール先に足す。

@@ -1,5 +1,5 @@
 // 取得用スクリプト scripts/setup.sh のテスト (docs/decisions/0039・#138)。
-// 雛形の版を build-release.sh と同じように置き換え、取得元を file:// の偽のリリースに、uname・sysctl・sudo を偽物に差し替えて動かす。
+// 雛形の版を build-release.sh と同じように置き換え、取得元を file:// の偽のリリースに、uname・sysctl・sw_vers・id・sudo を偽物に差し替えて動かす。
 // sudo は呼ばれた引数を書き出し、渡された pochi を動かすだけ。どの失敗でも sudo を呼ばず、一時ディレクトリを残さないことを確かめる。
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -21,6 +21,9 @@ function writeExecutable(path, text) {
   writeFileSync(path, text);
   chmodSync(path, 0o755);
 }
+
+// sudo の偽物の、認証だけを済ませる sudo -v の部分。呼ばれたら sudo-v に書き、FAKE_SUDO_V で終わる (0 以外なら sudo らしいエラーを出す)
+const SUDO_V = 'if [ "$1" = -v ]; then\n  echo "sudo -v" >> "$RECORD.v"\n  [ "${FAKE_SUDO_V:-0}" = 0 ] || echo "Sorry, try again. (fake sudo)" >&2\n  exit "${FAKE_SUDO_V:-0}"\nfi\n';
 
 // 偽のリリース (pochi-macos-arm64.tar.gz と SHA256SUMS) と、差し替えるコマンドを用意する
 function fixture({ version = VERSION, sums = "ok", archive = true } = {}) {
@@ -44,14 +47,18 @@ function fixture({ version = VERSION, sums = "ok", archive = true } = {}) {
 
   writeExecutable(join(shim, "uname"), '#!/bin/sh\ncase $1 in -s) echo "$FAKE_OS" ;; -m) echo "$FAKE_ARCH" ;; esac\n');
   writeExecutable(join(shim, "sysctl"), '#!/bin/sh\necho "$FAKE_ARM64"\n');
-  writeExecutable(join(shim, "sudo"), '#!/bin/sh\necho "sudo" >> "$RECORD"\nexec "$@"\n');
+  // FAKE_MACOS が missing なら、sw_vers が動かない Mac を真似る
+  writeExecutable(join(shim, "sw_vers"), '#!/bin/sh\n[ "$1" = -productVersion ] || exit 2\n[ "$FAKE_MACOS" = missing ] && exit 1\necho "$FAKE_MACOS"\n');
+  writeExecutable(join(shim, "sudo"), `#!/bin/sh\n${SUDO_V}echo "sudo" >> "$RECORD"\nexec "$@"\n`);
+  writeExecutable(join(shim, "id"), '#!/bin/sh\ncase $1 in -un) echo "$FAKE_USER" ;; -Gn) echo "$FAKE_GROUPS" ;; *) exit 2 ;; esac\n');
+  writeFileSync(join(dir, "tty"), "");
 
   const script = join(dir, "setup.sh");
   writeFileSync(script, version === null ? template : template.replace(placeholder, `'${version}'`));
   return { dir, release, shim, tmp, script, record: join(dir, "record") };
 }
 
-function run(fx, args = ["--org", "acme"], { os = "Darwin", arch = "arm64", arm64 = "1" } = {}) {
+function run(fx, args = ["--org", "acme"], { os = "Darwin", arch = "arm64", arm64 = "1", macos = "15.0", sudoV = "0", groups = "staff admin", tty = join(fx.dir, "tty") } = {}) {
   const result = spawnSync("sh", [fx.script, ...args], {
     input: "",
     encoding: "utf8",
@@ -64,10 +71,16 @@ function run(fx, args = ["--org", "acme"], { os = "Darwin", arch = "arm64", arm6
       FAKE_OS: os,
       FAKE_ARCH: arch,
       FAKE_ARM64: arm64,
+      FAKE_MACOS: macos,
+      FAKE_SUDO_V: sudoV,
+      FAKE_USER: "alice",
+      FAKE_GROUPS: groups,
+      // sudo のパスワードを聞く端末 (テストでは、ふつうのファイルか、無い場所)
+      POCHI_SETUP_TTY: tty,
     },
   });
-  const record = existsSync(fx.record) ? readFileSync(fx.record, "utf8").trim().split("\n") : [];
-  return { ...result, record, leftovers: readdirSync(fx.tmp) };
+  const read = (p) => (existsSync(p) ? readFileSync(p, "utf8").trim().split("\n") : []);
+  return { ...result, record: read(fx.record), validated: read(`${fx.record}.v`).length > 0, leftovers: readdirSync(fx.tmp) };
 }
 
 // 止まったときは、sudo を呼ばず、一時ディレクトリも残さない
@@ -102,12 +115,43 @@ test("--version を渡したら足さずにそのまま渡す", () => {
   }
 });
 
-test("pochi setup の終了コードを返し、一時ディレクトリは消す", () => {
+test("pochi setup の終了コードを返し、一時ディレクトリは消す (sudo の案内は足さない)", () => {
   const fx = fixture();
-  writeExecutable(join(fx.shim, "sudo"), '#!/bin/sh\necho "sudo" >> "$RECORD"\nexit 3\n');
+  writeExecutable(join(fx.shim, "sudo"), `#!/bin/sh\n${SUDO_V}echo "sudo" >> "$RECORD"\nexit 3\n`);
   const r = run(fx);
   assert.equal(r.status, 3);
+  assert.ok(r.validated, "先に sudo -v で認証していない");
+  assert.doesNotMatch(r.stderr, /管理者権限を得られなかった/);
   assert.deepEqual(r.leftovers, []);
+});
+
+test("sudo の前に、自分のアカウントのパスワードであることと、使えなければ管理者に頼むことを示す (#178)", () => {
+  const r = run(fixture());
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /いまログインしているあなたのアカウントのパスワード/);
+  assert.match(r.stdout, /sudo を使えないアカウントなら、この Mac の管理者に pochi の導入を依頼してください/);
+  assert.doesNotMatch(r.stdout, /管理者のパスワード/);
+});
+
+test("sudo で認証できなければ pochi を動かさず、sudo の終了コードとエラーを保って、次にすることを示す (#178)", () => {
+  const cases = [
+    { name: "管理者で、認証に失敗", opts: {}, hint: /パスワードを打ち間違えたときは、同じ 1 行を実行し直してください。sudo を許されていないアカウントなら、この Mac の管理者に pochi の導入を依頼してください/ },
+    { name: "管理者グループに入っていない", opts: { groups: "staff everyone" }, hint: /このアカウント \(alice\) は、この Mac の管理者グループ \(admin\) に入っていません。.*この Mac の管理者に pochi の導入を依頼してください/ },
+    { name: "パスワードを聞く端末が無い", opts: { tty: "/nonexistent/tty" }, hint: /sudo がパスワードを聞く端末がありません。ターミナルのアプリを開き、そこで同じ 1 行を実行し直してください/ },
+  ];
+  for (const { name, opts, hint } of cases) {
+    for (const sudoV of ["1", "5"]) {
+      const fx = fixture();
+      const r = run(fx, undefined, { sudoV, ...opts });
+      assert.equal(r.status, Number(sudoV), `${name}: sudo の終了コードを保っていない (${r.stderr})`);
+      assert.ok(r.validated, name);
+      assert.deepEqual(r.record, [], `${name}: pochi setup を動かした`);
+      assert.deepEqual(r.leftovers, [], `${name}: 一時ディレクトリを残した`);
+      assert.match(r.stderr, /Sorry, try again\. \(fake sudo\)/, `${name}: sudo のエラーを隠した`);
+      assert.match(r.stderr, new RegExp(`sudo で管理者権限を得られなかったので、pochi setup を行っていません。何も置いていません \\(sudo の終了コード ${sudoV}\\)`), name);
+      assert.match(r.stderr, hint, name);
+    }
+  }
 });
 
 test("配布物を取れなければ止まる", () => {
@@ -145,6 +189,52 @@ test("macOS 以外では何も取らずに止まる", () => {
 
 test("版を置き換えていない雛形のままでは止まる", () => {
   assertStopped(run(fixture({ version: null })), /リリースから取った setup\.sh で実行してください/);
+});
+
+// setup.sh の下限 (min_macos)。ビルドの下限・リリースの検査・導入ガイドと一致していなければならない (#183)
+const minMacos = template.match(/^min_macos=([0-9]+\.[0-9]+)$/m)?.[1];
+
+test("macOS の下限は、ビルド・リリースの検査・導入ガイドと同じ", () => {
+  assert.ok(minMacos, "setup.sh に min_macos=X.Y が無い");
+  const read = (p) => readFileSync(join(root, p), "utf8");
+  assert.equal(read("scripts/build-release.sh").match(/-mmacosx-version-min=([0-9.]+)/)?.[1], minMacos, "build-release.sh の下限が違う");
+  assert.equal(read("scripts/verify-release.sh").match(/expect "pochi の最低の macOS" "([0-9.]+)"/)?.[1], minMacos, "verify-release.sh の下限が違う");
+  const major = minMacos.replace(/\.0$/, "");
+  assert.match(read("docs/guide/install.md"), new RegExp(`^- macOS ${major.replace(".", "\\.")} 以上の Apple シリコン`, "m"), "install.md の前提の下限が違う");
+});
+
+test("macOS が下限より古ければ、何も取らずに版と次にすることを示して止まる", () => {
+  for (const macos of ["12.6", "12.7.6", "11.0", "10.15.7"]) {
+    const r = run(fixture(), undefined, { macos });
+    assertStopped(r, new RegExp(`macOS ${macos.replaceAll(".", "\\.")} では使えません`));
+    assert.match(r.stderr, new RegExp(`macOS ${minMacos.replace(/\.0$/, "")} 以上が要ります`));
+    assert.match(r.stderr, /macOS を更新するか/);
+  }
+});
+
+test("macOS が下限ちょうど・それより新しければ進む", () => {
+  for (const macos of [minMacos, "13", "13.0.1", "14.7", "15.0", "26.1"]) {
+    const fx = fixture();
+    const r = run(fx, undefined, { macos });
+    assert.equal(r.status, 0, `${macos}: ${r.stderr}`);
+    assert.deepEqual(r.record, ["sudo", "pochi setup --org acme --version v1.2.3"], macos);
+  }
+});
+
+test("macOS の版を読めなければ、何も取らずに確かめ方を示して止まる", () => {
+  for (const macos of ["missing", "", "abc", "13.x", ".13"]) {
+    const r = run(fixture(), undefined, { macos });
+    assertStopped(r, /macOS の版を確かめられませんでした/);
+    assert.match(r.stderr, /このMacについて/);
+  }
+});
+
+test("Rosetta の端末でも、macOS の版を見る", () => {
+  assertStopped(run(fixture(), undefined, { arch: "x86_64", arm64: "1", macos: "12.6" }), /macOS 12\.6 では使えません/);
+});
+
+test("下限を満たしても、配布物を取れなければ止まる", () => {
+  assertStopped(run(fixture({ archive: false }), undefined, { macos: "26.1" }), /pochi-macos-arm64\.tar\.gz を取れませんでした/);
 });
 
 test("途中までしか届かなかったスクリプトは、どこで切れても何も動かさずに非 0 で終わる (#176)", () => {

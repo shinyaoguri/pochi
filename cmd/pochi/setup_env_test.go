@@ -4,14 +4,17 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os/user"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/shinyaoguri/pochi/internal/envsetup"
+	"github.com/shinyaoguri/pochi/internal/machine"
 )
 
 // envMachine は、Command Line Tools と Homebrew と jq があり、gh などが無い Mac。何かを変える操作は記録するだけ。
@@ -135,4 +138,138 @@ func TestSetupEnvApply(t *testing.T) {
 		t.Errorf("SUDO_USER が無いのに: %v, %q", err, m2.runAs)
 	}
 	check(t, "message", envIncompleteMessage(err), "sudo した管理者が要ります")
+}
+
+// stopEnvMachine は、標準環境の段で止まる Mac (envMachine に、止まる理由を足す)。
+type stopEnvMachine struct {
+	*envMachine
+	// noCLT なら Command Line Tools が無い。owners は、所有者を変えるパス (/dev/console・brew)。
+	noCLT  bool
+	owners map[string]string
+}
+
+func (m *stopEnvMachine) Run(ctx context.Context, argv []string) (string, int, error) {
+	if m.noCLT && strings.HasSuffix(strings.Join(argv, " "), "xcode-select -p") {
+		return "xcode-select: error: unable to get active developer directory", 2, nil
+	}
+	return m.envMachine.Run(ctx, argv)
+}
+
+func (m *stopEnvMachine) Owner(path string) (string, error) {
+	if o, ok := m.owners[path]; ok {
+		return o, nil
+	}
+	return m.envMachine.Owner(path)
+}
+
+// #179: 標準環境の段で止まったときの案内どおりにやり直すと、初めての Mac でも導入済みの Mac でも、引数不足で止まらず、
+// organization・マシン ID・選んだ道具を保ったまま続きから進む。
+func TestSetupEnvStopResumesWithOriginalArgs(t *testing.T) {
+	stops := []struct {
+		name     string
+		machine  func() *stopEnvMachine
+		sudoUser string
+		// next は案内の文 (%s にやり直しのコマンドが入る)。
+		next string
+	}{
+		{"GUI に管理者がいない", func() *stopEnvMachine {
+			return &stopEnvMachine{envMachine: newEnvMachine(), noCLT: true, owners: map[string]string{"/dev/console": "bob"}}
+		}, "alice", "alice で GUI にログインし、その画面のターミナルで %s をやり直す"},
+		{"SUDO_USER が無い", func() *stopEnvMachine {
+			return &stopEnvMachine{envMachine: newEnvMachine()}
+		}, "", "管理者のアカウントで %s を実行する"},
+		{"Homebrew の持ち主が別の人", func() *stopEnvMachine {
+			return &stopEnvMachine{envMachine: newEnvMachine(), owners: map[string]string{"/opt/homebrew/bin/brew": "bob"}}
+		}, "alice", "Homebrew の持ち主のアカウントで %s をやり直す"},
+	}
+	installed := machine.Machine{ID: "mac-1", Org: "mylab", ConfigRepo: machine.DefaultConfigRepo("mylab", "mac-1")}
+	runs := []struct {
+		name   string
+		saved  *machine.Machine
+		args   []string
+		resume string
+		// init は、案内どおりにやり直したときの初期設定の段。tools は、そのとき揃える道具。
+		init  string
+		tools []string
+	}{
+		{"初めての Mac", nil, []string{"--org", "mylab", "--id", "lab-1", "--tools", "ffmpeg"},
+			"sudo pochi setup --id=lab-1 --org=mylab --tools=ffmpeg",
+			"run /usr/local/bin/pochi init --org mylab --id=lab-1", []string{"ffmpeg"}},
+		{"導入済みで道具を選び直す", &installed, []string{"--tools", "ffmpeg"},
+			"sudo pochi setup --tools=ffmpeg", "run /usr/local/bin/pochi init --org mylab", []string{"ffmpeg"}},
+		{"導入済み", &installed, nil, "sudo pochi setup", "run /usr/local/bin/pochi init --org mylab", nil},
+	}
+	for _, stop := range stops {
+		for _, r := range runs {
+			t.Run(stop.name+"/"+r.name, func(t *testing.T) {
+				prep := func() *setupFixture {
+					f := newSetupFixture()
+					if r.saved != nil {
+						f.saved, f.savedErr = *r.saved, nil
+					}
+					// 初期設定の段で、マシン側の設定ができる
+					f.deps.runBinary = func(_ context.Context, argv []string, _, _ io.Writer) error {
+						f.calls = append(f.calls, "run "+strings.Join(argv, " "))
+						if f.savedErr != nil {
+							f.saved, f.savedErr = machine.Machine{ID: "lab-1", Org: "mylab", ConfigRepo: machine.DefaultConfigRepo("mylab", "lab-1")}, nil
+						}
+						return nil
+					}
+					return f
+				}
+				f := prep()
+				m := stop.machine()
+				f.deps.environ = func(ctx context.Context, req envRequest, stdout io.Writer) error {
+					d := envDeps(m.envMachine, stop.sudoUser)
+					d.machine = m
+					return setupEnv(ctx, d, req, stdout)
+				}
+				code, _, stderr := f.setup(r.args...)
+				if code != exitError || !slices.Equal(f.calls, []string{"install"}) {
+					t.Fatalf("終了コード = %d、段 = %q (stderr: %s)", code, f.calls, stderr)
+				}
+				check(t, "stderr", stderr, fmt.Sprintf(stop.next, r.resume))
+
+				// 案内どおりにやり直す (今度は揃う)
+				argv := strings.Fields(r.resume)
+				if !slices.Equal(argv[:3], []string{"sudo", "pochi", "setup"}) {
+					t.Fatalf("案内のコマンドが sudo pochi setup でない: %q", r.resume)
+				}
+				g := prep()
+				code, _, stderr = g.setup(argv[3:]...)
+				if code != exitOK {
+					t.Fatalf("案内どおりのやり直しの終了コード = %d (stderr: %s)", code, stderr)
+				}
+				if !slices.Contains(g.calls, r.init) {
+					t.Errorf("初期設定の段が違う: %q、want %q", g.calls, r.init)
+				}
+				var tools []string
+				for _, id := range g.envReqs[0].tools {
+					tools = append(tools, string(id))
+				}
+				if !slices.Equal(tools, r.tools) {
+					t.Errorf("揃える道具 = %q、want %q", tools, r.tools)
+				}
+				if r.tools != nil && !slices.Equal(g.saved.Tools, r.tools) {
+					t.Errorf("選んだ道具を残していない: %q", g.saved.Tools)
+				}
+			})
+		}
+	}
+}
+
+// やり直しのコマンドの引数は、シェルにそのまま貼れる形にする。
+func TestShellQuote(t *testing.T) {
+	for in, want := range map[string]string{
+		"--org=mylab":            "--org=mylab",
+		"--tools=ffmpeg,tex":     "--tools=ffmpeg,tex",
+		"--tools=":               "--tools=",
+		"--key=/Users/a b/k.pem": `'--key=/Users/a b/k.pem'`,
+		"--app-name=it's":        `'--app-name=it'\''s'`,
+		"":                       "''",
+	} {
+		if got := shellQuote(in); got != want {
+			t.Errorf("shellQuote(%q) = %s、want %s", in, got, want)
+		}
+	}
 }

@@ -7,10 +7,13 @@ pochi を Mac に入れて、organization のセルフホストランナーに�
 
 - macOS 13 以上の Apple シリコン (M1 以上) の Mac。Intel の Mac は対象にしていません ([ADR-0037](../decisions/0037-apple-silicon-only.md))。
   ランナーにする Mac ごとに 1 回ずつ行う。CI で確かめているのは macOS 26 だけ
-- その Mac の管理者アカウント (`sudo` を使う)
+- その Mac で `sudo` を使えるアカウント (macOS の管理者)。導入する人が自分のアカウントでログインし、自分のパスワードで `sudo` します。
+  `sudo` を使えないアカウントなら、この Mac の管理者に導入を依頼してください
 - ランナーを登録する organization の管理者 (GitHub App を作ってインストールする)
-- (推奨) その管理者として、Mac の [GitHub CLI (`gh`)](https://cli.github.com/) にログインしていること (`gh auth login`)。
-  init が設定リポジトリを作り、`pochi.yaml` を書くのに使います。無くても導入できます (設定リポジトリを手で作る流れになります)
+- [GitHub CLI (`gh`)](https://cli.github.com/) は、前もって入れなくてかまいません。setup の標準環境の段が、ジョブの道具として入れます。
+  入れられないと (Homebrew の持ち主が別の人・`brew install gh` の失敗)、標準環境の段で止まり、初期設定へは進みません。表示された操作で入れてからやり直します
+- (推奨) その管理者として、`gh` にログインしていること (`gh auth login`)。ログインは任意で、init が設定リポジトリを作り、`pochi.yaml` を書くのに使います。
+  ログインしていなくても導入できます (設定リポジトリを手で用意する流れになります。[設定リポジトリ](#設定リポジトリ))。ログインせずに始めても、gh が入ったあとで `gh auth login` してから setup をやり直せば、init が作ります
 
 ## 1. pochi を用意する
 
@@ -32,15 +35,18 @@ curl -fsSL -o pochi-setup.sh https://github.com/shinyaoguri/pochi/releases/lates
 
 リリースに添付した取得用スクリプト `setup.sh` が、次を順に行います ([ADR-0039](../decisions/0039-setup-as-single-entry.md))。
 
-1. Apple シリコンの Mac であることを確かめます。macOS 以外や Intel の Mac では、何も取らずに止まります
+1. macOS 13 以上の Apple シリコンの Mac であることを確かめます。macOS 以外・Intel の Mac・それより古い macOS では、何も取らずに止まります
 2. `setup.sh` と同じリリースの `pochi-macos-arm64.tar.gz` と `SHA256SUMS` を一時ディレクトリに取り、チェックサムを照合します。
    取れない・合わないときは、何も置かずに止まります
-3. 取り出した pochi で `sudo pochi setup --org <org> --version <その版>` を行います (管理者のパスワードを聞かれます)。
+3. 取り出した pochi で `sudo pochi setup --org <org> --version <その版>` を行います。`sudo` は、いまログインしているアカウントのパスワードを聞きます。
+   `sudo` で認証できなければ (このアカウントで `sudo` を使えない・パスワードの誤り・パスワードを聞く端末が無い)、`sudo` のエラーと終了コードのまま、
+   次にすることを示して止まります (何も置きません)。
    ここからの進み方と表示は「2. セットアップする」と同じです。終わると一時ディレクトリは消えます
 
 `sh pochi-setup.sh` のあとに書いた引数は、そのまま `pochi setup` に渡ります (`--app-id`・`--key` なども同じ。`pochi setup --help`)。
-1 行の終了コードは、取れなかったときは `curl` の、取れたあとは `setup.sh` (照合のあとは `pochi setup`) のものです。
-途中で止まったときは、表示に従って直してから、同じ 1 行か `sudo pochi setup` (置く段まで済んでいれば) をやり直します。
+1 行の終了コードは、取れなかったときは `curl` の、取れたあとは `setup.sh` のもの (`sudo` で認証できなければ `sudo` の、認証のあとは `pochi setup` のもの) です。
+途中で止まったときは、表示に従って直してから、同じ 1 行をやり直します。置く段まで済んでいれば、表示された `sudo pochi setup` のコマンドでも続きから進みます
+(初期設定が済むまでは organization も選んだものも残っていないので、表示には `--org` などの元の引数が付きます)。
 取った `pochi-setup.sh` は、終わったら消してかまいません (やり直すときは同じ 1 行が取り直します)。
 
 特定の版を入れるときは、URL の `latest/download` を `download/v0.4.0` の形に替えます。`setup.sh` は自分と同じリリースの版だけを取ります。
@@ -170,7 +176,8 @@ Homebrew (`/opt/homebrew/bin`) や `go install` で入れた pochi では、初�
 
 ### 設定リポジトリ
 
-管理者が `gh` にログインしていれば、初期設定の段 (init) は sudo した管理者の認証 (`gh auth token`) を使って、次を行います。
+`gh` 本体は標準環境の段が入れるので、初期設定の段 (init) に進んだときには入っています。
+そのうえで管理者が `gh` にログインしていれば、init は sudo した管理者の認証 (`gh auth token`) を使って、次を行います。
 認証は init の間だけ使い、どこにも保存しません。
 
 1. App を作る前に、organization に private な設定リポジトリ (既定の名前は `pochi-config-<マシン ID>`) を、
@@ -179,8 +186,20 @@ Homebrew (`/opt/homebrew/bin`) や `go install` で入れた pochi では、初�
    既にこの Mac の設定になっていれば書かず、別のマシンの設定なら書き換えません
 3. App を "Only select repositories" でインストールしていれば、設定リポジトリをインストール先に入れます
 
-`gh` が無い・ログインしていない・organization にリポジトリを作る権限が無いときは、その理由を表示して、作り方を表示する流れに戻ります。
-表示に従ってブラウザで作り、表示された `pochi.yaml` を置き、App のインストール先に足すと、そのまま続きから進みます。
+`gh` にログインしていない (単独の `pochi init` で gh が無いときも)・作れなかったときは、その理由を表示して、作り方を表示する流れに戻ります。
+作れなかった理由は、GitHub の応答 (403 など) だけでは 1 つに決まりません。organization でリポジトリを作る権限が無い・gh のトークンの scope が足りない・
+organization の SAML SSO でトークンが承認されていない、などの候補が表示されるので、直せるものがあれば直してやり直します。
+
+自分で作れるときは、表示に従ってブラウザで作り、表示された `pochi.yaml` を置き、App のインストール先に足します。
+自分で作れないときは、organization の owner など作れる人に、表示された次の内容を頼みます。トークンや秘密鍵を渡す必要はありません。
+
+- organization と、リポジトリの名前 (private。template から作ってよい)
+- 見るブランチと、その直下に置く `pochi.yaml` (表示された内容)
+- App のインストール先にそのリポジトリを足すこと (表示されたインストールの設定画面)
+
+init は、用意されるのを `--timeout` (既定 15 分) まで、10 秒ごとに確かめながら待ちます。待っている間に用意されれば、そのまま続きから進みます。
+時間切れや Ctrl-C で止まったときは、用意してから (頼んだときは用意されてから) 同じコマンドをやり直すと、済んだ段は飛ばして続きから進みます。
+`--timeout` は、setup の最後の確認で待つ時間 (`--verify-timeout`) とは別です。
 
 同じ名前のリポジトリがあるのに管理者の認証で読めないときは、init は止まります。アクセス権を確かめるか、`--config-repo <名前>` で別の名前を指してやり直してください。
 
@@ -193,7 +212,7 @@ App のインストール画面では、"All repositories" でなく **"Only sel
 
 設定リポジトリを手で作る流れになったときは、作ったあとで、init が表示するインストールの設定画面
 (`https://github.com/organizations/<org>/settings/installations/<番号>`) で、インストール先に足してください。
-足すまで、init は設定リポジトリを読めずに待ち続けます。足せば、そのまま続きから進みます。
+足すまで、init は設定リポジトリを読めずに待ちます (`--timeout` まで)。待っている間に足せば、そのまま続きから進みます。
 
 App の権限 (Contents: read・Actions: read) は、インストールしたすべてのリポジトリに効きます。秘密鍵はこの Mac のエージェント (`_pochi`) だけが読め、
 ジョブ (`_pochirunner`) からは読めませんが ([ADR-0036](../decisions/0036-separate-runner-user.md))、鍵が漏れたときに読まれる範囲を狭めるため、要るものだけにします。
@@ -264,7 +283,8 @@ setup の段は、それぞれ単独のコマンドとしても使えます。�
 
 - `sudo ./pochi install`: 置く段だけ (`pochi install --help`)
 - `sudo pochi setup --dry-run`: 標準環境の段で何を入れるかを確かめる (何も変えない)
-- `sudo pochi init --org <org>`: 初期設定の段だけ。`/usr/local/bin/pochi` で実行します (`pochi init --help`)
+- `sudo pochi init --org <org>`: 初期設定の段だけ。`/usr/local/bin/pochi` で実行します (`pochi init --help`)。
+  標準環境の段を通らないので、gh を入れません。gh が無い・ログインしていないときは、設定リポジトリを手で用意する流れになります
 - `sudo -u _pochi pochi setup`: 確かめる段だけ
 
 ## 取り除く

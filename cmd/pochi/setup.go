@@ -13,6 +13,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,6 +36,8 @@ type setupDeps struct {
 	hostSupported bool
 	euid          int
 	username      func() (string, error)
+	// admin は、sudo を付けずに打たれたときの案内に使う、管理者グループへの所属 (sudo_hint.go)。
+	admin adminCheck
 	// hostname は、マシン ID の既定を作るホスト名を返す (init の同名のものと同じ)。
 	hostname func() (string, error)
 	// executable は、いま動いている pochi の場所を返す (計画だけを見せるときに、init をこれで起こす)。
@@ -71,6 +74,7 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 		goarch:        runtime.GOARCH,
 		hostSupported: host.Supported,
 		euid:          os.Geteuid(),
+		admin:         currentAdmin,
 		username: func() (string, error) {
 			u, err := user.Current()
 			if err != nil {
@@ -288,12 +292,12 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 	// 適用する版がいまの版と違えば、その版を取って引き継ぐ (docs/decisions/0039)
 	if done, code := setupFetch(ctx, deps.fetch, setupFetchRequest{
 		pin: *pin, allowDowngrade: *allowDowngrade, apply: !*dryRun && deps.euid == 0, dryRun: *dryRun,
-		initialized: initialized, flags: flags,
+		initialized: initialized, flags: flags, admin: deps.admin,
 	}, stdout, stderr); done {
 		return code
 	}
 
-	envReq := envRequest{tools: tools, cltTimeout: *cltTimeout}
+	envReq := envRequest{tools: tools, cltTimeout: *cltTimeout, resume: resumeCommand(flags, initialized)}
 	if *dryRun || deps.euid != 0 {
 		envReq.plan = true
 		return setupPlan(ctx, deps, setupPlanRequest{initArgs: initArgs, target: target, appName: appName, env: envReq, dryRun: *dryRun}, stdout, stderr)
@@ -356,6 +360,30 @@ pochi setup: ランナーがジョブを受け取れる環境か確かめられ�
   これからの変更:    設定リポジトリの pochi.yaml を PR で直す
 `)
 	return exitOK
+}
+
+// resumeCommand は、標準環境の段で止まったときに案内する、やり直しのコマンドを返す (#179)。
+// 初期設定の前は、organization も選んだもの (--tools・--id など) もまだどこにも残っていないので、受け取ったフラグを
+// (--dry-run を除いて) そのまま付ける。導入済みなら、organization と init のフラグはマシン側の設定から読めるので落とし、
+// まだ残っていない setup 自身のフラグ (--tools は初期設定の段のあとで残す) だけを付ける。
+// 引数を見せるのは、この案内が要るときだけ (ほかの表示には出さない)。
+func resumeCommand(flags *flag.FlagSet, initialized bool) string {
+	parts := []string{"sudo pochi setup"}
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "dry-run" || (initialized && (f.Name == "org" || slices.Contains(setupInitFlags, f.Name))) {
+			return
+		}
+		parts = append(parts, shellQuote("--"+f.Name+"="+f.Value.String()))
+	})
+	return strings.Join(parts, " ")
+}
+
+// shellQuote は、s をシェルにそのまま貼れる形にする (安全な文字だけなら、そのまま)。
+func shellQuote(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_=.,/:@+") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // checkInitArgs は、init に渡す引数 (init の後ろ) を、init と同じ関数 (parseInitArgs・initTarget) で確かめ、
@@ -468,7 +496,7 @@ func setupPlan(ctx context.Context, deps setupDeps, req setupPlanRequest, stdout
 	if req.dryRun {
 		return exitOK
 	}
-	fmt.Fprintln(stderr, "\npochi setup: 管理者権限が要るので何も実行していません。上の内容でよければ sudo を付けて実行し直してください")
+	printNeedRoot(stderr, "pochi setup", "上の内容", deps.admin)
 	return exitError
 }
 

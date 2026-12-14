@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"slices"
@@ -494,5 +495,58 @@ func TestCLTCancelStopsPromptly(t *testing.T) {
 	}
 	if waited := f.now.Sub(start); waited > cltPoll {
 		t.Errorf("閉じられてから %s 待った (%s で止まるはず)", waited, cltPoll)
+	}
+}
+
+// 止まったときの案内は、呼ぶ側が渡したやり直しのコマンド (Resume) を使う。初期設定の前は、そこに --org などの
+// 元の引数が付いている (#179)。渡されなければ sudo pochi setup。
+func TestIncompleteNextUsesResume(t *testing.T) {
+	const resume = "sudo pochi setup --org=mylab --tools=ffmpeg"
+	tests := []struct {
+		name  string
+		prep  func(f *fakeMachine)
+		admin Admin
+	}{
+		{"GUI に管理者がいない", func(f *fakeMachine) { f.owners["/dev/console"] = "bob" }, alice},
+		{"画面を閉じられた", func(f *fakeMachine) { f.installer = []bool{true, false} }, alice},
+		{"時間切れ", func(f *fakeMachine) { f.installer = []bool{true} }, alice},
+		{"途中で止めた", func(f *fakeMachine) {
+			f.installer = []bool{true}
+			f.sleepErr = context.Canceled
+		}, alice},
+		{"SUDO_USER が無い", nil, Admin{}},
+		{"Homebrew の持ち主が別の人", func(f *fakeMachine) {
+			f.installed()
+			delete(f.files, "/opt/homebrew/bin/gh")
+			f.owners["/opt/homebrew/bin/brew"] = "bob"
+		}, alice},
+	}
+	for _, tt := range tests {
+		for _, given := range []string{resume, ""} {
+			t.Run(fmt.Sprintf("%s/%q", tt.name, given), func(t *testing.T) {
+				f := newFake()
+				if tt.prep != nil {
+					tt.prep(f)
+				}
+				s, _ := newSetup(f)
+				s.Resume = given
+				inc, ok := IsIncomplete(run(t, s, tt.admin))
+				if !ok {
+					t.Fatal("*Incomplete を期待")
+				}
+				next := strings.Join(inc.Next, "\n")
+				want := given
+				if want == "" {
+					want = "sudo pochi setup"
+				}
+				if !strings.Contains(next, want) {
+					t.Errorf("次にすることに %q が無い:\n%s", want, next)
+				}
+				// 案内するコマンドは、どれも渡したもの (引数を落とした sudo pochi setup を混ぜない)
+				if given != "" && strings.Count(next, "sudo pochi setup") != strings.Count(next, given) {
+					t.Errorf("引数の無い sudo pochi setup を案内した:\n%s", next)
+				}
+			})
+		}
 	}
 }

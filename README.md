@@ -12,8 +12,9 @@ Mac ごとに次の 2 つを organization に用意します。
 
 - **GitHub App** — その Mac のエージェントが、ランナーを登録し、設定リポジトリとジョブの情報を読むためのもの。`pochi setup` がブラウザで作ります
 - **設定リポジトリ** — その Mac のランナーの構成 (`pochi.yaml`) とキャラクター (`display/`) の正本。
-  管理者が Mac の `gh` にログインしていれば、`pochi setup` が [pochi-config-template](https://github.com/shinyaoguri/pochi-config-template) から作り、
-  その Mac の `pochi.yaml` を書きます。`gh` が使えないときは、`pochi setup` が作り方を表示します
+  `gh` 本体は `pochi setup` がジョブの道具として入れます (前もって入れなくてよい)。管理者が Mac の `gh` にログインしていれば、
+  `pochi setup` が [pochi-config-template](https://github.com/shinyaoguri/pochi-config-template) から作り、その Mac の `pochi.yaml` を書きます。
+  ログインしていないか作れないときは、`pochi setup` が作り方と、作れる人に頼む内容を表示します
 
 対象は Apple シリコン (M1 以上) の Mac です。どの Mac も同じ手順で、ほかの Mac とは独立して管理します。
 
@@ -21,6 +22,8 @@ Mac ごとに次の 2 つを organization に用意します。
 
 **公開中の版を入れるときは、[最新のリリース](https://github.com/shinyaoguri/pochi/releases/latest) のノートのリンクから、その版のタグの手順に従います。**
 このリポジトリの `docs/` は main の版で、次のリリースに合わせて書き換わるため、配布物の名前などが公開中の版と違うことがあります。
+
+ランナーにする Mac で `sudo` を使えるアカウント (macOS の管理者) が要ります。使えないときは、その Mac の管理者に導入を依頼します。
 
 1. ランナーにする Mac で、次の 1 行を実行する。配布物を取ってチェックサムを確かめ、`pochi setup` で pochi を置き、GitHub App の作成、設定リポジトリの用意、
    ランナーの登録とサービス化を行い、ランナーが GitHub に接続したことまで確かめます。途中で止まっても、同じコマンドで続きから進みます。

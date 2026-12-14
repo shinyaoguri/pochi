@@ -147,6 +147,11 @@ func TestCreateErrors(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "admin access") {
 		t.Errorf("403: %v, want GitHub の message を含む誤り", err)
 	}
+	// 呼ぶ側が状態で見分けられる (init が、決めつけずに原因の候補を並べるのに使う)
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != 403 || apiErr.Op != "リポジトリを作る" || !strings.Contains(apiErr.Message, "admin access") {
+		t.Errorf("403 の誤り = %#v", err)
+	}
 	f.on("POST /orgs/mylab/repos", reply{201, `{"id":9,"private":false}`})
 	if _, err := c.Create(context.Background(), "mylab", "x", ""); err == nil {
 		t.Error("private でないリポジトリを受け入れた")
