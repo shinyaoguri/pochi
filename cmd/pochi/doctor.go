@@ -9,11 +9,15 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"time"
 
 	"github.com/shinyaoguri/pochi/internal/doctor"
+	"github.com/shinyaoguri/pochi/internal/ghauth"
+	"github.com/shinyaoguri/pochi/internal/machine"
 	"github.com/shinyaoguri/pochi/internal/protocol"
+	"github.com/shinyaoguri/pochi/internal/runner"
 	"github.com/shinyaoguri/pochi/internal/service"
 )
 
@@ -40,10 +44,11 @@ const doctorUsage = `pochi doctor — この Mac の設定の抜けを調べる
   pochi doctor
   pochi doctor --workflows [--this-mac] [<リポジトリ>]
 
-FileVault・共有サービス・ファイアウォール・pochi の置き場と秘密鍵の権限・エージェントに許した sudo・ランナーの版・設定で選んだ pochi の版を調べる。
+FileVault・共有サービス・ファイアウォール・pochi の置き場と秘密鍵の権限・エージェントに許した sudo・ランナーの版・設定で選んだ pochi の版・runner group の利用範囲を調べる。
 調べるだけで、何も変えない。警告があっても終了コードは 0。
 
 管理者権限が要る項目は「調べられない」と出る。すべて調べるには sudo pochi doctor を実行する。
+runner group の利用範囲は GitHub App の秘密鍵で問い合わせるので、sudo -u _pochi pochi doctor でだけ調べられる。
 
 --workflows を付けると、この Mac ではなく、リポジトリ (既定はいまのディレクトリ) の .github/workflows を
 pochi のランナーへ移す前に静的に診断する。ランナーの標準環境に照らした見込みで、ワークフローもスクリプトも実行しない。
@@ -59,7 +64,22 @@ func newDoctor(layout service.Layout) *doctor.Checker {
 	c := doctor.New(layout)
 	c.Version = version
 	c.Update = agentUpdateAt("http://" + defaultListen + "/v1/state")
+	c.OpenGitHub = doctorGitHub(layout, "")
 	return c
+}
+
+// doctorGitHub は、runner group の利用範囲の項目 (docs/decisions/0050) が organization を読む口を開く関数を返す。
+// トークンの取得元はエージェントと同じ machineTokens で作る。秘密鍵は所有者 (エージェントのユーザー) しか使えないので、
+// ほかのユーザーでは誤りになり、項目は「調べられない」になる。apiBaseURL は空なら GitHub。
+func doctorGitHub(layout service.Layout, apiBaseURL string) func(ctx context.Context, m machine.Machine) (doctor.GitHub, error) {
+	keyPath := filepath.Join(layout.SecretsDir, filepath.Base(ghauth.DefaultPrivateKeyPath))
+	return func(ctx context.Context, m machine.Machine) (doctor.GitHub, error) {
+		tokens, _, err := machineTokens(ctx, m, keyPath, apiBaseURL)
+		if err != nil {
+			return nil, err
+		}
+		return &runner.Manager{Layout: layout, Tokens: tokens, APIBaseURL: apiBaseURL}, nil
+	}
 }
 
 // agentUpdateAt は、url の状態の配信を読み、agent.update を返す関数を作る。古いエージェント (agent か update が無い) なら nil。

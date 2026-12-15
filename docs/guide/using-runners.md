@@ -15,6 +15,13 @@ organization のリポジトリのジョブをこの Mac で流すまでの手�
 
 どちらでも、**"Allow public repositories" はオフのままにします** (既定でオフ)。public リポジトリでは、外の人が fork から出した PR が、この Mac でコードを動かせるためです。
 
+`sudo pochi setup` は、ランナーを登録する前に、使う group ごとに範囲 (すべてのリポジトリ・公開でないリポジトリすべて・選んだリポジトリ N 件)・公開リポジトリを許すか・
+ワークフローの制限と、その group の設定の画面の URL を表示します。公開リポジトリを許す group と、選んだリポジトリが 0 件の group は「警告:」と出ますが、登録は止めません。
+運用中に group の設定が変わったときは、`pochi doctor` の「runner group の利用範囲」(id は `runner-group-access`) が警告します ([doctor.md](doctor.md)・[ADR-0050](../decisions/0050-runner-group-access.md))。
+
+**同じ Mac のランナーは、group が違っても、ジョブを同じユーザー (`_pochirunner`) で動かします** ([ADR-0036](../decisions/0036-separate-runner-user.md))。
+group を分けても、同じ Mac のジョブどうしは隔てられないので、1 台の Mac には互いに信頼できるリポジトリのジョブだけを流します。
+
 `group` を変えると、エージェントがランナーを作り直します (実行中のジョブが終わって idle になるのを待ってから。[config-repo.md](../design/config-repo.md))。
 
 ## 2. ワークフローから使う

@@ -45,6 +45,8 @@ type Registration struct {
 	Status string
 	// Busy はジョブを実行中か。
 	Busy bool
+	// GroupID は、ランナーが入っている runner group の id (runner_group_id)。応答に無ければ 0 (docs/decisions/0050)。
+	GroupID int64
 }
 
 // Online は、GitHub に接続しているか (ジョブ中でもよい)。
@@ -123,6 +125,8 @@ func (m *Manager) runnersPage(ctx context.Context, org, pageURL string) (total i
 			Name   string `json:"name"`
 			Status string `json:"status"`
 			Busy   bool   `json:"busy"`
+			// 文書では省略しうる値。無ければ 0 のまま
+			GroupID int64 `json:"runner_group_id"`
 		} `json:"runners"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
@@ -133,7 +137,7 @@ func (m *Manager) runnersPage(ctx context.Context, org, pageURL string) (total i
 		return fail(errors.New("応答に runners が無い"))
 	}
 	for _, r := range out.Runners {
-		list = append(list, Registration{Name: r.Name, Status: r.Status, Busy: r.Busy})
+		list = append(list, Registration{Name: r.Name, Status: r.Status, Busy: r.Busy, GroupID: r.GroupID})
 	}
 	return out.TotalCount, list, nil
 }

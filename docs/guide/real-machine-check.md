@@ -82,6 +82,9 @@ GUI に管理者としてログインし、その画面のターミナルから 
 - [ ] ランナーが 1 つ登録される。`_pochi` の段から `sudo -n -u _pochirunner /usr/local/bin/pochi runner-user add` に切り替え、
   `_pochirunner` の環境 (ログインシェルが `/usr/bin/false`・`HOME` がそのランナーの作業領域 `/var/pochi/jobs/<マシン ID>-1/home`) で `config.sh` が登録を終える `[0020]`・`[0036]`・`[0040]`
 - [ ] organization の Settings > Actions > Runners で、`<マシン ID>-1` がオンラインになる `[0020]`
+- [ ] ランナーを登録する前に、`pochi.yaml` の group ごとに範囲・公開リポジトリの許可・ワークフローの制限・画面の URL と、
+  同じ Mac のランナーが `_pochirunner` を共有することが表示される。URL がその group の設定の画面を開く。リポジトリの名前は出ない `[0050]`
+- [ ] 試験用の group で "Allow public repositories" をオンにしてから `sudo pochi setup` を打つと、「警告:」が出て、登録はそのまま進む (確かめたら戻す) `[0050]`
 
 ## 3. 置き場とログ
 
@@ -111,13 +114,20 @@ sudo pochi doctor
 sudo -u _pochi /usr/local/bin/pochi doctor
 ```
 
-- [ ] root では、fork からの PR の承認設定のほかに「調べられない」が無い。表示された organization の URL が、その設定の画面を開く `[0032]`
-- [ ] `_pochi` では、それに加えて sudo の項目だけが「調べられない」になる。ほかの結果は root と同じ `[0032]`
+- [ ] root では、fork からの PR の承認設定と runner group の利用範囲のほかに「調べられない」が無い。表示された organization の URL が、その設定の画面を開く `[0032]`・`[0050]`
+- [ ] `_pochi` では、runner group の利用範囲が調べられ、代わりに sudo の項目が「調べられない」になる。ほかの結果は root と同じ `[0032]`・`[0050]`
 - [ ] 置き場の権限の項目が「問題なし」(`_pochi` が `_pochirunner` のグループに入っていることも見ている) `[0036]`
 - [ ] システム設定でリモートログイン・画面共有・リモートマネジメントを 1 つずつオンにすると警告になり、戻すと消える `[0032]`
 - [ ] ファイアウォールの「すべての受信接続をブロック」をオンにしても、有効と出る `[0032]`
 - [ ] 何日か動かして自分で更新したランナーの `bin` が、`bin.<版>` へのリンクになっている
   (`sudo ls -l /var/pochi/runners/<マシン ID>-1`)。ランナーの版の項目が、その版で判断している `[0032]`
+- [ ] `_pochi` の runner group の利用範囲が、エラーではなく group の範囲を表示する (write 権限のインストールトークンで runner group の read API が 200 を返す)。
+  organization の画面で、ランナーの group の Repository access と "Allow public repositories" を変えると、次の結果が変わる:
+  公開リポジトリを許す → 警告、選んだリポジトリを 0 件にする → 警告、選んだリポジトリだけ → 問題なし (件数が画面と合う。App のインストール先に無いリポジトリも数える) `[0050]`
+- [ ] ランナーを GitHub の画面で別の group に移すと、`pochi.yaml` の `group` が `Default` のままでも、移した先の group で判断する
+  (`runner_group_id` が応答に付いている。付いていなければ名前で引き、元の group のまま判断する) `[0050]`
+- [ ] (Free プランの organization があれば) `Default` が「すべてのリポジトリ」か「公開でないリポジトリすべて」として問題なしになる。
+  (enterprise の organization があれば) 継承した group に「(enterprise から継承)」が付く `[0050]`
 
 ## 4. 状態の配信
 
@@ -370,6 +380,8 @@ jobs:
 - [ ] `labels` を変えると、ランナーが作り直されて新しいラベルで登録される `[0024]`
 - [ ] `count` を 2 → 1 にすると、1 つが登録を解除されて消える。ジョブを実行中のランナーは消さない (ジョブを流しながら減らす) `[0024]`
 - [ ] `pochi.yaml` の `id` を別の値にすると、`sync.status` が `error` になり、直前の設定のままランナーが残る。直すと `ok` に戻る (#55)
+- [ ] `group` を公開リポジトリを許す group に変えると、作り直されたランナーは範囲を表示せずに登録される。エージェントを起こし直すと
+  (か、次の 1 日 1 回の検査で)、snapshot の `doctor.warnings` に `runner-group-access` が入る `[0050]`
 - [ ] organization の設定で App をアンインストールすると `sync.status` が `error` になり、入れ直す (設定リポジトリも選ぶ) と、
   エージェントを起こし直さずに `ok` に戻る (#62)
 - [ ] sudoers の規則が、決めた形だけを許す `[0024]`・`[0025]`。次の 1 つ目は 0 で、2 つ目と 3 つ目は 0 以外で終わる (`echo $?`)

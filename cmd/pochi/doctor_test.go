@@ -3,7 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +15,11 @@ import (
 	"time"
 
 	"github.com/shinyaoguri/pochi/internal/doctor"
+	"github.com/shinyaoguri/pochi/internal/ghauth"
+	"github.com/shinyaoguri/pochi/internal/machine"
 	"github.com/shinyaoguri/pochi/internal/protocol"
+	"github.com/shinyaoguri/pochi/internal/runner"
+	"github.com/shinyaoguri/pochi/internal/service"
 )
 
 func TestDoctor(t *testing.T) {
@@ -322,5 +330,62 @@ func TestAgentUpdateAt(t *testing.T) {
 	}
 	if _, err := agentUpdateAt(srv.URL + "/v1/other")(context.Background()); err == nil {
 		t.Error("読めない配信で誤りにならない")
+	}
+}
+
+// runner group の利用範囲の項目は、エージェントと同じ machineTokens でトークンを取り、マシン側の設定の organization を読む (#250)。
+func TestDoctorGitHub(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		switch r.URL.Path {
+		case "/orgs/mylab/installation":
+			fmt.Fprint(w, `{"id":777,"app_id":123456,"account":{"login":"mylab"}}`)
+		case "/app/installations/777/access_tokens":
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprintf(w, `{"token":"ghs_dummy","expires_at":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+		case "/orgs/mylab/actions/runners":
+			if r.Header.Get("Authorization") != "Bearer ghs_dummy" {
+				t.Errorf("インストールトークンで呼んでいない")
+			}
+			fmt.Fprint(w, `{"total_count":1,"runners":[{"id":1,"name":"mac-mini-1","runner_group_id":3}]}`)
+		case "/orgs/mylab/actions/runner-groups":
+			fmt.Fprint(w, `{"total_count":1,"runner_groups":[{"id":3,"name":"lab","visibility":"selected"}]}`)
+		case "/orgs/mylab/actions/runner-groups/3/repositories":
+			fmt.Fprint(w, `{"total_count":2,"repositories":[{"name":"a"}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	layout := service.DefaultLayout()
+	layout.SecretsDir = t.TempDir()
+	if err := ghauth.SavePrivateKey(filepath.Join(layout.SecretsDir, "app-private-key.pem"), []byte(testPEM())); err != nil {
+		t.Fatal(err)
+	}
+	m := machine.Machine{ID: "mac-mini", Org: "mylab", AppID: testApp.ID}
+	gh, err := doctorGitHub(layout, srv.URL)(context.Background(), m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	regs, err := gh.Registered(context.Background(), m.Org)
+	if err != nil || len(regs) != 1 || regs[0].GroupID != 3 {
+		t.Fatalf("Registered = %+v, %v", regs, err)
+	}
+	uses, err := gh.UsedGroups(context.Background(), m.Org, []runner.GroupRef{{ID: 3}})
+	if err != nil || len(uses) != 1 || uses[0].Group.Access() != runner.AccessSelected || uses[0].Group.Repositories != 2 {
+		t.Errorf("UsedGroups = %+v, %v", uses, err)
+	}
+
+	// 鍵が無ければ、GitHub へ行かずに止まる (doctor は「初期設定のあとで」と案内する)
+	paths = nil
+	layout.SecretsDir = t.TempDir()
+	if _, err := doctorGitHub(layout, srv.URL)(context.Background(), m); !errors.Is(err, fs.ErrNotExist) || len(paths) != 0 {
+		t.Errorf("鍵が無いときの誤り = %v (問い合わせ %q)", err, paths)
+	}
+	// pochi doctor は、この口を付けて検査する
+	if newDoctor(layout).OpenGitHub == nil {
+		t.Error("pochi doctor が runner group を調べる口を持たない")
 	}
 }

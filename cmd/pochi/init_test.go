@@ -35,6 +35,27 @@ type fakeInitGitHub struct {
 	added   []runner.Spec
 	failAdd int // 0 でなければ、その回数目の AddRunner を失敗させる
 	closed  int
+	// groups は RunnerGroups が返す結果 (nil なら、refs をどれも Default と同じ全 private の group として返す)。
+	// groupsErr はその誤り。groupRefs は渡された refs。
+	groups    []runner.GroupUse
+	groupsErr error
+	groupRefs []runner.GroupRef
+}
+
+func (g *fakeInitGitHub) RunnerGroups(_ context.Context, refs []runner.GroupRef) ([]runner.GroupUse, error) {
+	g.groupRefs = refs
+	if g.groupsErr != nil {
+		return nil, g.groupsErr
+	}
+	if g.groups != nil {
+		return g.groups, nil
+	}
+	uses := make([]runner.GroupUse, len(refs))
+	for i, ref := range refs {
+		uses[i] = runner.GroupUse{Ref: ref, Found: true,
+			Group: runner.Group{ID: int64(i + 1), Name: ref.Name, Visibility: "all", Repositories: -1}}
+	}
+	return uses, nil
 }
 
 func (g *fakeInitGitHub) InstallationID() int64 { return 777 }
@@ -1089,6 +1110,102 @@ func TestInitResumeAfterRunnerFailure(t *testing.T) {
 	}
 }
 
+// 最初の登録の前に、使う runner group ごとに利用範囲を見せる。公開許可は警告して、確かめられなくても、登録は止めない (#250)。
+func TestInitShowsRunnerGroups(t *testing.T) {
+	groupsConfig := func() (*config.Config, error) {
+		cfg, _ := goodConfig()
+		cfg.Runners = []config.Runner{
+			{Scope: "org:mylab", Group: "Default", Count: 1},
+			{Scope: "org:mylab", Group: "default", Labels: []string{"gpu"}, Count: 1}, // 同じ group は 1 度だけ引く
+			{Scope: "org:mylab", Group: "lab", Count: 1},
+			{Scope: "org:elsewhere", Group: "other", Count: 1}, // ほかの organization の group は引かない
+		}
+		return cfg, nil
+	}
+	tests := []struct {
+		name    string
+		groups  []runner.GroupUse
+		err     error
+		want    []string
+		notWant []string
+	}{
+		{"全 private と限定", []runner.GroupUse{
+			{Ref: runner.GroupRef{Name: "Default"}, Found: true, Group: runner.Group{ID: 1, Name: "Default", Visibility: "all", Repositories: -1}},
+			{Ref: runner.GroupRef{Name: "lab"}, Found: true, Group: runner.Group{ID: 4, Name: "lab", Visibility: "selected", Repositories: 2,
+				RestrictedToWorkflows: true, SelectedWorkflows: 1}},
+		}, nil, []string{
+			"Default: すべてのリポジトリ・公開リポジトリを許さない・ワークフローの制限なし",
+			"確かめる画面: https://github.com/organizations/mylab/settings/actions/runner-groups/1",
+			"公開でないリポジトリなら、どれからでもジョブが来ます",
+			"lab: 選んだリポジトリ 2 件・公開リポジトリを許さない・ワークフローを 1 件に限る",
+			"runner-groups/4",
+			"同じユーザー (_pochirunner)",
+		}, []string{"警告"}},
+		{"公開許可と対象なし", []runner.GroupUse{
+			{Ref: runner.GroupRef{Name: "Default"}, Found: true, Group: runner.Group{ID: 1, Name: "Default", Visibility: "all",
+				AllowsPublicRepositories: true, Repositories: -1}},
+			{Ref: runner.GroupRef{Name: "lab"}, Found: true, Group: runner.Group{ID: 4, Name: "lab", Visibility: "selected", Repositories: 0}},
+		}, nil, []string{
+			"警告: 公開リポジトリのジョブも受け取ります", "Allow public repositories をオフ",
+			"警告: 選んだリポジトリが 0 件なので、ジョブが来ません",
+			"同じユーザー (_pochirunner)",
+		}, nil},
+		{"知らない範囲と見つからない group", []runner.GroupUse{
+			{Ref: runner.GroupRef{Name: "Default"}, Found: true, Group: runner.Group{ID: 1, Name: "Default", Visibility: "internal", Repositories: -1}},
+			{Ref: runner.GroupRef{Name: "lab"}},
+		}, nil, []string{
+			"範囲を読めません",
+			"runner group lab が mylab に見つからないので、確かめられません",
+			"https://github.com/organizations/mylab/settings/actions/runner-groups\n",
+		}, []string{"警告"}},
+		{"権限不足", nil, fmt.Errorf("runner: mylab の runner group の一覧を取得できない: %w: 403 Forbidden", runner.ErrGroupsForbidden), []string{
+			"確かめられません (runner: mylab の runner group の一覧を取得できない", "403 Forbidden",
+			"登録は続けます。次の画面で確かめてください: https://github.com/organizations/mylab/settings/actions/runner-groups\n",
+			"同じユーザー (_pochirunner)",
+		}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newInitFixture(t)
+			f.gh.sync = []func() (*config.Config, error){groupsConfig}
+			f.gh.groups, f.gh.groupsErr = tt.groups, tt.err
+			code, out, errOut := f.run("--org", "mylab")
+			if code != exitOK {
+				t.Fatalf("終了コード = %d (stderr: %s)\n%s", code, errOut, out)
+			}
+			checkAll(t, "stdout", out, tt.want...)
+			for _, w := range tt.notWant {
+				if strings.Contains(out, w) {
+					t.Errorf("stdout に %q が出ている:\n%s", w, out)
+				}
+			}
+			if want := []runner.GroupRef{{Name: "Default"}, {Name: "lab"}}; !slices.Equal(f.gh.groupRefs, want) {
+				t.Errorf("引いた group = %+v, want %+v", f.gh.groupRefs, want)
+			}
+			// 範囲を見せてから登録する。警告があっても、確かめられなくても、登録は止めない
+			shown := strings.Index(out, "5. この Mac にジョブを送れるリポジトリの範囲")
+			added := strings.Index(out, "5. ランナーを導入して登録します")
+			if shown < 0 || added < shown {
+				t.Errorf("範囲を見せる前に登録した:\n%s", out)
+			}
+			if len(f.gh.added) != 3 {
+				t.Errorf("AddRunner = %+v", f.gh.added)
+			}
+		})
+	}
+
+	// この organization に登録するランナーが無ければ、問い合わせない
+	f := newInitFixture(t)
+	f.gh.sync = []func() (*config.Config, error){func() (*config.Config, error) {
+		cfg, _ := goodConfig()
+		cfg.Runners = nil
+		return cfg, nil
+	}}
+	if code, out, _ := f.run("--org", "mylab"); code != exitOK || f.gh.groupRefs != nil || strings.Contains(out, "runner group") {
+		t.Errorf("終了コード = %d、引いた group = %+v\n%s", code, f.gh.groupRefs, out)
+	}
+}
+
 // 登録の途中で止まった作りかけのランナーは、起動しない。
 func TestInitSkipsIncompleteRunner(t *testing.T) {
 	f := newInitFixture(t)
@@ -1447,6 +1564,8 @@ func TestOpenInitGitHub(t *testing.T) {
 			fmt.Fprintf(w, `{"token":"ghs_dummy","expires_at":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
 		case "/orgs/mylab/actions/runners":
 			fmt.Fprint(w, `{"total_count":1,"runners":[{"id":1,"name":"mac-mini-1"}]}`)
+		case "/orgs/mylab/actions/runner-groups":
+			fmt.Fprint(w, `{"total_count":1,"runner_groups":[{"id":1,"name":"Default","visibility":"all","default":true}]}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -1470,6 +1589,11 @@ func TestOpenInitGitHub(t *testing.T) {
 	names, err := gh.RunnerNames(context.Background())
 	if err != nil || len(names) != 1 || names[0] != "mac-mini-1" {
 		t.Errorf("RunnerNames = %v, %v", names, err)
+	}
+	// runner group も同じトークンで、マシン側の設定の organization から引く
+	uses, err := gh.RunnerGroups(context.Background(), []runner.GroupRef{{Name: "default"}})
+	if err != nil || len(uses) != 1 || !uses[0].Found || uses[0].Group.ID != 1 || uses[0].Group.Access() != runner.AccessPrivate {
+		t.Errorf("RunnerGroups = %+v, %v", uses, err)
 	}
 	// 設定リポジトリが無ければ、読めない (access) として返る。待てば直る失敗と区別できる
 	var failure *configsync.Failure
