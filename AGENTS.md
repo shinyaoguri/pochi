@@ -142,6 +142,11 @@ cd website && npm ci && npm test && npm run build && npm run check
   片付けるランナーを確かめてから `jobclean.Reset` を呼ぶ。出力はジョブのログに載る
 - `internal/jobinfo/` — hook で拾ったジョブのジョブ名・URL・結果と、ランナーの idle / busy / offline を GitHub API で補う
   ([0022](docs/decisions/0022-job-info-from-api.md))。間隔・やり直し・負のキャッシュの数字を変えるときは ADR の表と一緒に直す
+- `internal/jobstats/` — ジョブの処理件数・実行時間・稼働率の記録 (JSON Lines への追記) と、期間ごとの集計 ([0052](docs/decisions/0052-job-stats.md))。
+  入力はこのパッケージの型で受け、ほかの部品を import しない。記録にリポジトリ名・起こした人・ref・ジョブ名・URL を入れない (テストが確かめる)。
+  集計の決め方や数字 (10 分・5 秒・92 日・8 MiB・標本の下限) を変えるときは ADR と `docs/guide/stats.md` と一緒に直す。
+  配線は `cmd/pochi/agent_stats.go` で、`agentDeps.statsDir` のゼロ値は「記録しない」(テストがこの Mac の `/var/pochi` に書かないように)。
+  この Mac の中の待ち受けの `/v1/agent/stats` で答え (`server.Options.Stats`。別の端末向けの待ち受けでは 404)、`pochi stats` (`cmd/pochi/stats.go`) が読む
 - `internal/config/` — `pochi.yaml` のパーサー (YAML の部分集合)・スキーマの検証・秘密情報の検査
   ([config-repo.md](docs/design/config-repo.md))。スキーマを変えるときは表と雛形を一緒に直す
 - `internal/configsync/` — 設定リポジトリの取得 (ETag で確かめ、tarball を展開して検査) と last-known-good の保存

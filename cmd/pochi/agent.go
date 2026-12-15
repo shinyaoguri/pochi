@@ -87,6 +87,9 @@ type agentDeps struct {
 	// selfUpdate は pochi 本体の更新 (agent_update.go。docs/decisions/0045)。nil なら更新を扱わない (snapshot の agent.update は null)
 	// (テストがこの Mac の pochi を更新しないように、ゼロ値を「扱わない」にしてある)。
 	selfUpdate *selfUpdateDeps
+	// statsDir は、ジョブと稼働の記録 (agent_stats.go。docs/decisions/0052) の置き場。空なら記録しない
+	// (テストがこの Mac の /var/pochi に書かないように、ゼロ値を「記録しない」にしてある)。
+	statsDir string
 
 	// 以下は、別の端末からの閲覧 (agent_lan.go) が使う。
 
@@ -136,6 +139,7 @@ func runAgent(args []string, stdout, stderr io.Writer) int {
 		localNames: localNames(lookupLocalNames, time.Now),
 		doctor:     agentDoctor(runtime.GOOS, layout),
 		selfUpdate: agentSelfUpdate(runtime.GOOS, version, layout),
+		statsDir:   defaultStatsDir(layout),
 	}
 	return agentMain(ctx, deps, args, stdout, stderr)
 }
@@ -247,10 +251,13 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 		}
 	}
 
+	stats := openStats(deps, stateOptions.BootTime, logger)
 	options := server.Options{Source: model, DisplayDir: displayDir, Logf: logger.Printf}
 	lanOptions := options
 	// ランナーを入れ直す前の pochi setup に、設定の同期と同じ判定を返す (#248)。別の端末には見せない
 	options.Activity = wiredActivity(&wire)
+	// ジョブと稼働の集計 (docs/decisions/0052)。これも別の端末には見せない
+	options.Stats = stats.handler()
 	options.AllowedOrigins = append([]string{displayAppOrigin}, origins...)
 	options.AllowedHosts = hosts
 	srv, err := server.New(options)
@@ -321,6 +328,9 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 		})
 	}
 	run(func() { model.Run(ctx) })
+	if stats != nil {
+		run(func() { stats.run(ctx, model, &wire) })
+	}
 	if w := wire.Load(); w != nil {
 		w.start(ctx, run)
 	}
@@ -364,6 +374,7 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 			events, err := reader.Poll()
 			hookErrors.report(err)
 			model.ApplyHookEvents(events)
+			stats.hooks(events)
 			if w := wire.Load(); w != nil {
 				w.observe(events)
 				// 部品は値が変わると合図を出す (確かめた時刻だけが進んだときも)。ここでの読み直しは、

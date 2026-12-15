@@ -1,0 +1,346 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/shinyaoguri/pochi/internal/jobstats"
+	"github.com/shinyaoguri/pochi/internal/server"
+)
+
+const statsUsage = `pochi stats — ジョブの処理件数・実行時間・ランナーの稼働率を期間ごとに見る
+
+この Mac のエージェントが記録したものを集計して表示する (sudo は要らない。手順と数字の読み方は docs/guide/stats.md)。
+期間の端は 10 分の区切りへ広げる。記録は 92 日 (多ければ 16 MiB) まで残る。
+
+使い方:
+  pochi stats [--since <長さ> | --from <時刻> [--to <時刻>]] [--json]
+
+フラグ:
+  --since <長さ>  いまから遡る長さ (既定 24h)。例: 90m・6h・7d
+  --from <時刻>   期間の始まり。例: 2026-12-15・2026-12-15T09:00・2026-12-15T09:00:00+09:00
+  --to <時刻>     期間の終わり (既定はいま)。--from と一緒に使う
+  --json         集計を JSON で出す
+`
+
+const (
+	// defaultStatsSince は、期間を指定しないときに遡る長さ。
+	defaultStatsSince = 24 * time.Hour
+	// maxStatsSince は、1 回に集計できる長さ。記録を保持する長さと同じ。
+	maxStatsSince = jobstats.DefaultRetention
+	// statsTimeout は集計を待つ上限。記録 (最大 16 MiB) を読み直して集計するので、状態の読み取りより長くする。
+	statsTimeout = 30 * time.Second
+)
+
+// statsDeps は `pochi stats` の、テストで差し替えるところ。
+type statsDeps struct {
+	// url はエージェントの集計 (server.StatsPath) の URL。
+	url string
+	now func() time.Time
+	// loc は、時刻を読み書きするタイムゾーン。
+	loc *time.Location
+}
+
+// statsURL は、この Mac のエージェントの集計の URL。
+func statsURL() string {
+	return "http://" + defaultListen + server.StatsPath
+}
+
+func runStats(args []string, stdout, stderr io.Writer) int {
+	return statsMain(context.Background(), statsDeps{url: statsURL(), now: time.Now, loc: time.Local}, args, stdout, stderr)
+}
+
+func statsMain(ctx context.Context, deps statsDeps, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("pochi stats", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() {}
+	since := fs.String("since", "", "")
+	fromFlag := fs.String("from", "", "")
+	toFlag := fs.String("to", "", "")
+	asJSON := fs.Bool("json", false, "")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprint(stdout, statsUsage)
+			return exitOK
+		}
+		fmt.Fprint(stderr, statsUsage)
+		return exitUsage
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "pochi stats: 余計な引数 %q\n\n%s", fs.Arg(0), statsUsage)
+		return exitUsage
+	}
+	from, to, err := statsPeriod(deps.now(), deps.loc, *since, *fromFlag, *toFlag)
+	if err != nil {
+		fmt.Fprintf(stderr, "pochi stats: %v\n\n%s", err, statsUsage)
+		return exitUsage
+	}
+
+	body, err := fetchStats(ctx, deps.url, from, to)
+	if err != nil {
+		fmt.Fprintf(stderr, "pochi stats: %v\n", err)
+		return exitError
+	}
+	if *asJSON {
+		stdout.Write(body)
+		return exitOK
+	}
+	var s jobstats.Summary
+	if err := json.Unmarshal(body, &s); err != nil {
+		fmt.Fprintf(stderr, "pochi stats: エージェントの集計を読めません: %v\n", err)
+		return exitError
+	}
+	renderStats(stdout, s, deps.loc)
+	return exitOK
+}
+
+// statsPeriod はフラグから期間を決める。--since と --from は一緒に使えない。--to は --from と一緒に使う。
+func statsPeriod(now time.Time, loc *time.Location, since, fromText, toText string) (from, to time.Time, err error) {
+	switch {
+	case since != "" && fromText != "":
+		return from, to, errors.New("--since と --from は一緒に使えません")
+	case toText != "" && fromText == "":
+		return from, to, errors.New("--to は --from と一緒に使います")
+	case fromText != "":
+		if from, err = parseStatsTime(fromText, loc); err != nil {
+			return from, to, fmt.Errorf("--from %s: %w", fromText, err)
+		}
+		to = now
+		if toText != "" {
+			if to, err = parseStatsTime(toText, loc); err != nil {
+				return from, to, fmt.Errorf("--to %s: %w", toText, err)
+			}
+		}
+	default:
+		d := defaultStatsSince
+		if since != "" {
+			if d, err = parseStatsDuration(since); err != nil {
+				return from, to, fmt.Errorf("--since %s: %w", since, err)
+			}
+		}
+		from, to = now.Add(-d), now
+	}
+	switch {
+	case !from.Before(to):
+		return from, to, errors.New("期間の始まりが終わりより前になっていません")
+	case to.Sub(from) > maxStatsSince:
+		return from, to, fmt.Errorf("期間は %d 日までです (記録を保持する長さ)", int(maxStatsSince.Hours()/24))
+	}
+	return from, to, nil
+}
+
+// parseStatsDuration は 90m・6h・7d の形の長さを読む (d は 24 時間)。
+func parseStatsDuration(s string) (time.Duration, error) {
+	if days, ok := strings.CutSuffix(s, "d"); ok {
+		n, err := strconv.Atoi(days)
+		if err != nil || n <= 0 {
+			return 0, errors.New("90m・6h・7d の形で、0 より長く書いてください")
+		}
+		return time.Duration(n) * 24 * time.Hour, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d <= 0 {
+		return 0, errors.New("90m・6h・7d の形で、0 より長く書いてください")
+	}
+	return d, nil
+}
+
+// parseStatsTime は時刻を読む。タイムゾーンの無い書き方は loc の時刻として読む。
+func parseStatsTime(s string, loc *time.Location) (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t, nil
+	}
+	for _, layout := range []string{"2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02 15:04", "2006-01-02"} {
+		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, errors.New("2026-12-15・2026-12-15T09:00・RFC 3339 のどれかの形で書いてください")
+}
+
+// fetchStats はエージェントに期間の集計を問い合わせ、応答の本文を返す。
+func fetchStats(ctx context.Context, base string, from, to time.Time) ([]byte, error) {
+	q := url.Values{"from": {from.UTC().Format(time.RFC3339)}, "to": {to.UTC().Format(time.RFC3339)}}
+	ctx, cancel := context.WithTimeout(ctx, statsTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"?"+q.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("エージェントに届きません。動いているかを pochi service status で確かめてください: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return nil, errors.New("エージェントが集計を返しません。記録していない (記録の置き場を開けなかった・集計を知らない古い版) ときです。" +
+			"エージェントのログ (/Library/Logs/pochi/agent.log) の「ジョブの集計」の行を確かめてください")
+	case resp.StatusCode != http.StatusOK:
+		return nil, fmt.Errorf("エージェントが %s を返しました: %s", resp.Status, strings.TrimSpace(string(body)))
+	case err != nil:
+		return nil, fmt.Errorf("エージェントの集計を読めません: %w", err)
+	}
+	return body, nil
+}
+
+// renderStats は集計を人が読む文にする。時刻は loc で書く。
+func renderStats(w io.Writer, s jobstats.Summary, loc *time.Location) {
+	var b bytes.Buffer
+	clock := func(t time.Time) string { return t.In(loc).Format("2006-01-02 15:04") }
+	p := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
+
+	p("期間: %s 〜 %s (%s。10 分単位)", clock(s.From), clock(s.To), formatSeconds(s.To.Sub(s.From).Seconds()))
+	if s.To.After(s.GeneratedAt) {
+		p("  期間はまだ終わっていません。%s までの集計です", clock(s.GeneratedAt))
+	}
+
+	j := s.Jobs
+	p("")
+	p("ジョブ (終わった時刻の期間に数える)")
+	perHour := "—"
+	if j.PerHour != nil {
+		perHour = strconv.FormatFloat(*j.PerHour, 'f', -1, 64) + " 件"
+	}
+	p("  終わったジョブ: %d 件 (1 時間あたり %s)", j.Completed, perHour)
+	if j.Completed > 0 {
+		p("    成功 %d・失敗 %d・キャンセル %d・その他 %d・結果不明 %d", j.Success, j.Failure, j.Cancelled, j.Other, j.Unknown)
+		p("    うち再試行 (2 回目以降の試行) %d 件・期間より前に始まったもの %d 件", j.Retried, j.StartedBefore)
+	}
+	p("  期間の終わりに実行中: %d 件", j.RunningAtEnd)
+	if j.EndUnknown > 0 {
+		p("  終わった時刻が分からない: %d 件 (終了の hook が届かず、次のジョブか OS の再起動で終わったと分かったもの)", j.EndUnknown)
+	}
+
+	d := s.Duration
+	p("")
+	p("実行時間 (標本 %d 件: GitHub の記録 %d・hook の時刻 %d。測れなかったもの %d)", d.N, d.FromAPI, d.FromHook, d.Missing)
+	switch {
+	case d.N == 0:
+		p("  標本がありません")
+	case d.Median == nil:
+		p("  範囲 %s 〜 %s (5 件未満なので中央値は出しません)", formatSeconds(*d.Min), formatSeconds(*d.Max))
+	default:
+		line := fmt.Sprintf("  最小 %s・中央値 %s", formatSeconds(*d.Min), formatSeconds(*d.Median))
+		if d.P90 != nil {
+			line += "・p90 " + formatSeconds(*d.P90)
+		}
+		p("%s・最大 %s", line, formatSeconds(*d.Max))
+	}
+
+	u := s.Runners
+	p("")
+	p("ランナーの稼働 (状態を計測できた %s / %s)", formatSeconds(u.Measured), formatSeconds(u.Span))
+	if u.Utilization != nil {
+		p("  稼働率: %s (busy %s / idle と busy の合計 %s)", formatPercent(*u.Utilization), formatSeconds(u.Busy), formatSeconds(u.Idle+u.Busy))
+	} else {
+		p("  稼働率: — (接続していたランナーを計測できていません)")
+	}
+	p("  分母に入れないもの: 未接続 (offline) %s・状態不明 %s", formatSeconds(u.Offline), formatSeconds(u.Unknown))
+	if u.Measured > 0 && len(u.Concurrency) > 0 {
+		var parts []string
+		for n, secs := range u.Concurrency {
+			parts = append(parts, fmt.Sprintf("%d 台 %s", n, formatPercent(secs/u.Measured)))
+		}
+		p("  同時に busy だった数 (計測できた時間に占める割合): %s", strings.Join(parts, "・"))
+	}
+	if len(u.PerRunner) > 0 {
+		p("  ランナーごと:")
+		for _, r := range u.PerRunner {
+			rate := "—"
+			if r.Utilization != nil {
+				rate = formatPercent(*r.Utilization)
+			}
+			p("    %s  稼働率 %s  busy %s・idle %s・offline %s・不明 %s", r.Name, rate,
+				formatSeconds(r.Busy), formatSeconds(r.Idle), formatSeconds(r.Offline), formatSeconds(r.Unknown))
+		}
+	}
+
+	c := s.Config
+	p("")
+	p("構成 (設定のリビジョンと枠数 = runners[].count の合計)")
+	if c.AtStart != nil {
+		p("  期間の始まり: 枠 %d (リビジョン %s)", c.AtStart.Slots, shortRevision(c.AtStart.Revision))
+	} else if len(c.Changes) == 0 {
+		p("  記録がありません (設定の同期をしていない動かし方か、記録より前)")
+	}
+	for _, ch := range c.Changes {
+		p("  %s から 枠 %d (リビジョン %s)", clock(ch.At), ch.Slots, shortRevision(ch.Revision))
+	}
+
+	p("")
+	p("読むときの注意")
+	for _, note := range s.Notes {
+		p("  - %s", statsNote(note, s, clock))
+	}
+	p("  - 割り当てを待った時間 (キュー) は記録していません。GitHub で確かめる手順は docs/guide/stats.md にあります")
+	w.Write(b.Bytes())
+}
+
+// statsNote は、集計の注意 (jobstats.Note*) を文にする。
+func statsNote(note string, s jobstats.Summary, clock func(time.Time) string) string {
+	switch note {
+	case jobstats.NoteNoRecords:
+		return "記録がありません (エージェントが記録を始める前か、記録の置き場を開けていません)"
+	case jobstats.NoteBeforeRecords:
+		return fmt.Sprintf("期間の始まりが記録より前です。記録があるのは %s 以降です (記録は 92 日、多ければ 16 MiB まで残ります)", clock(*s.RecordsFrom))
+	case jobstats.NoteNoMeasurement:
+		return "この期間はランナーの状態を計測できていません (エージェントが止まっていた・記録より前)。稼働率は出せません"
+	case jobstats.NotePartialMeasurement:
+		return fmt.Sprintf("期間のうち %s は計測できていません (エージェントの停止・スリープ・記録より前)。稼働率は計測できた間だけのものです", formatSeconds(s.Runners.Unmeasured))
+	case jobstats.NoteNoConnectedRunner:
+		return "計測できた間、GitHub に接続していた (idle か busy の) ランナーがありません。稼働率は出せません"
+	case jobstats.NoteNoJobs:
+		return "この期間に終わったジョブはありません (ジョブが無かったか、このマシンに割り当てられなかった)"
+	case jobstats.NoteFewSamples:
+		return "実行時間の標本が 20 件未満です。5 件未満は範囲だけ、20 件未満は p90 を出しません"
+	case jobstats.NoteEndUnknown:
+		return "終わった時刻が分からないジョブは、終わったジョブの件数と実行時間に入れていません"
+	case jobstats.NoteConfigChanged:
+		return "期間の途中で構成が変わりました。比べるときは、変化の前と後で期間を分けてください (--from・--to)"
+	}
+	return note
+}
+
+// formatSeconds は秒数を「1 時間 2 分」「3 分 4 秒」「5 秒」の形にする (上の 2 つの単位まで)。
+func formatSeconds(secs float64) string {
+	total := int64(math.Round(secs))
+	days, hours, mins, s := total/86400, total%86400/3600, total%3600/60, total%60
+	switch {
+	case days > 0:
+		return fmt.Sprintf("%d 日 %d 時間", days, hours)
+	case hours > 0:
+		return fmt.Sprintf("%d 時間 %d 分", hours, mins)
+	case mins > 0:
+		return fmt.Sprintf("%d 分 %d 秒", mins, s)
+	}
+	return fmt.Sprintf("%d 秒", s)
+}
+
+// formatPercent は 0〜1 の割合を「35.2%」の形にする。
+func formatPercent(v float64) string {
+	return strconv.FormatFloat(math.Round(v*1000)/10, 'f', 1, 64) + "%"
+}
+
+// shortRevision は設定のリビジョンを 7 文字に縮める。
+func shortRevision(rev string) string {
+	if len(rev) > 7 {
+		return rev[:7]
+	}
+	if rev == "" {
+		return "不明"
+	}
+	return rev
+}

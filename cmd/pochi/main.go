@@ -83,6 +83,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runValidate(fs.Args()[1:], stdout, stderr)
 	case "doctor":
 		return runDoctor(fs.Args()[1:], stdout, stderr)
+	case "stats":
+		return runStats(fs.Args()[1:], stdout, stderr)
 	case "lan":
 		return runLAN(fs.Args()[1:], stdout, stderr)
 	case "display-user":
@@ -130,6 +132,7 @@ func usage(w io.Writer, fs *flag.FlagSet) {
   agent     常駐エージェントを起動し、状態を配る (pochi agent --help)
   validate  設定リポジトリを検査する (pochi validate --help)
   doctor    この Mac の設定の抜けを調べる (警告だけで、何も変えない。--workflows で移す前のワークフローを診断する)
+  stats     ジョブの処理件数・実行時間・ランナーの稼働率を期間ごとに見る (pochi stats --help)
   lan       同じネットワークの別の端末のブラウザから見られるようにする (pochi lan --help)
   display-user  表示専用ユーザーのセッションで、閉じられない全画面で表示する (pochi display-user --help)
   app       このマシン専用の GitHub App を作る (pochi app create)
