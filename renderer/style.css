@@ -238,7 +238,8 @@ html, body {
   color: #c5cfdd;
   font-size: 1.45vmin;
 }
-.usage-row small { display: block; }
+/* スワップの量と書き出しの速さは 1 行ずつ (折れ線の左に収める)。 */
+.usage-row small { display: block; white-space: pre-line; }
 .usage-row[hidden],
 .usage-row small[hidden] { display: none; }
 

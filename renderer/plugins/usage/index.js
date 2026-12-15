@@ -66,7 +66,7 @@ function swapText(swap) {
   const parts = [];
   if (swap.usedBytes > 0) parts.push("スワップ " + bytesText(swap.usedBytes));
   if (swap.outBytesPerSec > 0) parts.push("書き出し " + bytesText(swap.outBytesPerSec) + "/s");
-  return parts.join(" · ");
+  return parts.join("\n");
 }
 
 // 作業先の空きと、残している点のうち最も古いもの (最大 60 秒前) からの増減。work が無い (未確認・古いエージェント) なら null。

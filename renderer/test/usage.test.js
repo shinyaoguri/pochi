@@ -83,7 +83,7 @@ const small = (panel) => row(panel, "mem").children[0].children.find((n) => n.ta
 test("メモリの行に、使っている間のスワップと、書き出している間の速さを添える。swap が無ければ添えない", async (t) => {
   const { show, text, panel } = await mount(t);
   show(0, withParts({ usedBytes: 1.5 * GiB, inBytesPerSec: 0, outBytesPerSec: 4 * 2 ** 20 }));
-  assert.match(text(), /メモリ.*10.0 \/ 16 GiB.*スワップ 1.5 GiB · 書き出し 4.0 MiB\/s/);
+  assert.match(text(), /メモリ.*10.0 \/ 16 GiB.*スワップ 1.5 GiB\n書き出し 4.0 MiB\/s/);
   assert.equal(small(panel).hidden, false);
   show(1000, withParts({ usedBytes: 1.5 * GiB, inBytesPerSec: 8192, outBytesPerSec: 0 }));
   assert.match(text(), /スワップ 1.5 GiB/);
