@@ -38,7 +38,31 @@ func TestReadOnDarwin(t *testing.T) {
 	if err != nil {
 		t.Error(err)
 	}
-	t.Logf("cpu=%.3f mem=%.3f thermal=%s (page=%d total=%d)", cpu, mem, thermal, m.PageSize, m.TotalBytes)
+	if second.SwapErr != nil {
+		t.Errorf("スワップを読めなかった: %v", second.SwapErr)
+	}
+	// 累積は起動からの値なので、0.2 秒で減ることはない
+	if second.Swap.Ins < first.Swap.Ins || second.Swap.Outs < first.Swap.Outs {
+		t.Errorf("スワップの累積が減った: %+v → %+v", first.Swap, second.Swap)
+	}
+	t.Logf("cpu=%.3f mem=%.3f thermal=%s (page=%d total=%d) swap=%+v", cpu, mem, thermal, m.PageSize, m.TotalBytes, second.Swap)
+}
+
+// 実機の statfs で、作業先の空きが読めることを確かめる。値そのものは環境次第なので、大小の関係だけを見る。
+// テストの一時ディレクトリだけを読み、/var/pochi は読まない。
+func TestReadWorkSpaceOnDarwin(t *testing.T) {
+	dir := t.TempDir()
+	ws, err := ReadWorkSpace([]string{dir, dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws.TotalBytes == 0 || ws.AvailBytes > ws.TotalBytes || ws.Separate {
+		t.Errorf("作業先の空き = %+v", ws)
+	}
+	if _, err := ReadWorkSpace([]string{dir, dir + "/無い"}); err == nil {
+		t.Error("無いパスが誤りにならなかった")
+	}
+	t.Logf("%s: %+v", dir, ws)
 }
 
 // 既定の読み取り (Read) のまま Sampler を 2 周期回し、snapshot に載せる値が範囲に収まることを確かめる。

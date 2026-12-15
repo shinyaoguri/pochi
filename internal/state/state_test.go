@@ -220,6 +220,57 @@ func TestMachineAndSyncAndHost(t *testing.T) {
 	}
 }
 
+// host の swap・work (docs/decisions/0051) は値で比べて写す。sampler は周期ごとに新しいポインタを渡すので、
+// ポインタで比べると値が同じでも毎秒知らせてしまう。
+func TestHostSwapAndWork(t *testing.T) {
+	f := newFixture(t)
+	sample := func(avail uint64) *protocol.Host {
+		return &protocol.Host{
+			CPU: 0.5, Mem: 0.25, Thermal: protocol.ThermalNominal,
+			Swap: &protocol.HostSwap{UsedBytes: 1 << 30, OutBytesPerSec: 4096},
+			Work: &protocol.HostWork{AvailBytes: avail, TotalBytes: 1 << 40},
+		}
+	}
+	h := sample(100 << 30)
+	f.m.SetHost(h)
+	h.Swap.UsedBytes = 0
+	h.Work.AvailBytes = 0
+	s := f.snap()
+	if got := asJSON(t, s.Host); got != `{"cpu":0.5,"mem":0.25,"thermal":"nominal","swap":{"usedBytes":1073741824,"inBytesPerSec":0,"outBytesPerSec":4096},"work":{"availBytes":107374182400,"totalBytes":1099511627776}}` {
+		t.Errorf("Model が渡した値と共有している: %s", got)
+	}
+	s.Host.Swap.UsedBytes = 1
+	s.Host.Work.AvailBytes = 1
+	if got := f.snap().Host; got.Swap.UsedBytes != 1<<30 || got.Work.AvailBytes != 100<<30 {
+		t.Errorf("Snapshot が Model と値を共有している: %+v %+v", *got.Swap, *got.Work)
+	}
+
+	changed, cancel := f.m.Subscribe()
+	defer cancel()
+	for _, tt := range []struct {
+		name   string
+		set    *protocol.Host
+		notify bool
+	}{
+		{"同じ値の別のポインタ", sample(100 << 30), false},
+		{"空きが減った", sample(99 << 30), true},
+		{"work が未確認になった", &protocol.Host{CPU: 0.5, Mem: 0.25, Thermal: protocol.ThermalNominal, Swap: sample(0).Swap}, true},
+		{"swap も未確認になった", &protocol.Host{CPU: 0.5, Mem: 0.25, Thermal: protocol.ThermalNominal}, true},
+		{"未確認のまま", &protocol.Host{CPU: 0.5, Mem: 0.25, Thermal: protocol.ThermalNominal}, false},
+	} {
+		f.m.SetHost(tt.set)
+		got := false
+		select {
+		case <-changed:
+			got = true
+		default:
+		}
+		if got != tt.notify {
+			t.Errorf("%s: 知らせた = %v, want %v", tt.name, got, tt.notify)
+		}
+	}
+}
+
 // doctor は、調べるまで null、警告が無ければ空の配列。state には影響しない。
 func TestDoctor(t *testing.T) {
 	f := newFixture(t)

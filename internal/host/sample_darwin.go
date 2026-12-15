@@ -42,6 +42,16 @@ static int pochi_memsize(uint64_t *total) {
 	return sysctlbyname("hw.memsize", total, &len, NULL, 0);
 }
 
+static int pochi_swapusage(uint64_t *used) {
+	struct xsw_usage usage;
+	size_t len = sizeof(usage);
+	if (sysctlbyname("vm.swapusage", &usage, &len, NULL, 0) != 0) {
+		return -1;
+	}
+	*used = usage.xsu_used;
+	return 0;
+}
+
 static long pochi_thermal_state(void) {
 	@autoreleasepool {
 		return (long)[[NSProcessInfo processInfo] thermalState];
@@ -50,12 +60,15 @@ static long pochi_thermal_state(void) {
 */
 import "C"
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 // Supported は、このビルドで負荷を取れるか。
 const Supported = true
 
-// Read は CPU・メモリ・熱状態の生値を 1 回取る。
+// Read は CPU・メモリ・熱状態・スワップの生値を 1 回取る。
 func Read() (Sample, error) {
 	var s Sample
 
@@ -86,6 +99,16 @@ func Read() (Sample, error) {
 		Purgeable:  uint64(vm.purgeable_count),
 		Wired:      uint64(vm.wire_count),
 		Compressed: uint64(vm.compressor_page_count),
+	}
+
+	// スワップの入出力は上と同じ呼び出しの値。使用量は別の sysctl で、読めなくてもほかの値は使う (docs/decisions/0051)
+	s.Swap.Ins = uint64(vm.swapins)
+	s.Swap.Outs = uint64(vm.swapouts)
+	var used C.uint64_t
+	if rc := C.pochi_swapusage(&used); rc != 0 {
+		s.SwapErr = errors.New("host: sysctl vm.swapusage が失敗した")
+	} else {
+		s.Swap.UsedBytes = uint64(used)
 	}
 
 	s.ThermalLevel = int(C.pochi_thermal_state())

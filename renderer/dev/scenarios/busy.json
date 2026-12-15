@@ -1,7 +1,9 @@
 {
   "loop": true,
   "steps": [
-    { "after": 60, "state": "working", "host": { "cpu": 0.95, "mem": 0.93, "thermal": "serious" },
+    { "after": 60, "state": "working", "host": { "cpu": 0.95, "mem": 0.93, "thermal": "serious",
+        "swap": { "usedBytes": 4294967296, "inBytesPerSec": 0, "outBytesPerSec": 12582912 },
+        "work": { "availBytes": 37580963840, "totalBytes": 493921239040 } },
       "jobs": [
         { "repo": "mylab/paper", "workflow": "build", "job": "latex", "actor": "alice", "event": "pull_request", "ref": "feat/figure", "startedAgo": 95 },
         { "repo": "mylab/app", "workflow": "ci", "job": "test (macos)", "actor": "bob", "event": "push", "ref": "main", "startedAgo": 40 }

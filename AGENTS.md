@@ -127,7 +127,9 @@ cd website && npm ci && npm test && npm run build && npm run check
   標準プラグインの `with` の書式は、ここではなくプラグインの横 (`renderer/plugins/<id>/with.schema.json`) に置く (0030 の追記)
 - `internal/displaypack/` — `display/` のパックの検査 (構造と、参照する画像・Aseprite の JSON)。呼ぶのは `cmd/pochi/validate.go` だけ。
   `use` が標準プラグインのときは `with` も見て (`plugins.go`。id の表は `renderer/plugins/registry.js` と一致させる)、`lottie` が指す Lottie の JSON の中身も見る (`lottie.go`。`renderer/plugins/lottie/params.js` を写したもの)
-- `internal/host/` — CPU・メモリ・熱状態と OS の起動時刻の取得 (darwin だけ cgo) と、定期的に取る sampler
+- `internal/host/` — CPU・メモリ・熱状態と OS の起動時刻の取得 (darwin だけ cgo) と、定期的に取る sampler。
+  スワップとジョブの作業先の空き (`statfs`。cgo は使わない) も取り、失敗はキーごとに数える ([0051](docs/decisions/0051-swap-and-work-volume.md))。
+  作業先のパスは配線が渡す (`cmd/pochi/agent_host.go`。`agentDeps.workPaths` のゼロ値は「読まない」で、テストがこの Mac の `/var/pochi` を読まないように)
 - `internal/ghauth/` — GitHub App の秘密鍵の保管と、インストールトークンの取得元 (`TokenSource`)。
   GitHub API を呼ぶパッケージは `TokenSource` を受け取る ([0015](docs/decisions/0015-app-key-storage-and-token-source.md))
 - `internal/jobhook/` — job hooks でジョブの開始・終了を受け取る。hook スクリプト (`hook.sh`。バイナリに埋め込む) と、受け口の読み取り ([0018](docs/decisions/0018-job-hook-inbox.md))。

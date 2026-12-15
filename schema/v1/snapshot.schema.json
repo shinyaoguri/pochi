@@ -120,7 +120,26 @@
         "cpu": { "type": "number", "minimum": 0, "maximum": 1 },
         "mem": { "type": "number", "minimum": 0, "maximum": 1 },
         "memTotalBytes": { "type": "integer", "minimum": 1 },
-        "thermal": { "enum": ["nominal", "fair", "serious", "critical"] }
+        "thermal": { "enum": ["nominal", "fair", "serious", "critical"] },
+        "swap": {
+          "description": "スワップの使用量と、直前の計測からの入出力の速さ (docs/decisions/0051)。無いときは未確認 (0 ではない)。v1 にあとから足したので required に入れない",
+          "type": "object",
+          "required": ["usedBytes", "inBytesPerSec", "outBytesPerSec"],
+          "properties": {
+            "usedBytes": { "type": "integer", "minimum": 0 },
+            "inBytesPerSec": { "type": "integer", "minimum": 0 },
+            "outBytesPerSec": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "work": {
+          "description": "ジョブの作業先のボリュームの空き (docs/decisions/0051)。置き場が別々のボリュームなら空きの少ない方。無いときは未確認 (余裕があるという意味ではない)。v1 にあとから足したので required に入れない",
+          "type": "object",
+          "required": ["availBytes", "totalBytes"],
+          "properties": {
+            "availBytes": { "type": "integer", "minimum": 0 },
+            "totalBytes": { "type": "integer", "minimum": 1 }
+          }
+        }
       }
     },
     "doctor": {
