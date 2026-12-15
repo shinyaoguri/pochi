@@ -41,6 +41,8 @@ const (
 	displayPrefix = "/v1/display/"
 	// ActivityPath は、ランナーがジョブを実行中かのエージェントの判定 (renderer は使わない。この Mac の中の待ち受けだけ)。
 	ActivityPath = "/v1/agent/activity"
+	// StatsPath は、ジョブと稼働の期間ごとの集計 (renderer は使わない。この Mac の中の待ち受けだけ)。
+	StatsPath = "/v1/agent/stats"
 
 	// DefaultKeepAlive は、SSE の接続に何も送らないまま過ぎたらコメント行を送る間隔。
 	// 途中の機器や WKWebView が、黙った接続を切らないようにする。
@@ -93,6 +95,9 @@ type Options struct {
 	// pochi setup が、ランナーを入れ直す前に、設定の同期と同じ判定を読むのに使う (#248)。
 	// リクエストのたびに呼ぶ。nil なら ActivityPath は 404。LAN の待ち受けでは使わない。
 	Activity func(name string) string
+	// Stats は、期間 [from, to) のジョブと稼働の集計を返す (JSON にして返す。docs/decisions/0052)。
+	// `pochi stats` が読む。リクエストのたびに呼ぶ。nil なら StatsPath は 404。LAN の待ち受けでは使わない。
+	Stats func(from, to time.Time) (any, error)
 	// LAN を渡すと、別の端末から見せるための待ち受けになる。AllowedOrigins・AllowedHosts は使わない。
 	LAN *LANOptions
 
@@ -113,6 +118,7 @@ type Server struct {
 	extraHosts      []string
 	displayDir      func() string
 	activity        func(string) string
+	stats           func(from, to time.Time) (any, error)
 	keepAlive       time.Duration
 	writeTimeout    time.Duration
 	maxEventClients int64
@@ -134,6 +140,7 @@ func New(opts Options) (*Server, error) {
 		extraHosts:      opts.AllowedHosts,
 		displayDir:      opts.DisplayDir,
 		activity:        opts.Activity,
+		stats:           opts.Stats,
 		keepAlive:       opts.KeepAlive,
 		writeTimeout:    opts.WriteTimeout,
 		maxEventClients: int64(opts.MaxEventClients),
@@ -263,6 +270,10 @@ func (s *Server) Handler(addr net.Addr) http.Handler {
 		}
 		if r.URL.Path == ActivityPath {
 			s.serveActivity(w, r)
+			return
+		}
+		if r.URL.Path == StatsPath {
+			s.serveStats(w, r)
 			return
 		}
 		if !s.serveProtocol(w, r, nil) {
