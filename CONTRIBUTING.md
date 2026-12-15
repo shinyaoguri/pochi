@@ -24,6 +24,7 @@ CGO_ENABLED=0 go vet ./...
 shellcheck scripts/*.sh internal/jobhook/*.sh
 actionlint
 actionlint templates/config/.github/workflows/*.yml
+node scripts/check-action-pins.mjs --remote
 PR_TITLE="feat: 例" ./scripts/check-pr-title.sh
 node --test 'renderer/test/*.test.js'
 node --test 'scripts/test/*.test.mjs'
@@ -51,6 +52,26 @@ Settings → Rules → Rulesets → `main` の Require status checks に `app-re
 ```bash
 cd website && npm ci && npm test && npm run build && npm run check
 ```
+
+## ワークフローの依存
+
+`.github/workflows/` の Action は、完全なコミット SHA で固定し、版をコメントに書く ([ADR-0054](docs/decisions/0054-pin-workflow-dependencies.md))。
+形が違うと `node --test 'scripts/test/*.test.mjs'` が落ちる。設定リポジトリの雛形 (`templates/config/`) は固定しない。
+
+```yaml
+- uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+```
+
+- 更新は Dependabot の PR で来る。コメントの版とリリースノートを読み、`lint` ジョブ (版のタグと SHA の一致) が通ってからマージする
+- 手で足す・上げるときは、SHA を公式のリポジトリのタグから引き、タグとの一致を確かめる:
+
+```bash
+git ls-remote https://github.com/actions/checkout refs/tags/v7.0.1 'refs/tags/v7.0.1^{}'   # ^{} の行があればそちら
+node scripts/check-action-pins.mjs --remote
+```
+
+- actionlint は `scripts/install-actionlint.sh` が公式リリースの配布物を取り、書いてある SHA-256 と照合してから置く (`./scripts/install-actionlint.sh <置くディレクトリ>`)。
+  Dependabot は追えないので、版は人が上げる。手順はスクリプトの冒頭にある
 
 ## カバレッジ
 

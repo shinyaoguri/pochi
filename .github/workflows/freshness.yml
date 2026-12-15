@@ -29,14 +29,14 @@ jobs:
       # 報告の本文の SHA-256。report が受け取った artifact の欠け・取り違えを見分けるのに使う
       body_sha256: ${{ steps.report.outputs.body_sha256 }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       # GITHUB_TOKEN は github.com へのリンクのレート制限を避けるためだけに渡す。このジョブの権限は読み取りだけ
       - name: リンク切れチェック (lychee)
         id: lychee
-        uses: lycheeverse/lychee-action@v2
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         env:
           GITHUB_TOKEN: ${{ github.token }}
         with:
@@ -46,7 +46,7 @@ jobs:
 
       # lychee の後に取る (クローンの Markdown をリンクチェックに混ぜない)。
       - name: template リポジトリを取る
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: shinyaoguri/pochi-config-template
           path: template-repo
@@ -117,7 +117,7 @@ jobs:
 
       - name: 報告を渡す
         if: steps.report.outputs.detected == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: freshness-report
           path: freshness-report/issue-body.md
@@ -140,7 +140,7 @@ jobs:
         id: download
         if: needs.check.result == 'success' && needs.check.outputs.detected == 'true'
         continue-on-error: true
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: freshness-report
           path: ${{ runner.temp }}/freshness-report
