@@ -354,6 +354,30 @@ jobs:
 - [ ] 実機で `sudo -u _pochi sudo -n -l -u _pochirunner /usr/local/bin/pochi runner-user add` が通り、
   `sudo -u _pochirunner sudo -n -l` は何も許していない `[0036]`
 
+### 処理の集計
+
+上のジョブを流したあとで読む ([stats.md](stats.md))。記録の生の行は `_pochi` だけが読める。
+
+```bash
+pochi stats --since 1h
+```
+
+```bash
+sudo tail -n 20 /var/pochi/home/stats/stats.jsonl
+```
+
+- [ ] 終わったジョブの件数と結果 (成功・失敗) が出て、実行時間の出どころが「GitHub の記録」になる。稼働率と「同時に busy だった数」が出る `[0052]`
+- [ ] hook と API の時刻差を測って記録する: 同じジョブの `start` の `at` と `api` の `s`、`end` の `at` と `api` の `e` の差 `[0052]`
+- [ ] `/var/pochi/home/stats` が `_pochi` の 700、`stats.jsonl` が 600。記録にリポジトリ名・ブランチ・ジョブ名・起こした人が無い
+  (`sudo grep -c <リポジトリ名> /var/pochi/home/stats/stats.jsonl` が 0) `[0052]`
+- [ ] `sudo launchctl kickstart -k system/io.github.shinyaoguri.pochi.agent` で起こし直すと、止める前に `slots` の行が書かれ (SIGTERM での書き出し)、
+  同じジョブの `start`・`end`・`api` の行は増えない `[0052]`
+- [ ] Mac をスリープさせて 10 分ほどで戻すと、その間が `pochi stats --since 1h` の「計測できていません」に出て、稼働率の分母に入らない `[0052]`
+- [ ] 監視の負荷: エージェントの CPU とメモリ (`ps -o %cpu,rss -p <エージェントの PID>`) が、集計の無い版と比べて目立って増えない。
+  `time pochi stats --since 92d` が数秒で返る `[0052]`
+- [ ] 「7. 再起動」の長いジョブの途中での再起動のあと、`pochi stats` の「終わった時刻が分からない」に 1 件出るか、API の終了時刻で終わったジョブに数えられる `[0052]`
+- [ ] 数週間動かしたあとで、`stats.jsonl.1` ができていれば、どちらのファイルも 8 MiB 以下で、`pochi stats --since 92d` の「構成」に枠数が出る `[0052]`
+
 ## 6. 設定の変更とリコンサイル
 
 設定リポジトリの `pochi.yaml` を PR で直してマージし、次の周期 (`sync.interval`) を待つ。
