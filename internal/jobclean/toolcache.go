@@ -124,6 +124,7 @@ func (c *cleaner) subdirs(r *os.Root, dir, rel string) []string {
 	var dirs []string
 	for _, name := range names {
 		child := path.Join(rel, name)
+		c.scanned++
 		info, err := r.Lstat(child)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -153,6 +154,7 @@ func (c *cleaner) toolEntries(r *os.Root, dir, rel string) []toolEntry {
 	}
 	infos := map[string]fs.FileInfo{}
 	for _, name := range names {
+		c.scanned++
 		info, err := r.Lstat(path.Join(rel, name))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -205,6 +207,9 @@ func (c *cleaner) treeSize(r *os.Root, dir, rel string, info fs.FileInfo) (int64
 		if err != nil {
 			return err
 		}
+		if p != rel {
+			c.scanned++ // rel そのものは toolEntries が数えた
+		}
 		fi, err := d.Info()
 		if err != nil {
 			return err
@@ -237,7 +242,10 @@ func (c *cleaner) removeIfEmpty(r *os.Root, dir, rel string) {
 	if !ok || len(names) > 0 {
 		return
 	}
-	if err := r.Remove(rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	switch err := r.Remove(rel); {
+	case err == nil:
+		c.removed++
+	case !errors.Is(err, fs.ErrNotExist):
 		c.fail(fmt.Errorf("jobclean: 空の %s を消せない: %w", filepath.Join(dir, rel), err))
 	}
 }
