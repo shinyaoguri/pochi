@@ -10,6 +10,10 @@
 // spare は実行中でない枠の status (省くと idle の 1 枠)。runnerList を省くと、キーの無い古いエージェントの snapshot になる。
 // concludedAgo (結果が分かった時刻) を省くと concludedAt は null。
 
+// host を書いた手順でも、swap・work を書かなければこの値を使う (書けば置き換わる)。
+const MOCK_SWAP = { usedBytes: 1.5 * 2 ** 30, inBytesPerSec: 0, outBytesPerSec: 0 };
+const MOCK_WORK = { availBytes: 120 * 2 ** 30, totalBytes: 460 * 2 ** 30 };
+
 export function scenarioSnapshot(step, now) {
   const host = step.host === undefined ? { cpu: 0.2, mem: 0.4, thermal: "nominal" } : step.host;
   const machine = { id: "dev-mac", displayName: "開発用の Mac" };
@@ -35,7 +39,7 @@ export function scenarioSnapshot(step, now) {
       conclusion: r.conclusion ?? null, finishedAt: iso(r.finishedAgo),
       concludedAt: r.concludedAgo === undefined ? null : iso(r.concludedAgo),
     })),
-    host: host && { memTotalBytes: 16 * 2 ** 30, ...host },
+    host: host && { memTotalBytes: 16 * 2 ** 30, swap: MOCK_SWAP, work: MOCK_WORK, ...host },
     sync: step.sync ?? { status: "ok", revision: "dev", checkedAt: new Date(now).toISOString() },
     doctor: step.doctor === undefined ? { warnings: [] } : step.doctor,
   };
