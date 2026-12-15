@@ -93,10 +93,12 @@ type initFixture struct {
 	// ranAs は、隠しユーザーとして起こしたコマンド。
 	ranAs  [][]string
 	waited int
-	// busy・busyErr は、エージェントの状態で読めるジョブ中のランナー。busyCalls は読んだ回数。
-	busy      []string
-	busyErr   error
-	busyCalls int
+	// activity は、エージェントが返す判定 (問い合わせた回数ごと。尽きたら最後のものを返す)。無ければ、どのランナーも idle。
+	// activityErr は問い合わせの誤り。activityCalls は問い合わせた回数、activityAsked は最後に問い合わせた名前。
+	activity      []map[string]string
+	activityErr   error
+	activityCalls int
+	activityAsked []string
 }
 
 // goodConfig は、fixture のマシン (mac-mini・App ID 123456) の、ランナー 1 つの設定を返す。
@@ -172,9 +174,20 @@ func newInitFixture(t *testing.T) *initFixture {
 			ch <- time.Time{}
 			return ch
 		},
-		busyRunners: func(context.Context) ([]string, error) {
-			f.busyCalls++
-			return f.busy, f.busyErr
+		runnerActivity: func(_ context.Context, names []string) (map[string]string, error) {
+			f.activityCalls++
+			f.activityAsked = names
+			if f.activityErr != nil {
+				return nil, f.activityErr
+			}
+			if len(f.activity) == 0 {
+				idle := map[string]string{}
+				for _, name := range names {
+					idle[name] = "idle"
+				}
+				return idle, nil
+			}
+			return f.activity[min(f.activityCalls, len(f.activity))-1], nil
 		},
 	}
 	// 隠しユーザーとして同じコマンドを起こす代わりに、ユーザーだけを変えて入り直す
@@ -1546,7 +1559,7 @@ func newInstalledFixture(t *testing.T, count int, stale ...string) *initFixture 
 		f.writeStalePlist(runnerLabelOf(name))
 	}
 	f.cmd.calls = nil
-	f.busyCalls = 0
+	f.activityCalls = 0
 	return f
 }
 
@@ -1558,29 +1571,54 @@ func (f *initFixture) writeStalePlist(label string) {
 	}
 }
 
-// 6 の段: 読み込み済みのランナーを入れ直す (動いているジョブが止まる) 直前に、エージェントの状態を読む (#152)。
-// ジョブを実行中か、状態が分からないランナーは置き直さず、名前を出して終了コード 1 で終わる。エージェントとほかのランナーは進める。
+// 6 の段: 読み込み済みのランナーを入れ直す (動いているジョブが止まる) 直前に、エージェントの判定を問い合わせる (#152・#248)。
+// idle と判定されなかったランナーは置き直さず、理由と名前を出して終了コード 1 で終わる。エージェントとほかのランナーは進める。
 func TestInitHoldsRunnerReplacement(t *testing.T) {
+	both := []string{"mac-mini-1", "mac-mini-2"}
+	type answer = map[string]string
 	tests := []struct {
-		name    string
-		busy    []string
-		busyErr error
-		// held は置き直さないランナー。
+		name        string
+		activity    []answer
+		activityErr error
+		// held は置き直さないランナー。calls は問い合わせる回数。
 		held   []string
+		calls  int
+		stdout []string
 		stderr []string
 	}{
-		{"ジョブを実行中", []string{"mac-mini-1"}, nil, []string{"mac-mini-1"},
-			[]string{"ジョブを実行中", "(mac-mini-1)", "ジョブが終わってから", "sudo pochi setup"}},
-		{"状態が分からない", nil, errors.New("connection refused"), []string{"mac-mini-1", "mac-mini-2"},
-			[]string{"connection refused", "(mac-mini-1, mac-mini-2)", "ジョブが終わってから", "sudo pochi setup"}},
-		{"ジョブを実行中でない", nil, nil, nil, nil},
-		{"ほかのマシンのランナーだけが実行中", []string{"other-1"}, nil, nil, nil},
+		{"ジョブを実行中", []answer{{"mac-mini-1": "busy", "mac-mini-2": "idle"}}, nil, []string{"mac-mini-1"}, 1, nil,
+			[]string{"ジョブを実行中なので", "(mac-mini-1)", "ジョブが終わってから", "sudo pochi setup"}},
+		{"エージェントに届かない", nil, errors.New("connection refused"), both, 1, nil,
+			[]string{"connection refused", "(mac-mini-1, mac-mini-2)", "ジョブが終わってから", "sudo pochi setup", "pochi service status"}},
+		{"判定を返さない古い版", nil, fmt.Errorf("問い合わせ: %w", errActivityUnsupported), both, 1, nil,
+			[]string{"古い版", "(mac-mini-1, mac-mini-2)", "入れ直したあとのやり直し"}},
+		{"ジョブを実行中でない", nil, nil, nil, 1, nil, nil},
+		{"ほかのマシンのランナーだけが実行中", []answer{{"other-1": "busy", "mac-mini-1": "idle", "mac-mini-2": "idle"}}, nil, nil, 1, nil, nil},
+		// 起こし直した直後のエージェントは、一覧を確かめ終えるまで分からないと答える
+		{"分からない間は待ち、確かめられたら進める", []answer{
+			{"mac-mini-1": "unknown", "mac-mini-2": "idle"},
+			{"mac-mini-1": "unknown", "mac-mini-2": "idle"},
+			{"mac-mini-1": "idle", "mac-mini-2": "idle"},
+		}, nil, nil, 3, []string{"待っています"}, nil},
+		{"待っているうちに実行中と分かる", []answer{
+			{"mac-mini-1": "unknown", "mac-mini-2": "idle"},
+			{"mac-mini-1": "busy", "mac-mini-2": "idle"},
+		}, nil, []string{"mac-mini-1"}, 2, nil, []string{"ジョブを実行中なので", "(mac-mini-1)"}},
+		{"待っても分からない", []answer{{"mac-mini-1": "unknown", "mac-mini-2": "idle"}}, nil, []string{"mac-mini-1"}, activityRetries + 1, nil,
+			[]string{"まだ確かめられておらず", "(mac-mini-1)", "pochi doctor"}},
+		{"応答に名前が無い", []answer{{"mac-mini-2": "idle"}}, nil, []string{"mac-mini-1"}, activityRetries + 1, nil,
+			[]string{"まだ確かめられておらず", "(mac-mini-1)"}},
+		{"知らない値", []answer{{"mac-mini-1": "idle", "mac-mini-2": "draining"}}, nil, []string{"mac-mini-2"}, activityRetries + 1, nil,
+			[]string{"(mac-mini-2)"}},
+		// 実行中のものがあれば、どのみちやり直しになるので、分からないものを待たない
+		{"実行中があれば待たない", []answer{{"mac-mini-1": "busy", "mac-mini-2": "unknown"}}, nil, both, 1, nil,
+			[]string{"ジョブを実行中なので、LaunchDaemon を入れ直していません (mac-mini-1)", "まだ確かめられておらず", "(mac-mini-2)"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newInstalledFixture(t, 2, "mac-mini-1", "mac-mini-2")
 			f.writeStalePlist(agentLabel)
-			f.busy, f.busyErr = tt.busy, tt.busyErr
+			f.activity, f.activityErr = tt.activity, tt.activityErr
 			code, out, errOut := f.run("--org", "mylab")
 			want := exitOK
 			if len(tt.held) > 0 {
@@ -1589,8 +1627,12 @@ func TestInitHoldsRunnerReplacement(t *testing.T) {
 			if code != want {
 				t.Fatalf("終了コード = %d、want %d (stderr: %s)", code, want, errOut)
 			}
-			if f.busyCalls != 1 {
-				t.Errorf("エージェントの状態を読んだ回数 = %d", f.busyCalls)
+			if f.activityCalls != tt.calls {
+				t.Errorf("エージェントに問い合わせた回数 = %d、want %d", f.activityCalls, tt.calls)
+			}
+			// 問い合わせるのは、入れ直すランナーだけ
+			if !slices.Equal(f.activityAsked, both) {
+				t.Errorf("問い合わせた名前 = %q", f.activityAsked)
 			}
 			// エージェントは入れ直す (エージェント自身はジョブを持たない)
 			if !f.hasCall("launchctl bootout system/"+agentLabel) || !f.bootstrapped(agentLabel) {
@@ -1615,6 +1657,9 @@ func TestInitHoldsRunnerReplacement(t *testing.T) {
 			for _, s := range tt.stderr {
 				check(t, "stderr", errOut, s)
 			}
+			for _, s := range tt.stdout {
+				check(t, "stdout", out, s)
+			}
 			if len(tt.held) > 0 && strings.Contains(out, "初期設定が終わりました") {
 				t.Errorf("置き直していないのに、終わったと表示した:\n%s", out)
 			}
@@ -1622,39 +1667,39 @@ func TestInitHoldsRunnerReplacement(t *testing.T) {
 	}
 }
 
-// 置き直しが要らないとき (初めての導入・定義が同じ・エージェントだけが変わる) は、エージェントの状態を読まない。
+// 置き直しが要らないとき (初めての導入・定義が同じ・エージェントだけが変わる) は、エージェントに問い合わせない。
 // エージェントが応答しなくても、エージェント単体の修復を止めない。
 func TestInitSkipsAgentStateWithoutRunnerReplacement(t *testing.T) {
 	unreachable := errors.New("connection refused")
 	t.Run("初めての導入", func(t *testing.T) {
 		f := newInitFixture(t)
-		f.busyErr = unreachable
+		f.activityErr = unreachable
 		if code, _, errOut := f.run("--org", "mylab"); code != exitOK {
 			t.Fatalf("終了コード = %d (stderr: %s)", code, errOut)
 		}
-		if f.busyCalls != 0 {
-			t.Errorf("エージェントの状態を %d 回読んだ", f.busyCalls)
+		if f.activityCalls != 0 {
+			t.Errorf("エージェントに %d 回問い合わせた", f.activityCalls)
 		}
 	})
 	t.Run("定義が同じ", func(t *testing.T) {
 		f := newInstalledFixture(t, 1)
-		f.busyErr = unreachable
+		f.activityErr = unreachable
 		if code, _, errOut := f.run("--org", "mylab"); code != exitOK {
 			t.Fatalf("終了コード = %d (stderr: %s)", code, errOut)
 		}
-		if f.busyCalls != 0 || f.hasCall("launchctl bootout") {
-			t.Errorf("エージェントの状態を %d 回読んだ / bootout した: %q", f.busyCalls, f.cmd.mutations())
+		if f.activityCalls != 0 || f.hasCall("launchctl bootout") {
+			t.Errorf("エージェントに %d 回問い合わせた / bootout した: %q", f.activityCalls, f.cmd.mutations())
 		}
 	})
 	t.Run("エージェントだけが変わる", func(t *testing.T) {
 		f := newInstalledFixture(t, 1)
 		f.writeStalePlist(agentLabel)
-		f.busyErr = unreachable
+		f.activityErr = unreachable
 		if code, _, errOut := f.run("--org", "mylab"); code != exitOK {
 			t.Fatalf("終了コード = %d (stderr: %s)", code, errOut)
 		}
-		if f.busyCalls != 0 || !f.hasCall("launchctl bootout system/"+agentLabel) {
-			t.Errorf("エージェントの状態を %d 回読んだ / エージェントを入れ直していない: %q", f.busyCalls, f.cmd.mutations())
+		if f.activityCalls != 0 || !f.hasCall("launchctl bootout system/"+agentLabel) {
+			t.Errorf("エージェントに %d 回問い合わせた / エージェントを入れ直していない: %q", f.activityCalls, f.cmd.mutations())
 		}
 	})
 }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/shinyaoguri/pochi/internal/dist"
 	"github.com/shinyaoguri/pochi/internal/machine"
+	"github.com/shinyaoguri/pochi/internal/server"
 )
 
 // fakeReleases は、GitHub Releases の偽物。起こしたことを f.calls に残す。
@@ -276,7 +277,7 @@ func TestSetupUpdateWithoutAgentState(t *testing.T) {
 func TestSetupJobStartsDuringFetch(t *testing.T) {
 	ff := newFetchFixture("0.3.0")
 	inf := newInstalledFixture(t, 1, "mac-mini-1")
-	inf.busy = []string{"mac-mini-1"} // 取得の段 (ff.busy) では、まだ実行中のランナーが無い
+	inf.activity = []map[string]string{{"mac-mini-1": "busy"}} // 取得の段 (ff.busy) では、まだ実行中のランナーが無い
 	ff.deps.fetch.runBinary = func(ctx context.Context, argv []string, stdout, stderr io.Writer) error {
 		ff.calls = append(ff.calls, "handoff "+strings.Join(argv, " "))
 		// 引き継いだ版の setup は、置いたあとで init を起こす。ここでは、その init の段だけを動かす
@@ -292,8 +293,8 @@ func TestSetupJobStartsDuringFetch(t *testing.T) {
 	if !slices.ContainsFunc(ff.calls, func(c string) bool { return strings.HasPrefix(c, "handoff ") }) {
 		t.Fatalf("取得の段で止まった: %q", ff.calls)
 	}
-	if inf.busyCalls != 1 || inf.hasCall("launchctl bootout system/"+runnerLabelOf("mac-mini-1")) {
-		t.Errorf("エージェントの状態を %d 回読んだ / ジョブを実行中のランナーを bootout した: %q", inf.busyCalls, inf.cmd.mutations())
+	if inf.activityCalls != 1 || inf.hasCall("launchctl bootout system/"+runnerLabelOf("mac-mini-1")) {
+		t.Errorf("エージェントに %d 回問い合わせた / ジョブを実行中のランナーを bootout した: %q", inf.activityCalls, inf.cmd.mutations())
 	}
 	check(t, "stderr", stderr, "(mac-mini-1)")
 }
@@ -304,7 +305,7 @@ func TestSetupSameVersionKeepsBusyRunner(t *testing.T) {
 	ff := newFetchFixture("0.4.0")
 	ff.busy = []string{"mac-mini-1"}
 	inf := newInstalledFixture(t, 1, "mac-mini-1")
-	inf.busy = []string{"mac-mini-1"}
+	inf.activity = []map[string]string{{"mac-mini-1": "busy"}}
 	ff.deps.runBinary = func(ctx context.Context, argv []string, stdout, stderr io.Writer) error {
 		ff.calls = append(ff.calls, "run "+strings.Join(argv, " "))
 		if code := initMain(ctx, inf.deps, argv[2:], stdout, stderr); code != exitOK {
@@ -387,12 +388,15 @@ func TestSetupBadVersionFlag(t *testing.T) {
 	}
 }
 
-// stateServer は、エージェントの状態の配信 (/v1/state) の偽物。本文は途中で差し替えられる。requests は受けた回数。
+// stateServer は、エージェントの状態の配信 (/v1/state) とランナーの判定 (server.ActivityPath) の偽物。本文は途中で差し替えられる。
+// activity が空なら判定は 404 (判定を返さない古い版)。requests は受けた回数、asked は最後に判定を問い合わせた名前。
 type stateServer struct {
 	*httptest.Server
 	mu       sync.Mutex
 	body     string
+	activity string
 	requests int
+	asked    []string
 }
 
 func newStateServer(t *testing.T, body string) *stateServer {
@@ -402,12 +406,21 @@ func newStateServer(t *testing.T, body string) *stateServer {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.requests++
-		if r.URL.Path != "/v1/state" {
+		body := s.body
+		switch r.URL.Path {
+		case "/v1/state":
+		case server.ActivityPath:
+			s.asked = r.URL.Query()["runner"]
+			body = s.activity
+		default:
+			body = ""
+		}
+		if body == "" {
 			http.NotFound(w, r)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, s.body)
+		io.WriteString(w, body)
 	}))
 	t.Cleanup(s.Close)
 	return s
@@ -419,10 +432,30 @@ func (s *stateServer) set(body string) {
 	s.body = body
 }
 
+func (s *stateServer) setActivity(body string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.activity = body
+}
+
 func (s *stateServer) count() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.requests
+}
+
+// runnerActivity は、この偽の配信に問い合わせる実物 (agentRunnerActivityAt)。
+func (s *stateServer) runnerActivity() func(context.Context, []string) (map[string]string, error) {
+	return agentRunnerActivityAt(s.URL + server.ActivityPath)
+}
+
+// activityWith は、server.ActivityPath の本文。pairs は名前と判定を交互に並べる。
+func activityWith(pairs ...string) string {
+	var runners []string
+	for i := 0; i+1 < len(pairs); i += 2 {
+		runners = append(runners, fmt.Sprintf(`{"name":%q,"activity":%q}`, pairs[i], pairs[i+1]))
+	}
+	return `{"runners":[` + strings.Join(runners, ",") + `]}`
 }
 
 // busyRunners は、この偽の配信を読む実物の確認 (agentBusyRunnersAt)。
@@ -501,12 +534,14 @@ func TestSetupStopsUpdateOnBusyState(t *testing.T) {
 func TestSetupHoldsRunnerBusyAfterFetchState(t *testing.T) {
 	ff := newFetchFixture("0.3.0")
 	srv := newStateServer(t, stateWith(runnerJSON("mac-mini-1", "idle", false)))
+	srv.setActivity(activityWith("mac-mini-1", "idle"))
 	ff.deps.fetch.busyRunners = srv.busyRunners()
 	inf := newInstalledFixture(t, 1, "mac-mini-1")
-	inf.deps.busyRunners = srv.busyRunners()
+	inf.deps.runnerActivity = srv.runnerActivity()
 	ff.deps.fetch.runBinary = func(ctx context.Context, argv []string, stdout, stderr io.Writer) error {
 		ff.calls = append(ff.calls, "handoff "+strings.Join(argv, " "))
 		srv.set(stateWith(runnerJSON("mac-mini-1", "busy", true)))
+		srv.setActivity(activityWith("mac-mini-1", "busy"))
 		if code := initMain(ctx, inf.deps, []string{"--org", "mylab"}, stdout, stderr); code != exitOK {
 			return exec.Command("sh", "-c", fmt.Sprintf("exit %d", code)).Run()
 		}
@@ -520,7 +555,7 @@ func TestSetupHoldsRunnerBusyAfterFetchState(t *testing.T) {
 		t.Fatalf("取得の前の確認で止まった: %q", ff.calls)
 	}
 	if srv.count() != 2 {
-		t.Errorf("状態を読んだ回数 = %d (取得の前と、入れ直す直前の 2 回のはず)", srv.count())
+		t.Errorf("エージェントに問い合わせた回数 = %d (取得の前の状態と、入れ直す直前の判定の 2 回のはず)", srv.count())
 	}
 	if inf.hasCall("launchctl bootout system/" + runnerLabelOf("mac-mini-1")) {
 		t.Errorf("ジョブを実行中のランナーを bootout した: %q", inf.cmd.mutations())
@@ -536,7 +571,7 @@ func TestSetupUnreachableStateDistinguishesChecks(t *testing.T) {
 	srv.Close() // 届かない
 	ff.deps.fetch.busyRunners = srv.busyRunners()
 	inf := newInstalledFixture(t, 1, "mac-mini-1")
-	inf.deps.busyRunners = srv.busyRunners()
+	inf.deps.runnerActivity = srv.runnerActivity()
 	ff.deps.fetch.runBinary = func(ctx context.Context, argv []string, stdout, stderr io.Writer) error {
 		ff.calls = append(ff.calls, "handoff "+strings.Join(argv, " "))
 		if code := initMain(ctx, inf.deps, []string{"--org", "mylab"}, stdout, stderr); code != exitOK {
@@ -556,4 +591,35 @@ func TestSetupUnreachableStateDistinguishesChecks(t *testing.T) {
 		t.Errorf("実行中かが分からないランナーを bootout した: %q", inf.cmd.mutations())
 	}
 	check(t, "stderr", stderr, "(mac-mini-1)")
+}
+
+// 入れ直す直前の問い合わせ (#248): 名前を並べて判定を読み、判定を返さない版 (404) と読めない応答は誤りにする。
+func TestAgentRunnerActivityAt(t *testing.T) {
+	srv := newStateServer(t, stateWith())
+	srv.setActivity(activityWith("mac-mini-1", "busy", "mac-mini-2", "idle"))
+	got, err := srv.runnerActivity()(context.Background(), []string{"mac-mini-1", "mac-mini-2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["mac-mini-1"] != "busy" || got["mac-mini-2"] != "idle" || len(got) != 2 {
+		t.Errorf("判定 = %v", got)
+	}
+	if !slices.Equal(srv.asked, []string{"mac-mini-1", "mac-mini-2"}) {
+		t.Errorf("問い合わせた名前 = %q", srv.asked)
+	}
+
+	// 判定を返さない版は、errActivityUnsupported で見分けられる
+	srv.setActivity("")
+	if got, err := srv.runnerActivity()(context.Background(), []string{"mac-mini-1"}); !errors.Is(err, errActivityUnsupported) {
+		t.Errorf("404 = %v (err %v)", got, err)
+	}
+	// 読めない応答・ほかの失敗は誤り (呼ぶ側が、確かめられなかったと扱う)
+	srv.setActivity(`{"runners":[`)
+	if got, err := srv.runnerActivity()(context.Background(), []string{"mac-mini-1"}); err == nil || errors.Is(err, errActivityUnsupported) {
+		t.Errorf("壊れた応答 = %v (err %v)", got, err)
+	}
+	srv.Close()
+	if got, err := srv.runnerActivity()(context.Background(), []string{"mac-mini-1"}); err == nil || errors.Is(err, errActivityUnsupported) {
+		t.Errorf("届かない = %v (err %v)", got, err)
+	}
 }

@@ -614,3 +614,12 @@ func TestLANRenewalDoesNotOutliveTokenChange(t *testing.T) {
 		})
 	}
 }
+
+// 判定 (#248) は、この Mac の中の pochi setup のためのもので、別の端末には見せない。
+func TestLANDoesNotServeActivity(t *testing.T) {
+	f := startLAN(t, Options{Activity: func(string) string { return "busy" }})
+	cookie := map[string]string{"Cookie": f.cookie()}
+	if resp, body := f.get(ActivityPath+"?runner=a", cookie); resp.StatusCode != http.StatusNotFound || strings.Contains(body, "busy") {
+		t.Errorf("Cookie あり: GET %s = %d %q", ActivityPath, resp.StatusCode, body)
+	}
+}

@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/shinyaoguri/pochi/internal/dist"
 	"github.com/shinyaoguri/pochi/internal/protocol"
+	"github.com/shinyaoguri/pochi/internal/server"
 )
 
 // setupReleases は、`pochi setup` が GitHub Releases の配布物を調べて取るところ (dist.Client)。テストで差し替える。
@@ -56,7 +59,8 @@ func newSetupFetchDeps() setupFetchDeps {
 
 // agentBusyRunners は、この Mac のエージェントの状態 (/v1/state) で、ジョブを実行しているランナーの名前を返す。
 // エージェントに届かない・読めないときは誤り (ジョブを実行中かは分からない)。
-// 取得の段 (setupFetch) の早めの確認と、init の 6 の段 (ランナーを入れ直す直前) の両方が使う。
+// 取得の段 (setupFetch) の早めの確認と、更新ジョブ (pochi update run) が使う。ランナーを入れ直す直前 (init の 6 の段) は、
+// 表示の busy だけでは足りないので agentRunnerActivity を使う (#248)。
 func agentBusyRunners(ctx context.Context) ([]string, error) {
 	return agentBusyRunnersAt("http://" + defaultListen + "/v1/state")(ctx)
 }
@@ -71,6 +75,50 @@ func agentBusyRunnersAt(url string) func(ctx context.Context) ([]string, error) 
 			return nil, err
 		}
 		return busyRunnerNames(snap), nil
+	}
+}
+
+// errActivityUnsupported は、エージェントがランナーの判定 (server.ActivityPath) を返さないこと (判定を知らない古い版)。
+// 配線の無いエージェントは、判定を返さずに unknown と答える。
+var errActivityUnsupported = errors.New("エージェントがランナーの判定を返さない (判定を知らない古い版)")
+
+// agentRunnerActivity は、この Mac のエージェントに、names のランナーがジョブを実行中かを問い合わせる (#248)。
+// 返す判定は設定の同期がランナーを外すときと同じもの ("busy"・"idle"・"unknown")。応答に無い名前は map に入らない。
+// エージェントに届かない・読めないときは誤り。判定を返さない版なら errActivityUnsupported を包んだ誤り。
+func agentRunnerActivity(ctx context.Context, names []string) (map[string]string, error) {
+	return agentRunnerActivityAt("http://"+defaultListen+server.ActivityPath)(ctx, names)
+}
+
+// agentRunnerActivityAt は、base (server.ActivityPath を指す URL) に問い合わせる関数を作る。テストは偽の配信と本物の配信を指す。
+func agentRunnerActivityAt(base string) func(ctx context.Context, names []string) (map[string]string, error) {
+	return func(ctx context.Context, names []string) (map[string]string, error) {
+		q := url.Values{"runner": names}
+		target := base + "?" + q.Encode()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+		if err != nil {
+			return nil, err
+		}
+		client := &http.Client{Timeout: 2 * time.Second}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusNotFound {
+			return nil, errActivityUnsupported
+		}
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("%s が %s を返した", base, resp.Status)
+		}
+		var body server.ActivityResponse
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
+			return nil, fmt.Errorf("%s の本文を読めない: %w", base, err)
+		}
+		got := map[string]string{}
+		for _, r := range body.Runners {
+			got[r.Name] = r.Activity
+		}
+		return got, nil
 	}
 }
 

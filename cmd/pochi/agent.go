@@ -245,6 +245,8 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 
 	options := server.Options{Source: model, DisplayDir: displayDir, Logf: logger.Printf}
 	lanOptions := options
+	// ランナーを入れ直す前の pochi setup に、設定の同期と同じ判定を返す (#248)。別の端末には見せない
+	options.Activity = wiredActivity(&wire)
 	options.AllowedOrigins = append([]string{displayAppOrigin}, origins...)
 	options.AllowedHosts = hosts
 	srv, err := server.New(options)
@@ -454,4 +456,15 @@ func inboxGroup(l service.Layout, inbox string) int {
 		return -1
 	}
 	return gid
+}
+
+// wiredActivity は server.Options.Activity に渡す。設定の同期がランナーを外すときと同じ判定 (wiring.activity) を返し、
+// 配線がまだ無ければ unknown (pochi setup は入れ直さない)。
+func wiredActivity(wire *atomic.Pointer[wiring]) func(name string) string {
+	return func(name string) string {
+		if w := wire.Load(); w != nil {
+			return w.activity(name).String()
+		}
+		return reconcile.ActivityUnknown.String()
+	}
 }
