@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -70,8 +71,8 @@ func TestWriteAfterPartialWrite(t *testing.T) {
 	if got[kindStart] != 1 || got[kindEnd] != 1 {
 		t.Errorf("読める行 = %v (失敗した行のあとの行も読めなくなった)", got)
 	}
-	if len(e.logs) != 1 {
-		t.Errorf("ログ = %q", e.logs)
+	if len(e.logs) != 2 || !strings.Contains(e.logs[1], "書けるようになりました") {
+		t.Errorf("ログ = %q (失敗と回復を 1 回ずつ)", e.logs)
 	}
 	e.logs = nil
 }

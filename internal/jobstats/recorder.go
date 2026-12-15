@@ -195,7 +195,7 @@ func (r *Recorder) readFiles() (prev, cur []byte, err error) {
 	return prev, cur, nil
 }
 
-// readFile は path を読む。無ければ空。リンクはたどらず、上限の 2 倍より先は読まない。
+// readFile は path を読む。無ければ空。リンクはたどらない。上限の 2 倍より大きければ (世代を回せずに育った)、新しいほうの末尾だけを読む。
 func readFile(path string, limit int64) ([]byte, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -205,9 +205,34 @@ func readFile(path string, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("jobstats: 記録を読めない: %w", err)
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, 2*limit))
+	info, err := f.Stat()
 	if err != nil {
 		return nil, fmt.Errorf("jobstats: 記録を読めない: %w", err)
+	}
+	return readTail(f, info.Size(), 2*limit)
+}
+
+// readTail は、f の先頭から size バイトのうち、末尾の max バイトまでを読む。途中から読んだときは、最初の改行までを捨てる (行の途中から読んだ部分)。
+func readTail(f io.ReaderAt, size, max int64) ([]byte, error) {
+	off := size - max
+	if off > 0 {
+		// 1 バイト前から読み、行の始まりかどうかを見分ける
+		off--
+	} else {
+		off = 0
+	}
+	data := make([]byte, size-off)
+	n, err := f.ReadAt(data, off)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("jobstats: 記録を読めない: %w", err)
+	}
+	data = data[:n]
+	if off > 0 {
+		i := bytes.IndexByte(data, '\n')
+		if i < 0 {
+			return nil, nil
+		}
+		data = data[i+1:]
 	}
 	return data, nil
 }
@@ -263,11 +288,8 @@ func apiSignature(rec record) string {
 	return fmt.Sprint(deref(rec.S).Unix(), deref(rec.E).Unix(), rec.C, rec.G)
 }
 
-// write は 1 行を追記する。上限を超えそうなら先に世代を回す。mu を持って呼ぶ。
+// write は 1 行を追記する。上限を超えそうなら先に世代を回す。ファイルが開いていなければ開き直す。mu を持って呼ぶ。
 func (r *Recorder) write(rec record) {
-	if r.f == nil {
-		return
-	}
 	rec.V = recordVersion
 	rec.T = rec.T.UTC()
 	if rec.K != kindSlots {
@@ -279,9 +301,16 @@ func (r *Recorder) write(rec record) {
 		return
 	}
 	line = append(line, '\n')
-	if r.size > 0 && r.size+int64(len(line)) > r.opts.MaxFileSize {
-		if err := r.rotate(); err != nil {
+	if r.f == nil {
+		// 前に開き直せなかった。原因が消えていれば、ここから書き続ける
+		if err := r.openFile(); err != nil {
 			r.report(err)
+			return
+		}
+	}
+	ok := true
+	if r.size > 0 && r.size+int64(len(line)) > r.opts.MaxFileSize {
+		if ok = r.rotate(); r.f == nil {
 			return
 		}
 	}
@@ -302,32 +331,43 @@ func (r *Recorder) write(rec record) {
 		r.report(fmt.Errorf("jobstats: 記録を書けない: %w", err))
 		return
 	}
-	r.report(nil)
+	if ok {
+		r.report(nil)
+	}
 }
 
 // rotate は、いまのファイルを 1 世代前へ退かし (それまでの 1 世代前は消える)、新しいファイルを開く。
 // 最後に書いた構成は新しいファイルにも書き直す (集計が期間の始めの構成を知るため)。mu を持って呼ぶ。
-func (r *Recorder) rotate() error {
+//
+// 退かせなければ、いまのファイルへの追記を続け (上限を超えて育つ)、次に書くときにまた試す。
+// 退かしたあとで新しいファイルを開けなければ r.f は nil で、次に書くときに開き直す。どちらも回せたときだけ true を返す。
+func (r *Recorder) rotate() bool {
+	if err := os.Rename(r.path, r.path+prevSuffix); err != nil {
+		r.report(fmt.Errorf("jobstats: 記録の世代を回せない (いまのファイルに書き続ける): %w", err))
+		return false
+	}
 	r.f.Close()
 	r.f = nil
-	if err := os.Rename(r.path, r.path+prevSuffix); err != nil {
-		return fmt.Errorf("jobstats: 記録の世代を回せない: %w", err)
-	}
 	if err := r.openFile(); err != nil {
-		return err
+		r.report(err)
+		return false
 	}
 	if r.revSet {
 		rev := r.rev
 		rev.T = r.opts.Now()
 		r.write(rev)
 	}
-	return nil
+	return true
 }
 
-// report は書けなかったことを記録する。同じ失敗が続く間は 1 回だけ。nil なら、失敗が止んだものとして次の失敗をまた記録する。
+// report は書けなかったことを記録する。同じ失敗が続く間は 1 回だけ。nil なら、失敗が止んだものとして、
+// 直前に失敗を記録していれば回復したことを 1 回記録し、次の失敗をまた記録する。
 func (r *Recorder) report(err error) {
 	if err == nil {
-		r.failing = ""
+		if r.failing != "" {
+			r.failing = ""
+			r.opts.Logf("jobstats: 記録を書けるようになりました")
+		}
 		return
 	}
 	if msg := err.Error(); msg != r.failing {
