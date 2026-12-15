@@ -145,7 +145,11 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
       "concludedAt": "2026-12-02T12:30:08Z"
     }
   ],
-  "host": { "cpu": 0.82, "mem": 0.61, "memTotalBytes": 17179869184, "thermal": "nominal" },
+  "host": {
+    "cpu": 0.82, "mem": 0.61, "memTotalBytes": 17179869184, "thermal": "nominal",
+    "swap": { "usedBytes": 1610612736, "inBytesPerSec": 0, "outBytesPerSec": 4194304 },
+    "work": { "availBytes": 85899345920, "totalBytes": 494384795648 }
+  },
   "sync": { "status": "ok", "revision": "9b8e7d6", "checkedAt": "2026-12-02T12:35:00Z" },
   "doctor": { "warnings": ["filevault", "firewall"] },
   "agent": {
@@ -192,6 +196,13 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
   hook が値を取れなかったときは空文字列
 - `host.cpu`・`host.mem` は 0〜1、`host.thermal` は macOS の `ProcessInfo.ThermalState` に合わせて `nominal` / `fair` / `serious` / `critical`
 - `host.memTotalBytes` は物理メモリの総量 (バイト、正の整数)。総量が分からないときは省略する。使用中のバイト数は `host.mem * host.memTotalBytes` で求める
+- `host.swap` はスワップ、`host.work` はジョブの作業先の空き ([ADR-0051](../decisions/0051-swap-and-work-volume.md))。どちらも省略できる。
+  省略は「未確認」で、0 や余裕があるという意味ではない。renderer はキーが無ければその部分を出さない
+  - `swap.usedBytes` はスワップの使用量、`swap.inBytesPerSec`・`swap.outBytesPerSec` は直前の計測からスワップへ読み込んだ・書き出した 1 秒あたりの平均 (バイト、0 以上の整数)。
+    2 回目の計測から入る。OS を起こし直して累積が減った周期は省く
+  - `work.availBytes` は root 以外が書けるバイト数 (`df` の Available)、`work.totalBytes` はそのボリュームの大きさ。
+    作業先 (`/var/pochi/jobs` と `/var/pochi/runners`) が別々のボリュームにあれば、空きの少ない方の値
+  - 取得の失敗はキーごとに数え、3 回 (6 秒) 続いたらそのキーだけを省く (`host` は `null` にしない)。それまでは直前の値を保つ
 - `host` は値が無いとき `null` になる。renderer は `null` を 0 として描かず、負荷の表示を出さない
   - エージェントの起動直後: CPU の使用率は 2 回の計測の差なので、最初の計測から次の計測 (2 秒後) までは値が無い
   - 取得に失敗し続けているとき: 失敗した周期は直前の値を保ち、3 回 (6 秒) 続いたら `null` にする。取れるようになったら、起動直後と同じく 2 回目の計測から値が戻る
@@ -350,6 +361,7 @@ job hooks は「ジョブのステップがすべて終わった」ことは教�
 - フィールドの追加は同じバージョンのまま行う。renderer は知らないフィールドを無視する (JSON Schema も、知らないキーを誤りにしない)
 - v1 を確定させたあとに足したフィールド (`doctor`・`agent`・`agent.update`・`host.memTotalBytes`・`recent[].concludedAt`・`runnerList` など) は、JSON Schema の `required` に入れない。足す前のエージェントの `snapshot` も v1 のままだから。
   renderer はキーが無いときも描画を続ける。`host.memTotalBytes` が無いときはメモリを使用率で示す
+  - `host.swap`・`host.work` ([ADR-0051](../decisions/0051-swap-and-work-volume.md)) もあとから足した。中のキー (`usedBytes` など) は、`swap`・`work` があれば必ず入る
 - 語彙 (`state`・`status`・`thermal`) に値を足すのも同じバージョンのまま行う (`runners[].status` の `unknown` はあとから足した) (`conclusion` は GitHub の値のままなので、もともと閉じていない)。renderer は知らない値で落ちないようにする (知らない `state` は `idle` として描くことを推奨)
 - フィールドの削除・意味の変更をするときは、パスを `/v2/` に上げ、しばらく `/v1/` も配信し続ける
 
