@@ -20,6 +20,9 @@ permissions: {}
 jobs:
   check:
     runs-on: ubuntu-latest
+    # 実績の最大 9 秒。lychee (1 件 20 秒 × 4 回を並べて回す) と curl の --retry 3 (接続の待ちを重ねて 9 分ほど) が諦めてから起票できる長さにする。
+    # curl は転送が止まったときの上限を持たないので、そこはこの上限で切る (根拠の表は docs/decisions/0056)
+    timeout-minutes: 15
     permissions:
       contents: read
     outputs:
@@ -133,6 +136,8 @@ jobs:
     # 人が run を止めたときは書かない
     if: ${{ !cancelled() && !(needs.check.result == 'success' && needs.check.outputs.detected == 'false') }}
     runs-on: ubuntu-latest
+    # gh の label・issue を数回呼ぶだけ。issue-labels.yml と同じ 5 分 (docs/decisions/0056)
+    timeout-minutes: 5
     permissions:
       issues: write
     steps:

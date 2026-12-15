@@ -37,6 +37,8 @@ defaults:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # 実績の最大 31 秒 (P90 27 秒)。npm のキャッシュが空のときと、検査が GitHub API を待つ分を見込む (根拠の表は docs/decisions/0056)
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,6 +70,8 @@ jobs:
     needs: build
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.WEBSITE_DEPLOY == 'true'
     runs-on: ubuntu-latest
+    # deploy-pages は 10 分 (既定の timeout) で自分で公開を取り消して落ちるので、それより長くする。実績の最大 68 秒
+    timeout-minutes: 15
     permissions:
       pages: write
       id-token: write
