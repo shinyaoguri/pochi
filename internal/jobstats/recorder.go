@@ -378,7 +378,7 @@ func (r *Recorder) Config(revision string, slots int) {
 	r.write(r.rev)
 }
 
-// Observe は、時刻 at のランナーの状態を受け取る。直前の観測から at までを、直前の状態として積算する。
+// Observe は、時刻 at のランナーの状態を受け取る。直前の観測から at までを、直前の状態として積算する (壁時計で測る)。
 // 間が MaxGap より空いた (か、時計が戻った) ときは、その間を積算しない (計測不能)。
 // 10 分の区切りを過ぎたら、積算した 10 分を 1 行書く。
 func (r *Recorder) Observe(at time.Time, runners []RunnerState) {
@@ -387,6 +387,10 @@ func (r *Recorder) Observe(at time.Time, runners []RunnerState) {
 	if r.closed {
 		return
 	}
+	// 間隔は壁時計で測る。darwin の単調時計はスリープ中に進まないので、単調時計の値を残すと、
+	// 長いスリープの前後が MaxGap 以内に見え、スリープ中を直前の状態で積算してしまう。
+	// 壁時計が前へ飛んだ (NTP) ときも、スリープと同じく計測不能にする
+	at = at.Round(0)
 	if r.last != nil {
 		if dt := at.Sub(r.last.at); dt > 0 && dt <= MaxGap {
 			r.accumulate(r.last.at, at, r.last.runners)
