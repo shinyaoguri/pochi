@@ -4,7 +4,7 @@
     { "after": 3, "state": "working", "host": { "cpu": 0.6, "mem": 0.5, "thermal": "nominal" },
       "jobs": [{ "repo": "mylab/paper", "workflow": "build", "job": "latex", "actor": "alice", "event": "pull_request", "ref": "feat/figure", "startedAgo": 40 }] },
     { "after": 4, "state": "success", "host": { "cpu": 0.2, "mem": 0.4, "thermal": "nominal" },
-      "recent": [{ "repo": "mylab/paper", "workflow": "build", "actor": "alice", "event": "pull_request", "ref": "feat/figure", "conclusion": "success", "finishedAgo": 0 }] },
+      "recent": [{ "repo": "mylab/paper", "workflow": "build", "actor": "alice", "event": "pull_request", "ref": "feat/figure", "conclusion": "success", "finishedAgo": 0, "concludedAgo": 0 }] },
     { "after": 6, "state": "idle", "host": { "cpu": 0.1, "mem": 0.4, "thermal": "nominal" } }
   ]
 }

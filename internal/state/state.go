@@ -186,6 +186,9 @@ type job struct {
 	name, url                      string
 	conclusion                     protocol.Conclusion
 	finishedAt                     time.Time
+	// concludedAt は、終わったジョブの結果を知って recent に載せた時刻 (秒単位)。
+	// 一瞬の状態を出し始める時刻と同じで、renderer はここからカードに結果を見せる。結果の訂正では変えない。
+	concludedAt time.Time
 }
 
 // flash は、from から until まで続く状態より優先して出す一瞬の状態。
@@ -607,8 +610,14 @@ func (m *Model) finish(r *runner, at, now time.Time) {
 	}
 	// 終了より先に結果が届いていた
 	if j.conclusion != "" {
-		m.flash(j, now)
+		m.conclude(j, now)
 	}
+}
+
+// conclude は、終わったジョブの結果が recent に載った時刻を覚え、一瞬の状態を出し始める。mu を持って呼ぶ。
+func (m *Model) conclude(j *job, now time.Time) {
+	j.concludedAt = now.UTC().Truncate(time.Second)
+	m.flash(j, now)
 }
 
 // flash は、結果が分かったジョブの一瞬の状態を出し始める。成功でも失敗でもない結果 (skipped など) と、
@@ -672,7 +681,7 @@ func (m *Model) ApplyJobInfo(info JobInfo) {
 		j.conclusion, changed = info.Conclusion, true
 		// 結果の訂正 (2 度目) では出し直さない
 		if first && !running {
-			m.flash(j, now)
+			m.conclude(j, now)
 		}
 	}
 	if changed {
@@ -866,6 +875,10 @@ func recentOf(j *job) protocol.RecentJob {
 	if j.conclusion != "" {
 		c := j.conclusion
 		out.Conclusion = &c
+	}
+	if !j.concludedAt.IsZero() {
+		t := j.concludedAt
+		out.ConcludedAt = &t
 	}
 	return out
 }

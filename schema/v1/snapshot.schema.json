@@ -92,7 +92,12 @@
           "description": "結果。GitHub API のジョブの conclusion のまま (success・failure・cancelled・skipped・timed_out・neutral・action_required)。GitHub が値を足すことがあるので enum にしない。API の補完が済むまで (補完できなければずっと) null",
           "type": ["string", "null"]
         },
-        "finishedAt": { "type": "string", "format": "date-time" }
+        "finishedAt": { "type": "string", "format": "date-time" },
+        "concludedAt": {
+          "description": "エージェントが結果を知って recent に載せた時刻。conclusion が null の間は null。結果の訂正では変わらない。v1 にあとから足したので required に入れない",
+          "type": ["string", "null"],
+          "format": "date-time"
+        }
       }
     },
     "host": {

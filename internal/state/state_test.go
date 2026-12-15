@@ -396,8 +396,8 @@ func TestSuccessFlashesThenBackToWorking(t *testing.T) {
 	f.clock.advance(DefaultResultFor)
 	f.wantState(protocol.Idle)
 
-	want := `[{"repo":"mylab/paper","workflow":"build","actor":"alice","event":"pull_request","ref":"feat/login","conclusion":"failure","finishedAt":"2026-12-02T12:03:20Z"},` +
-		`{"repo":"mylab/paper","workflow":"build","actor":"alice","event":"pull_request","ref":"feat/login","conclusion":"success","finishedAt":"2026-12-02T12:01:40Z"}]`
+	want := `[{"repo":"mylab/paper","workflow":"build","actor":"alice","event":"pull_request","ref":"feat/login","conclusion":"failure","finishedAt":"2026-12-02T12:03:20Z","concludedAt":"2026-12-02T12:03:20Z"},` +
+		`{"repo":"mylab/paper","workflow":"build","actor":"alice","event":"pull_request","ref":"feat/login","conclusion":"success","finishedAt":"2026-12-02T12:01:40Z","concludedAt":"2026-12-02T12:01:42Z"}]`
 	if got := asJSON(t, f.snap().Recent); got != want {
 		t.Errorf("recent (新しい順):\n got %s\nwant %s", got, want)
 	}
@@ -498,6 +498,60 @@ func TestConclusionArrivingTooLate(t *testing.T) {
 	// recent には載る
 	if got := f.snap().Recent[0].Conclusion; got == nil || *got != protocol.ConclusionSuccess {
 		t.Errorf("遅れた結果も recent には載るはず: %v", got)
+	}
+}
+
+// recent の concludedAt は、結果を知って recent に載せた時刻 (秒単位)。結果待ちの間は null、訂正では変わらない。
+// 30 秒を過ぎて分かった結果にも入れる (一瞬の状態にするかは別に決まる)。終了より先に分かった結果は、終了を受け取った時刻。
+func TestConcludedAt(t *testing.T) {
+	concludedAt := func(f *fixture, i int) string {
+		f.t.Helper()
+		r := f.snap().Recent[i]
+		if r.ConcludedAt == nil {
+			return "null"
+		}
+		return r.ConcludedAt.Format(time.RFC3339Nano)
+	}
+
+	f := newFixture(t)
+	f.m.SetSync(protocol.Sync{Status: protocol.SyncOK})
+	f.clock.set(at(100))
+	f.m.ApplyHookEvents([]jobhook.Event{started("r1", 1, 0), completed("r1", 1, 100)})
+	if got := concludedAt(f, 0); got != "null" {
+		t.Errorf("結果待ちの間: concludedAt = %s, want null", got)
+	}
+	// 8 秒と少しあとに分かった (秒に切り詰める)
+	f.clock.set(at(108).Add(700 * time.Millisecond))
+	f.m.ApplyJobInfo(JobInfo{ID: idOf("r1", 1), Conclusion: protocol.ConclusionFailure})
+	if got := concludedAt(f, 0); got != "2026-12-02T12:01:48Z" {
+		t.Errorf("判明: concludedAt = %s", got)
+	}
+	// 訂正では変わらない
+	f.clock.set(at(120))
+	f.m.ApplyJobInfo(JobInfo{ID: idOf("r1", 1), Conclusion: protocol.ConclusionSuccess})
+	if got := concludedAt(f, 0); got != "2026-12-02T12:01:48Z" {
+		t.Errorf("訂正のあと: concludedAt = %s", got)
+	}
+
+	// 30 秒を過ぎて分かった結果: 時刻は入るが、一瞬の状態は出ない
+	f.clock.set(at(200))
+	f.m.ApplyHookEvents([]jobhook.Event{started("r1", 2, 150), completed("r1", 2, 200)})
+	f.clock.set(at(231))
+	f.m.ApplyJobInfo(JobInfo{ID: idOf("r1", 2), Conclusion: protocol.ConclusionFailure})
+	f.wantState(protocol.Idle)
+	if got := concludedAt(f, 0); got != "2026-12-02T12:03:51Z" {
+		t.Errorf("遅れて分かった結果: concludedAt = %s", got)
+	}
+
+	// 終了より先に分かった結果: 実行中は recent に無く、終了を受け取った時刻になる
+	f.clock.set(at(300))
+	f.m.ApplyHookEvents([]jobhook.Event{started("r1", 3, 290)})
+	f.m.ApplyJobInfo(JobInfo{ID: idOf("r1", 3), Conclusion: protocol.ConclusionSuccess})
+	f.clock.set(at(303))
+	f.m.ApplyHookEvents([]jobhook.Event{completed("r1", 3, 302)})
+	f.wantState(protocol.Success)
+	if got := concludedAt(f, 0); got != "2026-12-02T12:05:03Z" {
+		t.Errorf("終了より先に分かった結果: concludedAt = %s", got)
 	}
 }
 

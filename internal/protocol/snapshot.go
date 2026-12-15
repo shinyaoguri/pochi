@@ -148,6 +148,10 @@ type RecentJob struct {
 	Conclusion *Conclusion `json:"conclusion"`
 	// FinishedAt はジョブのステップがすべて終わった時刻 (UTC・秒単位)。
 	FinishedAt time.Time `json:"finishedAt"`
+	// ConcludedAt は、エージェントが結果を知って recent に載せた時刻 (UTC・秒単位)。Conclusion が null の間は null。
+	// 結果の訂正では変わらない。renderer はここから数秒、カードに結果を見せる (docs/design/state-protocol.md の「結果が分かるまで」)。
+	// v1 にあとから足したので、古いエージェントの snapshot には無い。
+	ConcludedAt *time.Time `json:"concludedAt"`
 }
 
 // Agent は、snapshot を配っているエージェントのプロセス。

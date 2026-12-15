@@ -53,6 +53,88 @@ test("終わったジョブは 5 秒だけ残し、知らない結果は null �
   assert.deepEqual(v.cards.map((c) => [c.repo, c.phase, c.conclusion]), [["r1", "done", "success"], ["r5", "done", null]]);
 });
 
+// 終了から結果の判明まで間が空いたとき (#249)。終了の時刻を F とし、判明の時刻と見る時刻を F からの秒で渡す。
+const F = Date.parse("2026-12-02T12:35:00Z");
+const iso = (sec) => new Date(F + sec * 1000).toISOString();
+const ended = (fields) => ({ repo: "mylab/site", workflow: "deploy", actor: "a", event: "push", ref: "main",
+  conclusion: null, finishedAt: iso(0), concludedAt: null, ...fields });
+const doneCards = (recent, sec) =>
+  buildView({ state: "idle", runners: [], recent, host: null, sync: null }, { connected: true, now: F + sec * 1000 })
+    .cards.map((c) => [c.repo, c.conclusion]);
+
+test("結果待ちのカードは終了から 5 秒で消える", () => {
+  assert.deepEqual(doneCards([ended({})], 5), [["mylab/site", null]]);
+  assert.deepEqual(doneCards([ended({})], 5.001), []);
+  assert.deepEqual(doneCards([ended({})], 20), []);
+});
+
+test("終了から 30 秒以内に分かった結果は、分かってから 5 秒カードに出す", () => {
+  for (const at of [2, 8, 15, 30]) {
+    const j = ended({ conclusion: "failure", concludedAt: iso(at) });
+    assert.deepEqual(doneCards([j], at), [["mylab/site", "failure"]], `${at} 秒後に分かった直後`);
+    assert.deepEqual(doneCards([j], at + 5), [["mylab/site", "failure"]], `${at} 秒後に分かって 5 秒`);
+    assert.deepEqual(doneCards([j], at + 5.001), [], `${at} 秒後に分かって 5 秒を過ぎた`);
+    assert.deepEqual(doneCards([j], at - 0.5), [], `${at} 秒後に分かる前の snapshot には結果が無いはずだが、来ても先取りしない`);
+  }
+});
+
+test("終了から 30 秒を過ぎて分かった結果はカードにしない", () => {
+  const j = ended({ conclusion: "success", concludedAt: iso(31) });
+  assert.deepEqual(doneCards([j], 31), []);
+  assert.deepEqual(doneCards([j], 33), []);
+});
+
+test("つなぎ直して受け取った過去の結果は出し直さない", () => {
+  // 8 秒後に分かった結果を、つなぎ直した 18 秒後に初めて受け取る
+  assert.deepEqual(doneCards([ended({ conclusion: "failure", concludedAt: iso(8) })], 18), []);
+});
+
+test("同時に終わったジョブは、それぞれの判明の時刻で出し、key もぶつけない", () => {
+  const a = ended({ conclusion: "failure", concludedAt: iso(9) });
+  const b = ended({});
+  // 9 秒後: a は分かったばかり、b は結果待ちのまま 5 秒を過ぎた
+  assert.deepEqual(doneCards([a, b], 9), [["mylab/site", "failure"]]);
+  // 3 秒後: a はまだ結果待ち (この時点の snapshot では null)。2 枚とも結果待ちで、key は別
+  const v = buildView({ state: "idle", runners: [], recent: [ended({}), ended({})], host: null, sync: null }, { connected: true, now: F + 3000 });
+  assert.equal(v.cards.length, 2);
+  assert.notEqual(v.cards[0].key, v.cards[1].key);
+});
+
+test("concludedAt を配らない古いエージェントの snapshot は、終了から 5 秒だけ出す", () => {
+  const old = ended({ conclusion: "success" });
+  delete old.concludedAt;
+  assert.deepEqual(doneCards([old], 4), [["mylab/site", "success"]]);
+  assert.deepEqual(doneCards([old], 8), []);
+  // 結果はあるのに concludedAt が null・壊れた時刻のときも同じ
+  assert.deepEqual(doneCards([ended({ conclusion: "success", concludedAt: null })], 8), []);
+  assert.deepEqual(doneCards([ended({ conclusion: "success", concludedAt: "きのう" })], 4), [["mylab/site", "success"]]);
+});
+
+test("スキーマの例を結果待ちから失敗へ進めると、遅れて分かった失敗がカードに載る", () => {
+  const snap = structuredClone(example);
+  for (const r of snap.runners) Object.assign(r, { status: "idle", job: null });
+  Object.assign(snap.recent[0], { finishedAt: iso(0), conclusion: null, concludedAt: null });
+  assert.equal(buildView(snap, { connected: true, now: F + 8000 }).cards.length, 0);
+  Object.assign(snap.recent[0], { conclusion: "failure", concludedAt: iso(8) });
+  snap.state = "failure";
+  for (const sec of [8, 13]) {
+    const v = buildView(snap, { connected: true, now: F + sec * 1000 });
+    assert.deepEqual(v.cards.map((c) => [c.phase, c.conclusion]), [["done", "failure"]], `${sec} 秒後`);
+  }
+});
+
+test("終わったジョブのカードが増えても、実行中のカードが先で 3 枚までにまとめる", () => {
+  const snap = {
+    state: "working",
+    runners: [busy("r1", job("run1", iso(-60))), busy("r2", job("run2", iso(-30)))],
+    recent: [ended({ repo: "d1", conclusion: "failure", concludedAt: iso(12) }), ended({ repo: "d2", conclusion: "success", concludedAt: iso(10) })],
+    host: null, sync: null,
+  };
+  const v = buildView(snap, { connected: true, now: F + 13000 });
+  assert.deepEqual(v.cards.map((c) => [c.phase, c.repo]), [["running", "run1"], ["running", "run2"], ["done", "d1"]]);
+  assert.equal(v.more, 1);
+});
+
 test("job が null の busy (API で分かっただけ) はカードにせず、数にだけ入れる", () => {
   const snap = { state: "working", runners: [{ name: "r1", status: "busy", job: null }], recent: [], host: null, sync: null };
   const v = buildView(snap, { connected: true, now: NOW });

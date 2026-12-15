@@ -124,7 +124,8 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
       "event": "push",
       "ref": "main",
       "conclusion": "success",
-      "finishedAt": "2026-12-02T12:30:00Z"
+      "finishedAt": "2026-12-02T12:30:00Z",
+      "concludedAt": "2026-12-02T12:30:08Z"
     }
   ],
   "host": { "cpu": 0.82, "mem": 0.61, "memTotalBytes": 17179869184, "thermal": "nominal" },
@@ -160,6 +161,9 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
   - `job`・`url`: ジョブを受け取ってから数秒は `null`。補完できないジョブでは、最後まで `null` のまま
   - `conclusion`: job hooks からは結果が分からないので、終わってから数秒は `null`。補完できないジョブと、
     終わってから 5 分待っても結果が出なかったジョブでは、`null` のまま残る ([結果が分かるまで](#結果が分かるまで))
+  - `concludedAt`: エージェントが結果を知って `recent` に載せた時刻 (`conclusion` が埋まった時刻)。`conclusion` が `null` の間は `null`。
+    結果の訂正では変わらない。一瞬の状態を出し始める時刻と同じで、renderer はここからカードに結果を見せる ([結果が分かるまで](#結果が分かるまで))。
+    v1 にあとから足したので、古いエージェントの `snapshot` には無い
   - 補完できないのは、GitHub App をインストールしていないリポジトリのジョブ ([ADR-0010](../decisions/0010-org-runners-only-in-v1.md))。
     App をあとから入れても、最長 1 時間は `null` のまま
   - `job` は API のジョブ名で、matrix のジョブでは `test (macos, 1.27)` のように組み合わせを含む
@@ -306,16 +310,19 @@ job hooks は「ジョブのステップがすべて終わった」ことは教�
 
 - 終了の hook を受け取ったら、すぐにランナーを `idle` にし、ジョブを `recent` へ移す。`conclusion` は `null`
 - 結果を待っている間、`state` は続く状態のまま (ほかのジョブが走っていれば `working`、無ければ `idle`)。分からない結果を先取りして `success` を出すことはしない
-- 終了から **30 秒以内**に結果が分かったら、`recent[].conclusion` を埋め、一瞬の状態を 5 秒出す
+- 終了から **30 秒以内**に結果が分かったら、`recent[].conclusion` と `recent[].concludedAt` を埋め、一瞬の状態を 5 秒出す
 - 30 秒を過ぎてから分かった結果は、`recent[].conclusion` には載せるが、一瞬の状態としては出さない (もう「直後」ではないため)。
   補完は 5 分まで結果を待つので、遅れて `recent` だけが埋まることがある。
   エージェントを起こし直して古いイベントを読み直したときも、同じ理由で出ない
 - 最後まで分からなければ、`conclusion` は `null` のまま残る。renderer は `null` を成功とも失敗とも描かない
+- renderer は、終わったジョブのカードを、結果を待つ間は終了から 5 秒、結果は `concludedAt` から 5 秒出す。
+  `concludedAt` が終了から 30 秒を過ぎていれば出さない (一瞬の状態と同じ判定)。つなぎ直して受け取った過去の結果は、`concludedAt` から 5 秒を過ぎていれば出し直さない。
+  `concludedAt` の無い古いエージェントの `snapshot` では、結果があっても終了から 5 秒だけ出す
 
 ## 互換性
 
 - フィールドの追加は同じバージョンのまま行う。renderer は知らないフィールドを無視する (JSON Schema も、知らないキーを誤りにしない)
-- v1 を確定させたあとに足したフィールド (`doctor`・`agent`・`agent.update`・`host.memTotalBytes` など) は、JSON Schema の `required` に入れない。足す前のエージェントの `snapshot` も v1 のままだから。
+- v1 を確定させたあとに足したフィールド (`doctor`・`agent`・`agent.update`・`host.memTotalBytes`・`recent[].concludedAt` など) は、JSON Schema の `required` に入れない。足す前のエージェントの `snapshot` も v1 のままだから。
   renderer はキーが無いときも描画を続ける。`host.memTotalBytes` が無いときはメモリを使用率で示す
 - 語彙 (`state`・`status`・`thermal`) に値を足すのも同じバージョンのまま行う (`conclusion` は GitHub の値のままなので、もともと閉じていない)。renderer は知らない値で落ちないようにする (知らない `state` は `idle` として描くことを推奨)
 - フィールドの削除・意味の変更をするときは、パスを `/v2/` に上げ、しばらく `/v1/` も配信し続ける

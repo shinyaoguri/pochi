@@ -4,7 +4,7 @@
     { "after": 3, "state": "working", "host": { "cpu": 0.6, "mem": 0.5, "thermal": "nominal" },
       "jobs": [{ "repo": "mylab/site", "workflow": "deploy", "job": "test (macos)", "actor": "dependabot[bot]", "event": "push", "ref": "main", "startedAgo": 40 }] },
     { "after": 4, "state": "failure", "host": { "cpu": 0.2, "mem": 0.4, "thermal": "nominal" },
-      "recent": [{ "repo": "mylab/site", "workflow": "deploy", "actor": "dependabot[bot]", "event": "push", "ref": "main", "conclusion": "failure", "finishedAgo": 0 }] },
+      "recent": [{ "repo": "mylab/site", "workflow": "deploy", "actor": "dependabot[bot]", "event": "push", "ref": "main", "conclusion": "failure", "finishedAgo": 8, "concludedAgo": 0 }] },
     { "after": 6, "state": "idle", "host": { "cpu": 0.1, "mem": 0.4, "thermal": "nominal" } }
   ]
 }

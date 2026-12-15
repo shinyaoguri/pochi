@@ -29,7 +29,8 @@
       "event": "schedule",
       "ref": "main",
       "conclusion": null,
-      "finishedAt": "2026-12-02T12:34:50Z"
+      "finishedAt": "2026-12-02T12:34:50Z",
+      "concludedAt": null
     },
     {
       "repo": "mylab/site",
@@ -38,7 +39,8 @@
       "event": "push",
       "ref": "main",
       "conclusion": "timed_out",
-      "finishedAt": "2026-12-02T12:20:00Z"
+      "finishedAt": "2026-12-02T12:20:00Z",
+      "concludedAt": "2026-12-02T12:20:03Z"
     }
   ],
   "host": { "cpu": 0.12, "mem": 0.4, "memTotalBytes": 17179869184, "thermal": "fair" },
