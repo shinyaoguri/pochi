@@ -41,7 +41,7 @@ func (e *env) options(boot time.Time) Options {
 	opts := Options{
 		Dir: e.dir, Now: func() time.Time { return e.now }, BootTime: boot,
 		Logf: func(format string, args ...any) {
-			e.logs = append(e.logs, format)
+			e.logs = append(e.logs, fmt.Sprintf(format, args...))
 		},
 	}
 	if e.extra != nil {

@@ -40,9 +40,11 @@ type Recorder struct {
 	path string
 
 	mu     sync.Mutex
-	f      *os.File
+	f      recordFile
 	size   int64
 	closed bool
+	// unterminated は、ファイルの末尾が改行で終わっていないかもしれない (書きかけの行が残った)。次の行の前に改行を補う
+	unterminated bool
 	// failing は直前に記録した失敗。同じ失敗を続けて記録しない
 	failing string
 
@@ -56,6 +58,12 @@ type Recorder struct {
 	// slot は積算中の 10 分。last は直前の観測
 	slot *slotAcc
 	last *observation
+}
+
+// recordFile は追記する記録のファイル (*os.File)。テストが書き込みの失敗を差し込む。
+type recordFile interface {
+	Write(p []byte) (int, error)
+	Close() error
 }
 
 type hookKey struct {
@@ -152,7 +160,8 @@ func ensureDir(dir string) error {
 
 // openFile は記録のファイルを追記で開く。リンクはたどらない。mu を持って呼ぶか、ほかから触られる前に呼ぶ。
 func (r *Recorder) openFile() error {
-	f, err := os.OpenFile(r.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, FileMode)
+	// 末尾を確かめるために読み書きで開く (追記は O_APPEND なので、いつも末尾に書く)
+	f, err := os.OpenFile(r.path, os.O_RDWR|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, FileMode)
 	if err != nil {
 		return fmt.Errorf("jobstats: 記録のファイルを開けない: %w", err)
 	}
@@ -164,7 +173,14 @@ func (r *Recorder) openFile() error {
 	if info.Mode().Perm() != FileMode {
 		f.Chmod(FileMode)
 	}
-	r.f, r.size = f, info.Size()
+	r.f, r.size, r.unterminated = f, info.Size(), false
+	if r.size > 0 {
+		// 電源断などで書きかけの行が残っていたら、次の行をその後ろにつなげない (つなげると 2 行とも読めなくなる)
+		last := make([]byte, 1)
+		if _, err := f.ReadAt(last, r.size-1); err != nil || last[0] != '\n' {
+			r.unterminated = true
+		}
+	}
 	return nil
 }
 
@@ -269,9 +285,24 @@ func (r *Recorder) write(rec record) {
 			return
 		}
 	}
+	if r.unterminated {
+		n, err := r.f.Write([]byte{'\n'})
+		r.size += int64(n)
+		if err != nil {
+			r.report(fmt.Errorf("jobstats: 記録を書けない: %w", err))
+			return
+		}
+		r.unterminated = false
+	}
 	n, err := r.f.Write(line)
 	r.size += int64(n)
-	r.report(err)
+	if err != nil {
+		// 行の途中まで書けたなら、次の行の前に改行を補う
+		r.unterminated = n > 0
+		r.report(fmt.Errorf("jobstats: 記録を書けない: %w", err))
+		return
+	}
+	r.report(nil)
 }
 
 // rotate は、いまのファイルを 1 世代前へ退かし (それまでの 1 世代前は消える)、新しいファイルを開く。
