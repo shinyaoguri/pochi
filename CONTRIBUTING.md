@@ -34,7 +34,16 @@ swift test --package-path app
 `GOOS=linux go vet ./...` は、darwin 専用のファイルを外してもビルドが通ること (CI の `go-linux` ジョブ) を手元で確かめる。
 `CGO_ENABLED=0 go vet ./...` は、C コンパイラの無い Mac でもビルドが通ること (CI の `go-macos` ジョブ) を確かめる。
 `go test -race ./...` はデータ競合の検査 (CI の `go-race` ジョブ。Linux で回す)。競合を見つけるとテストが落ち、`WARNING: DATA RACE` の下に、競合した読み書きのスタック (ファイルと行) が出る。
-最後の 2 つは macOS でだけ動く (CI の `app` ジョブ)。
+最後の 2 つは macOS でだけ動く (CI の `app` ジョブ)。`app` は、表示アプリに関わる PR (`app/`・`renderer/`・`scripts/build-app.sh`・`cmd/pochi/agent.go`・
+`.github/workflows/ci.yml` などの変更。一覧は `scripts/app-affected.mjs` の `APP_INPUTS`) と main への push でだけ走る ([ADR-0053](docs/decisions/0053-app-check-required-via-gate.md))。
+
+### 必須チェック
+
+main の ruleset は、CI のジョブ名を required status checks に登録している (ジョブ名を変えるときは ruleset も直す)。
+表示アプリは、飛ばすことのある `app` ではなく、いつも走るゲート `app-required` を登録する。`app-required` は、対象の PR では `app` の成功だけを、
+対象でない PR では `app` が飛ばされたことを確かめ、対象かの判定 (`app-changes`) が落ちたときは止める。
+登録は人が行う: 表示アプリに関わる PR と関わらない PR の両方で `app-required` の動きを確かめてから、
+Settings → Rules → Rulesets → `main` の Require status checks に `app-required` を足す (`app` と `app-changes` は足さない)。
 
 公式サイト (`website/`) と renderer を変えたときは、サイトのビルドと検査も通す (CI の Website ワークフロー。[ADR-0043](docs/decisions/0043-website.md))。
 ガイドは公開中の最新版のタグから取り込むので、先に `git fetch --tags` しておく:

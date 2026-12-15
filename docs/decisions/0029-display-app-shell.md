@@ -73,6 +73,7 @@
 
 ## 影響
 
-- 表示側の CI に `app` ジョブ (`macos-26`) が増える。Swift の依存は無いので、dependabot には足さない
+- 表示側の CI に `app` ジョブ (`macos-26`) が増える。Swift の依存は無いので、dependabot には足さない。
+  → 表示アプリに関わる変更のときだけ走らせ、いつも走るゲート `app-required` を必須チェックにする ([0053](0053-app-check-required-via-gate.md))
 - `RendererBundle.origin` (Swift) と `displayAppOrigin` (Go) は同じ値でなければならない。Swift のテストが Go のソースと突き合わせる
 - 別端末からの閲覧 (#21) は、この殻とは別に、renderer をどこから配るかを決める
