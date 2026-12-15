@@ -220,7 +220,9 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `.github/workflows/release.yml` — 人が起こすリリース (既定は `dry_run`)。版の正本は git のタグで、リリースはリポジトリのファイルを変えない。
   タグを手で打たない。**人に頼まれずに起こさない**。`CHANGELOG.md` には書き足さない (変更履歴はリリースノート)
 - `.github/workflows/freshness.yml` — 週次のリンク切れ検知、`templates/config/` と template リポジトリのずれの検知 (`scripts/check-template-drift.sh`)、公式の macOS ランナーの道具の増減の検知 (`scripts/runner-image-tools.mjs`)。
-  検知結果は label:freshness の Issue に起票される。`templates/config/` を変えたら template リポジトリへ写す
+  検知結果は label:freshness の Issue に起票される。`templates/config/` を変えたら template リポジトリへ写す。
+  検査のジョブ (`check`) は読み取り権限だけで動き、本文まで組み立てて (`scripts/freshness-report.sh`。テストは `scripts/test/`) artifact で渡す。
+  `issues: write` を持つのは書き込みのジョブ (`report`) だけで、checkout せず、受け取った本文を実行しない。検査の失敗・結果の欠けは「差分なし」にせず、別のタイトルで報告する (#275)
 - `.github/workflows/website.yml` — 公式サイトのビルド・検査 (PR・main・毎日) と GitHub Pages への公開。公開はリポジトリ変数 `WEBSITE_DEPLOY` が `true` のときだけ。
   新しいリリースは毎日の schedule で取り込む
 - `.github/workflows/issue-labels.yml` — Issue が閉じたら、着手中の目印 `status: in progress` を外す (#261)。開いたまま中断した Issue からは手で外す
