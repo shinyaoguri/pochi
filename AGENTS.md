@@ -50,6 +50,7 @@ CGO_ENABLED=0 go vet ./...
 shellcheck scripts/*.sh internal/jobhook/*.sh
 actionlint
 actionlint templates/config/.github/workflows/*.yml
+node scripts/check-action-pins.mjs --remote
 PR_TITLE="feat: 例" ./scripts/check-pr-title.sh
 node --test 'renderer/test/*.test.js'
 node --test 'scripts/test/*.test.mjs'
@@ -61,6 +62,7 @@ swift test --package-path app
 ビルドが通ること (CI の `go-linux` ジョブ) を手元で確かめる。
 `CGO_ENABLED=0 go vet ./...` は、C コンパイラの無い Mac でもビルドが通ること (CI の `go-macos` ジョブ。設定リポジトリの検査が使う) を確かめる。
 `go test -race ./...` はデータ競合の検査 (CI の `go-race` ジョブ。Linux で回す)。競合を見つけるとテストが落ち、`WARNING: DATA RACE` の下に競合した読み書きの場所が出る。
+`node scripts/check-action-pins.mjs --remote` は、ワークフローの Action がコミット SHA で固定され、公式のリポジトリの版のタグと一致することを確かめる (CI の `lint` ジョブ。github.com に届く網が要る。[0054](docs/decisions/0054-pin-workflow-dependencies.md))。
 Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で、CI はその minor の最新パッチを使う。
 CI の `go-coverage` ジョブは、Go の文カバレッジと比較元からの増減を run の Summary に出す。合否には使わない。手元での測り方と表の読み方は CONTRIBUTING.md の「カバレッジ」。
 
@@ -217,6 +219,10 @@ cd website && npm ci && npm test && npm run build && npm run check
   `setup.sh` は pochi の無い Mac で最初に打つ取得用スクリプトの雛形 (POSIX sh。[0039](docs/decisions/0039-setup-as-single-entry.md))で、
   `build-release.sh` が版を埋め込んで配布物に入れる。テストは `scripts/test/setup-sh.test.mjs`
   `coverage-diff.mjs` は CI の `go-coverage` が使う、Go のカバレッジの比較 (2 組の profile から増減の表を作る。依存なし。テストは `scripts/test/coverage-diff.test.mjs`)
+  `check-action-pins.mjs` はワークフローの Action がコミット SHA と版のコメントで固定されていることの検査 (`--remote` で公式のリポジトリのタグとの一致も。CI の `lint`)、
+  `install-actionlint.sh` は actionlint を公式リリースから取り、書いた SHA-256 と照合してから置く (CI の `lint`。版は人が上げる) ([0054](docs/decisions/0054-pin-workflow-dependencies.md))
+- `.github/workflows/` — Action は `uses: owner/repo@<40 桁の SHA> # vX.Y.Z` で固定する (Dependabot が SHA とコメントを書き換える。形が違うと `scripts/test/check-action-pins.test.mjs` が落ちる)。
+  `templates/config/` の雛形は固定しない ([0054](docs/decisions/0054-pin-workflow-dependencies.md))
 - `.github/workflows/release.yml` — 人が起こすリリース (既定は `dry_run`)。版の正本は git のタグで、リリースはリポジトリのファイルを変えない。
   タグを手で打たない。**人に頼まれずに起こさない**。`CHANGELOG.md` には書き足さない (変更履歴はリリースノート)
 - `.github/workflows/freshness.yml` — 週次のリンク切れ検知、`templates/config/` と template リポジトリのずれの検知 (`scripts/check-template-drift.sh`)、公式の macOS ランナーの道具の増減の検知 (`scripts/runner-image-tools.mjs`)。

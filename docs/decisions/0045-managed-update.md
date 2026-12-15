@@ -6,6 +6,8 @@
 [0017](0017-launchdaemon-service-layout.md) の「`root` を指定した定義は plist にする前に弾く」に、更新ジョブの 1 つだけの例外を足す。
 **実機ではまだ確かめていない** (「まだ確かめていないこと」)
 
+署名と公開のジョブ (と、リリースのほかのジョブ) が使う Action を、完全なコミット SHA で固定することを [0054](0054-pin-workflow-dependencies.md) で足した
+
 ## 文脈
 
 pochi 本体 (CLI とエージェント) を新しい版にするには、各 Mac で管理者が `sudo pochi setup` を打つ ([0039](0039-setup-as-single-entry.md))。

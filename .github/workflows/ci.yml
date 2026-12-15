@@ -23,13 +23,16 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: workflow の静的検査 (actionlint)
+        # 版と SHA-256 は scripts/install-actionlint.sh に書いてあり、照合が合わなければ実行する前に止まる (docs/decisions/0054)
         run: |
-          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
-          ./actionlint -color
+          ./scripts/install-actionlint.sh "$RUNNER_TEMP/actionlint"
+          "$RUNNER_TEMP/actionlint/actionlint" -color
           # 設定リポジトリの雛形のワークフロー (.github/workflows の外なので、パスを指定する)
-          ./actionlint -color templates/config/.github/workflows/*.yml
+          "$RUNNER_TEMP/actionlint/actionlint" -color templates/config/.github/workflows/*.yml
+      - name: Action の固定と、版のタグとの一致 (docs/decisions/0054)
+        run: node scripts/check-action-pins.mjs --remote
       - name: シェルスクリプトの静的検査 (shellcheck)
         run: shellcheck scripts/*.sh internal/jobhook/*.sh
 
@@ -39,7 +42,7 @@ jobs:
     env:
       PR_TITLE: ${{ github.event.pull_request.title }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: PR タイトルの Conventional Commits lint
         run: ./scripts/check-pr-title.sh
 
@@ -48,8 +51,8 @@ jobs:
     # internal/host はスタブ (ErrUnsupported) でテストされる (docs/decisions/0013)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: 整形の差分が無いこと (gofmt)
@@ -72,8 +75,8 @@ jobs:
     # macOS のイメージは版を固定する (macos-latest は移行期に Xcode ごと入れ替わる)
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: 静的検査 (go vet)
@@ -93,8 +96,8 @@ jobs:
     # ログの "WARNING: DATA RACE" の下に、競合した読み書きのスタック (ファイルと行) が出る
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: テスト (競合検査)
@@ -106,14 +109,14 @@ jobs:
     # 同じランナー・同じ Go で両方を測る。テストが落ちたときも、レポートを出したあとでジョブが落ちる (手元での測り方は CONTRIBUTING.md)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # 比較元のコミットを取り出すため
           fetch-depth: 0
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: テスト (カバレッジ)
@@ -168,7 +171,7 @@ jobs:
           node scripts/coverage-diff.mjs "$@" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: 未実行の行 (cover.html) を残す
         if: ${{ !cancelled() && hashFiles('cover.html') != '' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: go-coverage
           path: |
@@ -182,8 +185,8 @@ jobs:
     # npm の依存は持たないので、install の段は無い (docs/decisions/0027・0031)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: テスト
@@ -196,7 +199,7 @@ jobs:
     # 画面に出す部分は CI では確かめられないので、手元で動かす (docs/guide/display-app.md)
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: テスト
         run: swift test --package-path app
       - name: .app の組み立て
