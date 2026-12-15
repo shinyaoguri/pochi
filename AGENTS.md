@@ -37,7 +37,8 @@ pochi で作業する AI エージェント (Claude Code・Codex など) に共�
 
 ## 検証コマンド
 
-CI の `go-linux` / `go-macos` / `go-race` / `lint` / `pr-policy` / `renderer` / `app` ジョブと同じ (最後の 2 つは macOS でだけ動く):
+CI の `go-linux` / `go-macos` / `go-race` / `lint` / `pr-policy` / `renderer` / `app` ジョブと同じ (最後の 2 つは macOS でだけ動く。
+`app` は表示アプリに関わる PR と main への push でだけ走り、必須チェックには結果を確かめるゲート `app-required` を登録する。[0053](docs/decisions/0053-app-check-required-via-gate.md)):
 
 ```bash
 gofmt -l .
@@ -217,6 +218,8 @@ cd website && npm ci && npm test && npm run build && npm run check
   `setup.sh` は pochi の無い Mac で最初に打つ取得用スクリプトの雛形 (POSIX sh。[0039](docs/decisions/0039-setup-as-single-entry.md))で、
   `build-release.sh` が版を埋め込んで配布物に入れる。テストは `scripts/test/setup-sh.test.mjs`
   `coverage-diff.mjs` は CI の `go-coverage` が使う、Go のカバレッジの比較 (2 組の profile から増減の表を作る。依存なし。テストは `scripts/test/coverage-diff.test.mjs`)
+  `app-affected.mjs` は CI の `app-changes`・`app-required` が使う、表示アプリの検査を走らせるかとゲートの判定 ([0053](docs/decisions/0053-app-check-required-via-gate.md))。
+  対象の一覧 (`APP_INPUTS`) は、`build-app.sh` が同梱するものと Swift のテストが読むファイルを含む (テストが両方のソースと突き合わせる)。Swift のテストに読むファイルを足したら一覧にも足す
 - `.github/workflows/release.yml` — 人が起こすリリース (既定は `dry_run`)。版の正本は git のタグで、リリースはリポジトリのファイルを変えない。
   タグを手で打たない。**人に頼まれずに起こさない**。`CHANGELOG.md` には書き足さない (変更履歴はリリースノート)
 - `.github/workflows/freshness.yml` — 週次のリンク切れ検知、`templates/config/` と template リポジトリのずれの検知 (`scripts/check-template-drift.sh`)、公式の macOS ランナーの道具の増減の検知 (`scripts/runner-image-tools.mjs`)。
