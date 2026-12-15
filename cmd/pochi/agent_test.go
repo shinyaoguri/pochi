@@ -283,6 +283,10 @@ func TestAgentServesStateFromHooksAndHost(t *testing.T) {
 	if done.State != protocol.Idle {
 		t.Errorf("結果が分からない間は続く状態 (idle) のはず: %q", done.State)
 	}
+	// マシン側の設定が無ければ API でランナーを見ないので、確かめようの無い枠は idle のままで、runnerList は null (#251)
+	if done.RunnerList != nil {
+		t.Errorf("runnerList = %+v", done.RunnerList)
+	}
 
 	// GET /v1/state も同じ形を返す
 	resp, err := http.Get(a.url + "/v1/state")

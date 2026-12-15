@@ -49,6 +49,19 @@
     "agent": {
       "description": "この snapshot を配っているエージェントのプロセス。pochi install が、起こし直した版が動いているかを確かめるのに使う。分からない動かし方のときは null。v1 にあとから足したので、古いエージェントの snapshot には無い (required に入れない)",
       "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/agent" }]
+    },
+    "runnerList": {
+      "description": "organization のランナーの一覧を GitHub API で読んでいる様子。設定リポジトリの同期 (sync) とは別。API でランナーを見ない動かし方のときは null。v1 にあとから足したので、古いエージェントの snapshot には無い (required に入れない)",
+      "anyOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["checkedAt"],
+          "properties": {
+            "checkedAt": { "type": ["string", "null"], "format": "date-time", "description": "一覧を最後に読めた時刻。まだ 1 度も読めていなければ null" }
+          }
+        }
+      ]
     }
   },
   "$defs": {
@@ -58,7 +71,7 @@
       "properties": {
         "name": { "type": "string" },
         "scope": { "type": "string", "description": "登録先 (org:<org>)。分からないときは空文字列" },
-        "status": { "enum": ["idle", "busy", "offline"] },
+        "status": { "enum": ["idle", "busy", "offline", "unknown"], "description": "unknown は GitHub に接続しているかをまだ確かめていない (v1 にあとから足した値)" },
         "job": {
           "description": "実行中のジョブ。busy でも中身が分からないときは null",
           "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/job" }]

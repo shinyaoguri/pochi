@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { computeStage } from "../runtime/stage.js";
 import { playScenario, scenarioSnapshot } from "../runtime/source-mock.js";
 import { buildView } from "../runtime/view.js";
-import { cardModel, DEFAULT_LINES, DISCONNECTED_LINE } from "../plugins/cards/index.js";
+import { cardModel, DEFAULT_LINES, DISCONNECTED_LINE, LIST_LATE_MS, runnerNotes } from "../plugins/cards/index.js";
 import { speedOf } from "../plugins/sprite/index.js";
 import { readParams } from "../plugins/particles/index.js";
 
@@ -82,4 +82,47 @@ test("particles は読めない with を例外にする (ホストがレイヤ�
   ]) {
     assert.throws(() => readParams(bad), Error, JSON.stringify(bad));
   }
+});
+
+test("一部のランナーが使えないことを、状態の文言とは別の注記で出す (#251)", () => {
+  const now = Date.parse("2026-12-02T12:00:00Z");
+  const r = (status) => ({ name: status, scope: "org:x", status, job: null });
+  const view = (state, statuses, checkedAgo) => buildView({
+    state, runners: statuses.map(r), recent: [], host: null, sync: null,
+    runnerList: checkedAgo === undefined ? undefined : { checkedAt: checkedAgo === null ? null : new Date(now - checkedAgo).toISOString() },
+  }, { connected: true, now });
+
+  assert.deepEqual(runnerNotes(view("idle", ["idle", "offline"], 0)), ["2 枠中 1 枠が未接続"]);
+  // 全台が未接続なら、状態の文言が同じことを言うので出さない
+  assert.deepEqual(runnerNotes(view("offline", ["offline", "offline"], 0)), []);
+  // 全台が未接続でも、設定の反映の失敗が state に出ているときは注記で知らせる
+  assert.deepEqual(runnerNotes(view("error", ["offline", "offline"], 0)), ["2 枠中 2 枠が未接続"]);
+  assert.deepEqual(runnerNotes(view("idle", [], 0)), [], "0 枠");
+  assert.deepEqual(runnerNotes(view("idle", ["idle", "idle"], 0)), []);
+
+  // 初回の取得前
+  assert.deepEqual(runnerNotes(view("idle", ["unknown", "unknown"], null)), ["ランナーの接続を確かめています"]);
+  // 読めているが一覧に載っていない (登録した直後)。1 回読み損ねた程度では「確認できていない」と言わない
+  assert.deepEqual(runnerNotes(view("idle", ["idle", "unknown"], LIST_LATE_MS - 1)), ["2 枠中 1 枠の接続を確かめています"]);
+  // 一覧を読めないまま古くなった
+  assert.deepEqual(runnerNotes(view("idle", ["unknown", "unknown"], LIST_LATE_MS)), ["GitHub を 2 分確認できていません"]);
+  assert.deepEqual(runnerNotes(view("idle", ["unknown", "unknown"], 12 * 60000 + 59000)), ["GitHub を 12 分確認できていません"]);
+
+  // 実行中のジョブと併存する: 状態の文言・バッジ・カードはそのままで、注記が足される
+  const working = buildView({
+    state: "working",
+    runners: [{ name: "r1", scope: "org:x", status: "busy", job: { repo: "a/b", workflow: "ci", job: null, actor: "alice", event: "push", ref: "main", startedAt: "2026-12-02T11:59:00Z", url: null } }, r("offline")],
+    recent: [], host: null, sync: null, runnerList: { checkedAt: "2026-12-02T11:59:30Z" },
+  }, { connected: true, now });
+  const m = cardModel(working, DEFAULT_LINES);
+  assert.equal(m.line, "alice さんの a/b を実行中");
+  assert.equal(m.badge, 1);
+  assert.equal(m.cards.length, 1);
+  assert.deepEqual(m.notes, ["2 枠中 1 枠が未接続"]);
+
+  // 古いエージェント (runnerList が無く、unknown も来ない) は、今までどおりの表示に offline の注記だけが足される
+  assert.deepEqual(runnerNotes(view("idle", ["idle", "offline"], undefined)), ["2 枠中 1 枠が未接続"]);
+  assert.deepEqual(runnerNotes(view("idle", ["idle", "idle"], undefined)), []);
+  // つながっていないときは出さない
+  assert.deepEqual(cardModel(buildView(null, { connected: false, now }), DEFAULT_LINES).notes, []);
 });

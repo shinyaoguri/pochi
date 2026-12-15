@@ -12,6 +12,10 @@ export const DEFAULT_LINES = {
   error: "設定の反映に失敗しました (直前の設定で動いています)",
 };
 
+// 一覧を最後に読めてからこれだけ過ぎたら、「GitHub を n 分確認できていません」と出す。一覧は 60 秒ごとに読むので
+// (docs/decisions/0022)、1 回読み損ねた程度では出さない
+export const LIST_LATE_MS = 2 * 60 * 1000;
+
 // エージェントにつながらないときの文言。状態の offline (ランナーが GitHub につながらない) とは別なので、パックの lines は使わない
 export const DISCONNECTED_LINE = "pochi のエージェントにつながっていません";
 
@@ -79,13 +83,37 @@ export function cardModel(view, lines) {
       tone: c.phase === "running" ? "run" : (RESULT[c.conclusion]?.[1] ?? "muted"),
     })),
     more: view.more,
+    notes: runnerNotes(view),
   };
+}
+
+// runnerNotes は、一部のランナーが使えないことの注記 (#251)。キャラクターは 1 体のままなので、状態の文言とは別の行にする。
+// 文言は固定で、パックの lines は使わない。どれも表示のためのもので、保守で止めてよいかの根拠にはしない。
+export function runnerNotes(view) {
+  const r = view.runners;
+  if (!view.connected || !r || r.total === 0) return [];
+  const notes = [];
+  // 全台が未接続なら state が offline になり、状態の文言 (「GitHub につながっていません」) が同じことを言う
+  if (r.offline > 0 && view.state !== "offline") notes.push(`${r.total} 枠中 ${r.offline} 枠が未接続`);
+  if (r.unknown > 0) {
+    const late = r.checkedAt === null ? null : view.now - r.checkedAt;
+    if (late === null) {
+      notes.push("ランナーの接続を確かめています");
+    } else if (late >= LIST_LATE_MS) {
+      notes.push(`GitHub を ${Math.floor(late / 60000)} 分確認できていません`);
+    } else {
+      // 一覧は読めているが載っていない (登録した直後)
+      notes.push(`${r.total} 枠中 ${r.unknown} 枠の接続を確かめています`);
+    }
+  }
+  return notes;
 }
 
 function render(wrap, model) {
   const children = [];
   if (model.line) children.push(node("div", "line", model.line));
   if (model.badge !== null) children.push(node("div", "badge", `${model.badge} 件実行中`));
+  for (const text of model.notes) children.push(node("div", "note", text));
   for (const c of model.cards) {
     const card = node("div", `card ${c.tone}`);
     const head = node("div", "head");

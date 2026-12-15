@@ -32,7 +32,8 @@ renderer は表示側が同梱するので、エージェントは配りませ�
 
 `sudo pochi setup` が、LaunchDaemon の定義が変わったランナーを入れ直す前に読みます (入れ直すと実行中のジョブが止まるため。[ADR-0039](../decisions/0039-setup-as-single-entry.md))。
 表示のための `snapshot` ではなく、設定の同期がランナーを外すときと同じ判定 ([ADR-0024](../decisions/0024-reconcile.md) の「ジョブを実行中かどうか」) を返します。
-`snapshot` の `runners[].status` は、終了の hook の直後に GitHub が返した `busy` を表示のために隠すので ([ランナーの status の決め方](#ランナーの-status-の決め方))、止めてよいかの根拠にはなりません (#248)。
+`snapshot` の `runners[].status` は、終了の hook の直後に GitHub が返した `busy` を表示のために隠し、接続を確かめていない枠を `unknown` にするなど、
+見せ方のための値なので ([ランナーの status の決め方](#ランナーの-status-の決め方))、止めてよいかの根拠にはなりません (#248・#251)。
 
 ```json
 {"runners":[{"name":"mac-mini-1-1","activity":"busy"},{"name":"mac-mini-1-2","activity":"idle"}]}
@@ -156,7 +157,8 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
       "status": "idle",
       "last": { "target": "0.3.0", "outcome": "applied", "reason": null, "at": "2026-12-02T08:59:40Z" }
     }
-  }
+  },
+  "runnerList": { "checkedAt": "2026-12-02T12:34:40Z" }
 }
 ```
 
@@ -169,7 +171,8 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
 - `runners[]` は、設定に従ってこのマシンに置かれたランナーを、設定の項目の順 (その中は連番の順) に並べたもの。これから消すランナーは最後に並ぶ。
   ランナーの置き場をまだ読めていない間 (設定を取れていない間も) は、job hooks と API で見えたランナーを名前の順に並べる
   - `runners[].scope` は登録先 (`org:<org>`)。設定に無いランナーでは空文字列
-  - `runners[].status` はランナー 1 つずつの状態で、`idle` / `busy` / `offline` ([ランナーの status の決め方](#ランナーの-status-の決め方))
+  - `runners[].status` はランナー 1 つずつの状態で、`idle` / `busy` / `offline` / `unknown` ([ランナーの status の決め方](#ランナーの-status-の決め方))。
+    `unknown` は v1 にあとから足した値で、古いエージェントは出さない
   - `runners[].job` は実行中のジョブ。`busy` でないとき `null`。`busy` でも、job hooks が届かず API で busy と分かっただけのときは `null`
 - `recent[]` は最近終わったジョブで、新しい順に 10 件まで
 - `runners[].job` の `job` (ジョブ名)・`url` と `recent[]` の `conclusion` は、API の補完で埋まる ([ADR-0022](../decisions/0022-job-info-from-api.md))。
@@ -221,6 +224,10 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
   - `last` は更新ジョブの最後の結果 (まだ 1 度も更新していなければ `null`)。`target` は要求された版、`outcome` は `running` / `applied` / `deferred` / `failed`、
     `reason` は `deferred`・`failed` の種類 (ADR-0045 の表。それ以外は `null`。種類は増えることがある)、`at` は終わった時刻 (`running` の間は始まった時刻)。
     エラーの文言は載せない (知りたい人がその Mac で `pochi update status` を打つ)
+- `runnerList` は、organization のランナーの一覧を GitHub API で読んでいる様子 ([ADR-0022](../decisions/0022-job-info-from-api.md))。設定リポジトリの同期 (`sync`) とは別に数える。
+  マシン側の設定が無く、API でランナーを見ない動かし方では `null`。v1 にあとから足したので、古いエージェントの snapshot には無い
+  - `runnerList.checkedAt` は、一覧を最後に読めた時刻。まだ 1 度も読めていなければ `null`。読めない間は進まない
+  - renderer は、`unknown` の枠があるとき、ここからの経過時間で「GitHub を n 分確認できていない」ことを示せる
 
 ### 誰のジョブか
 
@@ -249,10 +256,13 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
 2. API が busy と言っている → `busy` (`job` は `null`)。ただし、そのランナーの最後の hook から 60 秒が過ぎるまでは、API の busy を使わない
 3. API が未接続と言っている、または一覧から消えて (GitHub の側で登録が消えて) 10 分たった → `offline`
    (後者は、エージェントが作り直すまでの間。[ADR-0035](../decisions/0035-recreate-runners-missing-from-github.md))
-4. それ以外 (API でまだ見ていないランナーも含む) → `idle`
+4. API が接続していると言っている → `idle` (2 で busy を使わなかったときも)
+5. それ以外 → `unknown`。初回の一覧の取得より前・一覧を読めないまま 10 分が過ぎた・一覧に載っていない (登録した直後) のどれか。
+   マシン側の設定が無く API でランナーを見ない動かし方では、確かめようが無いので `idle` (`unknown` を足す前と同じ)
 
 API の状態は、organization のランナーの一覧を 60 秒ごとに読んだもの ([ADR-0022](../decisions/0022-job-info-from-api.md))。
-`offline` は、切れてから映るまでに最長 1 分ほど遅れる。一覧を読めないまま 10 分が過ぎたら、古い状態は使わず「まだ見ていない」に戻す。
+`offline` は、切れてから映るまでに最長 1 分ほど遅れる。一覧を読めないまま 10 分が過ぎたら、古い状態 (`offline` も) は使わず「まだ確かめていない」(`unknown`) に戻す。
+`unknown` は、確かめた空き (`idle`) にも、未接続 (`offline`) にも数えない。マシン全体の `state` が `offline` になるのは、すべての枠が `offline` のときだけ。
 
 hook はジョブの前後にその場で走るので、API より早く正確です。API の busy は遅れて変わる (終わった直後はまだ busy、受け取った直後はまだ idle) ので、
 hook が届いた直後は hook だけを信じます。60 秒が過ぎても食い違っていれば、hook を取りこぼしたとみなして API に合わせます。
@@ -338,9 +348,9 @@ job hooks は「ジョブのステップがすべて終わった」ことは教�
 ## 互換性
 
 - フィールドの追加は同じバージョンのまま行う。renderer は知らないフィールドを無視する (JSON Schema も、知らないキーを誤りにしない)
-- v1 を確定させたあとに足したフィールド (`doctor`・`agent`・`agent.update`・`host.memTotalBytes`・`recent[].concludedAt` など) は、JSON Schema の `required` に入れない。足す前のエージェントの `snapshot` も v1 のままだから。
+- v1 を確定させたあとに足したフィールド (`doctor`・`agent`・`agent.update`・`host.memTotalBytes`・`recent[].concludedAt`・`runnerList` など) は、JSON Schema の `required` に入れない。足す前のエージェントの `snapshot` も v1 のままだから。
   renderer はキーが無いときも描画を続ける。`host.memTotalBytes` が無いときはメモリを使用率で示す
-- 語彙 (`state`・`status`・`thermal`) に値を足すのも同じバージョンのまま行う (`conclusion` は GitHub の値のままなので、もともと閉じていない)。renderer は知らない値で落ちないようにする (知らない `state` は `idle` として描くことを推奨)
+- 語彙 (`state`・`status`・`thermal`) に値を足すのも同じバージョンのまま行う (`runners[].status` の `unknown` はあとから足した) (`conclusion` は GitHub の値のままなので、もともと閉じていない)。renderer は知らない値で落ちないようにする (知らない `state` は `idle` として描くことを推奨)
 - フィールドの削除・意味の変更をするときは、パスを `/v2/` に上げ、しばらく `/v1/` も配信し続ける
 
 ### JSON Schema と例

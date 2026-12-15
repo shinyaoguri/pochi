@@ -53,7 +53,8 @@ func TestAgentWiredRecreatesRunnerAfterPowerLoss(t *testing.T) {
 	if got := len(f.runners.addedSpecs()); got != 1 {
 		t.Fatalf("同期して構成が揃ったのに、登録した回数 = %d", got)
 	}
-	if first.Runners[0].Status != protocol.RunnerIdle || len(first.Recent) != 1 || !first.Recent[0].FinishedAt.Equal(boot.UTC().Truncate(time.Second)) {
+	// 偽の GitHub の一覧には載っていないので、接続は確かめていない (unknown)。実行中には数えない
+	if first.Runners[0].Status != protocol.RunnerUnknown || len(first.Recent) != 1 || !first.Recent[0].FinishedAt.Equal(boot.UTC().Truncate(time.Second)) {
 		t.Errorf("起動より前に始まったジョブは、起動時刻に終わったことにするはず: runners %+v、recent %+v", first.Runners, first.Recent)
 	}
 

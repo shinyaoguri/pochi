@@ -53,3 +53,18 @@ test("成功・失敗の筋書きは、その結果のカードを出す", () =>
     assert.deepEqual(view.cards.map((c) => c.conclusion), [conclusion]);
   }
 });
+
+test("partial の筋書きは、一部のランナーが使えないことの注記を一通り見せる (#251)", async () => {
+  const { runnerNotes } = await import("../plugins/cards/index.js");
+  const now = Date.parse("2026-12-14T00:00:00Z");
+  const notes = read("partial").steps.flatMap((s) => runnerNotes(buildView(scenarioSnapshot(s, now), { connected: true, now })));
+  assert.deepEqual(notes, [
+    "ランナーの接続を確かめています",
+    "2 枠中 1 枠が未接続",
+    "2 枠中 1 枠が未接続",
+    "2 枠中 1 枠の接続を確かめています",
+    "GitHub を 12 分確認できていません",
+  ]);
+  // runnerList を書かない筋書きは、キーの無い古いエージェントの snapshot になる
+  assert.equal("runnerList" in scenarioSnapshot({ state: "idle" }, now), false);
+});

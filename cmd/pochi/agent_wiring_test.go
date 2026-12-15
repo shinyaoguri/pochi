@@ -630,11 +630,16 @@ func TestAgentWiredSyncsConfigAndReconciles(t *testing.T) {
 	if first.Sync.CheckedAt == nil {
 		t.Error("sync.checkedAt が null")
 	}
+	// マシン側の設定があれば API でランナーを見るので、runnerList を載せる (#251)
+	if first.RunnerList == nil {
+		t.Error("runnerList が null")
+	}
 	// last-known-good は、pochi init が用意した置き場 (service.Layout.ConfigDir) に書く (#98)
 	if _, err := os.Stat(filepath.Join(f.layout.ConfigDir, "current")); err != nil {
 		t.Errorf("last-known-good が設定の置き場に無い: %v", err)
 	}
-	if r := first.Runners[0]; r.Name != "mac-mini-1-1" || r.Scope != "org:mylab" || r.Status != protocol.RunnerIdle {
+	// GitHub の一覧にはまだ載っていないので、接続は確かめていない (unknown)。確かめた空き (idle) には見せない (#251)
+	if r := first.Runners[0]; r.Name != "mac-mini-1-1" || r.Scope != "org:mylab" || r.Status != protocol.RunnerUnknown {
 		t.Errorf("runners = %+v", first.Runners)
 	}
 	added := f.runners.addedSpecs()
@@ -839,7 +844,8 @@ func TestAgentWiredCompletesJobsFromAPI(t *testing.T) {
 	if success.State != protocol.Success {
 		t.Errorf("結果が分かった直後は success のはず: %q", success.State)
 	}
-	if success.Runners[0].Status != protocol.RunnerIdle {
+	// 終わったので busy ではない。一覧には載っていないので、接続は確かめていない
+	if success.Runners[0].Status != protocol.RunnerUnknown {
 		t.Errorf("runners = %+v", success.Runners)
 	}
 	a.stopped()

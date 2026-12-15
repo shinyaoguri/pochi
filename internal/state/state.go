@@ -1,10 +1,11 @@
 // Package state は、集めた入力からマシン 1 台ぶんの snapshot (internal/protocol) を組み立てる。
 //
-// 入力は 7 つで、どれも Model のメソッドとして受ける。届く順序に頼らず、同じ入力がもう一度来ても結果が変わらないようにしてある。
+// 入力は 8 つで、どれも Model のメソッドとして受ける。届く順序に頼らず、同じ入力がもう一度来ても結果が変わらないようにしてある。
 //
 //   - ApplyHookEvents — job hooks のイベント (internal/jobhook)。ジョブの開始・終了と「誰のジョブか」
 //   - ApplyJobInfo — API で補った結果 (conclusion)・ジョブ名・URL (internal/jobinfo)
 //   - ApplyRunners — API で見たランナーの idle / busy / offline (internal/jobinfo)。hook が届かないときの最低限の状態
+//   - WatchRunners — API でランナーを見始めたこと。これより後は、API で確かめていないランナーを unknown にする
 //   - SetHost — マシンの負荷 (internal/host)
 //   - SetSync・SetMachine・SetRunners — 設定リポジトリから決まるもの (internal/configsync・#11)
 //   - SetDoctor — 設定の抜けの検査の結果 (internal/doctor)
@@ -145,6 +146,9 @@ type Model struct {
 	configured []RunnerConfig
 	known      bool
 	runners    map[string]*runner
+	// watching は、API でランナーを見ているか (WatchRunners を呼んだか)。listAt は一覧を最後に読めた時刻で、まだならゼロ値。
+	watching bool
+	listAt   time.Time
 	// finished は終わったジョブ (新しい順、recentLimit まで)。
 	finished []*job
 	// flashes は結果が分かった直後の一瞬の状態。期限が過ぎたものは次の更新で捨てる。
@@ -703,6 +707,19 @@ func (m *Model) find(id JobID) (j *job, running bool) {
 	return nil, false
 }
 
+// WatchRunners は、API でランナーの一覧を見始めたことを知らせる。これより後の snapshot は runnerList を載せ、
+// API で確かめていないランナー (一覧をまだ読めていない・読めないまま RunnerStaleAfter が過ぎた・一覧に載っていない) を
+// idle ではなく unknown にする。呼ばない間 (hook だけで動かすとき) は、確かめようが無いので今までどおり idle にする。
+func (m *Model) WatchRunners() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.watching {
+		return
+	}
+	m.watching = true
+	m.notify()
+}
+
 // ApplyRunners は、API で見たランナーの状態を丸ごと入れ替える。at は見た時刻 (最後に確かめられた時刻)。
 // statuses に無いランナーは「見えなかった」扱いになり、hook で分かる範囲 (idle / busy) だけを出す。
 // 見た時刻から RunnerStaleAfter が過ぎた状態も、同じく使わない。同じ内容を何度渡してもよい。
@@ -718,6 +735,9 @@ func (m *Model) ApplyRunners(at time.Time, statuses []RunnerStatus) {
 		at = now
 	}
 	at = at.UTC()
+	if at.After(m.listAt) {
+		m.listAt = at
+	}
 	for _, r := range m.runners {
 		r.api = nil
 	}
@@ -787,11 +807,24 @@ func (m *Model) Snapshot() protocol.Snapshot {
 		}
 	}
 
+	if m.watching {
+		snap.RunnerList = &protocol.RunnerList{}
+		if !m.listAt.IsZero() {
+			v := m.listAt
+			snap.RunnerList.CheckedAt = &v
+		}
+	}
+
+	// API で確かめていないランナー。API で見ないなら確かめようが無いので、今までどおり idle にする
+	unchecked := protocol.RunnerIdle
+	if m.watching {
+		unchecked = protocol.RunnerUnknown
+	}
 	busy, offline := 0, 0
 	for _, rc := range m.shown() {
-		out := protocol.Runner{Name: rc.Name, Scope: rc.Scope, Status: protocol.RunnerIdle}
+		out := protocol.Runner{Name: rc.Name, Scope: rc.Scope, Status: unchecked}
 		r := m.runners[rc.Name]
-		// 古くなった API の状態は使わない
+		// 古くなった API の状態は使わない (古い offline も捨てて、確かめていないことにする)
 		fresh := r != nil && r.api != nil && now.Sub(r.apiAt) <= m.runnerStaleAfter
 		switch {
 		case r == nil:
@@ -803,6 +836,9 @@ func (m *Model) Snapshot() protocol.Snapshot {
 			out.Status = protocol.RunnerBusy
 		case fresh && r.api.Status == protocol.RunnerOffline:
 			out.Status = protocol.RunnerOffline
+		case fresh:
+			// API が busy と言っていても、最後の hook から間もない間は hook の「終わった」を信じる
+			out.Status = protocol.RunnerIdle
 		}
 		switch out.Status {
 		case protocol.RunnerBusy:

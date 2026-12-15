@@ -48,5 +48,6 @@
       "status": "idle",
       "last": { "target": "0.3.0", "outcome": "applied", "reason": null, "at": "2026-12-02T08:59:40Z" }
     }
-  }
+  },
+  "runnerList": { "checkedAt": "2026-12-02T12:34:40Z" }
 }

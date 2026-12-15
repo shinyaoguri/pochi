@@ -113,7 +113,7 @@ func TestInitialSnapshot(t *testing.T) {
 	f := newFixture(t)
 	got := asJSON(t, f.snap())
 	want := `{"type":"snapshot","v":1,"machine":{"id":"","displayName":""},"state":"syncing","runners":[],"recent":[],` +
-		`"host":null,"sync":{"status":"syncing","revision":null,"checkedAt":null},"doctor":null,"agent":null}`
+		`"host":null,"sync":{"status":"syncing","revision":null,"checkedAt":null},"doctor":null,"agent":null,"runnerList":null}`
 	if got != want {
 		t.Errorf("最初の snapshot:\n got %s\nwant %s", got, want)
 	}
@@ -959,6 +959,130 @@ func TestStaleRunnerStatusIsDropped(t *testing.T) {
 	if s := f.snap(); s.Runners[0].Status != protocol.RunnerOffline {
 		t.Fatalf("runners = %s", asJSON(t, s.Runners))
 	}
+}
+
+// WatchRunners の後は、API で確かめていないランナーを unknown にし、一覧を最後に読めた時刻を runnerList に載せる (#251)。
+// 確かめた空き (idle) と、接続が分からない枠を分けるため。
+func TestWatchRunners(t *testing.T) {
+	statuses := func(s protocol.Snapshot) string {
+		out := make([]string, len(s.Runners))
+		for i, r := range s.Runners {
+			out[i] = r.Name + "=" + string(r.Status)
+		}
+		return strings.Join(out, " ")
+	}
+	twoRunners := []RunnerConfig{{Name: "r1", Scope: "org:mylab"}, {Name: "r2", Scope: "org:mylab"}}
+
+	t.Run("API で見ない動かし方では今までどおり idle で、runnerList は null", func(t *testing.T) {
+		f := newFixture(t)
+		f.m.SetSync(protocol.Sync{Status: protocol.SyncOK})
+		f.m.SetRunners(twoRunners)
+		s := f.snap()
+		if got := statuses(s); got != "r1=idle r2=idle" || s.RunnerList != nil {
+			t.Fatalf("runners = %s, runnerList = %s", got, asJSON(t, s.RunnerList))
+		}
+	})
+
+	t.Run("初回の取得前は unknown で、checkedAt は null", func(t *testing.T) {
+		f := newFixture(t)
+		f.m.SetSync(protocol.Sync{Status: protocol.SyncOK})
+		f.m.SetRunners(twoRunners)
+		f.m.WatchRunners()
+		s := f.snap()
+		if got := statuses(s); got != "r1=unknown r2=unknown" {
+			t.Fatalf("runners = %s", got)
+		}
+		if s.RunnerList == nil || s.RunnerList.CheckedAt != nil {
+			t.Fatalf("runnerList = %s", asJSON(t, s.RunnerList))
+		}
+		// unknown は offline に数えない: マシン全体は idle のまま
+		if s.State != protocol.Idle {
+			t.Errorf("state = %q", s.State)
+		}
+	})
+
+	t.Run("読めたら確かめた状態になり、一覧に無い枠と古くなった枠は unknown", func(t *testing.T) {
+		f := newFixture(t)
+		f.m.SetSync(protocol.Sync{Status: protocol.SyncOK})
+		f.m.SetRunners(twoRunners)
+		f.m.WatchRunners()
+		f.clock.set(at(100))
+		// r2 は登録した直後で、まだ一覧に載っていない
+		f.m.ApplyRunners(at(100), []RunnerStatus{{Name: "r1", Status: protocol.RunnerOffline}})
+		s := f.snap()
+		if got := statuses(s); got != "r1=offline r2=unknown" {
+			t.Fatalf("runners = %s", got)
+		}
+		if s.RunnerList == nil || s.RunnerList.CheckedAt == nil || !s.RunnerList.CheckedAt.Equal(at(100)) {
+			t.Fatalf("runnerList = %s", asJSON(t, s.RunnerList))
+		}
+		// 一部だけが offline のとき、マシン全体は offline にしない
+		if s.State != protocol.Idle {
+			t.Errorf("state = %q", s.State)
+		}
+
+		f.m.ApplyRunners(at(100), []RunnerStatus{{Name: "r1", Status: protocol.RunnerOffline}, {Name: "r2", Status: protocol.RunnerIdle}})
+		if got := statuses(f.snap()); got != "r1=offline r2=idle" {
+			t.Fatalf("runners = %s", got)
+		}
+		f.clock.set(at(100).Add(DefaultRunnerStaleAfter))
+		if got := statuses(f.snap()); got != "r1=offline r2=idle" {
+			t.Fatalf("ちょうど RunnerStaleAfter までは使う: %s", got)
+		}
+		// 一覧を読めないまま古くなったら、古い offline も idle も捨てて unknown にする。checkedAt は最後に読めた時刻のまま
+		f.clock.set(at(100).Add(DefaultRunnerStaleAfter + time.Second))
+		s = f.snap()
+		if got := statuses(s); got != "r1=unknown r2=unknown" {
+			t.Fatalf("古くなった後: %s", got)
+		}
+		if !s.RunnerList.CheckedAt.Equal(at(100)) {
+			t.Errorf("checkedAt = %s", s.RunnerList.CheckedAt)
+		}
+		// 古い時刻で渡し直されても、checkedAt は戻らない
+		f.m.ApplyRunners(at(50), nil)
+		if s := f.snap(); !s.RunnerList.CheckedAt.Equal(at(100)) {
+			t.Errorf("checkedAt = %s", s.RunnerList.CheckedAt)
+		}
+		// 読めるようになれば戻る
+		f.m.ApplyRunners(f.clock.Now(), []RunnerStatus{{Name: "r1", Status: protocol.RunnerIdle}, {Name: "r2", Status: protocol.RunnerIdle}})
+		if got := statuses(f.snap()); got != "r1=idle r2=idle" {
+			t.Fatalf("復旧の後: %s", got)
+		}
+	})
+
+	t.Run("hook で実行中の枠は、確かめていなくても busy", func(t *testing.T) {
+		f := newFixture(t)
+		f.m.SetSync(protocol.Sync{Status: protocol.SyncOK})
+		f.m.SetRunners(twoRunners)
+		f.m.WatchRunners()
+		f.clock.set(at(10))
+		f.m.ApplyHookEvents([]jobhook.Event{started("r1", 1, 0)})
+		s := f.snap()
+		if got := statuses(s); got != "r1=busy r2=unknown" || s.State != protocol.Working {
+			t.Fatalf("runners = %s, state = %q", got, s.State)
+		}
+		// hook の直後に API が busy と言っても、hook の「終わった」を信じて idle にする (確かめた空き)
+		f.m.ApplyHookEvents([]jobhook.Event{completed("r1", 1, 20)})
+		f.clock.set(at(25))
+		f.m.ApplyRunners(at(25), []RunnerStatus{{Name: "r1", Status: protocol.RunnerBusy}, {Name: "r2", Status: protocol.RunnerIdle}})
+		if got := statuses(f.snap()); got != "r1=idle r2=idle" {
+			t.Fatalf("runners = %s", got)
+		}
+	})
+
+	t.Run("全台が offline なら state は offline、0 枠なら idle", func(t *testing.T) {
+		f := newFixture(t)
+		f.m.SetSync(protocol.Sync{Status: protocol.SyncOK})
+		f.m.SetRunners(twoRunners)
+		f.m.WatchRunners()
+		f.m.ApplyRunners(t0, []RunnerStatus{{Name: "r1", Status: protocol.RunnerOffline}, {Name: "r2", Status: protocol.RunnerOffline}})
+		f.wantState(protocol.Offline)
+		f.m.SetRunners(nil)
+		s := f.snap()
+		if len(s.Runners) != 0 || s.State != protocol.Idle || s.RunnerList == nil {
+			t.Fatalf("snapshot = %s", asJSON(t, s))
+		}
+	})
 }
 
 func TestSetRunners(t *testing.T) {

@@ -14,7 +14,7 @@ export function buildView(snapshot, { connected, now }) {
   if (!connected || !snapshot) {
     return {
       connected: false, state: "offline", machine: null, host: null,
-      jobs: 0, cards: [], more: 0, sync: null, doctor: null, now,
+      jobs: 0, runners: null, cards: [], more: 0, sync: null, doctor: null, now,
     };
   }
   const runners = Array.isArray(snapshot.runners) ? snapshot.runners : [];
@@ -57,6 +57,7 @@ export function buildView(snapshot, { connected, now }) {
     machine: snapshot.machine ?? null,
     host: snapshot.host ?? null,
     jobs: busy.length,
+    runners: runnersOf(runners, snapshot.runnerList),
     cards: all.slice(0, MAX_CARDS),
     more: Math.max(0, all.length - MAX_CARDS),
     sync: snapshot.sync ? { status: snapshot.sync.status, revision: snapshot.sync.revision ?? null } : null,
@@ -81,6 +82,20 @@ function doneVisible(j, now) {
 
 function within(ms) {
   return ms >= 0 && ms <= DONE_LINGER_MS;
+}
+
+// runnersOf は枠の数と、そのうち GitHub につながっていない枠 (offline)・つながっているかを確かめていない枠 (unknown) の数。
+// checkedAt はランナーの一覧を最後に読めた時刻 (ms)。まだ読めていない・API で見ない動かし方・キーの無い古いエージェントでは null。
+// 知らない status はどれにも数えない (total にだけ入る)。
+function runnersOf(runners, runnerList) {
+  const count = (status) => runners.filter((r) => r && r.status === status).length;
+  const checked = typeof runnerList?.checkedAt === "string" ? Date.parse(runnerList.checkedAt) : NaN;
+  return {
+    total: runners.length,
+    offline: count("offline"),
+    unknown: count("unknown"),
+    checkedAt: Number.isFinite(checked) ? checked : null,
+  };
 }
 
 // doctorOf は設定の抜けの検査の結果。まだ調べていない (null)・キーの無い古いエージェント・知らない形は、どれも null にする。
