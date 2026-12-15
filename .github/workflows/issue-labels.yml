@@ -1,0 +1,26 @@
+# Issue が閉じたら、着手中の目印 (status: in progress) を外す (#261)。
+# 目印は並行して動くセッションが次のタスクを選ぶときに避けるもので、閉じた Issue に残ると当てにならない。
+# 開いたまま中断した Issue からは、中断したかを判断できないので手で外す。
+name: Issue labels
+
+on:
+  issues:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  remove-in-progress:
+    if: "contains(github.event.issue.labels.*.name, 'status: in progress')"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: 'status: in progress を外す'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number }}
+          LABEL: 'status: in progress'
+        run: gh issue edit "$ISSUE" --remove-label "$LABEL"

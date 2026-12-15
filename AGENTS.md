@@ -213,3 +213,4 @@ cd website && npm ci && npm test && npm run build && npm run check
   検知結果は label:freshness の Issue に起票される。`templates/config/` を変えたら template リポジトリへ写す
 - `.github/workflows/website.yml` — 公式サイトのビルド・検査 (PR・main・毎日) と GitHub Pages への公開。公開はリポジトリ変数 `WEBSITE_DEPLOY` が `true` のときだけ。
   新しいリリースは毎日の schedule で取り込む
+- `.github/workflows/issue-labels.yml` — Issue が閉じたら、着手中の目印 `status: in progress` を外す (#261)。開いたまま中断した Issue からは手で外す
