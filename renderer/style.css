@@ -225,11 +225,23 @@ html, body {
 .usage-row { margin-top: 1.2vmin; }
 .usage-row.cpu { color: #68e5df; }
 .usage-row.mem { color: #ffc678; }
+.usage-row.work { color: #a8e08f; }
 .usage-row strong {
   display: block;
   color: #fff;
   font-size: 2vmin;
 }
+
+/* メモリの下のスワップと、作業先の空きの増減。 */
+.usage-row small,
+.usage-row > span {
+  color: #c5cfdd;
+  font-size: 1.45vmin;
+}
+/* スワップの量と書き出しの速さは 1 行ずつ (折れ線の左に収める)。 */
+.usage-row small { display: block; white-space: pre-line; }
+.usage-row[hidden],
+.usage-row small[hidden] { display: none; }
 
 .usage-row svg {
   width: 18vmin;
@@ -253,6 +265,8 @@ html, body {
   .usage { width: 57vmin; font-size: 2.6vmin; }
   .usage header span { font-size: 2.3vmin; }
   .usage-row strong { font-size: 3vmin; }
+  .usage-row small,
+  .usage-row > span { font-size: 2.3vmin; }
   .usage-row svg { width: 26vmin; }
   #debug { bottom: 32vmin; }
 }

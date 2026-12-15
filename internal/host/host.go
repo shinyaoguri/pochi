@@ -1,4 +1,4 @@
-// Package host はマシンの負荷 (CPU・メモリ・熱状態) と、OS の起動時刻 (BootTime) を取る。
+// Package host はマシンの負荷 (CPU・メモリ・熱状態・スワップ・ジョブの作業先の空き) と、OS の起動時刻 (BootTime) を取る。
 //
 // OS の API を呼ぶのは darwin かつ cgo を使えるビルドのファイルだけにし、生値を 0〜1 や熱状態の語彙に直す計算は
 // OS に依存しない関数にして Linux でもテストする (docs/decisions/0013)。
@@ -8,6 +8,8 @@ package host
 import (
 	"errors"
 	"fmt"
+	"math"
+	"time"
 
 	"github.com/shinyaoguri/pochi/internal/protocol"
 )
@@ -21,6 +23,28 @@ type Sample struct {
 	Memory MemoryCounts
 	// ThermalLevel は ProcessInfo.ThermalState の生値 (0〜3)。
 	ThermalLevel int
+	// Swap はスワップの使用量と入出力の累積 (docs/decisions/0051)。SwapErr が nil でなければ、この周期は読めなかった
+	// (ほかの値は使える。スワップの値だけを未確認にする)。
+	Swap    SwapCounts
+	SwapErr error
+}
+
+// SwapCounts はスワップの使用量と、起動からの入出力の累積。
+type SwapCounts struct {
+	// UsedBytes はスワップファイルのうち使っている量 (sysctl vm.swapusage の xsu_used)。
+	UsedBytes uint64
+	// Ins・Outs は、起動からスワップへ読み込んだ・書き出したページ数の累積 (HOST_VM_INFO64 の swapins・swapouts。vm_stat の
+	// Swapins・Swapouts と同じ値)。単位は MemoryCounts.PageSize。OS を起こし直すと 0 に戻る。
+	Ins, Outs uint64
+}
+
+// BytesPerSec は、累積のページ数の増え pages を、page バイトのページとして elapsed で割った 1 秒あたりのバイト数を返す (端数は丸める)。
+// elapsed が 0 以下なら 0。
+func BytesPerSec(pages, page uint64, elapsed time.Duration) uint64 {
+	if elapsed <= 0 {
+		return 0
+	}
+	return uint64(math.Round(float64(pages) * float64(page) / elapsed.Seconds()))
 }
 
 // CPUTicks は全コアを合わせた CPU 時間の累積 tick (macOS の HOST_CPU_LOAD_INFO)。

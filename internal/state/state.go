@@ -386,14 +386,10 @@ func (m *Model) SetRunners(runners []RunnerConfig) {
 func (m *Model) SetHost(h *protocol.Host) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if (h == nil) == (m.host == nil) && (h == nil || *h == *m.host) {
+	if h.Equal(m.host) {
 		return
 	}
-	if h != nil {
-		v := *h
-		h = &v
-	}
-	m.host = h
+	m.host = h.Clone()
 	m.notify()
 }
 
@@ -784,10 +780,7 @@ func (m *Model) Snapshot() protocol.Snapshot {
 		v := *m.syncInfo.CheckedAt
 		snap.Sync.CheckedAt = &v
 	}
-	if m.host != nil {
-		v := *m.host
-		snap.Host = &v
-	}
+	snap.Host = m.host.Clone()
 	snap.Doctor = copyDoctor(m.doctor)
 	if m.agent != nil {
 		a := *m.agent
