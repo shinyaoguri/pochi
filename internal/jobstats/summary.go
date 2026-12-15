@@ -121,7 +121,7 @@ const (
 	NotePartialMeasurement = "partial_measurement"
 	// NoteNoConnectedRunner は、観測できた間、接続していたランナーが無い。稼働率は出せない。
 	NoteNoConnectedRunner = "no_connected_runner"
-	// NoteNoJobs は、観測できているのに、期間の中で終わったジョブが無い (需要が無かった)。
+	// NoteNoJobs は、観測できているのに、期間の中で終わったジョブも、終わりに実行中のジョブも、busy だった時間も無い (需要が無かった)。
 	NoteNoJobs = "no_jobs"
 	// NoteFewSamples は、実行時間の標本が 20 未満。
 	NoteFewSamples = "few_samples"
@@ -529,7 +529,7 @@ func notes(s Summary) []string {
 	if u.Measured > 0 && u.Utilization == nil {
 		n = append(n, NoteNoConnectedRunner)
 	}
-	if u.Measured > 0 && s.Jobs.Completed == 0 {
+	if u.Measured > 0 && s.Jobs.Completed == 0 && s.Jobs.RunningAtEnd == 0 && u.Busy == 0 {
 		n = append(n, NoteNoJobs)
 	}
 	if s.Duration.N > 0 && s.Duration.N < minSamplesForP90 {

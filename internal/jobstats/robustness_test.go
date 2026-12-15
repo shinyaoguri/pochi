@@ -91,3 +91,24 @@ func TestHooksInTheSameSecond(t *testing.T) {
 		})
 	}
 }
+
+// 期間の全体で長いジョブが動いていたら、終わったジョブが無くても「ジョブが無かった」と言わない。
+func TestNoJobsNoteWithLongJob(t *testing.T) {
+	e := newEnv(t)
+	e.hook(true, "mac-1", 1, 1, mins(0))
+	e.observe(mins(0), mins(10), map[string]string{"mac-1": StatusBusy})
+	s := e.summarize(mins(0), mins(10))
+	if s.Jobs.RunningAtEnd != 1 || !eqPtr(s.Runners.Utilization, f(1)) {
+		t.Fatalf("Jobs = %+v, Runners = %+v", s.Jobs, s.Runners)
+	}
+	if hasNote(s, NoteNoJobs) {
+		t.Errorf("Notes = %v", s.Notes)
+	}
+
+	// 終わりの hook を取りこぼしたジョブで busy だった時間がある期間も同じ
+	e2 := newEnv(t)
+	e2.observe(mins(0), mins(10), map[string]string{"mac-1": StatusBusy})
+	if s := e2.summarize(mins(0), mins(10)); hasNote(s, NoteNoJobs) {
+		t.Errorf("busy の時間があるのに「ジョブが無かった」: %v", s.Notes)
+	}
+}
