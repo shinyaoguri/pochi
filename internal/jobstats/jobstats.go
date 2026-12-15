@@ -118,7 +118,8 @@ type RunnerState struct {
 }
 
 // JobHash は、hook と API の結果を突き合わせるための、ジョブの短いハッシュ (16 進 12 文字)。
-// リポジトリ・run・試行から作り、元の値は記録に残さない。run の ID が分からないとハッシュも逆算できない。
+// リポジトリ・run・試行から作り、元の値は記録に残さない。仮名化であって匿名化ではない (run の ID は時刻に沿った連番なので、
+// リポジトリを知る人は総当たりで当てられる)。記録は _pochi だけが読み、集計 (Summary) には出さない (docs/decisions/0052)。
 // 同じ試行の別のジョブ (matrix) は同じハッシュになるので、ランナーと hook の時刻で見分ける。
 func JobHash(repo string, runID int64, attempt int) string {
 	sum := sha256.Sum256([]byte(repo + "\x00" + strconv.FormatInt(runID, 10) + "\x00" + strconv.Itoa(attempt)))
