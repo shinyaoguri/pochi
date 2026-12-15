@@ -261,6 +261,8 @@ func newWiring(deps agentDeps, m machine.Machine, model *state.Model, logger *lo
 
 // start は、部品の定期実行と、合図を受けて写すゴルーチンを run で起こす。どれも ctx が終わると戻る。
 func (w *wiring) start(ctx context.Context, run func(func())) {
+	// ここからは API でランナーの一覧を見るので、まだ確かめていないランナーを idle (確かめた空き) に見せない
+	w.model.WatchRunners()
 	run(func() { _ = w.syncer.Run(ctx) })
 	run(func() { _ = w.tracker.Run(ctx) })
 	run(func() { _ = w.rec.Run(ctx) })

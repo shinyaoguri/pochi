@@ -166,6 +166,7 @@ export default {
   machine: { id: "mac-mini-1", displayName: "ぽち 1 号" } | null,
   host: { cpu: 0.82, mem: 0.61, memTotalBytes: 17179869184, thermal: "nominal" } | null,   // null のときは負荷を描かない
   jobs: 1,                       // 実行中のジョブの数 (ランナーの busy の数)
+  runners: { total: 2, offline: 1, unknown: 0, checkedAt: 1764678880000 | null } | null,   // 枠の数と、使えない枠の数
   cards: [                       // 吹き出し。最大 3 枚
     { key: "mac-mini-1-1", phase: "running", repo: "mylab/paper", workflow: "build", job: "latex",
       actor: "alice", event: "pull_request", ref: "feat/login", elapsed: 42, conclusion: null },
@@ -184,6 +185,11 @@ export default {
     `concludedAt` の無い古いエージェントの `snapshot` では、結果があっても終了から 5 秒だけ並べる ([結果が分かるまで](state-protocol.md#結果が分かるまで))
 - 実行中なのに `job` が `null` のランナー (API で busy と分かっただけ) は、カードにせず `jobs` にだけ数える
 - `conclusion` は状態プロトコルの値のまま。知らない値は `null` にそろえる
+- `runners` は枠 (`runners[]`) の数と、そのうち `status` が `offline`・`unknown` の数。知らない `status` はどちらにも数えない。
+  `checkedAt` はランナーの一覧を最後に読めた時刻 (`runnerList.checkedAt`) で、まだ読めていない・`runnerList` の無い古いエージェント・API で見ない動かし方では `null`。
+  つながっていないときは `runners` が `null`。標準の `cards` は、状態の文言の下に、一部の枠が使えないことを固定の文言の注記で出す
+  (`2 枠中 1 枠が未接続`・`ランナーの接続を確かめています`・`GitHub を 12 分確認できていません`。#251)。
+  全枠が未接続で `state` が `offline` のときは状態の文言と重なるので、未接続の注記は出さない。表示のためのもので、保守で止めてよいかの根拠にはしない
 - `doctor` が `null` になるのは、まだ調べていない・キーの無い古いエージェント・知らない形・つながっていないとき。`null` と空の `warnings` のどちらでも、何も出さない。
   項目は増えるので、知らない id も件数に入れる
 - `connected` が `false` のときの `offline` は、エージェントにつながらないこと。状態プロトコルの `offline` (ランナーが GitHub につながらない) とは
@@ -195,7 +201,7 @@ export default {
 
 - `renderer/` を静的に配り (例: `python3 -m http.server 5173 --directory renderer`。Claude Code の `.claude/launch.json` の `renderer` も同じ)、
   `http://localhost:5173/?mock=demo` を開く。`&display=lottie` を足すと、`dev/displays/lottie/` を `display/` として読み、Lottie のキャラクターで描く
-  (例の素材は `dev/displays/lottie/make-blob.mjs` で作り直せる)。筋書きは `dev/scenarios/` にあり (`demo`・`four-jobs`・`offline`・`doctor`。公式サイトのデモが使う状態ごとの `idle`・`working`・`busy`・`success`・`failure`)、`?debug` で隅に状態を出す
+  (例の素材は `dev/displays/lottie/make-blob.mjs` で作り直せる)。筋書きは `dev/scenarios/` にあり (`demo`・`four-jobs`・`offline`・`doctor`・`partial` (一部の枠が使えない)。公式サイトのデモが使う状態ごとの `idle`・`working`・`busy`・`success`・`failure`)、`?debug` で隅に状態を出す
 - 実際のエージェントにつなぐなら、手元の設定リポジトリを渡して起動する。`display/` を書き換えて試せる
   (`--config-dir` のときは `sync.revision` が変わらないので、書き換えたらページを読み直す)
 

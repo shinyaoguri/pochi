@@ -1,0 +1,11 @@
+{
+  "loop": true,
+  "steps": [
+    { "after": 4, "state": "idle", "spare": ["unknown", "unknown"], "runnerList": { "checkedAgo": null } },
+    { "after": 6, "state": "idle", "spare": ["idle", "offline"], "runnerList": { "checkedAgo": 20 } },
+    { "after": 8, "state": "working", "spare": ["offline"], "runnerList": { "checkedAgo": 30 },
+      "jobs": [{ "repo": "mylab/paper", "workflow": "build", "job": "latex", "actor": "alice", "event": "pull_request", "ref": "feat/figure", "startedAgo": 40 }] },
+    { "after": 8, "state": "idle", "spare": ["idle", "unknown"], "runnerList": { "checkedAgo": 15 } },
+    { "after": 6, "state": "idle", "spare": ["unknown", "unknown"], "runnerList": { "checkedAgo": 720 } }
+  ]
+}

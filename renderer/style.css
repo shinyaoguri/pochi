@@ -91,6 +91,16 @@ html, body {
   font-size: 1.8vmin;
 }
 
+/* 一部のランナーが使えないことの注記。状態の文言より控えめにする */
+.cards .note {
+  align-self: center;
+  background: var(--card-bg);
+  color: var(--card-sub);
+  border-radius: 999px;
+  padding: 0.3vmin 1.6vmin;
+  font-size: 1.8vmin;
+}
+
 .cards .card {
   background: var(--card-bg);
   color: var(--card-fg);

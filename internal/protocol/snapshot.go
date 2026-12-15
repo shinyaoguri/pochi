@@ -37,6 +37,15 @@ type Snapshot struct {
 	// Agent は、この snapshot を配っているエージェントのプロセス。pochi install が、起こし直した版が動いているかを確かめるのに使う
 	// (docs/decisions/0028)。分からない動かし方のときは null。
 	Agent *Agent `json:"agent"`
+	// RunnerList は、organization のランナーの一覧を GitHub API で読んでいる様子。API でランナーを見ない動かし方
+	// (マシン側の設定が無い) のときは null。v1 を確定させたあとに足したもので、古いエージェントの snapshot にはキーが無い。
+	RunnerList *RunnerList `json:"runnerList"`
+}
+
+// RunnerList は、ランナーの一覧を GitHub API で読んでいる様子。設定リポジトリの同期 (Sync) とは別に数える。
+type RunnerList struct {
+	// CheckedAt は一覧を最後に読めた時刻。まだ 1 度も読めていなければ null。
+	CheckedAt *time.Time `json:"checkedAt"`
 }
 
 // NewSnapshot は、type と v を埋め、配列を空にした Snapshot を返す。
@@ -69,11 +78,14 @@ const (
 	RunnerBusy RunnerStatus = "busy"
 	// RunnerOffline は GitHub に接続していない。
 	RunnerOffline RunnerStatus = "offline"
+	// RunnerUnknown は、GitHub に接続しているかをまだ確かめていない (ランナーの一覧をまだ読めていない・
+	// 読めないまま古くなった・一覧に載っていない)。確かめた空き (idle) には数えない。v1 を確定させたあとに足した値。
+	RunnerUnknown RunnerStatus = "unknown"
 )
 
 // RunnerStatuses は語彙のすべてのランナーの状態を返す。
 func RunnerStatuses() []RunnerStatus {
-	return []RunnerStatus{RunnerIdle, RunnerBusy, RunnerOffline}
+	return []RunnerStatus{RunnerIdle, RunnerBusy, RunnerOffline, RunnerUnknown}
 }
 
 // Runner はランナー 1 つの状態。
@@ -82,7 +94,7 @@ type Runner struct {
 	Name string `json:"name"`
 	// Scope は登録先 (org:<org>)。分からないとき (設定に無いランナーを hook だけで知ったとき) は空文字列。
 	Scope string `json:"scope"`
-	// Status は idle / busy / offline。
+	// Status は idle / busy / offline / unknown。
 	Status RunnerStatus `json:"status"`
 	// Job は実行中のジョブ。busy でも、hook が届かず中身が分からないときは null。
 	Job *Job `json:"job"`

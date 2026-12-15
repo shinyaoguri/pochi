@@ -154,3 +154,25 @@ test("formatElapsed と fillLine", () => {
   assert.equal(fillLine("{actor} さんの {repo} ({count})", { actor: "alice", repo: "x/y", count: 2 }), "alice さんの x/y (2)");
   assert.equal(fillLine("{constructor}{toString}", {}), "{constructor}{toString}", "決まった差し込み以外は残す");
 });
+
+// 一部のランナーの未接続と、接続を確かめていない枠を数える (#251)
+const spare = (name, status) => ({ name, scope: "org:x", status, job: null });
+
+test("runners は枠の数と offline・unknown の数、一覧を最後に読めた時刻を持つ", () => {
+  const snap = {
+    state: "working",
+    runners: [busy("r1", job("a", "2026-12-02T12:35:00Z")), spare("r2", "offline"), spare("r3", "unknown"), spare("r4", "idle"), spare("r5", "foo")],
+    recent: [], host: null, sync: null,
+    runnerList: { checkedAt: "2026-12-02T12:30:00Z" },
+  };
+  const v = buildView(snap, { connected: true, now: NOW });
+  assert.deepEqual(v.runners, { total: 5, offline: 1, unknown: 1, checkedAt: Date.parse("2026-12-02T12:30:00Z") });
+});
+
+test("runnerList の無い古いエージェント・まだ読めていない・読めない時刻では checkedAt が null", () => {
+  for (const runnerList of [undefined, null, { checkedAt: null }, { checkedAt: "zzz" }]) {
+    const v = buildView({ state: "idle", runners: [spare("r1", "idle")], recent: [], host: null, sync: null, runnerList }, { connected: true, now: NOW });
+    assert.deepEqual(v.runners, { total: 1, offline: 0, unknown: 0, checkedAt: null }, JSON.stringify(runnerList));
+  }
+  assert.equal(buildView(null, { connected: false, now: NOW }).runners, null);
+});
