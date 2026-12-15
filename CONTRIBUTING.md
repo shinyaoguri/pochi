@@ -108,6 +108,9 @@ gh workflow run release.yml -f bump=minor
 gh workflow run release.yml -f bump=minor -f dry_run=false
 ```
 
+- 公開の直前にも、main の先端であることと CI が通っていることを確かめ直す。ビルドの間に main が進んだ・CI が終わっていない・照会できない、のどれでも公開せずに止まるので、main の先端から起こし直す
+- 止まったときに消すのは、その実行が作った下書き (id で記録したもの) だけ。記録の無い下書きや公開済みの Release は、理由をログに出して残す。
+  同じタグの下書きが残っていると次の実行は作る前に止まるので、中身を確かめてから手で消す
 - `bump` は、機能の追加か互換性の無い変更があれば `minor`、直しだけなら `patch` (最初のリリースはどちらでも `v0.1.0`)
 - 出した版は消したり打ち直したりしない。壊れていたら次の `patch` を出す
 - 配布物の組み立ては手元の Mac でも試せる: `./scripts/build-release.sh 0.0.1`、`./scripts/sign-release.sh --ephemeral` (使い捨ての鍵で署名)、
