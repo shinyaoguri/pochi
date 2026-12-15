@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -75,4 +76,50 @@ func TestWriteAfterPartialWrite(t *testing.T) {
 		t.Errorf("ログ = %q (失敗と回復を 1 回ずつ)", e.logs)
 	}
 	e.logs = nil
+}
+
+// 記録の置き場に FIFO があっても、開く・読むところで止まらない (エージェントの起動と hook の処理を詰まらせない)。
+func TestFIFOInStatsDir(t *testing.T) {
+	within := func(t *testing.T, what string, f func() error) error {
+		t.Helper()
+		done := make(chan error, 1)
+		go func() { done <- f() }()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s が FIFO で止まった", what)
+			return nil
+		}
+	}
+	for _, name := range []string{FileName, FileName + prevSuffix} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "stats")
+			if err := os.MkdirAll(dir, DirMode); err != nil {
+				t.Fatal(err)
+			}
+			if err := syscall.Mkfifo(filepath.Join(dir, name), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			err := within(t, "Open", func() error { _, err := Open(Options{Dir: dir}); return err })
+			if err == nil || !strings.Contains(err.Error(), "通常のファイルでない") {
+				t.Errorf("Open = %v", err)
+			}
+		})
+	}
+
+	t.Run("集計", func(t *testing.T) {
+		e := newEnv(t)
+		if err := syscall.Mkfifo(filepath.Join(e.dir, FileName+prevSuffix), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := within(t, "Summarize", func() error { _, err := e.rec.Summarize(mins(0), mins(10)); return err })
+		if err == nil {
+			t.Error("FIFO を読めたことにした")
+		}
+		within(t, "Hook", func() error { e.hook(true, "mac-1", 1, 1, mins(1)); return nil })
+		if got := countKinds(t, filepath.Join(e.dir, FileName)); got[kindStart] != 1 {
+			t.Errorf("集計のあとに記録できない: %v", got)
+		}
+	})
 }

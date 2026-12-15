@@ -126,11 +126,16 @@ func Open(opts Options) (*Recorder, error) {
 	if info, err := os.Lstat(r.path + prevSuffix); err == nil && info.Mode().IsRegular() && now.Sub(info.ModTime()) > opts.Retention {
 		os.Remove(r.path + prevSuffix)
 	}
-	prev, cur, err := r.readFiles()
+	files, err := r.openSnapshots()
 	if err != nil {
 		return nil, err
 	}
-	for _, rec := range append(parseRecords(prev), parseRecords(cur)...) {
+	recs, err := readSnapshots(files, opts.MaxFileSize)
+	closeSnapshots(files)
+	if err != nil {
+		return nil, err
+	}
+	for _, rec := range recs {
 		r.remember(rec, now)
 	}
 	if err := r.openFile(); err != nil {
@@ -161,14 +166,9 @@ func ensureDir(dir string) error {
 // openFile は記録のファイルを追記で開く。リンクはたどらない。mu を持って呼ぶか、ほかから触られる前に呼ぶ。
 func (r *Recorder) openFile() error {
 	// 末尾を確かめるために読み書きで開く (追記は O_APPEND なので、いつも末尾に書く)
-	f, err := os.OpenFile(r.path, os.O_RDWR|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, FileMode)
+	f, info, err := openRegular(r.path, os.O_RDWR|os.O_APPEND|os.O_CREATE, FileMode)
 	if err != nil {
 		return fmt.Errorf("jobstats: 記録のファイルを開けない: %w", err)
-	}
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		f.Close()
-		return fmt.Errorf("jobstats: 記録のファイル %s が通常のファイルでない", r.path)
 	}
 	if info.Mode().Perm() != FileMode {
 		f.Chmod(FileMode)
@@ -184,32 +184,68 @@ func (r *Recorder) openFile() error {
 	return nil
 }
 
-// readFiles は 2 世代のファイルの中身を返す。無いファイルは空。mu を持って呼ぶか、ほかから触られる前に呼ぶ。
-func (r *Recorder) readFiles() (prev, cur []byte, err error) {
-	if prev, err = readFile(r.path+prevSuffix, r.opts.MaxFileSize); err != nil {
-		return nil, nil, err
-	}
-	if cur, err = readFile(r.path, r.opts.MaxFileSize); err != nil {
-		return nil, nil, err
-	}
-	return prev, cur, nil
+// snapshot は、記録のファイル 1 つを、開いた時点の大きさまで読むためのもの。
+type snapshot struct {
+	f    *os.File
+	size int64
 }
 
-// readFile は path を読む。無ければ空。リンクはたどらない。上限の 2 倍より大きければ (世代を回せずに育った)、新しいほうの末尾だけを読む。
-func readFile(path string, limit int64) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+// openSnapshots は、2 世代のファイル (1 世代前・いま) を、いまの大きさまで読めるように開く。無いファイルは飛ばす。
+// mu を持って呼ぶか、ほかから触られる前に呼ぶ。開くのは止まらない (openRegular) ので、ロックを持ったままでよい。
+// 読むのはロックの外でよい (readSnapshots): 開いたあとで世代が回っても、開いたファイルは同じ中身を指し、
+// 開いたあとに書き足された行 (積算中の 10 分を書いたものなど) は、大きさで切るので読まない。
+func (r *Recorder) openSnapshots() ([]snapshot, error) {
+	var out []snapshot
+	for _, path := range []string{r.path + prevSuffix, r.path} {
+		f, info, err := openRegular(path, os.O_RDONLY, 0)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			closeSnapshots(out)
+			return nil, fmt.Errorf("jobstats: 記録を読めない: %w", err)
+		}
+		out = append(out, snapshot{f: f, size: info.Size()})
 	}
+	return out, nil
+}
+
+func closeSnapshots(files []snapshot) {
+	for _, s := range files {
+		s.f.Close()
+	}
+}
+
+// readSnapshots は、開いたファイルを古い世代から読み、記録の行にする。1 つのファイルは上限の 2 倍まで (新しいほうの末尾) を読む。
+func readSnapshots(files []snapshot, limit int64) ([]record, error) {
+	var recs []record
+	for _, s := range files {
+		data, err := readTail(s.f, s.size, 2*limit)
+		if err != nil {
+			return nil, err
+		}
+		recs = append(recs, parseRecords(data)...)
+	}
+	return recs, nil
+}
+
+// openRegular は path を開き、通常のファイルでなければ閉じて誤りにする。リンクはたどらない。
+// FIFO などで開くのが止まらないよう、O_NONBLOCK を付けて開く (通常のファイルでは効き目が無い)。
+func openRegular(path string, flag int, perm os.FileMode) (*os.File, os.FileInfo, error) {
+	f, err := os.OpenFile(path, flag|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, perm)
 	if err != nil {
-		return nil, fmt.Errorf("jobstats: 記録を読めない: %w", err)
+		return nil, nil, err
 	}
-	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, fmt.Errorf("jobstats: 記録を読めない: %w", err)
+		f.Close()
+		return nil, nil, err
 	}
-	return readTail(f, info.Size(), 2*limit)
+	if !info.Mode().IsRegular() {
+		f.Close()
+		return nil, nil, fmt.Errorf("%s が通常のファイルでない", path)
+	}
+	return f, info, nil
 }
 
 // readTail は、f の先頭から size バイトのうち、末尾の max バイトまでを読む。途中から読んだときは、最初の改行までを捨てる (行の途中から読んだ部分)。
@@ -566,8 +602,10 @@ func (r *Recorder) Close() error {
 // Summarize は、from から to までの期間を集計する。期間の端は 10 分の区切りへ広げる (from は切り下げ、to は切り上げ)。
 // 積算中の 10 分も含める。
 func (r *Recorder) Summarize(from, to time.Time) (Summary, error) {
+	// ロックを持つのは、ファイルを開いて大きさを確かめ、積算中の 10 分を写す間だけ。読むのはロックの外で行い、
+	// 読む間も hook とランナーの状態の記録を止めない
 	r.mu.Lock()
-	prev, cur, err := r.readFiles()
+	files, err := r.openSnapshots()
 	var pending []record
 	if r.slot != nil && r.slot.measured > 0 {
 		pending = append(pending, r.slot.record())
@@ -577,6 +615,10 @@ func (r *Recorder) Summarize(from, to time.Time) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
-	recs := append(parseRecords(prev), parseRecords(cur)...)
+	defer closeSnapshots(files)
+	recs, err := readSnapshots(files, r.opts.MaxFileSize)
+	if err != nil {
+		return Summary{}, err
+	}
 	return summarize(append(recs, pending...), from, to, now, r.opts.Retention), nil
 }

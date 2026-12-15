@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -61,6 +62,47 @@ func TestReadTail(t *testing.T) {
 		got, err := readTail(strings.NewReader(data), int64(len(data)), max)
 		if err != nil || string(got) != want {
 			t.Errorf("readTail(max %d) = %q, %v, want %q", max, got, err, want)
+		}
+	}
+}
+
+// 集計はロックの外で読む。読む間に世代が回り、積算中の 10 分が書かれても、同じ 10 分を二度数えない。
+func TestSummarizeWhileWriting(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "stats")
+	var mu sync.Mutex
+	now := t0
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	rec, err := Open(Options{Dir: dir, Now: clock, MaxFileSize: 4096})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		busy := []RunnerState{{Name: "mac-1", Status: StatusBusy}}
+		for i := range 3 * 3600 {
+			mu.Lock()
+			now = t0.Add(time.Duration(i) * time.Second)
+			at := now
+			mu.Unlock()
+			rec.Observe(at, busy)
+			if i%60 == 0 {
+				rec.Hook(Hook{Started: true, At: at, Runner: "mac-1", RunID: int64(i), Attempt: 1})
+			}
+		}
+	}()
+	for {
+		select {
+		case <-done:
+			return
+		default:
+		}
+		s, err := rec.Summarize(t0, t0.Add(4*time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.Runners.Busy > s.Runners.Span+1 {
+			t.Fatalf("同じ時間を二度数えた: busy %v > 期間 %v", s.Runners.Busy, s.Runners.Span)
 		}
 	}
 }
