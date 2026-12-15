@@ -310,6 +310,8 @@ jobs:
   `home` は `Documents`・`Library` (と、裏に残したプロセスが書いた `left-by-orphan` があるかもしれない)、`_work` は `_actions`・`_temp`・`_tool`・`_PipelineMapping` などのランナーのものだけ。
   2 回目の開始のあとは `left-by-orphan` も無い `[0040]`
 - [ ] 「Complete runner」に何も出ていない (片付けがうまくいったときは出力しない)。終了 hook から次のジョブを受け取るまでの長さに、片付けがどれだけ足したかを記録する `[0040]`
+- [ ] 片付けの所要時間: 2 回目を「Re-run jobs」の「Enable debug logging」で起こすと、「Set up runner」と「Complete runner」に `pochi job-clean started area=…`・`completed …` の debug の 1 行が出る
+  (デバッグログの無い実行には出ない)。`work=` の値を、作業ツリーのファイルの数 (`find "$GITHUB_WORKSPACE" | wc -l`) と機種と一緒に #254 に記録する `[0040]`
 - [ ] `fail` のジョブ (失敗) と、`sleep` のジョブを途中でキャンセルしたあとも、上と同じく片付いている `[0040]`
 - [ ] 中断からの復旧: 1 回目の 2 つ目のステップに大きなファイル (`mkfile 2g "$GITHUB_WORKSPACE/big"` など) を足し、「Complete runner」の間に
   `sudo launchctl kill SIGKILL system/io.github.shinyaoguri.pochi.runner.<ランナー名>` でランナーを止める。起き直したあと、2 回目が「Set up runner」で片付けてからステップを始める `[0040]`

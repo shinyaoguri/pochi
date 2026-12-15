@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +18,16 @@ import (
 const runnerUID = 260
 
 var jobCleanNow = time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+
+// jobCleanStats は、片付けの所要時間と件数の例。jobCleanStatsLine はその ::debug:: の行。
+var (
+	jobCleanStats = jobclean.Stats{
+		Area:      jobclean.StageStats{Elapsed: 1234 * time.Microsecond, Removed: 2},
+		Work:      jobclean.StageStats{Elapsed: 2*time.Second + 345678*time.Microsecond, Removed: 10002},
+		ToolCache: jobclean.StageStats{Elapsed: 15 * time.Millisecond, Removed: 4, Scanned: 1156},
+	}
+	jobCleanStatsLine = "area=1.23ms,removed=2 work=2345.68ms,removed=10002 toolcache=15.00ms,removed=4,scanned=1156\n"
+)
 
 type jobCleanFixture struct {
 	t      *testing.T
@@ -62,9 +73,9 @@ func newJobCleanFixture(t *testing.T) *jobCleanFixture {
 		layout:  layout,
 		getenv:  func(key string) string { return f.env[key] },
 		managed: func(string) error { return nil },
-		reset: func(tg jobclean.Target) error {
+		reset: func(tg jobclean.Target) (jobclean.Stats, error) {
 			f.resets = append(f.resets, tg)
-			return nil
+			return jobCleanStats, nil
 		},
 		now: func() time.Time { return jobCleanNow },
 	}
@@ -89,8 +100,9 @@ func TestJobCleanTargets(t *testing.T) {
 		t.Run(tt.kind, func(t *testing.T) {
 			f := newJobCleanFixture(t)
 			code, out := f.run(tt.kind)
-			if code != exitOK || out != "" {
-				t.Fatalf("exit %d・出力 %q", code, out)
+			// うまくいけば、所要時間の ::debug:: の 1 行だけを出す
+			if want := "::debug::pochi job-clean " + tt.kind + " " + jobCleanStatsLine; code != exitOK || out != want {
+				t.Fatalf("exit %d・出力 %q (%q のはず)", code, out, want)
 			}
 			l := f.deps.layout
 			work := filepath.Join(l.RunnersDir, "mac-mini-1", "_work")
@@ -176,12 +188,16 @@ func TestJobCleanUsage(t *testing.T) {
 
 func TestJobCleanReportsFailure(t *testing.T) {
 	f := newJobCleanFixture(t)
-	f.deps.reset = func(jobclean.Target) error {
-		return errors.Join(errors.New("jobclean: /x/home/a を消せない: operation not permitted"), errors.New("jobclean: /x/tmp/b を消せない"))
+	f.deps.reset = func(jobclean.Target) (jobclean.Stats, error) {
+		return jobCleanStats, errors.Join(errors.New("jobclean: /x/home/a を消せない: operation not permitted"), errors.New("jobclean: /x/tmp/b を消せない"))
 	}
 	code, out := f.run("started")
 	if code != exitError {
 		t.Fatalf("exit %d", code)
+	}
+	// 1 行目は ::error のまま。測れた分は、原因と直し方のあとに ::debug:: で出す
+	if !strings.HasPrefix(out, "::error ") || !strings.HasSuffix(out, "\n::debug::pochi job-clean started "+jobCleanStatsLine) {
+		t.Errorf("::error で始まり ::debug:: の行で終わっていない:\n%s", out)
 	}
 	for _, want := range []string{
 		"::error title=pochi::ランナー mac-mini-1 のジョブの作業領域を片付けられませんでした。このランナーでは、このジョブのステップを始めません",
@@ -198,7 +214,7 @@ func TestJobCleanReportsFailure(t *testing.T) {
 // 実物の片付けにつないでも、置き場の中だけを戻す。
 func TestJobCleanResetsArea(t *testing.T) {
 	f := newJobCleanFixture(t)
-	f.deps.reset = jobclean.Reset
+	f.deps.reset = jobclean.ResetWithStats
 	l := f.deps.layout
 	leftovers := []string{
 		filepath.Join(l.JobsDir, "mac-mini-1", "home", ".gitconfig"),
@@ -229,8 +245,15 @@ func TestJobCleanResetsArea(t *testing.T) {
 		}
 	}
 	leftovers = append(leftovers, filepath.Join(tool, "20.0.0"))
-	if code, out := f.run("started"); code != exitOK {
+	code, out := f.run("started")
+	if code != exitOK {
 		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	// 出すのは段ごとの時間と件数だけで、パスやランナー名は出さない。tool cache は node/20.0.0 の印・arm64・空になった 20.0.0 を消す
+	line := regexp.MustCompile(`^::debug::pochi job-clean started area=\d+\.\d{2}ms,removed=\d+ work=\d+\.\d{2}ms,removed=1 ` +
+		`toolcache=\d+\.\d{2}ms,removed=3,scanned=\d+\n$`)
+	if !line.MatchString(out) || strings.Contains(out, "mac-mini") || strings.Contains(out, "paper") || strings.Contains(out, "/") {
+		t.Errorf("::debug:: の行: %q", out)
 	}
 	for _, p := range leftovers {
 		if _, err := os.Lstat(p); !os.IsNotExist(err) {

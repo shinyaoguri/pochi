@@ -69,6 +69,24 @@ go tool cover -html=cover.out    # 未実行の行をブラウザで見る
 比較元とも比べるときは、比較元のコミットでも同じように測り、`go tool cover -func` の出力と一緒に 2 組を `scripts/coverage-diff.mjs` に渡す
 (引数はスクリプトの冒頭にある)。手元の Mac の数値は、darwin 専用のファイルも数えるので CI と変わる。
 
+## 片付けの所要時間
+
+ジョブの前後の片付け (`internal/jobclean`) の所要時間は、ベンチマークで測る (#254・[ADR-0040](docs/decisions/0040-per-runner-job-area.md) の「片付けの所要時間」)。
+`go test ./...` はベンチマークを走らせないので、CI の合否と時間には入らない。木は一時ディレクトリ (`TMPDIR` の下) にだけ作って消す。
+
+```bash
+go test -run '^$' -bench . -benchtime 3x -count 5 ./internal/jobclean
+go test -short -run '^$' -bench . -benchtime 1x ./internal/jobclean    # 1,000 ファイルだけ
+```
+
+- `ResetCompleted` は終了 hook 相当 (作業ツリー 1,000・10,000・30,000 ファイル × 深さ 1・8 を消す)、`ResetStarted` は開始 hook 相当 (期限内の tool cache を残して調べる)、
+  `ResetConcurrent` はランナー 1・2・4 の終了 hook が同時に走る場合。`-short` では 10,000 以上を飛ばす
+- 出る値: `ns/op` (片付け全体)、段ごとの時間 `area-ms/op`・`work-ms/op`・`toolcache-ms/op`、件数 `*-removed/op`・`toolcache-scanned/op`
+- 変更の前後を比べるときは、同じ Mac・同じ条件・同じ `-count` で両方を測り、中央値で比べる
+- Go の無い Mac では、テストバイナリを作って持っていく: `go test -c -o jobclean.test ./internal/jobclean` で作り、測る Mac で
+  `./jobclean.test -test.run '^$' -test.bench . -test.benchtime 3x -test.count 5`
+- 値は Mac (機種・ディスク・空き容量) に強く依存する。しきい値やテストの合否には使わない
+
 ## PR の出し方
 
 テンプレート (目的・変更点・確認方法) を埋める。CI が green になってからマージする。
