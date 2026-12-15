@@ -40,3 +40,54 @@ func TestObserveIgnoresMonotonicClock(t *testing.T) {
 		t.Errorf("観測の時刻に単調時計の値を残した: %v", last)
 	}
 }
+
+// hook の時刻は秒単位なので、同じランナーで前のジョブの終了と次のジョブの開始が同じ秒になる。
+// 記録した順 (受け口の順) で組にし、前のジョブを「終わった時刻が分からない」にしない。
+// 同じ秒に始まって終わる短いジョブと、同じ run・試行の matrix のジョブも確かめる。
+func TestHooksInTheSameSecond(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(e *env)
+		// 終わったジョブ・hook の時刻の実行時間 (秒、短い順)
+		completed int
+		durations []float64
+	}{
+		{
+			name: "前のジョブの終了と次のジョブの開始が同じ秒",
+			run: func(e *env) {
+				e.job("mac-1", 1, 1, mins(1), mins(2))
+				e.job("mac-1", 2, 1, mins(2), mins(4))
+			},
+			completed: 2, durations: []float64{60, 120},
+		},
+		{
+			name: "同じ run・試行の matrix のジョブが同じ秒で続く",
+			run: func(e *env) {
+				e.job("mac-1", 1, 1, mins(1), mins(2))
+				e.job("mac-1", 1, 1, mins(2), mins(5))
+			},
+			completed: 2, durations: []float64{60, 180},
+		},
+		{
+			name: "同じ秒に始まって終わる短いジョブ",
+			run: func(e *env) {
+				e.job("mac-1", 1, 1, mins(1), mins(1))
+				e.job("mac-1", 2, 1, mins(1), mins(3))
+			},
+			completed: 2, durations: []float64{0, 120},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t)
+			tt.run(e)
+			s := e.summarize(mins(0), mins(10))
+			if s.Jobs.Completed != tt.completed || s.Jobs.EndUnknown != 0 || s.Duration.Missing != 0 || s.Duration.N != len(tt.durations) {
+				t.Fatalf("Jobs = %+v, Duration = %+v", s.Jobs, s.Duration)
+			}
+			if !eqPtr(s.Duration.Min, f(tt.durations[0])) || !eqPtr(s.Duration.Max, f(tt.durations[len(tt.durations)-1])) {
+				t.Errorf("実行時間 = %s 〜 %s, want %v", show(s.Duration.Min), show(s.Duration.Max), tt.durations)
+			}
+		})
+	}
+}

@@ -194,7 +194,7 @@ func recordTime(rec record) time.Time {
 	return rec.T
 }
 
-// buildJobs は hook の記録をランナーごとに時刻の順に並べ、開始と終了を組にする。
+// buildJobs は hook の記録をランナーごとに時刻の順 (同じ時刻は記録した順) に並べ、開始と終了を組にする。
 //
 //   - 同じ hook の記録 (読み直しで二度書かれたもの) は 1 つにする
 //   - 終了は、同じランナー・同じハッシュで、それより前に始まって終わっていない開始と組にする。無ければ終了だけのジョブにする
@@ -251,12 +251,9 @@ func buildJobs(recs []record, now time.Time) []*job {
 	var jobs []*job
 	for _, name := range runners {
 		evs := byRunner[name]
-		sort.SliceStable(evs, func(i, j int) bool {
-			if !evs[i].at.Equal(evs[j].at) {
-				return evs[i].at.Before(evs[j].at)
-			}
-			return evs[i].start && !evs[j].start
-		})
+		// hook の時刻は秒単位なので、前のジョブの終了と次のジョブの開始が同じ秒になる。同じ時刻は記録した順
+		// (1 つのランナーの hook は受け口に順に追記され、その順に書いている) のまま並べる
+		sort.SliceStable(evs, func(i, j int) bool { return evs[i].at.Before(evs[j].at) })
 		var open *job
 		for _, ev := range evs {
 			if ev.start {
