@@ -5,7 +5,7 @@
 採用 (2026-12-12)。[0005](0005-security-baseline.md) が決めた「`pochi doctor` で環境を検査する。警告だけで作業は止めない」の、
 項目・調べ方・結果の形 (#20 の前半) と、結果を画面に出すところ (#20 の後半) を決める。
 後半で「ランナーの版は、公開から 10 日の猶予を置いてから警告する」と「結果は警告の id だけを状態プロトコルに載せる」の節を足した。
-あとから `command-line-tools` の項目を足した (#103)。`update-held` の項目を足した (#214。[0045](0045-managed-update.md))。`display-app-version` の項目を足した (#220。[0047](0047-managed-display-app.md))。実機では #66 で一部を確かめた (「実機で確かめたこと」)
+あとから `command-line-tools` の項目を足した (#103)。`update-held` の項目を足した (#214。[0045](0045-managed-update.md))。`display-app-version` の項目を足した (#220。[0047](0047-managed-display-app.md))。`runner-group-access` の項目を足した (#250。[0050](0050-runner-group-access.md))。実機では #66 で一部を確かめた (「実機で確かめたこと」)
 
 ## 文脈
 
@@ -47,6 +47,7 @@ id は安定した名前で、表示の文面を変えても変えない (状態
 | `update-held` | 設定リポジトリの `update.version` で選んだ版に、やり直さない失敗 (`broken`・`unsupported`・`needs-setup`・`rolled-back`・`stuck`) で届かずに止まっていないか ([0045](0045-managed-update.md))。結果のファイルだけでは、管理者が設定を変えたあとも古い失敗で警告し続けるので、設定・最新の版・結果を合わせたエージェントの判断を読む | エージェントの `/v1/state` の `agent.update` (`status` が `held` で、`last` が同じ版の `failed` なら警告)。エージェントに届かない・更新を扱っていないなら「調べられない」 | ○ | ○ | ○ |
 | `display-app-version` | 表示専用ユーザーを使う Mac で、pochi が置いた表示アプリがあり、pochi と同じ版か ([0047](0047-managed-display-app.md))。本体の更新のあとで置けなかったときに気付くため。手元でビルドした pochi では版を比べない | マシン側の設定の `display_user`、表示アプリの実行ファイルの `lstat`、Info.plist の `CFBundleShortVersionString` (`plutil -extract`)。初期設定の前は「調べられない」 | ○ | ○ | ○ |
 | `fork-pr-approval` | fork からの PR の承認設定 | 確かめる画面の URL を案内するだけ | × | × | × |
+| `runner-group-access` | この Mac のランナーが入っている runner group の利用範囲 ([0050](0050-runner-group-access.md))。公開リポジトリを許す・選んだリポジトリが 0 件なら警告。限定と全 private は問題なし | GitHub のランナーの一覧の `runner_group_id` と runner group の API (App のインストールトークン)。秘密鍵は所有者でないと使えない (root も) | × | ○ | × |
 
 - `管理者 (sudo なし)` の列のうち、上の 5 つのコマンドが root なしで読めることは macOS 27.2 で確かめた。`_pochi` と root の列は、
   ファイルの権限と man page からの見込み (「まだ確かめていないこと」)

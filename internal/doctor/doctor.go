@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/shinyaoguri/pochi/internal/ghauth"
+	"github.com/shinyaoguri/pochi/internal/machine"
 	"github.com/shinyaoguri/pochi/internal/protocol"
 	"github.com/shinyaoguri/pochi/internal/runner"
 	"github.com/shinyaoguri/pochi/internal/service"
@@ -42,6 +43,8 @@ const (
 	UpdateHeld       ID = "update-held"
 	DisplayAppVer    ID = "display-app-version"
 	ForkPRApproval   ID = "fork-pr-approval"
+	// RunnerGroupAccess は runner group の利用範囲 (docs/decisions/0050)。
+	RunnerGroupAccess ID = "runner-group-access"
 )
 
 // Status は 1 項目の結果。ゼロ値は Unknown (結果を入れ忘れても「問題なし」にならない)。
@@ -95,6 +98,9 @@ type Checker struct {
 	Update func(ctx context.Context) (*protocol.Update, error)
 	// Version は、調べる pochi の版 (main.version)。表示専用ユーザーの表示アプリの版と比べる (docs/decisions/0047)。
 	Version string
+	// OpenGitHub は、マシン側の設定 m の organization を、この Mac の GitHub App のトークンで読む口を開く (runner-group-access)。
+	// nil なら、その項目は「調べられない」。
+	OpenGitHub func(ctx context.Context, m machine.Machine) (GitHub, error)
 
 	// 以下は時計と、ファイルとユーザーの読み取りの境界。テストで差し替える。
 	now       func() time.Time
@@ -196,6 +202,7 @@ func (c *Checker) items() []item {
 		{UpdateHeld, "設定で選んだ pochi の版", c.checkUpdateHeld},
 		{DisplayAppVer, "表示専用ユーザーの表示アプリの版", c.checkDisplayAppVersion},
 		{ForkPRApproval, "fork からの PR の承認設定", c.checkForkPRApproval},
+		{RunnerGroupAccess, "runner group の利用範囲", c.checkRunnerGroupAccess},
 	}
 }
 

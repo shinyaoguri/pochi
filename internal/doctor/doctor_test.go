@@ -85,6 +85,42 @@ func (r *fakeRunners) LatestRelease(context.Context) (runner.Release, error) {
 	return runner.Release{Version: r.latest, PublishedAt: r.published}, r.latestErr
 }
 
+// fakeGitHub は GitHub の代わり。UsedGroups は、groups から id か名前で引き当てる (選んだリポジトリの件数は groups に入れておく)。
+type fakeGitHub struct {
+	regs    []runner.Registration
+	regsErr error
+	groups  []runner.Group
+	usesErr error
+	// refs は、UsedGroups に渡された refs。
+	refs []runner.GroupRef
+}
+
+func (g *fakeGitHub) Registered(context.Context, string) ([]runner.Registration, error) {
+	return g.regs, g.regsErr
+}
+
+func (g *fakeGitHub) UsedGroups(_ context.Context, _ string, refs []runner.GroupRef) ([]runner.GroupUse, error) {
+	g.refs = refs
+	if g.usesErr != nil {
+		return nil, g.usesErr
+	}
+	var uses []runner.GroupUse
+	seen := map[int64]bool{}
+	for _, ref := range refs {
+		i := slices.IndexFunc(g.groups, func(gr runner.Group) bool {
+			return (ref.ID != 0 && gr.ID == ref.ID) || (ref.ID == 0 && strings.EqualFold(gr.Name, ref.Name))
+		})
+		switch {
+		case i < 0:
+			uses = append(uses, runner.GroupUse{Ref: ref})
+		case !seen[g.groups[i].ID]:
+			seen[g.groups[i].ID] = true
+			uses = append(uses, runner.GroupUse{Ref: ref, Found: true, Group: g.groups[i]})
+		}
+	}
+	return uses, nil
+}
+
 // fixture は、初期設定が済んで何も問題の無い Mac を、一時ディレクトリの上に作ったもの。
 // 置いたものの所有者はテストを動かすユーザーなので、`_pochi` も root もその番号に読み替える。
 type fixture struct {
@@ -98,6 +134,9 @@ type fixture struct {
 	// update と updateErr は、エージェントの状態の配信が返す agent.update。
 	update    *protocol.Update
 	updateErr error
+	// github は GitHub の代わり。openErr は、それを開くときの誤り。
+	github  *fakeGitHub
+	openErr error
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -212,6 +251,17 @@ func newFixture(t *testing.T) *fixture {
 	c.Update = func(context.Context) (*protocol.Update, error) { return f.update, f.updateErr }
 	f.update = &protocol.Update{Mode: protocol.UpdatePinned, Target: ptr("0.3.1"), Status: protocol.UpdateIdle,
 		Last: &protocol.UpdateResult{Target: "0.3.1", Outcome: "applied", At: testNow.Add(-time.Hour)}}
+	// mac-1-1 は GitHub が group の id を返し、mac-1-2 は返さない (登録したときの名前 Default で引く)
+	f.github = &fakeGitHub{
+		regs:   []runner.Registration{{Name: "MAC-1-1", Status: "online", GroupID: 1}, {Name: "mac-1-2", Status: "online"}},
+		groups: []runner.Group{{ID: 1, Name: "Default", Default: true, Visibility: "all", Repositories: -1}},
+	}
+	c.OpenGitHub = func(context.Context, machine.Machine) (GitHub, error) {
+		if f.openErr != nil {
+			return nil, f.openErr
+		}
+		return f.github, nil
+	}
 	f.Checker = c
 	return f
 }
@@ -659,6 +709,62 @@ func TestChecks(t *testing.T) {
 
 		{"画面を案内する", ForkPRApproval, nil, Unknown, "Administration: read", "https://github.com/organizations/mylab/settings/actions"},
 		{"organization が分からない", ForkPRApproval, func(t *testing.T, f *fixture) { remove(t, f.Layout.MachineFile) }, Unknown, "", "https://github.com/organizations/<org>/settings/actions"},
+
+		// 研究室だけの organization では、すべての private リポジトリに使わせるのが意図どおりのことがある
+		{"全 private", RunnerGroupAccess, nil, OK, "Default: すべてのリポジトリ・公開リポジトリを許さない", ""},
+		{"全 private (private)", RunnerGroupAccess, func(_ *testing.T, f *fixture) { f.github.groups[0].Visibility = "private" }, OK, "公開でないリポジトリすべて", ""},
+		{"限定", RunnerGroupAccess, func(_ *testing.T, f *fixture) {
+			f.github.groups[0].Visibility, f.github.groups[0].Repositories = "selected", 2
+		}, OK, "選んだリポジトリ 2 件", ""},
+		{"公開許可", RunnerGroupAccess, func(_ *testing.T, f *fixture) { f.github.groups[0].AllowsPublicRepositories = true }, Warning,
+			"公開リポジトリのジョブも受け取る", "https://github.com/organizations/mylab/settings/actions/runner-groups/1 で Allow public repositories をオフにする"},
+		{"対象なし", RunnerGroupAccess, func(_ *testing.T, f *fixture) {
+			f.github.groups[0].Visibility, f.github.groups[0].Repositories = "selected", 0
+		}, Warning, "ジョブが来ない", "使わせるリポジトリを選ぶ"},
+		// 名前が Default でも、ランナーが実際に入っている group (id) で決める
+		{"id で引く", RunnerGroupAccess, func(_ *testing.T, f *fixture) {
+			f.github.regs[0].GroupID = 7
+			f.github.groups = append(f.github.groups, runner.Group{ID: 7, Name: "open", Visibility: "all", AllowsPublicRepositories: true, Repositories: -1})
+		}, Warning, "open: すべてのリポジトリ・公開リポジトリも許す", "runner-groups/7"},
+		{"見えた問題は伝える", RunnerGroupAccess, func(_ *testing.T, f *fixture) {
+			f.github.regs[0].GroupID = 7
+			f.github.groups = append(f.github.groups, runner.Group{ID: 7, Name: "open", Visibility: "selected", Repositories: 0})
+			f.github.groups[0].Visibility = "internal"
+		}, Warning, "ジョブが来ない", ""},
+		{"知らない visibility", RunnerGroupAccess, func(_ *testing.T, f *fixture) { f.github.groups[0].Visibility = "internal" }, Unknown,
+			"範囲を読めない", "https://github.com/organizations/mylab/settings/actions/runner-groups"},
+		{"group が見つからない", RunnerGroupAccess, func(_ *testing.T, f *fixture) { f.github.groups[0].Name = "Renamed" }, Unknown,
+			"Default が mylab に見つからない", "runner-groups"},
+		{"権限不足", RunnerGroupAccess, func(_ *testing.T, f *fixture) {
+			f.github.usesErr = fmt.Errorf("runner: mylab の runner group の一覧を取得できない: %w: 403 Forbidden", runner.ErrGroupsForbidden)
+		}, Unknown, "読ませてもらえない", "Self-hosted runners"},
+		{"ランナーの一覧を読ませてもらえない", RunnerGroupAccess, func(_ *testing.T, f *fixture) {
+			f.github.regsErr = fmt.Errorf("%w: 404", runner.ErrForbidden)
+		}, Unknown, "読ませてもらえない", "Self-hosted runners"},
+		{"ネットワーク", RunnerGroupAccess, func(_ *testing.T, f *fixture) { f.github.regsErr = errors.New("dial tcp: i/o timeout") }, Unknown,
+			"問い合わせられない", "ネットワーク"},
+		// root は鍵を読めても所有者でないので使わない。エージェントのユーザーで調べるよう案内する
+		{"鍵の所有者でない", RunnerGroupAccess, func(_ *testing.T, f *fixture) {
+			f.openErr = fmt.Errorf("%w: /var/pochi/secrets/app-private-key.pem: 所有者が uid 0 でない", ghauth.ErrInsecureKeyFile)
+		}, Unknown, "秘密鍵を使えない", "sudo -u _pochi /usr/local/bin/pochi doctor"},
+		{"鍵を読めない", RunnerGroupAccess, func(_ *testing.T, f *fixture) {
+			f.openErr = fmt.Errorf("ghauth: 秘密鍵を読めない: %w", &fs.PathError{Op: "lstat", Path: "x", Err: fs.ErrPermission})
+		}, Unknown, "秘密鍵を使えない", "sudo -u _pochi"},
+		{"鍵が無い", RunnerGroupAccess, func(_ *testing.T, f *fixture) {
+			f.openErr = fmt.Errorf("ghauth: 秘密鍵を読めない: %w", &fs.PathError{Op: "lstat", Path: "x", Err: fs.ErrNotExist})
+		}, Unknown, "秘密鍵が無い", "pochi init"},
+		{"App が入っていない", RunnerGroupAccess, func(_ *testing.T, f *fixture) {
+			f.openErr = fmt.Errorf("%w (mylab)", ghauth.ErrNotInstalled)
+		}, Unknown, "インストールされていない", "インストールする"},
+		{"トークンを取れない", RunnerGroupAccess, func(_ *testing.T, f *fixture) { f.openErr = errors.New("502 Bad Gateway") }, Unknown,
+			"問い合わせられない", "ネットワーク"},
+		{"ランナーが無い", RunnerGroupAccess, func(_ *testing.T, f *fixture) { f.runners.list = nil }, Unknown, "導入済みのランナーが無い", "pochi init"},
+		{"作りかけだけ", RunnerGroupAccess, func(_ *testing.T, f *fixture) { f.runners.list = []runner.Instance{{Name: "mac-1-1"}} }, Unknown, "導入済みのランナーが無い", ""},
+		{"ランナーの置き場を読めない", RunnerGroupAccess, func(_ *testing.T, f *fixture) {
+			f.runners.listErr = &fs.PathError{Op: "open", Path: "runners", Err: fs.ErrPermission}
+		}, Unknown, "読む権限が無い", "sudo -u _pochi"},
+		{"初期設定の前", RunnerGroupAccess, func(t *testing.T, f *fixture) { remove(t, f.Layout.MachineFile) }, Unknown, "初期設定されていない", "pochi init"},
+		{"問い合わせる口が無い", RunnerGroupAccess, func(_ *testing.T, f *fixture) { f.OpenGitHub = nil }, Unknown, "口が無い", ""},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.id)+"/"+tt.name, func(t *testing.T) {
@@ -763,6 +869,20 @@ func TestSudoersFixByCause(t *testing.T) {
 	}
 }
 
+// runner group は、GitHub が返す runner_group_id で引き、返らなければ登録したときの名前で引く。作りかけのランナーは数えない。
+func TestRunnerGroupAccessRefs(t *testing.T) {
+	f := newFixture(t)
+	f.runners.list = append(f.runners.list,
+		runner.Instance{Name: "mac-1-3", Group: "lab", Registered: true}, // GitHub に無い
+		runner.Instance{Name: "mac-1-4", Group: "half"},                  // 作りかけ
+	)
+	f.result(t, RunnerGroupAccess)
+	want := []runner.GroupRef{{ID: 1}, {Name: "Default"}, {Name: "lab"}}
+	if !slices.Equal(f.github.refs, want) {
+		t.Errorf("refs = %+v, want %+v", f.github.refs, want)
+	}
+}
+
 // 導入済みのランナーが無ければ、GitHub に問い合わせない。
 func TestRunnerVersionWithoutRunners(t *testing.T) {
 	f := newFixture(t)
@@ -785,7 +905,7 @@ func TestItemIDsAreStable(t *testing.T) {
 		}
 	}
 	want := []string{"filevault", "remote-login", "screen-sharing", "firewall", "command-line-tools", "data-permissions", "log-files",
-		"private-key", "sudoers", "runner-version", "update-held", "display-app-version", "fork-pr-approval"}
+		"private-key", "sudoers", "runner-version", "update-held", "display-app-version", "fork-pr-approval", "runner-group-access"}
 	if !slices.Equal(got, want) {
 		t.Errorf("項目 = %q, want %q", got, want)
 	}
@@ -813,7 +933,7 @@ func TestBeforeInit(t *testing.T) {
 	f.updateErr = errors.New("エージェントが動いていない")
 	for _, r := range f.Run(context.Background()) {
 		switch r.ID {
-		case DataPermissions, LogFiles, PrivateKey, Sudoers, RunnerVersion, UpdateHeld, DisplayAppVer, ForkPRApproval:
+		case DataPermissions, LogFiles, PrivateKey, Sudoers, RunnerVersion, UpdateHeld, DisplayAppVer, ForkPRApproval, RunnerGroupAccess:
 			if r.Status != Unknown || r.Detail == "" || r.Hint == "" {
 				t.Errorf("%s = %+v", r.ID, r)
 			}

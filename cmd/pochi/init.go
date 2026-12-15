@@ -45,6 +45,8 @@ type initGitHub interface {
 	// SyncConfig は、設定リポジトリを 1 回取りに行き、検査を通った設定を返す。
 	// 失敗は *configsync.Failure (読めない・検査を通らない・一時的) で返す。
 	SyncConfig(ctx context.Context) (*config.Config, error)
+	// RunnerGroups は、refs の runner group を organization から引き当て、利用範囲を返す (docs/decisions/0050)。
+	RunnerGroups(ctx context.Context, refs []runner.GroupRef) ([]runner.GroupUse, error)
 	// AddRunner はランナーを 1 インスタンス導入して登録する。
 	AddRunner(ctx context.Context, spec runner.Spec) (runner.Instance, error)
 	// Close は、使った一時的なものを片付ける。
@@ -1017,6 +1019,8 @@ func (c *initCmd) runnerUserStage(ctx context.Context) int {
 	if err != nil {
 		return c.fail(err)
 	}
+	// 登録する前に、この Mac にジョブを送れるリポジトリの範囲を見せる。確かめられなくても、警告があっても止めない (docs/decisions/0050)
+	c.showRunnerGroups(ctx, gh, m, cfg)
 	// 足りない分は、待った後の一覧で決める。待っている間に、動いているエージェントのリコンサイルが
 	// ランナーを補っていることがある (#122。済んでいるかを、行う直前に確かめる)
 	if local, err = c.deps.local.List(); err != nil {
@@ -1396,6 +1400,10 @@ func (g *liveGitHub) SyncConfig(ctx context.Context) (*config.Config, error) {
 		return nil, errors.New("設定を取得できていない")
 	}
 	return rev.Config, nil
+}
+
+func (g *liveGitHub) RunnerGroups(ctx context.Context, refs []runner.GroupRef) ([]runner.GroupUse, error) {
+	return g.runners.UsedGroups(ctx, g.m.Org, refs)
 }
 
 func (g *liveGitHub) AddRunner(ctx context.Context, spec runner.Spec) (runner.Instance, error) {

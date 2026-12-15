@@ -178,6 +178,8 @@ cd website && npm ci && npm test && npm run build && npm run check
   トークンは `_pochi` が取り、ディレクトリを触る部分 (`AddLocal`・`RemoveLocal`) は `Switcher` 越しに `_pochirunner` として動かす (`switch.go`。[0036](docs/decisions/0036-separate-runner-user.md))。
   pochi が作ったディレクトリには印を置く。`AddLocal` は、登録 (`config.sh`) の前に `Manager.Probe` (`envprobe`) で確かめ、通らなければ作りかけを消して登録しない。
   `Probe` が無ければ登録しない (確かめずに通さない)。選んだ道具は `Manager.Tools` (マシン側の設定の `tools`) で、`AddRequest` で `_pochirunner` へ渡す
+  runner group の利用範囲を読む (`groups.go`。[0050](docs/decisions/0050-runner-group-access.md))。分類 (`Group.Access`) は setup の表示 (`cmd/pochi/init_groups.go`) と doctor の `runner-group-access` で共有する。
+  リポジトリの名前は読まず、件数だけを持つ (端末・ログ・状態に一覧を出さない)
 - `cmd/pochi/runner_user.go` — 隠しサブコマンド `pochi runner-user add|remove|forget|probe`。`_pochirunner` としてだけ動き、トークンは標準入力で受け取る。
   `probe` は root の `pochi setup` だけが起こすもので、sudoers には載せない (エージェントから呼べない)。
   引数の形を変えるときは、sudoers の規則 (`internal/service/sudoers.go`) と `SudoRunnerUser` の検査を一緒に直す
