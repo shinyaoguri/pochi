@@ -63,6 +63,7 @@ swift test --package-path app
 `go test -race ./...` はデータ競合の検査 (CI の `go-race` ジョブ。Linux で回す)。競合を見つけるとテストが落ち、`WARNING: DATA RACE` の下に競合した読み書きの場所が出る。
 Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で、CI はその minor の最新パッチを使う。
 CI の `go-coverage` ジョブは、Go の文カバレッジと比較元からの増減を run の Summary に出す。合否には使わない。手元での測り方と表の読み方は CONTRIBUTING.md の「カバレッジ」。
+ワークフローのジョブには `timeout-minutes` を付け、横に根拠 (実績と内側の期限) を 1 行書く。上限は `go test` の期限 (既定の 10 分) などの内側の期限より長くする ([0056](docs/decisions/0056-job-timeouts.md))。
 
 `website/` か `renderer/` を変えたときは、公式サイトのビルドと検査も通す (CI の Website ワークフローの `build` ジョブ。必須チェックではない)。
 ガイドは公開中の最新版のタグから取り込むので、タグを取ってある (`git fetch --tags`) こと。網が無ければ `CHECK_OFFLINE=1` で版の照合を飛ばせる:

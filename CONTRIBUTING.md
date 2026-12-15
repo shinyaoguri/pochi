@@ -113,6 +113,21 @@ gh workflow run release.yml -f bump=minor -f dry_run=false
 - 配布物の組み立ては手元の Mac でも試せる: `./scripts/build-release.sh 0.0.1`、`./scripts/sign-release.sh --ephemeral` (使い捨ての鍵で署名)、
   続けて `./scripts/verify-release.sh 0.0.1 <sign-release.sh が示した allowed_signers>` (`dist/` にできる)
 
+### 途中で止まったとき
+
+ジョブが落ちた・取り消した・上限 (`timeout-minutes`。[ADR-0056](docs/decisions/0056-job-timeouts.md)) に当たったときは、run の画面で止まった段を見てから、次を確かめる。
+plan・build・sign で止まったなら、run の artifact しか作っていないので、そのまま起こし直す。publish で止まったら、`<タグ>` は plan が決めた版:
+
+```bash
+gh release view <タグ> --json isDraft,assets,url
+git ls-remote origin refs/tags/<タグ>
+```
+
+- Release が無い: 何も残っていない。起こし直す
+- 下書きのまま残っている (タグはまだ無い): 最後の段が消せなかった。`gh release delete <タグ> --yes` で消してから起こし直す (残したままだと、次の run の「版がまだ空いていること」が止める)
+- 公開されている: タグが付いている。タグが run のコミットを指し、配布物 (`SHA256SUMS` に載ったものと `SHA256SUMS.sig`) が揃っていれば出せている。
+  欠けていても消さずに、次の `patch` を出す
+
 ### 署名の鍵
 
 `SHA256SUMS` には ed25519 の署名 (`SHA256SUMS.sig`) を付け、pochi はバイナリに埋め込んだ公開鍵 (`internal/dist/allowed_signers`) で確かめてから更新する
