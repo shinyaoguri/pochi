@@ -3,9 +3,10 @@
 // 筋書きの書式:
 //   { "loop": true, "steps": [ { "after": 秒, "state": "...", "connected": true,
 //       "host": {...} | null, "jobs": [ { "repo", "workflow", "actor", "event", "ref", "job", "startedAgo": 秒 } ],
-//       "recent": [ { ..., "conclusion", "finishedAgo": 秒 } ], "sync": {...},
+//       "recent": [ { ..., "conclusion", "finishedAgo": 秒, "concludedAgo": 秒 } ], "sync": {...},
 //       "doctor": { "warnings": [ 項目の id ] } | null } ] }
-// after は前の手順からの秒数。startedAgo・finishedAgo はその手順を流した時刻からの秒数で、時刻に直して載せる。
+// after は前の手順からの秒数。startedAgo・finishedAgo・concludedAgo はその手順を流した時刻からの秒数で、時刻に直して載せる。
+// concludedAgo (結果が分かった時刻) を省くと concludedAt は null。
 
 export function scenarioSnapshot(step, now) {
   const host = step.host === undefined ? { cpu: 0.2, mem: 0.4, thermal: "nominal" } : step.host;
@@ -28,6 +29,7 @@ export function scenarioSnapshot(step, now) {
     recent: (step.recent ?? []).map((r) => ({
       repo: r.repo ?? "", workflow: r.workflow ?? "", actor: r.actor ?? "", event: r.event ?? "", ref: r.ref ?? "",
       conclusion: r.conclusion ?? null, finishedAt: iso(r.finishedAgo),
+      concludedAt: r.concludedAgo === undefined ? null : iso(r.concludedAgo),
     })),
     host: host && { memTotalBytes: 16 * 2 ** 30, ...host },
     sync: step.sync ?? { status: "ok", revision: "dev", checkedAt: new Date(now).toISOString() },

@@ -32,7 +32,8 @@
       "event": "push",
       "ref": "main",
       "conclusion": "success",
-      "finishedAt": "2026-12-02T12:30:00Z"
+      "finishedAt": "2026-12-02T12:30:00Z",
+      "concludedAt": "2026-12-02T12:30:08Z"
     }
   ],
   "host": { "cpu": 0.82, "mem": 0.61, "thermal": "nominal" },
