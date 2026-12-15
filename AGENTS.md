@@ -127,7 +127,9 @@ cd website && npm ci && npm test && npm run build && npm run check
   標準プラグインの `with` の書式は、ここではなくプラグインの横 (`renderer/plugins/<id>/with.schema.json`) に置く (0030 の追記)
 - `internal/displaypack/` — `display/` のパックの検査 (構造と、参照する画像・Aseprite の JSON)。呼ぶのは `cmd/pochi/validate.go` だけ。
   `use` が標準プラグインのときは `with` も見て (`plugins.go`。id の表は `renderer/plugins/registry.js` と一致させる)、`lottie` が指す Lottie の JSON の中身も見る (`lottie.go`。`renderer/plugins/lottie/params.js` を写したもの)
-- `internal/host/` — CPU・メモリ・熱状態と OS の起動時刻の取得 (darwin だけ cgo) と、定期的に取る sampler
+- `internal/host/` — CPU・メモリ・熱状態と OS の起動時刻の取得 (darwin だけ cgo) と、定期的に取る sampler。
+  スワップとジョブの作業先の空き (`statfs`。cgo は使わない) も取り、失敗はキーごとに数える ([0051](docs/decisions/0051-swap-and-work-volume.md))。
+  作業先のパスは配線が渡す (`cmd/pochi/agent_host.go`。`agentDeps.workPaths` のゼロ値は「読まない」で、テストがこの Mac の `/var/pochi` を読まないように)
 - `internal/ghauth/` — GitHub App の秘密鍵の保管と、インストールトークンの取得元 (`TokenSource`)。
   GitHub API を呼ぶパッケージは `TokenSource` を受け取る ([0015](docs/decisions/0015-app-key-storage-and-token-source.md))
 - `internal/jobhook/` — job hooks でジョブの開始・終了を受け取る。hook スクリプト (`hook.sh`。バイナリに埋め込む) と、受け口の読み取り ([0018](docs/decisions/0018-job-hook-inbox.md))。
@@ -135,6 +137,7 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `internal/jobclean/` — ジョブの前後に、ランナー 1 つの作業領域 (HOME・TMPDIR) と作業ディレクトリ (`_work`) を初期状態に戻す ([0040](docs/decisions/0040-per-runner-job-area.md))。
   `os.Root` の上で消し、リンクをたどらず、mount 先に降りない。`_work` の直下で残すもの (`RunnerManaged`) は actions/runner が管理するもの。
   そのうち道具のキャッシュ (`_work/_tool`) は、容量と期限 (`CachePolicy`。既定は 5 GiB・7 日) で回収する (`toolcache.go`)。上限の数字を変えるときは ADR の表と一緒に直す
+  段ごとの所要時間と件数は `ResetWithStats` が返し、`pochi job-clean` が `::debug::` の 1 行で出す (パスや名前は出さない)。ベンチマークは `bench_test.go` (測り方は CONTRIBUTING.md の「片付けの所要時間」。#254)
 - `cmd/pochi/job_clean.go` — 隠しサブコマンド `pochi job-clean started|completed`。job hooks から `_pochirunner` として呼ばれ、`RUNNER_NAME` と `GITHUB_WORKSPACE` で
   片付けるランナーを確かめてから `jobclean.Reset` を呼ぶ。出力はジョブのログに載る
 - `internal/jobinfo/` — hook で拾ったジョブのジョブ名・URL・結果と、ランナーの idle / busy / offline を GitHub API で補う

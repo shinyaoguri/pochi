@@ -56,6 +56,9 @@ type agentDeps struct {
 	pollInterval time.Duration
 	// samplerOptions は負荷の sampler に渡すオプション。
 	samplerOptions []host.Option
+	// workPaths は空きを読むジョブの作業先 (docs/decisions/0051)。nil なら読まない
+	// (テストがこの Mac の /var/pochi を statfs しないように、ゼロ値を「読まない」にしてある)。
+	workPaths []string
 	// bootTime は OS の起動時刻を返す (host.BootTime)。stateOptions.BootTime が空のときに、起動時に 1 度だけ読む。
 	// nil なら読まない (テストが、動かしている Mac の起動時刻で状態を変えないように、ゼロ値を「読まない」にしてある)。
 	bootTime func() (time.Time, error)
@@ -132,6 +135,7 @@ func runAgent(args []string, stdout, stderr io.Writer) int {
 	layout := service.DefaultLayout()
 	deps := agentDeps{
 		pollInterval: defaultPollInterval, bootTime: host.BootTime, layout: layout, executable: os.Executable,
+		workPaths:  agentWorkPaths(layout),
 		localNames: localNames(lookupLocalNames, time.Now),
 		doctor:     agentDoctor(runtime.GOOS, layout),
 		selfUpdate: agentSelfUpdate(runtime.GOOS, version, layout),
@@ -353,7 +357,7 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 
 	// 負荷。取れないビルド (darwin 以外か、cgo 無し) では値なしのまま (snapshot の host は null) 動き続ける
 	hostErrors := newRepeated(logger, "負荷を取れません: ", "負荷を取れるようになりました")
-	sampler := host.NewSampler(append([]host.Option{host.WithOnError(hostErrors.report)}, deps.samplerOptions...)...)
+	sampler := host.NewSampler(append(agentHostOptions(logger, hostErrors, deps.workPaths), deps.samplerOptions...)...)
 	run(func() {
 		if err := sampler.Run(ctx); errors.Is(err, host.ErrUnsupported) {
 			logger.Print("このビルドでは負荷を取れません (darwin 以外か、cgo 無しでビルドした)。host は null のまま配ります")

@@ -100,6 +100,52 @@ func TestBrokenSnapshotsAreRejected(t *testing.T) {
 	}
 }
 
+// host.swap・host.work (docs/decisions/0051) の壊れた値を弾く。省いた snapshot (古いエージェント) は通す。
+func TestBrokenHostSwapAndWorkAreRejected(t *testing.T) {
+	schema := LoadSnapshot(t)
+	example := string(examples(t)["picking-up.json"])
+	const swap = `"swap": { "usedBytes": 1610612736, "inBytesPerSec": 0, "outBytesPerSec": 4194304 },`
+	const work = `"work": { "availBytes": 85899345920, "totalBytes": 494384795648 }`
+	for _, part := range []string{swap, work} {
+		if !strings.Contains(example, part) {
+			t.Fatalf("例に %q が無い (例を変えたらこのテストも直す)", part)
+		}
+	}
+	omitted := strings.Replace(strings.Replace(example, swap, "", 1), `"thermal": "fair",`, `"thermal": "fair"`, 1)
+	omitted = strings.Replace(omitted, work, "", 1)
+	if problems := schema.ValidateStrict([]byte(omitted)); len(problems) > 0 {
+		t.Errorf("swap・work の無い host が弾かれた:\n  %s", strings.Join(problems, "\n  "))
+	}
+
+	tests := []struct {
+		name     string
+		old, new string
+	}{
+		{"swap のキーが欠けている", `"inBytesPerSec": 0, `, ``},
+		{"swap の速さが負", `"outBytesPerSec": 4194304`, `"outBytesPerSec": -1`},
+		{"swap の使用量が小数", `"usedBytes": 1610612736`, `"usedBytes": 1.5`},
+		{"swap が null", swap, `"swap": null,`},
+		{"work のキーが欠けている", `"availBytes": 85899345920, `, ``},
+		{"work の空きが負", `"availBytes": 85899345920`, `"availBytes": -1`},
+		{"work のボリュームが 0", `"totalBytes": 494384795648`, `"totalBytes": 0`},
+		{"work が文字列", work, `"work": "85 GiB"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if !strings.Contains(example, tt.old) {
+				t.Fatalf("例に %q が無い", tt.old)
+			}
+			problems := schema.Validate([]byte(strings.Replace(example, tt.old, tt.new, 1)))
+			if len(problems) == 0 {
+				t.Fatal("弾かれなかった")
+			}
+			if joined := strings.Join(problems, "\n"); !strings.Contains(joined, "$.host") {
+				t.Errorf("問題の場所が host でない:\n%s", joined)
+			}
+		})
+	}
+}
+
 func TestValidateRejectsNonJSON(t *testing.T) {
 	schema := LoadSnapshot(t)
 	for _, doc := range []string{``, `{`, `{} {}`, `[]`, `null`} {

@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // DirMode は、作り直すディレクトリの権限 (service.Layout.JobAreaDirs と同じ 0700)。
@@ -93,29 +94,58 @@ func (t Target) workspaceNames() (pipeline, workspace string, err error) {
 	return parts[0], parts[1], nil
 }
 
+// Stats は、片付けの段ごとの所要時間と件数 (#254)。名前やパスは持たない。
+type Stats struct {
+	// Area は作業領域 (HOME・TMPDIR) の片付け。
+	Area StageStats
+	// Work は作業ディレクトリ (`_work`) の片付け (道具のキャッシュを除く)。
+	Work StageStats
+	// ToolCache は道具のキャッシュ (`_work/_tool`) の回収。Target.ToolCache が nil か、作業ディレクトリが無ければゼロのまま。
+	ToolCache StageStats
+}
+
+// StageStats は 1 つの段の所要時間と件数。
+type StageStats struct {
+	// Elapsed は、その段にかかった時間 (壁時計)。
+	Elapsed time.Duration
+	// Removed は、その段で消した名前 (ファイル・リンク・ディレクトリ) の数。
+	Removed int
+	// Scanned は、その段で調べた (Lstat した) 名前の延べ数。道具のキャッシュの段だけが数える。
+	Scanned int
+}
+
 // Reset は t の作業領域と作業ディレクトリを初期状態に戻し、道具のキャッシュを上限に収める。消せないものがあっても、ほかのものは消し続け、最後にまとめて誤りを返す。
 func Reset(t Target) error {
+	_, err := ResetWithStats(t)
+	return err
+}
+
+// ResetWithStats は Reset と同じことをして、段ごとの所要時間と件数も返す。誤りがあっても、それまでに測れた分を返す。
+func ResetWithStats(t Target) (Stats, error) {
+	var s Stats
 	if err := t.Validate(); err != nil {
-		return err
+		return s, err
 	}
 	var errs []error
-	if err := resetArea(t); err != nil {
+	if err := resetArea(t, &s.Area); err != nil {
 		errs = append(errs, err)
 	}
-	if err := resetWork(t); err != nil {
+	if err := resetWork(t, &s); err != nil {
 		errs = append(errs, err)
 	}
-	return errors.Join(errs...)
+	return s, errors.Join(errs...)
 }
 
 // resetArea は作業領域 (Root) を、空の Home (と HomeDirs) と空の Tmp だけにする。
-func resetArea(t Target) error {
+func resetArea(t Target, s *StageStats) error {
+	start := time.Now()
+	c := cleaner{}
+	defer func() { *s = StageStats{Elapsed: time.Since(start), Removed: c.removed} }()
 	parent, err := os.OpenRoot(filepath.Dir(t.Root))
 	if err != nil {
 		return fmt.Errorf("jobclean: 作業領域の置き場を開けない: %w", err)
 	}
 	defer parent.Close()
-	c := cleaner{}
 	area, err := c.ensureDir(parent, filepath.Dir(t.Root), filepath.Base(t.Root))
 	if err != nil {
 		return err
@@ -133,8 +163,8 @@ func resetArea(t Target) error {
 		c.emptyExcept(sub, filepath.Join(t.Root, name), nil)
 		if name == home {
 			for _, d := range t.HomeDirs {
-				if s, err := c.ensureDir(sub, t.Home, d); err == nil {
-					s.Close()
+				if dir, err := c.ensureDir(sub, t.Home, d); err == nil {
+					dir.Close()
 				}
 			}
 		}
@@ -144,7 +174,14 @@ func resetArea(t Target) error {
 }
 
 // resetWork は作業ディレクトリ (Work) の、ランナーが管理するもの (と、あれば Workspace の枠) のほかを消す。
-func resetWork(t Target) error {
+// s の Work と ToolCache に、それぞれの段の所要時間と件数を入れる。
+func resetWork(t Target, s *Stats) error {
+	start := time.Now()
+	c := cleaner{}
+	// 道具のキャッシュの段は中で測るので、その分を引く
+	defer func() {
+		s.Work = StageStats{Elapsed: time.Since(start) - s.ToolCache.Elapsed, Removed: c.removed - s.ToolCache.Removed}
+	}()
 	runnerDir, err := os.OpenRoot(filepath.Dir(t.Work))
 	if err != nil {
 		return fmt.Errorf("jobclean: ランナーのディレクトリを開けない: %w", err)
@@ -158,7 +195,6 @@ func resetWork(t Target) error {
 	if err != nil {
 		return fmt.Errorf("jobclean: 作業ディレクトリ %s を調べられない: %w", t.Work, err)
 	}
-	c := cleaner{}
 	c.dev, c.devOK = rootDevice(runnerDir)
 	if !info.IsDir() {
 		// ジョブが作業ディレクトリをリンクやファイルに差し替えた跡。リンクの先には触らず、名前だけ消す (ランナーが作り直す)
@@ -190,7 +226,9 @@ func resetWork(t Target) error {
 		}
 	}
 	if t.ToolCache != nil {
+		cacheStart, removed := time.Now(), c.removed
 		c.pruneToolCache(work, t.Work, *t.ToolCache)
+		s.ToolCache = StageStats{Elapsed: time.Since(cacheStart), Removed: c.removed - removed, Scanned: c.scanned}
 	}
 	return errors.Join(c.errs...)
 }
@@ -200,6 +238,9 @@ type cleaner struct {
 	errs  []error
 	dev   uint64
 	devOK bool
+	// removed は消した名前の数、scanned は道具のキャッシュの中で調べた名前の延べ数 (Stats に写す)。
+	removed int
+	scanned int
 }
 
 func (c *cleaner) fail(err error) {
@@ -223,6 +264,7 @@ func (c *cleaner) ensureDir(r *os.Root, dir, name string) (*os.Root, error) {
 		if err := r.Remove(name); err != nil {
 			return nil, c.failed(fmt.Errorf("jobclean: ディレクトリでない %s を消せない: %w", path, err))
 		}
+		c.removed++
 		err = fs.ErrNotExist
 	}
 	if errors.Is(err, fs.ErrNotExist) {
@@ -297,6 +339,7 @@ func (c *cleaner) remove(r *os.Root, dir, name string) bool {
 		c.fail(fmt.Errorf("jobclean: %s を消せない: %w", path, err))
 		return false
 	}
+	c.removed++
 	return true
 }
 

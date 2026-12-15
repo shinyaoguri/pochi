@@ -13,12 +13,12 @@ import (
 
 // fixture は、置き場・ランナーのディレクトリ・領域の外を一時ディレクトリに用意する。
 type fixture struct {
-	t       *testing.T
+	t       testing.TB
 	target  Target
 	outside string
 }
 
-func newFixture(t *testing.T) *fixture {
+func newFixture(t testing.TB) *fixture {
 	t.Helper()
 	base := t.TempDir()
 	// macOS の一時ディレクトリは /var → /private/var のリンクの下にある。正規化済みのパスにそろえる
@@ -98,7 +98,7 @@ func (f *fixture) dirty() {
 }
 
 // tree は dir の下のすべてのパス (dir からの相対。リンクはたどらない) を名前順に返す。無ければ nil。
-func tree(t *testing.T, dir string) []string {
+func tree(t testing.TB, dir string) []string {
 	t.Helper()
 	var list []string
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -126,7 +126,7 @@ func tree(t *testing.T, dir string) []string {
 	return list
 }
 
-func assertTree(t *testing.T, dir string, want []string) {
+func assertTree(t testing.TB, dir string, want []string) {
 	t.Helper()
 	if got := tree(t, dir); !slices.Equal(got, want) {
 		t.Errorf("%s の中身:\n got  %q\n want %q", dir, got, want)
