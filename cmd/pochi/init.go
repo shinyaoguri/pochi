@@ -82,9 +82,10 @@ type initDeps struct {
 	adminToken func(ctx context.Context) (string, error)
 	// adminRepos は、管理者のトークンで設定リポジトリに触る口を作る。
 	adminRepos func(token string) adminRepos
-	// busyRunners は、エージェントの状態でジョブを実行しているランナーの名前を返す。読めなければ誤り。
-	// 6 の段で、読み込み済みのランナーを入れ直す (動いているジョブが止まる) 前にだけ呼ぶ
-	busyRunners func(ctx context.Context) ([]string, error)
+	// runnerActivity は、names のランナーがジョブを実行中かのエージェントの判定 ("busy"・"idle"・"unknown") を返す。
+	// 応答に無い名前は map に入らない。問い合わせられなければ誤り。
+	// 6 の段で、読み込み済みのランナーを入れ直す (動いているジョブが止まる) 前にだけ呼ぶ (#152・#248)
+	runnerActivity func(ctx context.Context, names []string) (map[string]string, error)
 }
 
 // runInit は `pochi init` の入口。
@@ -113,11 +114,11 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 		legacyRunners: func() (bool, error) {
 			return legacyRunnersDir(layout)
 		},
-		github:      openInitGitHub(layout, "", os.Executable),
-		after:       time.After,
-		adminToken:  newAdminTokenSource().token,
-		adminRepos:  openAdminRepos(""),
-		busyRunners: agentBusyRunners,
+		github:         openInitGitHub(layout, "", os.Executable),
+		after:          time.After,
+		adminToken:     newAdminTokenSource().token,
+		adminRepos:     openAdminRepos(""),
+		runnerActivity: agentRunnerActivity,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -567,24 +568,13 @@ pochi init: %s として行う段が終わりませんでした (%v)。
 		return c.fail(err)
 	}
 	// 読み込み済みのランナーを入れ直すと、実行中のジョブが止まる。新しい版の配布物を取っている間に始まったジョブもあるので、
-	// 入れ直す直前に確かめる (#152)
-	held, cause := c.holdBusyRunners(ctx, &services)
+	// 入れ直す直前に、設定の同期と同じ判定で確かめる (#152・#248)
+	holds := c.holdBusyRunners(ctx, &services)
 	if err := apply("6. エージェントとランナーを LaunchDaemon として登録する", services.steps()); err != nil {
 		return c.fail(err)
 	}
-	if len(held) > 0 {
-		reason := "ジョブを実行中なので"
-		if cause != nil {
-			reason = fmt.Sprintf("エージェントの状態を読めず (%v)、ジョブを実行中かを確かめられないので", cause)
-		}
-		fmt.Fprintf(c.stderr, `
-pochi init: 次のランナーは、%s、LaunchDaemon を入れ直していません (%s)。
-入れ直すとランナーが起こし直され、実行中のジョブが止まるためです。ほかの段は済んでいます。
-ジョブが終わってから、sudo pochi setup をやり直してください (済んだ段は飛ばします)。
-`, reason, strings.Join(held, ", "))
-		if cause != nil {
-			fmt.Fprintln(c.stderr, "エージェントが動いているかは pochi service status で確かめられます")
-		}
+	if !holds.empty() {
+		holds.report(c.stderr)
 		return exitError
 	}
 
@@ -822,27 +812,116 @@ func (p servicePlan) reloads() []string {
 	return names
 }
 
-// holdBusyRunners は、入れ直すランナーのうち、ジョブを実行中のものと、実行中かが分からないもの (エージェントの状態を読めない) を
-// plan から外し、外した名前と、分からなかった理由を返す (#152)。入れ直すランナーが無ければ、エージェントの状態を読まない
+const (
+	// activityRetryInterval・activityRetries は、エージェントが「分からない」と答えたランナーを問い合わせ直す間隔と回数 (最長 30 秒)。
+	// 起こし直した直後のエージェントは、GitHub のランナーの一覧を最初に確かめ終えるまで分からないと答えるため (#248)。
+	activityRetryInterval = 2 * time.Second
+	activityRetries       = 15
+)
+
+// runnerHolds は、6 の段で入れ直さなかったランナーと、その理由。
+type runnerHolds struct {
+	// busy は、エージェントがジョブを実行中と判定したランナー。
+	busy []string
+	// unknown は、エージェントが実行中かを確かめられていないランナー (判定が unknown か、応答に無い)。
+	unknown []string
+	// cause は、エージェントに問い合わせられなかった理由。nil でなければ、入れ直すランナーをすべて unknown に入れてある。
+	cause error
+}
+
+func (h runnerHolds) empty() bool { return len(h.busy) == 0 && len(h.unknown) == 0 }
+
+// report は、入れ直さなかったランナーを、理由ごとに次にすることと一緒に出す。
+func (h runnerHolds) report(w io.Writer) {
+	fmt.Fprintln(w)
+	if len(h.busy) > 0 {
+		fmt.Fprintf(w, "pochi init: 次のランナーは、ジョブを実行中なので、LaunchDaemon を入れ直していません (%s)。\n", strings.Join(h.busy, ", "))
+	}
+	if len(h.unknown) > 0 {
+		reason := "エージェントが GitHub のランナーの一覧をまだ確かめられておらず、ジョブを実行中かが分からないので"
+		if h.cause != nil {
+			reason = fmt.Sprintf("エージェントに問い合わせられず (%v)、ジョブを実行中かを確かめられないので", h.cause)
+		}
+		fmt.Fprintf(w, "pochi init: 次のランナーは、%s、LaunchDaemon を入れ直していません (%s)。\n", reason, strings.Join(h.unknown, ", "))
+	}
+	fmt.Fprint(w, `入れ直すとランナーが起こし直され、実行中のジョブが止まるためです。ほかの段は済んでいます。
+ジョブが終わってから、sudo pochi setup をやり直してください (済んだ段は飛ばします)。
+`)
+	switch {
+	case errors.Is(h.cause, errActivityUnsupported):
+		fmt.Fprintln(w, "エージェントがこの pochi より古いときは、エージェントを入れ直したあとのやり直しで確かめられます")
+	case h.cause != nil:
+		fmt.Fprintln(w, "エージェントが動いているかは pochi service status で確かめられます")
+	case len(h.unknown) > 0:
+		fmt.Fprintln(w, "GitHub に届いているか・App の権限は pochi doctor で確かめられます")
+	}
+}
+
+// holdBusyRunners は、入れ直すランナーのうち、エージェントが「ジョブを実行していない」(idle) と判定しなかったものを plan から外し、
+// 外したランナーと理由を返す (#152・#248)。入れ直すランナーが無ければ、エージェントに問い合わせない
 // (エージェント単体の修復を、エージェントの応答で止めない)。
 //
-// 分からないものを止めないのは、リコンサイルの規則 (docs/decisions/0024) にそろえるため。idle になるのは待たず、
-// やり直しは利用者に任せる。エージェントとほかのランナーの操作は外さない。
-func (c *initCmd) holdBusyRunners(ctx context.Context, plan *servicePlan) (held []string, cause error) {
-	if len(plan.reloads()) == 0 {
-		return nil, nil
+// 判定は、設定の同期がランナーを外すときと同じもの (cmd/pochi/agent_wiring.go の activity) を、エージェントに問い合わせて使う。
+// 表示 (/v1/state) の busy だけでは、終了の hook の直後に GitHub が busy と返したランナー (次のジョブを受け取った) を見落とすため。
+//
+// 分からないものを止めないのは、リコンサイルの規則 (docs/decisions/0024) にそろえるため。分からないだけのときは最長 30 秒問い合わせ直すが、
+// busy が idle になるのは待たず、やり直しは利用者に任せる。エージェントとほかのランナーの操作は外さない。
+func (c *initCmd) holdBusyRunners(ctx context.Context, plan *servicePlan) runnerHolds {
+	names := plan.reloads()
+	if len(names) == 0 {
+		return runnerHolds{}
 	}
-	busy, cause := c.deps.busyRunners(ctx)
+	var holds runnerHolds
+	for attempt := 0; ; attempt++ {
+		holds = c.askActivity(ctx, names)
+		if holds.cause != nil || len(holds.busy) > 0 || len(holds.unknown) == 0 || attempt == activityRetries {
+			break
+		}
+		if attempt == 0 {
+			fmt.Fprintf(c.stdout, "エージェントが、ランナーがジョブを実行中かを確かめるのを待っています (最長 %d 秒)\n", int((activityRetryInterval * activityRetries).Seconds()))
+		}
+		select {
+		case <-ctx.Done():
+			holds.cause = ctx.Err()
+			holds.unknown = names
+			return dropHeld(plan, holds)
+		case <-c.deps.after(activityRetryInterval):
+		}
+	}
+	return dropHeld(plan, holds)
+}
+
+// askActivity は、names の判定をエージェントに 1 回問い合わせ、idle でないものを理由ごとに分ける。
+func (c *initCmd) askActivity(ctx context.Context, names []string) runnerHolds {
+	got, err := c.deps.runnerActivity(ctx, names)
+	if err != nil {
+		return runnerHolds{unknown: slices.Clone(names), cause: err}
+	}
+	var holds runnerHolds
+	for _, name := range names {
+		switch got[name] {
+		case "idle":
+		case "busy":
+			holds.busy = append(holds.busy, name)
+		default:
+			// unknown・応答に無い・知らない値は、確かめられなかったものとして扱う
+			holds.unknown = append(holds.unknown, name)
+		}
+	}
+	return holds
+}
+
+// dropHeld は、holds に入れたランナーの操作を plan から外す。
+func dropHeld(plan *servicePlan, holds runnerHolds) runnerHolds {
 	var kept []runnerServicePlan
 	for _, r := range plan.runners {
-		if r.reload && (cause != nil || slices.Contains(busy, r.name)) {
-			held = append(held, r.name)
+		if r.reload && (slices.Contains(holds.busy, r.name) || slices.Contains(holds.unknown, r.name)) {
 			continue
 		}
 		kept = append(kept, r)
 	}
 	plan.runners = kept
-	return held, cause
+	return holds
 }
 
 // planServices は、エージェントと、登録の済んだ pochi のランナーを LaunchDaemon にする操作を返す。

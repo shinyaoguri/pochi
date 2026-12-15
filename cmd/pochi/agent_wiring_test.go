@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,6 +33,7 @@ import (
 	"github.com/shinyaoguri/pochi/internal/protocol"
 	"github.com/shinyaoguri/pochi/internal/reconcile"
 	"github.com/shinyaoguri/pochi/internal/runner"
+	"github.com/shinyaoguri/pochi/internal/server"
 	"github.com/shinyaoguri/pochi/internal/service"
 	"github.com/shinyaoguri/pochi/internal/state"
 )
@@ -1726,6 +1728,14 @@ func TestWiringActivityBusyFromFreshList(t *testing.T) {
 		return ""
 	}
 
+	// reloads は、この配線をエージェントと同じ形で配り、pochi setup (init の 6 の段) と同じ問い合わせで name を入れ直すかを決める (#248)
+	var wire atomic.Pointer[wiring]
+	wire.Store(w)
+	reloads := func() []string {
+		t.Helper()
+		return reloadsVia(t, model, wiredActivity(&wire), name)
+	}
+
 	// 終了の hook の 25 秒後に確かめた一覧が busy
 	hook(1)
 	now = now.Add(25 * time.Second)
@@ -1736,6 +1746,10 @@ func TestWiringActivityBusyFromFreshList(t *testing.T) {
 	}
 	if got := w.activity(name); got != reconcile.ActivityBusy {
 		t.Errorf("終了の hook の直後に一覧が busy = %v", got)
+	}
+	// #248: 表示は idle でも、pochi setup はこのランナーを入れ直さない
+	if got := reloads(); len(got) != 0 {
+		t.Errorf("終了の hook の直後に一覧が busy のランナーを入れ直す: %q", got)
 	}
 	// hook の猶予 (60 秒) を過ぎても、次に確かめるまでは同じ一覧を使う
 	now = now.Add(40 * time.Second)
@@ -1749,6 +1763,9 @@ func TestWiringActivityBusyFromFreshList(t *testing.T) {
 	poll()
 	if got := w.activity(name); got != reconcile.ActivityIdle {
 		t.Errorf("一覧が idle に戻ったあと = %v", got)
+	}
+	if got := reloads(); !slices.Equal(got, []string{name}) {
+		t.Errorf("一覧が idle に戻ったあとに入れ直すもの = %q", got)
 	}
 
 	// 境界: busy の一覧は、確かめてからちょうど activityFreshFor までは使い、過ぎたら使わない (従来どおり Unknown)
@@ -1767,6 +1784,9 @@ func TestWiringActivityBusyFromFreshList(t *testing.T) {
 	now = now.Add(time.Second)
 	if got := w.activity(name); got != reconcile.ActivityUnknown {
 		t.Errorf("busy の一覧が古くなったあと = %v", got)
+	}
+	if got := reloads(); len(got) != 0 {
+		t.Errorf("一覧が古く、実行中かが分からないランナーを入れ直す: %q", got)
 	}
 
 	// 一覧に無い (登録が消えた) ランナーには効かない。ほかのランナーが busy でも Idle のまま
@@ -1849,4 +1869,38 @@ func TestAgentWiredWaitsForBusyRunnerAfterHook(t *testing.T) {
 	}
 	check(t, "stderr", a.stderr.String(), "ランナー mac-mini-1-1 を削除しました (unlisted)")
 	a.stopped()
+}
+
+// reloadsVia は、activity を本物のサーバー (この Mac の中の待ち受け) で配り、init の 6 の段と同じ問い合わせ (agentRunnerActivityAt) で
+// name を入れ直すかを決め、入れ直すランナーの名前を返す。分からないときに問い合わせ直す間は待たない。
+func reloadsVia(t *testing.T, model *state.Model, activity func(string) string, name string) []string {
+	t.Helper()
+	srv, err := server.New(server.Options{Source: model, Activity: activity})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx, ln) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	c := initCmd{stdout: io.Discard, deps: initDeps{
+		runnerActivity: agentRunnerActivityAt("http://" + ln.Addr().String() + server.ActivityPath),
+		after: func(time.Duration) <-chan time.Time {
+			ch := make(chan time.Time, 1)
+			ch <- time.Time{}
+			return ch
+		},
+	}}
+	plan := servicePlan{runners: []runnerServicePlan{{name: name, reload: true}}}
+	c.holdBusyRunners(ctx, &plan)
+	return plan.reloads()
 }

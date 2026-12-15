@@ -39,6 +39,8 @@ const (
 	statePath     = "/v1/state"
 	eventsPath    = "/v1/events"
 	displayPrefix = "/v1/display/"
+	// ActivityPath は、ランナーがジョブを実行中かのエージェントの判定 (renderer は使わない。この Mac の中の待ち受けだけ)。
+	ActivityPath = "/v1/agent/activity"
 
 	// DefaultKeepAlive は、SSE の接続に何も送らないまま過ぎたらコメント行を送る間隔。
 	// 途中の機器や WKWebView が、黙った接続を切らないようにする。
@@ -54,6 +56,10 @@ const (
 	shutdownTimeout = 5 * time.Second
 	// maxDisplayPath は display/ の下のパスの長さの上限。
 	maxDisplayPath = 1024
+	// maxActivityRunners は、1 回で判定を問い合わせられるランナーの数の上限。
+	maxActivityRunners = 64
+	// maxRunnerName は、判定を問い合わせるランナーの名前の長さの上限 (GitHub のランナー名は 64 文字まで)。
+	maxRunnerName = 64
 
 	// keepAliveLine は SSE のコメント行。クライアント (EventSource) は読み捨てる。
 	keepAliveLine = ": keep-alive\n\n"
@@ -83,6 +89,10 @@ type Options struct {
 	// DisplayDir は、いま配る display/ のディレクトリを返す。配るものが無いときは空文字列。
 	// リクエストのたびに呼ぶので、設定のリビジョンが替われば次のリクエストから新しいほうを配る。nil なら何も配らない。
 	DisplayDir func() string
+	// Activity は、名前のランナーがジョブを実行中かの判定 ("busy"・"idle"・"unknown") を返す。
+	// pochi setup が、ランナーを入れ直す前に、設定の同期と同じ判定を読むのに使う (#248)。
+	// リクエストのたびに呼ぶ。nil なら ActivityPath は 404。LAN の待ち受けでは使わない。
+	Activity func(name string) string
 	// LAN を渡すと、別の端末から見せるための待ち受けになる。AllowedOrigins・AllowedHosts は使わない。
 	LAN *LANOptions
 
@@ -102,6 +112,7 @@ type Server struct {
 	origins         map[string]bool
 	extraHosts      []string
 	displayDir      func() string
+	activity        func(string) string
 	keepAlive       time.Duration
 	writeTimeout    time.Duration
 	maxEventClients int64
@@ -122,6 +133,7 @@ func New(opts Options) (*Server, error) {
 		origins:         map[string]bool{},
 		extraHosts:      opts.AllowedHosts,
 		displayDir:      opts.DisplayDir,
+		activity:        opts.Activity,
 		keepAlive:       opts.KeepAlive,
 		writeTimeout:    opts.WriteTimeout,
 		maxEventClients: int64(opts.MaxEventClients),
@@ -249,10 +261,63 @@ func (s *Server) Handler(addr net.Addr) http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		if r.URL.Path == ActivityPath {
+			s.serveActivity(w, r)
+			return
+		}
 		if !s.serveProtocol(w, r, nil) {
 			http.NotFound(w, r)
 		}
 	})
+}
+
+// ActivityResponse は ActivityPath の応答の本文。
+type ActivityResponse struct {
+	Runners []RunnerActivity `json:"runners"`
+}
+
+// RunnerActivity は、ランナー 1 つの判定。
+type RunnerActivity struct {
+	Name string `json:"name"`
+	// Activity は "busy"・"idle"・"unknown" のどれか。
+	Activity string `json:"activity"`
+}
+
+// serveActivity は、クエリの runner (繰り返し可) に並べたランナーの判定を、同じ順で返す。
+// 判定はエージェントの配線が決めるもので、ここは中身を解釈しない。
+func (s *Server) serveActivity(w http.ResponseWriter, r *http.Request) {
+	if s.activity == nil {
+		http.NotFound(w, r)
+		return
+	}
+	names := r.URL.Query()["runner"]
+	if len(names) == 0 || len(names) > maxActivityRunners {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	resp := ActivityResponse{Runners: make([]RunnerActivity, 0, len(names))}
+	for _, name := range names {
+		if name == "" || len(name) > maxRunnerName {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		resp.Runners = append(resp.Runners, RunnerActivity{Name: name, Activity: s.activity(name)})
+	}
+	data, err := json.Marshal(resp)
+	if err != nil {
+		s.logf("server: 判定を JSON にできない: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	s.setWriteDeadline(w, s.writeTimeout)
+	h := w.Header()
+	h.Set("Content-Type", "application/json; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Length", strconv.Itoa(len(data)+1))
+	if r.Method == http.MethodHead {
+		return
+	}
+	w.Write(append(data, '\n'))
 }
 
 // serveProtocol は状態プロトコルのパスに答える。そのどれでもなければ、何もせずに false を返す。

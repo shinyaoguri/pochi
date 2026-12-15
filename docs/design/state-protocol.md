@@ -15,6 +15,7 @@ v1 として確定しています。実装は `internal/protocol` (型)・`inter
 | `GET /v1/state` | 現在の `snapshot` を 1 回返す (JSON) |
 | `GET /v1/events` | Server-Sent Events。接続直後に `snapshot` を 1 回送り、以降は変化があるたびに `snapshot` を送る |
 | `GET /v1/display/...` | 設定リポジトリの `display/` 配下のファイル (エージェントは中身を解釈せずに配る。書式は [character-pack.md](character-pack.md)) |
+| `GET /v1/agent/activity?runner=<名前>` | ランナーがジョブを実行中かのエージェントの判定 (下記)。renderer は使わない |
 
 renderer は表示側が同梱するので、エージェントは配りません ([ADR-0012](../decisions/0012-split-monitor-and-display.md)。別の端末に見せるときだけは配ります)。
 読み取り専用で、受け付けるメソッドは `GET`・`HEAD` (と CORS の preflight の `OPTIONS`) だけです。
@@ -26,6 +27,21 @@ renderer は表示側が同梱するので、エージェントは配りませ�
 - エージェントが終わるときは、SSE の接続を閉じる。renderer は、つながらない間も落ちずに `offline` を描き続ける
 - 読むのが遅いクライアントは、ほかのクライアントへの配信を止めない。溜まった分は送らず、読めるようになったときの最新の `snapshot` だけを送る。
   書き込みが 10 秒詰まったままの接続は、エージェントの側から切る。SSE の接続は同時に 32 本まで
+
+### ランナーの判定 (`/v1/agent/activity`)
+
+`sudo pochi setup` が、LaunchDaemon の定義が変わったランナーを入れ直す前に読みます (入れ直すと実行中のジョブが止まるため。[ADR-0039](../decisions/0039-setup-as-single-entry.md))。
+表示のための `snapshot` ではなく、設定の同期がランナーを外すときと同じ判定 ([ADR-0024](../decisions/0024-reconcile.md) の「ジョブを実行中かどうか」) を返します。
+`snapshot` の `runners[].status` は、終了の hook の直後に GitHub が返した `busy` を表示のために隠すので ([ランナーの status の決め方](#ランナーの-status-の決め方))、止めてよいかの根拠にはなりません (#248)。
+
+```json
+{"runners":[{"name":"mac-mini-1-1","activity":"busy"},{"name":"mac-mini-1-2","activity":"idle"}]}
+```
+
+- `runner` は繰り返せる (64 個まで・1 つ 64 文字まで。外れたら `400`)。並べた順に返す
+- `activity` は `busy` (実行中)・`idle` (実行していないと確かめた)・`unknown` (まだ確かめられていない。マシン側の設定が無い動かし方も)
+- この Mac の中の待ち受けだけで答え、[別の端末向けの待ち受け](#別の端末からの閲覧)では `404`。判定を知らない古いエージェントも `404` を返す
+- 状態プロトコル (`snapshot`) の一部ではないので、JSON Schema は持たない。形は `internal/server` の `ActivityResponse` が正本
 
 ### `display/` の配信
 

@@ -879,3 +879,67 @@ func TestValidDisplayPath(t *testing.T) {
 		}
 	}
 }
+
+// pochi setup がランナーを入れ直す前に読む判定 (#248)。並べた名前の判定を、同じ順で返す。
+func TestActivity(t *testing.T) {
+	var asked []string
+	r := start(t, Options{Activity: func(name string) string {
+		asked = append(asked, name)
+		if name == "mac-mini-1-1" {
+			return "busy"
+		}
+		return "idle"
+	}})
+	resp, body := r.get(ActivityPath+"?runner=mac-mini-1-1&runner=mac-mini-1-2", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Content-Type"); got != "application/json; charset=utf-8" {
+		t.Errorf("Content-Type = %q", got)
+	}
+	if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q", got)
+	}
+	want := `{"runners":[{"name":"mac-mini-1-1","activity":"busy"},{"name":"mac-mini-1-2","activity":"idle"}]}` + "\n"
+	if body != want {
+		t.Errorf("本文:\n got %s\nwant %s", body, want)
+	}
+	if strings.Join(asked, ",") != "mac-mini-1-1,mac-mini-1-2" {
+		t.Errorf("判定を求めた名前 = %q", asked)
+	}
+
+	// 名前が無い・空・長すぎる・多すぎるものは、判定を求めずに 400
+	asked = nil
+	many := strings.Repeat("runner=a&", maxActivityRunners+1)
+	for _, target := range []string{
+		ActivityPath,
+		ActivityPath + "?runner=",
+		ActivityPath + "?runner=" + strings.Repeat("a", maxRunnerName+1),
+		ActivityPath + "?" + many,
+	} {
+		if resp, _ := r.get(target, nil); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("GET %.60s = %d", target, resp.StatusCode)
+		}
+	}
+	if len(asked) != 0 {
+		t.Errorf("誤った問い合わせで判定を求めた: %q", asked)
+	}
+	// 境界: ちょうど上限の数と長さなら答える
+	limit := strings.TrimSuffix(strings.Repeat("runner="+strings.Repeat("a", maxRunnerName)+"&", maxActivityRunners), "&")
+	if resp, _ := r.get(ActivityPath+"?"+limit, nil); resp.StatusCode != http.StatusOK {
+		t.Errorf("上限ちょうど = %d", resp.StatusCode)
+	}
+
+	// 自分のアドレス宛てでないものは、ほかの経路と同じく断る
+	if resp, _ := r.get(ActivityPath+"?runner=a", map[string]string{"Host": "evil.example"}); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("ほかの Host = %d", resp.StatusCode)
+	}
+}
+
+// 判定を渡さない動かし方 (と、判定を返さない古い版) では 404。pochi setup はこれを「分からない」と読む。
+func TestActivityWithoutSource(t *testing.T) {
+	r := start(t, Options{})
+	if resp, _ := r.get(ActivityPath+"?runner=a", nil); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("status = %d", resp.StatusCode)
+	}
+}
