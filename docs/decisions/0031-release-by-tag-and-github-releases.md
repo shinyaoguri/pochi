@@ -15,6 +15,8 @@
 
 `publish` が公開の直前にも出してよいコミットかを確かめ直すことと、下書きを id で指し、その実行が作ったものだけを片付けることを #272 で足した (「publish の確かめ直しと片付け」)
 
+「出した版は打ち直さない」を GitHub の側でも強制すること (Immutable releases) を [0058](0058-immutable-releases.md) で足した
+
 ## 文脈
 
 [0028](0028-distribution-and-uninstall.md) で、配るのはバイナリ 1 つにし、`sudo ./pochi install` で置くと決めた。いまは手元でビルドするしかなく、

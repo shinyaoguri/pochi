@@ -151,7 +151,7 @@ gh workflow run release.yml -f bump=minor -f dry_run=false
 - 止まったときに消すのは、その実行が作った下書き (id で記録したもの) だけ。記録の無い下書きや公開済みの Release は、理由をログに出して残す。
   同じタグの下書きが残っていると次の実行は作る前に止まるので、中身を確かめてから手で消す
 - `bump` は、機能の追加か互換性の無い変更があれば `minor`、直しだけなら `patch` (最初のリリースはどちらでも `v0.1.0`)
-- 出した版は消したり打ち直したりしない。壊れていたら次の `patch` を出す
+- 出した版は消したり打ち直したりしない。壊れていたら次の `patch` を出す (下の「公開した版は変えられない」)
 - 配布物の組み立ては手元の Mac でも試せる: `./scripts/build-release.sh 0.0.1`、`./scripts/sign-release.sh --ephemeral` (使い捨ての鍵で署名)、
   続けて `./scripts/verify-release.sh 0.0.1 <sign-release.sh が示した allowed_signers>` (`dist/` にできる)
 
@@ -170,7 +170,27 @@ git ls-remote origin refs/tags/<タグ>
   その段のログに、消さなかった理由と下書きの id が出る。この run の下書きだと確かめてから `gh release delete <タグ> --yes` で消し、起こし直す
   (残したままだと、次の run の「まだ main の先端で、版が空いていること」が止める)
 - 公開されている: タグが付いている。タグが run のコミットを指し、配布物 (`SHA256SUMS` に載ったものと `SHA256SUMS.sig`) が揃っていれば出せている。
-  欠けていても消さずに、次の `patch` を出す
+  欠けていても消さずに、次の `patch` を出す。「公開した版を、もう変えられないこと」の段で落ちていたら、次の節を見る
+
+### 公開した版は変えられない
+
+リポジトリの [Immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) を有効にしてあり、
+公開した版の配布物とタグは、管理者でも変えられない ([ADR-0058](docs/decisions/0058-immutable-releases.md)。v0.4.0 までの版には効いていない)。
+
+- 題名・ノート・latest の指定は、公開したあとも変えられる。次の `patch` を出すまで壊れた版を最新として見せたくなければ、前の版を latest にする:
+  `gh release edit <前のタグ> --latest`
+- **Release を消さない。** 消すと、同じタグ名は二度と使えない。次の版の計算が消した版と同じ番号になったら、もう一方の `bump` を選ぶ
+- 「公開した版を、もう変えられないこと」の段が落ちたら、公開は済んでいて、設定が外れている疑いがある。設定を確かめて有効に戻し (管理者だけができる)、その版はそのまま残す:
+
+```bash
+gh api repos/shinyaoguri/pochi/immutable-releases
+```
+
+```bash
+gh api -X PUT repos/shinyaoguri/pochi/immutable-releases
+```
+
+- 公開した版が GitHub の記録 (release attestation) と合うことは、`gh release verify <タグ>` で確かめられる
 
 ### 署名の鍵
 

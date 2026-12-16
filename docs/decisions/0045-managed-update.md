@@ -8,6 +8,8 @@
 
 署名と公開のジョブ (と、リリースのほかのジョブ) が使う Action を、完全なコミット SHA で固定することを [0054](0054-pin-workflow-dependencies.md) で足した
 
+公開した配布物とタグを変えられなくすること (Immutable releases) を [0058](0058-immutable-releases.md) で足した。署名と、その確かめ方は変わらない
+
 ## 文脈
 
 pochi 本体 (CLI とエージェント) を新しい版にするには、各 Mac で管理者が `sudo pochi setup` を打つ ([0039](0039-setup-as-single-entry.md))。

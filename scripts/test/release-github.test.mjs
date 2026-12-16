@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkCommit, cleanup, createDraft, main, publish, verifyDraft } from "../release-github.mjs";
+import { checkCommit, checkImmutable, cleanup, createDraft, main, publish, verifyDraft } from "../release-github.mjs";
 
 const script = fileURLToPath(new URL("../release-github.mjs", import.meta.url));
 const REPO = "o/r";
@@ -48,10 +48,13 @@ class FakeGitHub {
     this.calls = [];
     this.fail = () => undefined;
     this.uploadCorrupt = false;
+    this.immutableReleases = true; // リポジトリの設定。有効なら、公開した Release が immutable になる
+    this.immutableAfter = 0; // 公開のあと、何回目の照会まで immutable が false に見えるか
+    this.slept = [];
   }
 
   addRelease(fields) {
-    const release = { id: this.nextId++, tag_name: TAG, target_commitish: SHA, draft: true, assets: [], ...fields };
+    const release = { id: this.nextId++, tag_name: TAG, target_commitish: SHA, draft: true, immutable: false, assets: [], ...fields };
     this.releases.push(release);
     return release;
   }
@@ -69,6 +72,7 @@ class FakeGitHub {
     return {
       env: { GITHUB_REPOSITORY: REPO, GITHUB_SHA: SHA, GITHUB_REF: "refs/heads/main", ...env },
       log: (line) => this.log.push(line),
+      sleep: (ms) => this.slept.push(ms),
       git: (args) => {
         const call = { kind: "git", args };
         this.calls.push(call);
@@ -141,7 +145,10 @@ class FakeGitHub {
       const release = this.find(m[1]);
       if (!release) return httpError(404, "Not Found");
       const view = () => ok(JSON.stringify({ ...release, assets: release.assets.map(({ data, ...a }) => a) }));
-      if (method === "GET") return view();
+      if (method === "GET") {
+        if (!release.draft && this.immutableReleases && this.immutableAfter-- <= 0) release.immutable = true;
+        return view();
+      }
       if (method === "PATCH") {
         Object.assign(release, body);
         return view();
@@ -168,6 +175,7 @@ function runPublishJob(gh, ws, deps = gh.deps()) {
     ["create-draft", () => main(["create-draft", TAG, ws.notes, ws.record, ...ws.files], deps)],
     ["verify-draft", () => main(["verify-draft", ws.record, ...ws.files], deps)],
     ["publish", () => main(["publish", ws.record], deps)],
+    ["check-immutable", () => main(["check-immutable", ws.record], deps)],
   ];
   for (const [name, step] of steps) {
     if (step() !== 0) {
@@ -185,6 +193,8 @@ test("正常なら、予定のコミットを指す下書きに配布物を載�
   assert.equal(gh.releases.length, 1);
   const [release] = gh.releases;
   assert.equal(release.draft, false);
+  assert.equal(release.immutable, true);
+  assert.deepEqual(gh.slept, []);
   assert.equal(release.tag_name, TAG);
   assert.equal(release.target_commitish, SHA);
   assert.equal(release.body, "## 新しい機能\n\n- a\n");
@@ -398,11 +408,69 @@ test("publish は、記録の下書きが公開済み・別のコミット向け
   assert.deepEqual(gh.writes("PATCH"), []);
 });
 
-test("記録が無ければ publish も verify-draft も何もしない", () => {
+test("公開した版が遅れて immutable になるのを、間を置いて待つ", () => {
+  const gh = fake();
+  const ws = workspace();
+  gh.immutableAfter = 5; // 6 回目の照会で true になる (待つ上限)
+  assert.equal(runPublishJob(gh, ws), null, gh.log.join("\n"));
+  assert.deepEqual(gh.slept, Array(5).fill(5000));
+});
+
+test("リポジトリの設定が外れていて immutable にならなければ失敗にし、公開した版は消さない", () => {
+  const gh = fake();
+  const ws = workspace();
+  gh.immutableReleases = false;
+  assert.equal(runPublishJob(gh, ws), "check-immutable");
+  assert.match(gh.log.join("\n"), /::error::id=\d+ \(v0\.2\.0\) が immutable になっていない \(immutable: false\)。公開は済んでいる/);
+  assert.equal(gh.slept.length, 5);
+  assert.equal(gh.releases.length, 1);
+  assert.equal(gh.releases[0].draft, false);
+  assert.deepEqual(gh.writes("DELETE"), []);
+});
+
+test("immutable かどうかを照会できないときは、やり直しても読めなければ失敗にする (通ったとは見なさない)", () => {
+  const gh = fake();
+  const ws = workspace();
+  const deps = gh.deps();
+  const release = gh.addRelease({ draft: false });
+  writeFileSync(ws.record, JSON.stringify({ id: release.id, tag: TAG, sha: SHA }));
+  let failures = 1;
+  gh.fail = () => (failures-- > 0 ? httpError(502, "Bad Gateway") : undefined);
+  assert.equal(main(["check-immutable", ws.record], deps), 0, gh.log.join("\n"));
+  assert.equal(gh.slept.length, 1);
+
+  gh.fail = () => netError();
+  assert.equal(main(["check-immutable", ws.record], deps), 1);
+  assert.match(gh.log.join("\n"), /::error::.*照会できない: error connecting.*公開は済んでいる/);
+});
+
+test("check-immutable は、応答に immutable が無ければ通さず、まだ下書きなら待たずに止まる", () => {
+  const gh = fake();
+  const ws = workspace();
+  const release = gh.addRelease({ draft: false, immutable: undefined });
+  gh.immutableReleases = false;
+  writeFileSync(ws.record, JSON.stringify({ id: release.id, tag: TAG, sha: SHA }));
+  assert.throws(() => checkImmutable(gh.deps(), ws.record), /immutable: undefined/);
+  release.draft = true;
+  gh.slept = [];
+  assert.throws(() => checkImmutable(gh.deps(), ws.record), /まだ公開されていない/);
+  assert.deepEqual(gh.slept, []);
+});
+
+test("release.yml は、公開したあと・片付けの前に check-immutable を呼ぶ", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8");
+  const at = (command) => workflow.indexOf(`release-github.mjs ${command} "$RUNNER_TEMP/release-draft.json"`);
+  assert.ok(at("publish") > 0);
+  assert.ok(at("publish") < at("check-immutable"));
+  assert.ok(at("check-immutable") < at("cleanup"));
+});
+
+test("記録が無ければ publish も verify-draft も check-immutable も何もしない", () => {
   const gh = fake();
   const ws = workspace();
   assert.throws(() => publish(gh.deps(), ws.record), /下書きの記録が無い/);
   assert.throws(() => verifyDraft(gh.deps(), ws.record, ws.files), /下書きの記録が無い/);
+  assert.throws(() => checkImmutable(gh.deps(), ws.record), /下書きの記録が無い/);
   assert.throws(() => createDraft(gh.deps({ GITHUB_SHA: "" }), TAG, ws.notes, ws.record, ws.files), /GITHUB_SHA が要る/);
   assert.deepEqual(gh.calls, []);
   cleanup(gh.deps(), ws.record);
@@ -427,7 +495,7 @@ test("コマンドとして動かすと、注釈を標準出力に出し、問�
   const moved = run({ FAKE_TIP: NEWER, FAKE_RUNS: '[{"status":"completed","conclusion":"success"}]' }, "check-commit");
   assert.equal(moved.status, 1);
   assert.match(moved.stdout, /^::error::main の先端ではない/m);
-  for (const args of [[], ["nope"], ["check-commit", "--level", "notice"], ["check-free"], ["publish"], ["cleanup", "a", "b"]]) {
+  for (const args of [[], ["nope"], ["check-commit", "--level", "notice"], ["check-free"], ["publish"], ["check-immutable"], ["cleanup", "a", "b"]]) {
     const res = run({}, ...args);
     assert.equal(res.status, 1, args.join(" "));
     assert.match(res.stdout, /^::error::使い方:/);

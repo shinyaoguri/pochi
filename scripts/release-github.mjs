@@ -6,12 +6,13 @@
 //   node scripts/release-github.mjs create-draft <tag> <ノート> <記録> <配布物...>   下書きを作り、その id を記録に書いてから配布物を載せる
 //   node scripts/release-github.mjs verify-draft <記録> <配布物...>        記録の下書きから配布物を取り直して、手元と比べる
 //   node scripts/release-github.mjs publish      <記録>                    出してよいコミットかを確かめ直してから、記録の下書きを公開する
+//   node scripts/release-github.mjs check-immutable <記録>                 公開した Release を、もう変えられないこと (Immutable releases。docs/decisions/0058)
 //   node scripts/release-github.mjs cleanup      <記録>                    記録の下書きが、まだ下書きのときだけ消す
 //
 // 下書きは id で指す。下書きはタグがまだ無いので、同じ名前の下書きがいくつもありうる (名前で指すと、ほかの下書きを公開したり消したりしうる)。
 // 記録 (`$RUNNER_TEMP` のファイル) はこの実行が作った下書きの証で、記録の無いものは、だれが作ったか分からないので消さない。
 // 照会の失敗 (網の不調・権限) は「無い」と見なさない。gh api は HTTP のエラーで 0 以外を返し、標準エラーに `(HTTP 404)` を出すので、それで見分ける。
-// 読む環境変数は GITHUB_REPOSITORY・GITHUB_SHA・GITHUB_REF (Actions が渡す)。gh と git は deps で差し替えられる (テストは偽の GitHub を渡す)。
+// 読む環境変数は GITHUB_REPOSITORY・GITHUB_SHA・GITHUB_REF (Actions が渡す)。gh と git と待ち (sleep) は deps で差し替えられる (テストは偽の GitHub を渡す)。
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
@@ -19,6 +20,9 @@ import { pathToFileURL } from "node:url";
 
 export const MAIN = "refs/heads/main";
 const MAX_BUFFER = 256 * 1024 * 1024; // 配布物を標準出力で受け取る (いまは 10 MB に届かない)
+// 公開してから immutable が true になるまでの遅れは、公式の文書に書かれていない。長くても 25 秒待つ
+const IMMUTABLE_ATTEMPTS = 6;
+const IMMUTABLE_INTERVAL_MS = 5000;
 
 // 止まる理由。message の行ごとに、ワークフローの注釈 (::error::) として出す
 export class ReleaseError extends Error {}
@@ -26,7 +30,8 @@ export class ReleaseError extends Error {}
 export function defaultDeps(env = process.env) {
   const run = (command) => (args, { input, binary } = {}) =>
     spawnSync(command, args, { input, encoding: binary ? "buffer" : "utf8", maxBuffer: MAX_BUFFER, env });
-  return { env, gh: run("gh"), git: run("git"), log: (line) => console.log(line) };
+  const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  return { env, gh: run("gh"), git: run("git"), log: (line) => console.log(line), sleep };
 }
 
 const firstLine = (text) => String(text ?? "").trim().split("\n")[0];
@@ -224,6 +229,31 @@ export function publish(deps, recordPath) {
   deps.log(`公開した: ${released.html_url ?? record.tag} (id=${record.id})`);
 }
 
+// 公開した Release が immutable (配布物とタグを変えられない) になったことを確かめる。リポジトリの設定が外れていると false のままになる。
+// 設定そのものは admin の権限が無いと読めず、GITHUB_TOKEN には渡せないので、公開したあとの Release で見る
+export function checkImmutable(deps, recordPath) {
+  const { repo } = context(deps);
+  const record = requireRecord(recordPath);
+  const advice = `公開は済んでいる (消さない)。リポジトリの設定の Immutable releases を確かめる (CONTRIBUTING.md の「公開した版は変えられない」)`;
+  let problem;
+  for (let attempt = 1; attempt <= IMMUTABLE_ATTEMPTS; attempt++) {
+    if (attempt > 1) deps.sleep(IMMUTABLE_INTERVAL_MS);
+    const res = api(deps, [`repos/${repo}/releases/${record.id}`]);
+    if (!res.ok) {
+      problem = `id=${record.id} (${record.tag}) が immutable になったかを照会できない: ${res.message}`;
+      continue;
+    }
+    const release = json(res, `Release (id=${record.id}) の照会`);
+    if (release.draft !== false) throw new ReleaseError(`id=${record.id} (${record.tag}) はまだ公開されていない`);
+    if (release.immutable === true) {
+      deps.log(`id=${record.id} (${record.tag}) は immutable になった (配布物とタグはもう変えられない)`);
+      return;
+    }
+    problem = `id=${record.id} (${record.tag}) が immutable になっていない (immutable: ${release.immutable})`;
+  }
+  throw new ReleaseError(`${problem}。${advice}`);
+}
+
 // 失敗・取り消しのあとの片付け。消すのは、この実行が作ったと記録にある下書きが、まだ同じタグの下書きのときだけ。
 // それ以外 (記録が無い・公開済み・照会できない) は残して、理由を出す
 export function cleanup(deps, recordPath) {
@@ -263,7 +293,7 @@ export function cleanup(deps, recordPath) {
   deps.log(`公開できなかった下書きを消した: id=${record.id} (${record.tag})`);
 }
 
-const USAGE = "使い方: node scripts/release-github.mjs <check-commit [--level error|warning]|check-free <tag>|create-draft <tag> <ノート> <記録> <配布物...>|verify-draft <記録> <配布物...>|publish <記録>|cleanup <記録>>";
+const USAGE = "使い方: node scripts/release-github.mjs <check-commit [--level error|warning]|check-free <tag>|create-draft <tag> <ノート> <記録> <配布物...>|verify-draft <記録> <配布物...>|publish <記録>|check-immutable <記録>|cleanup <記録>>";
 
 // 終了コードを返す
 export function main(argv, deps = defaultDeps()) {
@@ -293,6 +323,10 @@ export function main(argv, deps = defaultDeps()) {
       case "publish":
         if (args.length !== 1) throw new ReleaseError(USAGE);
         publish(deps, args[0]);
+        return 0;
+      case "check-immutable":
+        if (args.length !== 1) throw new ReleaseError(USAGE);
+        checkImmutable(deps, args[0]);
         return 0;
       case "cleanup":
         if (args.length !== 1) throw new ReleaseError(USAGE);

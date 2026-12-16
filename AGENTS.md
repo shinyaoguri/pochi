@@ -216,7 +216,7 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `docs/design/` — 設計の叩き台
 - `docs/decisions/` — ADR (状態 / 文脈 / 決定 / 影響)。設計判断はここへ残す
 - `scripts/` — CI とローカルで共用するスクリプト (検査と、表示アプリの組み立て)。リリース ([0031](docs/decisions/0031-release-by-tag-and-github-releases.md)) のものは、
-  `release.mjs` (版の計算とノート。テストは `scripts/test/`)・`release-github.mjs` (出してよいコミットかの確認と、下書きの Release の作成・確認・公開・片付け。下書きは id で指し、この実行が作ったものだけを消す。テストは偽の GitHub を渡し、GitHub には触れない)・`build-release.sh` (配布物を `dist/` に作る)・`sign-release.sh` (`SHA256SUMS` に署名する。[0045](docs/decisions/0045-managed-update.md))・`verify-release.sh` (展開して確かめる)。
+  `release.mjs` (版の計算とノート。テストは `scripts/test/`)・`release-github.mjs` (出してよいコミットかの確認と、下書きの Release の作成・確認・公開・片付け、公開した版が immutable になったかの確認 ([0058](docs/decisions/0058-immutable-releases.md))。下書きは id で指し、この実行が作ったものだけを消す。テストは偽の GitHub を渡し、GitHub には触れない)・`build-release.sh` (配布物を `dist/` に作る)・`sign-release.sh` (`SHA256SUMS` に署名する。[0045](docs/decisions/0045-managed-update.md))・`verify-release.sh` (展開して確かめる)。
   配布物の名前を変えるときは、README と `docs/guide/` の手順と一緒に直す (`scripts/test/release-assets.test.mjs` が確かめる)。
   `setup.sh` は pochi の無い Mac で最初に打つ取得用スクリプトの雛形 (POSIX sh。[0039](docs/decisions/0039-setup-as-single-entry.md))で、
   `build-release.sh` が版を埋め込んで配布物に入れる。テストは `scripts/test/setup-sh.test.mjs`
