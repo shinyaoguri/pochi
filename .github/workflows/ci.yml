@@ -190,6 +190,9 @@ jobs:
     # 比較元は、PR なら base ブランチの先端 (PR を取り込んだ merge commit との差が、その PR の増減)、main への push なら 1 つ前の main。
     # 同じランナー・同じ Go で両方を測る。テストが落ちたときも、レポートを出したあとでジョブが落ちる (手元での測り方は CONTRIBUTING.md)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # 計測のため一時的に (マージ前に戻す)
     # go test (期限は既定の 10 分) をこの変更と比較元で 2 回回すので、2 回とも期限まで止まってもレポートが出る長さにする。実績の最大 137 秒 (P90 98 秒)
     timeout-minutes: 25
     steps:
@@ -246,6 +249,26 @@ jobs:
           fi
           go tool cover -func="$RUNNER_TEMP/base.out" > "$RUNNER_TEMP/base-func.txt"
           echo "label=${BASE_SHA:0:12} (${BASE_KIND})" >> "$GITHUB_OUTPUT"
+      - name: 計測 (一時的。マージ前に戻す)
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          now() { date +%s%N; }
+          ms() { echo $(( ($2 - $1) / 1000000 )); }
+          for i in 1 2 3 4 5; do
+            d="$RUNNER_TEMP/reuse-$i"
+            a=$(now)
+            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$BASE_SHA&event=push&branch=main&status=success" --jq '.workflow_runs[0].id')
+            b=$(now)
+            gh run download "$id" -R "$GITHUB_REPOSITORY" -n go-coverage -D "$d"
+            c=$(now)
+            (cd "$RUNNER_TEMP/base" && go tool cover -func="$d/cover.out" > "$d/func.txt")
+            e=$(now)
+            echo "PROBE $i run=$id search=$(ms "$a" "$b")ms download=$(ms "$b" "$c")ms func=$(ms "$c" "$e")ms total=$(ms "$a" "$e")ms"
+          done
+          if diff "$RUNNER_TEMP/base-func.txt" "$RUNNER_TEMP/reuse-1/func.txt"; then echo "PROBE 関数別の集計は再計測と一致"; fi
       - name: レポート
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
         env:
