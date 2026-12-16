@@ -37,7 +37,8 @@ pochi で作業する AI エージェント (Claude Code・Codex など) に共�
 
 ## 検証コマンド
 
-CI の `go-linux` / `go-macos` / `go-race` / `lint` / `pr-policy` / `renderer` / `app` ジョブと同じ (最後の 2 つは macOS でだけ動く):
+CI の `go-linux` / `go-macos` / `go-race` / `lint` / `pr-policy` / `renderer` / `app` ジョブと同じ (最後の 2 つは macOS でだけ動く。
+`app` は表示アプリに関わる PR と main への push でだけ走り、必須チェックには結果を確かめるゲート `app-required` を登録する。[0053](docs/decisions/0053-app-check-required-via-gate.md)):
 
 ```bash
 gofmt -l .
@@ -50,6 +51,7 @@ CGO_ENABLED=0 go vet ./...
 shellcheck scripts/*.sh internal/jobhook/*.sh
 actionlint
 actionlint templates/config/.github/workflows/*.yml
+node scripts/check-action-pins.mjs --remote
 PR_TITLE="feat: 例" ./scripts/check-pr-title.sh
 node --test 'renderer/test/*.test.js'
 node --test 'scripts/test/*.test.mjs'
@@ -61,6 +63,7 @@ swift test --package-path app
 ビルドが通ること (CI の `go-linux` ジョブ) を手元で確かめる。
 `CGO_ENABLED=0 go vet ./...` は、C コンパイラの無い Mac でもビルドが通ること (CI の `go-macos` ジョブ。設定リポジトリの検査が使う) を確かめる。
 `go test -race ./...` はデータ競合の検査 (CI の `go-race` ジョブ。Linux で回す)。競合を見つけるとテストが落ち、`WARNING: DATA RACE` の下に競合した読み書きの場所が出る。
+`node scripts/check-action-pins.mjs --remote` は、ワークフローの Action がコミット SHA で固定され、公式のリポジトリの版のタグと一致することを確かめる (CI の `lint` ジョブ。github.com に届く網が要る。[0054](docs/decisions/0054-pin-workflow-dependencies.md))。
 Go の版は `go.mod` の `go` ディレクティブ (minor まで) が正本で、CI はその minor の最新パッチを使う。
 CI の `go-coverage` ジョブは、Go の文カバレッジと比較元からの増減を run の Summary に出す。合否には使わない。手元での測り方と表の読み方は CONTRIBUTING.md の「カバレッジ」。
 ワークフローのジョブには `timeout-minutes` を付け、横に根拠 (実績と内側の期限) を 1 行書く。上限は `go test` の期限 (既定の 10 分) などの内側の期限より長くする ([0056](docs/decisions/0056-job-timeouts.md))。
@@ -213,15 +216,23 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `docs/design/` — 設計の叩き台
 - `docs/decisions/` — ADR (状態 / 文脈 / 決定 / 影響)。設計判断はここへ残す
 - `scripts/` — CI とローカルで共用するスクリプト (検査と、表示アプリの組み立て)。リリース ([0031](docs/decisions/0031-release-by-tag-and-github-releases.md)) のものは、
-  `release.mjs` (版の計算とノート。テストは `scripts/test/`)・`build-release.sh` (配布物を `dist/` に作る)・`sign-release.sh` (`SHA256SUMS` に署名する。[0045](docs/decisions/0045-managed-update.md))・`verify-release.sh` (展開して確かめる)。
+  `release.mjs` (版の計算とノート。テストは `scripts/test/`)・`release-github.mjs` (出してよいコミットかの確認と、下書きの Release の作成・確認・公開・片付け。下書きは id で指し、この実行が作ったものだけを消す。テストは偽の GitHub を渡し、GitHub には触れない)・`build-release.sh` (配布物を `dist/` に作る)・`sign-release.sh` (`SHA256SUMS` に署名する。[0045](docs/decisions/0045-managed-update.md))・`verify-release.sh` (展開して確かめる)。
   配布物の名前を変えるときは、README と `docs/guide/` の手順と一緒に直す (`scripts/test/release-assets.test.mjs` が確かめる)。
   `setup.sh` は pochi の無い Mac で最初に打つ取得用スクリプトの雛形 (POSIX sh。[0039](docs/decisions/0039-setup-as-single-entry.md))で、
   `build-release.sh` が版を埋め込んで配布物に入れる。テストは `scripts/test/setup-sh.test.mjs`
   `coverage-diff.mjs` は CI の `go-coverage` が使う、Go のカバレッジの比較 (2 組の profile から増減の表を作る。依存なし。テストは `scripts/test/coverage-diff.test.mjs`)
+  `app-affected.mjs` は CI の `app-changes`・`app-required` が使う、表示アプリの検査を走らせるかとゲートの判定 ([0053](docs/decisions/0053-app-check-required-via-gate.md))。
+  対象の一覧 (`APP_INPUTS`) は、`build-app.sh` が同梱するものと Swift のテストが読むファイルを含む (テストが両方のソースと突き合わせる)。Swift のテストに読むファイルを足したら一覧にも足す
+  `check-action-pins.mjs` はワークフローの Action がコミット SHA と版のコメントで固定されていることの検査 (`--remote` で公式のリポジトリのタグとの一致も。CI の `lint`)、
+  `install-actionlint.sh` は actionlint を公式リリースから取り、書いた SHA-256 と照合してから置く (CI の `lint`。版は人が上げる) ([0054](docs/decisions/0054-pin-workflow-dependencies.md))
+- `.github/workflows/` — Action は `uses: owner/repo@<40 桁の SHA> # vX.Y.Z` で固定する (Dependabot が SHA とコメントを書き換える。形が違うと `scripts/test/check-action-pins.test.mjs` が落ちる)。
+  `templates/config/` の雛形は固定しない ([0054](docs/decisions/0054-pin-workflow-dependencies.md))
 - `.github/workflows/release.yml` — 人が起こすリリース (既定は `dry_run`)。版の正本は git のタグで、リリースはリポジトリのファイルを変えない。
   タグを手で打たない。**人に頼まれずに起こさない**。`CHANGELOG.md` には書き足さない (変更履歴はリリースノート)
 - `.github/workflows/freshness.yml` — 週次のリンク切れ検知、`templates/config/` と template リポジトリのずれの検知 (`scripts/check-template-drift.sh`)、公式の macOS ランナーの道具の増減の検知 (`scripts/runner-image-tools.mjs`)。
-  検知結果は label:freshness の Issue に起票される。`templates/config/` を変えたら template リポジトリへ写す
+  検知結果は label:freshness の Issue に起票される。`templates/config/` を変えたら template リポジトリへ写す。
+  検査のジョブ (`check`) は読み取り権限だけで動き、本文まで組み立てて (`scripts/freshness-report.sh`。テストは `scripts/test/`) artifact で渡す。
+  `issues: write` を持つのは書き込みのジョブ (`report`) だけで、checkout せず、受け取った本文を実行しない。検査の失敗・結果の欠けは「差分なし」にせず、別のタイトルで報告する (#275)
 - `.github/workflows/website.yml` — 公式サイトのビルド・検査 (PR・main・毎日) と GitHub Pages への公開。公開はリポジトリ変数 `WEBSITE_DEPLOY` が `true` のときだけ。
   新しいリリースは毎日の schedule で取り込む
 - `.github/workflows/issue-labels.yml` — Issue が閉じたら、着手中の目印 `status: in progress` を外す (#261)。開いたまま中断した Issue からは手で外す

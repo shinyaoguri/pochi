@@ -14,6 +14,9 @@
 
 手元で確かめるときは、このディレクトリで `pochi validate --org <organization>` を実行します。
 
+CI は、その時点で最新の Go (`stable`) と pochi (`@latest`) で検査するので、同じ設定でも実行によって版が変わることがあります。
+どの版で検査したかは、ジョブのログの `Run actions/setup-go@v7` の段 (`go version` の行) と `pochi を入れる` の段 (`pochi --version` の行) で確かめられます。
+
 ## 検査を動かすランナー
 
 `validate` は、既定では GitHub ホストのランナー (`ubuntu-latest`) で動きます。organization が GitHub ホストのランナーの枠を使い切ると、

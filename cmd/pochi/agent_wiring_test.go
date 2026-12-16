@@ -46,26 +46,92 @@ const clockScale = 200
 
 // scaledClock は、実時間の clockScale 倍で進む時計。部品の周期 (60 秒ごとの確認など) を、テストでは 1 秒足らずで回す。
 // 部品が 4 つ別々のゴルーチンで待つので、手で進める時計ではなく、全体が同じ速さで早送りされる時計にしてある。
+//
+// 長い猶予 (登録が消えたとみなす 10 分など) を待つテストは、Advance でさらに先へ飛ばせる。飛ばした先までに来るタイマーは
+// その場で鳴らす。飛ばさなくても時計は clockScale 倍で進み続けるので、飛ばし方が部品と噛み合わなくても、遅くなるだけで止まらない。
 type scaledClock struct {
 	start, base time.Time
+
+	mu sync.Mutex
+	// offset は Advance で飛ばした長さの合計。
+	offset time.Duration
+	// timers は、まだ鳴っていないタイマー。Advance が、飛ばした先までに来るものを鳴らす。
+	timers map[*clockTimer]struct{}
+}
+
+// clockTimer は scaledClock のタイマー 1 つ。実時間のタイマーと Advance の、先に来たほうで 1 度だけ鳴る。
+type clockTimer struct {
+	at    time.Time
+	c     chan time.Time
+	real  *time.Timer
+	fired sync.Once
 }
 
 func newScaledClock() *scaledClock {
 	now := time.Now()
-	return &scaledClock{start: now, base: now.Truncate(time.Second)}
+	return &scaledClock{start: now, base: now.Truncate(time.Second), timers: map[*clockTimer]struct{}{}}
 }
 
 func (c *scaledClock) Now() time.Time {
-	return c.base.Add(time.Since(c.start) * clockScale)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.nowLocked()
+}
+
+func (c *scaledClock) nowLocked() time.Time {
+	return c.base.Add(time.Since(c.start)*clockScale + c.offset)
 }
 
 func (c *scaledClock) After(d time.Duration) <-chan time.Time {
-	return time.After(d / clockScale)
+	ch, _ := c.newTimer(func(now time.Time) time.Time { return now.Add(d) })
+	return ch
 }
 
 func (c *scaledClock) NewTimer(at time.Time) (<-chan time.Time, func()) {
-	t := time.NewTimer(at.Sub(c.Now()) / clockScale)
-	return t.C, func() { t.Stop() }
+	return c.newTimer(func(time.Time) time.Time { return at })
+}
+
+// newTimer は、いまの時刻から deadline が決める時刻に鳴るタイマーを作る。時刻を読むのと登録するのを 1 度に行い、
+// その間に Advance が割り込んで、飛ばした先より前の時刻のタイマーが鳴らずに残ることがないようにする。
+func (c *scaledClock) newTimer(deadline func(now time.Time) time.Time) (<-chan time.Time, func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t := &clockTimer{at: deadline(c.nowLocked()), c: make(chan time.Time, 1)}
+	c.timers[t] = struct{}{}
+	t.real = time.AfterFunc(t.at.Sub(c.nowLocked())/clockScale, func() { c.fire(t) })
+	return t.c, func() {
+		t.real.Stop()
+		c.mu.Lock()
+		delete(c.timers, t)
+		c.mu.Unlock()
+	}
+}
+
+// fire は t を鳴らす。2 度目からは何もしない (チャネルは 1 つ分の余裕があるので、受け手がいなくても止まらない)。
+func (c *scaledClock) fire(t *clockTimer) {
+	c.mu.Lock()
+	delete(c.timers, t)
+	now := c.nowLocked()
+	c.mu.Unlock()
+	t.fired.Do(func() { t.c <- now })
+}
+
+// Advance は時計を d だけ先へ飛ばし、飛ばした先までに来るタイマーを鳴らす。
+func (c *scaledClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.offset += d
+	now := c.nowLocked()
+	var due []*clockTimer
+	for t := range c.timers {
+		if !t.at.After(now) {
+			due = append(due, t)
+		}
+	}
+	c.mu.Unlock()
+	for _, t := range due {
+		t.real.Stop()
+		c.fire(t)
+	}
 }
 
 // fakeAgentGitHub は、エージェントが呼ぶ GitHub API の代わり: App のインストールとトークン・設定リポジトリ・
@@ -729,10 +795,15 @@ func TestAgentWiredRecreatesRunnerMissingFromGitHub(t *testing.T) {
 	s := a.events()
 	s.until("同期して構成が揃う", synced(commitSHA("a"), 1))
 
+	cleared := f.clock.Now()
 	f.gh.set(func() { f.gh.runners = nil })
-	s.until("作り直して一覧に戻る", func(snap protocol.Snapshot) bool {
+	// 猶予 (10 分) は、時計を飛ばして過ぎる
+	stop := f.fastForward(a)
+	recreated := s.until("作り直して一覧に戻る", func(snap protocol.Snapshot) bool {
 		return synced(commitSHA("a"), 1)(snap) && len(f.runners.addedSpecs()) == 2 && snap.Runners[0].Status == protocol.RunnerIdle
 	})
+	stop()
+	checkWaitedMissingAfter(t, recreated, cleared)
 	f.runners.mu.Lock()
 	forgotten, removed := slices.Clone(f.runners.forgotten), slices.Clone(f.runners.removed)
 	f.runners.mu.Unlock()
@@ -753,10 +824,15 @@ func TestAgentWiredShowsMissingRunnerOffline(t *testing.T) {
 	s.until("同期して構成が揃う", synced(commitSHA("a"), 1))
 
 	f.services.setErr(fmt.Errorf("sudo が許していない: %w", reconcile.ErrNeedsAdmin))
+	cleared := f.clock.Now()
 	f.gh.set(func() { f.gh.runners = nil })
+	// 猶予 (10 分) は、時計を飛ばして過ぎる
+	stop := f.fastForward(a)
 	snap := s.until("消えたランナーが offline になる", func(snap protocol.Snapshot) bool {
 		return len(snap.Runners) == 1 && snap.Runners[0].Status == protocol.RunnerOffline
 	})
+	stop()
+	checkWaitedMissingAfter(t, snap, cleared)
 	if snap.Sync.Status != protocol.SyncError {
 		t.Errorf("sync.status = %q", snap.Sync.Status)
 	}

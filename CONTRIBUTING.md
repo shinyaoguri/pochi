@@ -24,6 +24,7 @@ CGO_ENABLED=0 go vet ./...
 shellcheck scripts/*.sh internal/jobhook/*.sh
 actionlint
 actionlint templates/config/.github/workflows/*.yml
+node scripts/check-action-pins.mjs --remote
 PR_TITLE="feat: 例" ./scripts/check-pr-title.sh
 node --test 'renderer/test/*.test.js'
 node --test 'scripts/test/*.test.mjs'
@@ -34,7 +35,16 @@ swift test --package-path app
 `GOOS=linux go vet ./...` は、darwin 専用のファイルを外してもビルドが通ること (CI の `go-linux` ジョブ) を手元で確かめる。
 `CGO_ENABLED=0 go vet ./...` は、C コンパイラの無い Mac でもビルドが通ること (CI の `go-macos` ジョブ) を確かめる。
 `go test -race ./...` はデータ競合の検査 (CI の `go-race` ジョブ。Linux で回す)。競合を見つけるとテストが落ち、`WARNING: DATA RACE` の下に、競合した読み書きのスタック (ファイルと行) が出る。
-最後の 2 つは macOS でだけ動く (CI の `app` ジョブ)。
+最後の 2 つは macOS でだけ動く (CI の `app` ジョブ)。`app` は、表示アプリに関わる PR (`app/`・`renderer/`・`scripts/build-app.sh`・`cmd/pochi/agent.go`・
+`.github/workflows/ci.yml` などの変更。一覧は `scripts/app-affected.mjs` の `APP_INPUTS`) と main への push でだけ走る ([ADR-0053](docs/decisions/0053-app-check-required-via-gate.md))。
+
+### 必須チェック
+
+main の ruleset は、CI のジョブ名を required status checks に登録している (ジョブ名を変えるときは ruleset も直す)。
+表示アプリは、飛ばすことのある `app` ではなく、いつも走るゲート `app-required` を登録する。`app-required` は、対象の PR では `app` の成功だけを、
+対象でない PR では `app` が飛ばされたことを確かめ、対象かの判定 (`app-changes`) が落ちたときは止める。
+登録は人が行う: 表示アプリに関わる PR と関わらない PR の両方で `app-required` の動きを確かめてから、
+Settings → Rules → Rulesets → `main` の Require status checks に `app-required` を足す (`app` と `app-changes` は足さない)。
 
 公式サイト (`website/`) と renderer を変えたときは、サイトのビルドと検査も通す (CI の Website ワークフロー。[ADR-0043](docs/decisions/0043-website.md))。
 ガイドは公開中の最新版のタグから取り込むので、先に `git fetch --tags` しておく:
@@ -42,6 +52,26 @@ swift test --package-path app
 ```bash
 cd website && npm ci && npm test && npm run build && npm run check
 ```
+
+## ワークフローの依存
+
+`.github/workflows/` の Action は、完全なコミット SHA で固定し、版をコメントに書く ([ADR-0054](docs/decisions/0054-pin-workflow-dependencies.md))。
+形が違うと `node --test 'scripts/test/*.test.mjs'` が落ちる。設定リポジトリの雛形 (`templates/config/`) は固定しない。
+
+```yaml
+- uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+```
+
+- 更新は Dependabot の PR で来る。コメントの版とリリースノートを読み、`lint` ジョブ (版のタグと SHA の一致) が通ってからマージする
+- 手で足す・上げるときは、SHA を公式のリポジトリのタグから引き、タグとの一致を確かめる:
+
+```bash
+git ls-remote https://github.com/actions/checkout refs/tags/v7.0.1 'refs/tags/v7.0.1^{}'   # ^{} の行があればそちら
+node scripts/check-action-pins.mjs --remote
+```
+
+- actionlint は `scripts/install-actionlint.sh` が公式リリースの配布物を取り、書いてある SHA-256 と照合してから置く (`./scripts/install-actionlint.sh <置くディレクトリ>`)。
+  Dependabot は追えないので、版は人が上げる。手順はスクリプトの冒頭にある
 
 ## カバレッジ
 
@@ -108,6 +138,9 @@ gh workflow run release.yml -f bump=minor
 gh workflow run release.yml -f bump=minor -f dry_run=false
 ```
 
+- 公開の直前にも、main の先端であることと CI が通っていることを確かめ直す。ビルドの間に main が進んだ・CI が終わっていない・照会できない、のどれでも公開せずに止まるので、main の先端から起こし直す
+- 止まったときに消すのは、その実行が作った下書き (id で記録したもの) だけ。記録の無い下書きや公開済みの Release は、理由をログに出して残す。
+  同じタグの下書きが残っていると次の実行は作る前に止まるので、中身を確かめてから手で消す
 - `bump` は、機能の追加か互換性の無い変更があれば `minor`、直しだけなら `patch` (最初のリリースはどちらでも `v0.1.0`)
 - 出した版は消したり打ち直したりしない。壊れていたら次の `patch` を出す
 - 配布物の組み立ては手元の Mac でも試せる: `./scripts/build-release.sh 0.0.1`、`./scripts/sign-release.sh --ephemeral` (使い捨ての鍵で署名)、
@@ -124,7 +157,9 @@ git ls-remote origin refs/tags/<タグ>
 ```
 
 - Release が無い: 何も残っていない。起こし直す
-- 下書きのまま残っている (タグはまだ無い): 最後の段が消せなかった。`gh release delete <タグ> --yes` で消してから起こし直す (残したままだと、次の run の「版がまだ空いていること」が止める)
+- 下書きのまま残っている (タグはまだ無い): 最後の段 (`公開できなかった下書きを消す`) が消せなかったか、この run が作ったと確かめられなかった。
+  その段のログに、消さなかった理由と下書きの id が出る。この run の下書きだと確かめてから `gh release delete <タグ> --yes` で消し、起こし直す
+  (残したままだと、次の run の「まだ main の先端で、版が空いていること」が止める)
 - 公開されている: タグが付いている。タグが run のコミットを指し、配布物 (`SHA256SUMS` に載ったものと `SHA256SUMS.sig`) が揃っていれば出せている。
   欠けていても消さずに、次の `patch` を出す
 

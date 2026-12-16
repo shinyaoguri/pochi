@@ -1,6 +1,12 @@
 # 週次の陳腐化検知: 全 Markdown のリンク切れ、公式の macOS ランナーのイメージの道具の増減 (ADR-0041)、設定リポジトリの雛形 (templates/config/) と
 # template リポジトリ pochi-config-template のずれ (#84) をチェックし、
 # 検知したら label:freshness の Issue へ起票する (open が既にあればコメント追記)。
+#
+# 検査 (check) と Issue への書き込み (report) はジョブを分ける (#275)。check は読み取り権限だけで動き、
+# 外部の Action (lychee) に渡すトークンにも書き込み権限は無い。check は報告の本文まで組み立てて artifact にし、
+# 「何も検知しなかった」を job outputs の detected で明示する。
+# report だけが issues: write を持ち、checkout せず、リポジトリのスクリプトも検査結果も実行しない。
+# 受け取った本文はファイルのまま gh の --body-file に渡す。
 name: Freshness
 
 on:
@@ -8,22 +14,32 @@ on:
     - cron: '0 0 * * 1' # 毎週月曜 09:00 JST
   workflow_dispatch:
 
-permissions:
-  contents: read
-  issues: write
+# 権限はジョブごとに渡す。書き込みは report だけ
+permissions: {}
 
 jobs:
-  freshness:
+  check:
     runs-on: ubuntu-latest
     # 実績の最大 9 秒。lychee (1 件 20 秒 × 4 回を並べて回す) と curl の --retry 3 (接続の待ちを重ねて 9 分ほど) が諦めてから起票できる長さにする。
     # curl は転送が止まったときの上限を持たないので、そこはこの上限で切る (根拠の表は docs/decisions/0056)
     timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      # true: 検知した (報告を artifact freshness-report に載せた) / false: 何も検知しなかった。
+      # それ以外 (空を含む) は結果が出ていないので、report は「差分なし」とみなさない
+      detected: ${{ steps.report.outputs.detected }}
+      # 報告の本文の SHA-256。report が受け取った artifact の欠け・取り違えを見分けるのに使う
+      body_sha256: ${{ steps.report.outputs.body_sha256 }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
+      # GITHUB_TOKEN は github.com へのリンクのレート制限を避けるためだけに渡す。このジョブの権限は読み取りだけ
       - name: リンク切れチェック (lychee)
         id: lychee
-        uses: lycheeverse/lychee-action@v2
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         env:
           GITHUB_TOKEN: ${{ github.token }}
         with:
@@ -33,7 +49,7 @@ jobs:
 
       # lychee の後に取る (クローンの Markdown をリンクチェックに混ぜない)。
       - name: template リポジトリを取る
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: shinyaoguri/pochi-config-template
           path: template-repo
@@ -64,55 +80,127 @@ jobs:
           echo "exit_code=$?" >> "$GITHUB_OUTPUT"
           cat runner-image-diff.txt
 
-      - name: ドリフトを Issue へ起票
-        if: steps.lychee.outputs.exit_code != '0' || steps.template.outputs.exit_code != '0' || steps.image.outputs.exit_code != '0'
+      # 終了コードが欠けていたら freshness-report.sh が 2 で止まり、このジョブが失敗する (「何も検知しなかった」にしない)
+      - name: 報告の本文を組み立てる
+        id: report
         env:
-          GH_TOKEN: ${{ github.token }}
+          LYCHEE_EXIT: ${{ steps.lychee.outputs.exit_code }}
+          LYCHEE_REPORT: lychee-report.md
+          TEMPLATE_EXIT: ${{ steps.template.outputs.exit_code }}
+          TEMPLATE_DIFF: template-drift.txt
+          IMAGE_EXIT: ${{ steps.image.outputs.exit_code }}
+          IMAGE_DIFF: runner-image-diff.txt
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           DOC_URL: ${{ github.server_url }}/${{ github.repository }}/blob/main/docs/design/runner-environment.md#公式イメージが変わったとき
-          TITLE: "freshness: 週次チェックがドリフトを検知"
-          LYCHEE_EXIT: ${{ steps.lychee.outputs.exit_code }}
-          TEMPLATE_EXIT: ${{ steps.template.outputs.exit_code }}
-          IMAGE_EXIT: ${{ steps.image.outputs.exit_code }}
         run: |
-          {
-            echo "週次 freshness チェックがドリフトを検知した。"
-            echo
-            if [ "$LYCHEE_EXIT" != "0" ]; then
-              echo "## リンクチェック (lychee)"
-              cat lychee-report.md
+          mkdir -p freshness-report
+          set +e
+          ./scripts/freshness-report.sh > freshness-report/issue-body.md
+          status=$?
+          set -e
+          case $status in
+            0)
+              echo "何も検知しなかった"
+              echo "detected=false" >> "$GITHUB_OUTPUT"
+              ;;
+            1)
+              if [ ! -s freshness-report/issue-body.md ]; then
+                echo "::error::検知したのに報告の本文が空"
+                exit 1
+              fi
+              cat freshness-report/issue-body.md
+              echo "detected=true" >> "$GITHUB_OUTPUT"
+              echo "body_sha256=$(sha256sum < freshness-report/issue-body.md | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::報告の本文を組み立てられなかった (終了コード $status)"
+              exit 1
+              ;;
+          esac
+
+      - name: 報告を渡す
+        if: steps.report.outputs.detected == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: freshness-report
+          path: freshness-report/issue-body.md
+          if-no-files-found: error
+          retention-days: 7
+
+  report:
+    needs: check
+    # check が成功して「何も検知しなかった」と明示したときだけ飛ばす (書き込まない)。
+    # check の失敗・detected の欠け・artifact の欠けは「差分なし」と取り違えず、取得失敗として Issue に書き、このジョブも失敗にする。
+    # run が赤くなるだけにしないのは、schedule の run の失敗の通知は cron を最後に変えた人にしか届かず、
+    # 週次の検査が止まっていることを見落としやすいため。ドリフトの報告とは別のタイトルで書く。
+    # 人が run を止めたときは書かない
+    if: ${{ !cancelled() && !(needs.check.result == 'success' && needs.check.outputs.detected == 'false') }}
+    runs-on: ubuntu-latest
+    # gh の label・issue を数回呼ぶだけ。issue-labels.yml と同じ 5 分 (docs/decisions/0056)
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: 報告を受け取る
+        id: download
+        if: needs.check.result == 'success' && needs.check.outputs.detected == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: freshness-report
+          path: ${{ runner.temp }}/freshness-report
+
+      # checkout しないので、gh には --repo を明示する。本文はファイルのまま渡し、shell に評価させない
+      - name: Issue へ書く
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECK_RESULT: ${{ needs.check.result }}
+          DETECTED: ${{ needs.check.outputs.detected }}
+          BODY_SHA256: ${{ needs.check.outputs.body_sha256 }}
+          DOWNLOAD: ${{ steps.download.outcome }}
+          BODY: ${{ runner.temp }}/freshness-report/issue-body.md
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DRIFT_TITLE: "freshness: 週次チェックがドリフトを検知"
+          FAILURE_TITLE: "freshness: 週次チェックが結果を出せなかった"
+        run: |
+          set -euo pipefail
+          reason=""
+          if [ "$CHECK_RESULT" != success ]; then
+            reason="検査ジョブが成功しなかった (結果: $CHECK_RESULT)。"
+          elif [ "$DETECTED" != true ]; then
+            reason="検査ジョブが検知の有無を出さなかった。"
+          elif [ "$DOWNLOAD" != success ] || [ ! -f "$BODY" ]; then
+            reason="検査ジョブの報告 (artifact freshness-report) を受け取れなかった。"
+          elif [ "$(sha256sum < "$BODY" | cut -d ' ' -f 1)" != "$BODY_SHA256" ]; then
+            reason="受け取った報告が、検査ジョブの記録したチェックサムと合わない。"
+          fi
+
+          if [ -n "$reason" ]; then
+            title=$FAILURE_TITLE
+            body_file="$RUNNER_TEMP/failure-body.md"
+            {
+              echo "週次 freshness チェックが結果を出せなかった。リンク切れ・雛形のずれ・公式イメージの変更は確かめられていない。"
               echo
-            fi
-            if [ "$TEMPLATE_EXIT" != "0" ]; then
-              echo "## 雛形と template リポジトリ"
+              echo "$reason"
               echo
-              echo "\`templates/config/\` と [pochi-config-template](https://github.com/shinyaoguri/pochi-config-template) がずれている (終了コード $TEMPLATE_EXIT。1 はずれ、2 は比べられなかった)。"
-              echo "\`templates/config/\` が正本なので、template リポジトリへ写す (ADR-0019)。"
-              echo
-              echo '```diff'
-              cat template-drift.txt
-              echo '```'
-              echo
-            fi
-            if [ "$IMAGE_EXIT" != "0" ]; then
-              echo "## 公式の macOS ランナーのイメージ"
-              echo
-              echo "公式イメージ (actions/runner-images の macOS 26 arm64) の道具が、記録 \`docs/design/runner-environment/official-tools.txt\` から増減した (終了コード $IMAGE_EXIT。1 は増減、2 は比べられなかった)。"
-              echo "[runner-environment.md の「公式イメージが変わったとき」]($DOC_URL) の手順で採否を決め、表・\`internal/runnerenv\`・記録を同じ PR で直す (ADR-0041)。"
-              echo
-              echo '```diff'
-              cat runner-image-diff.txt
-              echo '```'
-              echo
-            fi
-            echo "workflow run: $RUN_URL"
-          } > issue-body.md
-          gh label create freshness --description "陳腐化・ドリフトの検知/報告" --color C2E0C6 --force
+              echo "workflow run: $RUN_URL"
+            } > "$body_file"
+          else
+            title=$DRIFT_TITLE
+            body_file=$BODY
+          fi
+
+          gh label create freshness --repo "$GITHUB_REPOSITORY" --description "陳腐化・ドリフトの検知/報告" --color C2E0C6 --force
           # 自動レポート Issue (タイトル完全一致) だけを重複判定の対象にし、手動起票の報告に相乗りしない
-          existing=$(gh issue list --label freshness --state open --json number,title \
+          existing=$(TITLE=$title gh issue list --repo "$GITHUB_REPOSITORY" --label freshness --state open --json number,title \
             --jq "[.[] | select(.title == env.TITLE)][0].number // empty")
           if [ -n "$existing" ]; then
-            gh issue comment "$existing" --body-file issue-body.md
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body-file "$body_file"
           else
-            gh issue create --title "$TITLE" --label freshness --body-file issue-body.md
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --label freshness --body-file "$body_file"
+          fi
+
+          if [ -n "$reason" ]; then
+            echo "::error::$reason"
+            exit 1
           fi

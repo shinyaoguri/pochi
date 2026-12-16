@@ -1,7 +1,7 @@
 # リリース。人が Actions の画面 (または gh workflow run) から起こす。版の正本は git のタグで、リポジトリのファイルは変えない
 # (docs/decisions/0031。出し方は CONTRIBUTING.md)。
-# 版の計算とノートは scripts/release.mjs、配布物は scripts/build-release.sh、その確認は scripts/verify-release.sh、
-# SHA256SUMS の署名は scripts/sign-release.sh が行う (docs/decisions/0045)。
+# 版の計算とノートは scripts/release.mjs、出してよいコミットかの確認と Release の読み書きは scripts/release-github.mjs、
+# 配布物は scripts/build-release.sh、その確認は scripts/verify-release.sh、SHA256SUMS の署名は scripts/sign-release.sh が行う (docs/decisions/0045)。
 name: Release
 run-name: Release (${{ inputs.bump }}${{ inputs.dry_run && '・dry_run' || '' }})
 
@@ -44,41 +44,29 @@ jobs:
       tag: ${{ steps.plan.outputs.tag }}
       version: ${{ steps.plan.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # 前のタグと、そこからのコミットが要る
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: main の先端で、CI が通っていること
+        # 判断は scripts/release-github.mjs (publish も公開の直前に同じものを使う)。照会できないときも通さない。
         # dry_run ではブランチからも試せるよう、警告だけにする
         env:
           GH_TOKEN: ${{ github.token }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          problems=()
-          if [ "$GITHUB_REF" != refs/heads/main ]; then
-            problems+=("main ではない: $GITHUB_REF")
-          fi
-          tip=$(git ls-remote origin refs/heads/main | cut -f1)
-          if [ "$GITHUB_SHA" != "$tip" ]; then
-            problems+=("main の先端ではない: $GITHUB_SHA (先端は $tip)")
-          fi
-          ci=$(gh run list --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" --limit 1 \
-            --json status,conclusion --jq '.[0] // {} | "\(.status)/\(.conclusion)"')
-          if [ "$ci" != completed/success ]; then
-            problems+=("このコミットの CI が通っていない (終わってから起こし直す): $ci")
-          fi
           level=error
           if [ "$DRY_RUN" = true ]; then level=warning; fi
+          failed=0
+          node scripts/release-github.mjs check-commit --level "$level" || failed=1
           # 埋め込む公開鍵が無いと、署名しても pochi が確かめられない (sign が止まる)。ビルドの前に気付けるようにする
           if ! grep -qE '^[^#[:space:]]' internal/dist/allowed_signers; then
-            problems+=("internal/dist/allowed_signers に署名の公開鍵が無い (docs/decisions/0045)")
+            echo "::$level::internal/dist/allowed_signers に署名の公開鍵が無い (docs/decisions/0045)"
+            failed=1
           fi
-          for problem in ${problems[@]+"${problems[@]}"}; do
-            echo "::$level::$problem"
-          done
-          if [ "${#problems[@]}" -gt 0 ] && [ "$DRY_RUN" != true ]; then exit 1; fi
+          if [ "$failed" = 1 ] && [ "$DRY_RUN" != true ]; then exit 1; fi
       - name: 版を決める
         id: plan
         env:
@@ -91,7 +79,7 @@ jobs:
         run: |
           node scripts/release.mjs notes "$BUMP" > notes.md
           { echo "# $TAG"; echo; cat notes.md; } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-notes
           path: notes.md
@@ -108,8 +96,8 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false # 配布物は、ほかの run が書けるキャッシュからは作らない
@@ -122,7 +110,7 @@ jobs:
         run: ./scripts/verify-release.sh "$VERSION" "$RUNNER_TEMP/pochi-ephemeral-allowed_signers"
       - name: 使い捨ての署名を外す
         run: rm dist/SHA256SUMS.sig
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist/
@@ -139,8 +127,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist
@@ -151,7 +139,7 @@ jobs:
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: ./scripts/sign-release.sh
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-signed
           path: dist/
@@ -159,7 +147,9 @@ jobs:
 
   publish:
     # 下書きの Release に配布物を載せ、揃ったことを確かめてから公開する。タグは公開したときに GitHub が作るので、
-    # 途中で失敗しても、タグだけ・配布物の欠けた Release だけが残ることは無い
+    # 途中で失敗しても、タグだけ・配布物の欠けた Release だけが残ることは無い。
+    # 下書きは id で指し (同じ名前の下書きはいくつもありうる)、作った id を $RUNNER_TEMP の記録に残す。
+    # 判断と GitHub への読み書きは scripts/release-github.mjs
     if: ${{ !inputs.dry_run }}
     needs: [plan, sign]
     runs-on: ubuntu-latest
@@ -167,22 +157,23 @@ jobs:
     # 中断のあとで何を確かめるかは CONTRIBUTING.md の「途中で止まったとき」
     timeout-minutes: 10
     permissions:
-      contents: write
+      contents: write # 下書きの Release を作り、公開し、片付ける
+      actions: read # 公開の直前に、このコミットの CI を確かめ直す
     env:
       GH_TOKEN: ${{ github.token }}
       BUMP: ${{ inputs.bump }}
       TAG: ${{ needs.plan.outputs.tag }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-notes
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist-signed
           path: dist
@@ -190,27 +181,25 @@ jobs:
         run: |
           (cd dist && sha256sum --check --strict SHA256SUMS)
           ssh-keygen -Y verify -f internal/dist/allowed_signers -I pochi-release -n pochi-release -s dist/SHA256SUMS.sig < dist/SHA256SUMS
-      - name: 版がまだ空いていること
-        # 失敗したジョブだけをあとからやり直すと、その間に別のリリースが出ていることがある。計算し直して、計画と比べる
+      - name: まだ main の先端で、版が空いていること
+        # 失敗したジョブだけをあとからやり直すと、その間に main が進んだり、別のリリースが出ていたりする。計算し直して、計画と比べる。
+        # Release の一覧を照会できないときは「無い」と見なさずに止まる
         run: |
+          node scripts/release-github.mjs check-commit
           now=$(node scripts/release.mjs plan "$BUMP" | sed -n 's/^tag=//p')
           if [ "$now" != "$TAG" ]; then
             echo "::error::次の版は $now で、計画した $TAG と違う。はじめから起こし直す"
             exit 1
           fi
-          if gh release view "$TAG" --json url --jq .url; then
-            echo "::error::$TAG の Release (下書きを含む) が既にある。要らない下書きなら消してから起こし直す"
-            exit 1
-          fi
+          node scripts/release-github.mjs check-free "$TAG"
       - name: 下書きを作る
-        id: draft
-        run: gh release create "$TAG" dist/* --draft --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md
+        # 作れたらすぐ id を記録に書き、そのあとで配布物を載せる
+        run: node scripts/release-github.mjs create-draft "$TAG" notes.md "$RUNNER_TEMP/release-draft.json" dist/*
       - name: 載せた配布物を取り直して確かめる
-        run: |
-          gh release download "$TAG" --dir uploaded
-          diff -r dist uploaded
+        run: node scripts/release-github.mjs verify-draft "$RUNNER_TEMP/release-draft.json" dist/*
       - name: 公開する
-        run: gh release edit "$TAG" --draft=false
+        # ビルドの間に main が進んでいないか・CI が通っているかを、公開の直前に確かめ直す (照会できなければ公開しない)
+        run: node scripts/release-github.mjs publish "$RUNNER_TEMP/release-draft.json"
       - name: タグがこのコミットを指していること
         run: |
           sha=$(git ls-remote origin "refs/tags/$TAG" | cut -f1)
@@ -219,9 +208,6 @@ jobs:
             exit 1
           fi
       - name: 公開できなかった下書きを消す
-        if: ${{ (failure() || cancelled()) && steps.draft.outcome != 'skipped' }}
-        run: |
-          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft || true)
-          if [ "$draft" = true ]; then
-            gh release delete "$TAG" --yes
-          fi
+        # 消すのは、記録にある id の Release が、まだ同じタグの下書きのときだけ。記録が無い・公開済み・照会できないものは、理由を出して残す
+        if: ${{ failure() || cancelled() }}
+        run: node scripts/release-github.mjs cleanup "$RUNNER_TEMP/release-draft.json"
