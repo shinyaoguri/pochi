@@ -4,6 +4,10 @@
 # (docs/decisions/0001 参照)。
 # 表示アプリは、関わる変更のときだけ app を走らせ、必須にはゲートの app-required を登録する (app と app-changes は登録しない。
 # docs/decisions/0053)。app は飛ばされると skipped になり、必須チェックとしては通ってしまうので、判定とその結果はゲートが確かめる。
+#
+# Go のジョブ (go-*) は、ビルドキャッシュ (GOCACHE) をジョブごとに持つ。setup-go のキャッシュはキーが Go の版と go.mod だけで更新されないので使わない。
+# その日のものが無ければ前の日までのものを復元し、保存するのは main への push で検査がすべて通ったときだけ (1 日 1 回)。
+# テストは -count=1 で毎回実行し、キャッシュされた結果を使わない (docs/decisions/0057)。
 name: CI
 
 on:
@@ -63,6 +67,22 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
+      - name: ビルドキャッシュのキー
+        id: gocache
+        run: |
+          {
+            echo "dir=$(go env GOCACHE)"
+            echo "prefix=go-build-$GITHUB_JOB-$RUNNER_OS-$RUNNER_ARCH-$(go env GOVERSION)-"
+            echo "day=$(date -u +%Y%m%d)"
+          } >> "$GITHUB_OUTPUT"
+      - name: ビルドキャッシュの復元
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.gocache.outputs.dir }}
+          key: ${{ steps.gocache.outputs.prefix }}${{ steps.gocache.outputs.day }}
+          restore-keys: ${{ steps.gocache.outputs.prefix }}
       - name: 整形の差分が無いこと (gofmt)
         run: |
           unformatted=$(gofmt -l .)
@@ -76,7 +96,13 @@ jobs:
       - name: ビルド
         run: go build ./...
       - name: テスト
-        run: go test ./...
+        run: go test -count=1 ./...
+      - name: ビルドキャッシュの保存 (main で 1 日 1 回)
+        if: github.event_name == 'push' && steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.gocache.outputs.dir }}
+          key: ${{ steps.restore.outputs.cache-primary-key }}
 
   go-macos:
     # darwin 専用の部分 (cgo で macOS の API を呼ぶ) を実機の macOS でビルド・テストする。
@@ -89,6 +115,22 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
+      - name: ビルドキャッシュのキー
+        id: gocache
+        run: |
+          {
+            echo "dir=$(go env GOCACHE)"
+            echo "prefix=go-build-$GITHUB_JOB-$RUNNER_OS-$RUNNER_ARCH-$(go env GOVERSION)-"
+            echo "day=$(date -u +%Y%m%d)"
+          } >> "$GITHUB_OUTPUT"
+      - name: ビルドキャッシュの復元
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.gocache.outputs.dir }}
+          key: ${{ steps.gocache.outputs.prefix }}${{ steps.gocache.outputs.day }}
+          restore-keys: ${{ steps.gocache.outputs.prefix }}
       - name: 静的検査 (go vet)
         run: go vet ./...
       - name: cgo 無しでも通ること (go vet)
@@ -98,7 +140,13 @@ jobs:
         run: go build ./...
       - name: テスト
         # -v: internal/host のテストが実機で取れた値をログに出す
-        run: go test -v ./...
+        run: go test -count=1 -v ./...
+      - name: ビルドキャッシュの保存 (main で 1 日 1 回)
+        if: github.event_name == 'push' && steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.gocache.outputs.dir }}
+          key: ${{ steps.restore.outputs.cache-primary-key }}
 
   go-race:
     # データ競合の検査。全パッケージのテストを -race で回す (#177)。Linux で回し、darwin 専用のファイル (cgo) は
@@ -112,8 +160,30 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
+      - name: ビルドキャッシュのキー
+        id: gocache
+        run: |
+          {
+            echo "dir=$(go env GOCACHE)"
+            echo "prefix=go-build-$GITHUB_JOB-$RUNNER_OS-$RUNNER_ARCH-$(go env GOVERSION)-"
+            echo "day=$(date -u +%Y%m%d)"
+          } >> "$GITHUB_OUTPUT"
+      - name: ビルドキャッシュの復元
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.gocache.outputs.dir }}
+          key: ${{ steps.gocache.outputs.prefix }}${{ steps.gocache.outputs.day }}
+          restore-keys: ${{ steps.gocache.outputs.prefix }}
       - name: テスト (競合検査)
-        run: go test -race ./...
+        run: go test -count=1 -race ./...
+      - name: ビルドキャッシュの保存 (main で 1 日 1 回)
+        if: github.event_name == 'push' && steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.gocache.outputs.dir }}
+          key: ${{ steps.restore.outputs.cache-primary-key }}
 
   go-coverage:
     # Go の文カバレッジを測り、比較元との増減を run の Summary に出す (#174)。数値では合否を決めない。
@@ -130,6 +200,22 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
+      - name: ビルドキャッシュのキー
+        id: gocache
+        run: |
+          {
+            echo "dir=$(go env GOCACHE)"
+            echo "prefix=go-build-$GITHUB_JOB-$RUNNER_OS-$RUNNER_ARCH-$(go env GOVERSION)-"
+            echo "day=$(date -u +%Y%m%d)"
+          } >> "$GITHUB_OUTPUT"
+      - name: ビルドキャッシュの復元
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.gocache.outputs.dir }}
+          key: ${{ steps.gocache.outputs.prefix }}${{ steps.gocache.outputs.day }}
+          restore-keys: ${{ steps.gocache.outputs.prefix }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -192,6 +278,12 @@ jobs:
             cover.out
             cover.html
           retention-days: 14
+      - name: ビルドキャッシュの保存 (main で 1 日 1 回)
+        if: github.event_name == 'push' && steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.gocache.outputs.dir }}
+          key: ${{ steps.restore.outputs.cache-primary-key }}
 
   renderer:
     # JS のテスト。標準 renderer の純粋な部分 (view model・条件・パックの検査・ホスト) と、
