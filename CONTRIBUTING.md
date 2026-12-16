@@ -73,6 +73,15 @@ node scripts/check-action-pins.mjs --remote
 - actionlint は `scripts/install-actionlint.sh` が公式リリースの配布物を取り、書いてある SHA-256 と照合してから置く (`./scripts/install-actionlint.sh <置くディレクトリ>`)。
   Dependabot は追えないので、版は人が上げる。手順はスクリプトの冒頭にある
 
+## CI の Go のビルドキャッシュ
+
+CI の Go のジョブ (`go-linux`・`go-macos`・`go-race`・`go-coverage`) は、ビルドキャッシュ (`GOCACHE`) をジョブごとに持つ。決め方と測定値は
+[0057](docs/decisions/0057-go-build-cache.md)。
+
+- 保存するのは main への push だけで、検査がすべて通ったときに 1 日 1 回。PR はそれを復元するだけで、保存しない。Release はキャッシュを使わない
+- テストは `-count=1` で毎回実行する。キャッシュで省くのはコンパイルと `go vet` だけ
+- キャッシュを疑うときは、`gh cache list --key go-build-` で見て、`gh cache delete <id>` で消す。次の run は残っているものを復元し、何も無ければ空から作る
+
 ## カバレッジ
 
 CI の `go-coverage` ジョブが、PR と main への push のたびに Go の文カバレッジを測り、run の Summary に表で出す (#174)。
