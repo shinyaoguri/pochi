@@ -207,6 +207,9 @@ jobs:
             echo "::error::$TAG が $sha を指している (期待は $GITHUB_SHA)"
             exit 1
           fi
+      - name: 公開した版を、もう変えられないこと
+        # リポジトリの設定 (Immutable releases) が外れていると落ちる。公開は済んでいて、最後の段も消さない (docs/decisions/0058)
+        run: node scripts/release-github.mjs check-immutable "$RUNNER_TEMP/release-draft.json"
       - name: 公開できなかった下書きを消す
         # 消すのは、記録にある id の Release が、まだ同じタグの下書きのときだけ。記録が無い・公開済み・照会できないものは、理由を出して残す
         if: ${{ failure() || cancelled() }}
