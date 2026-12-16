@@ -47,7 +47,7 @@ id は安定した名前で、表示の文面を変えても変えない (状態
 | `update-held` | 設定リポジトリの `update.version` で選んだ版に、やり直さない失敗 (`broken`・`unsupported`・`needs-setup`・`rolled-back`・`stuck`) で届かずに止まっていないか ([0045](0045-managed-update.md))。結果のファイルだけでは、管理者が設定を変えたあとも古い失敗で警告し続けるので、設定・最新の版・結果を合わせたエージェントの判断を読む | エージェントの `/v1/state` の `agent.update` (`status` が `held` で、`last` が同じ版の `failed` なら警告)。エージェントに届かない・更新を扱っていないなら「調べられない」 | ○ | ○ | ○ |
 | `display-app-version` | 表示専用ユーザーを使う Mac で、pochi が置いた表示アプリがあり、pochi と同じ版か ([0047](0047-managed-display-app.md))。本体の更新のあとで置けなかったときに気付くため。手元でビルドした pochi では版を比べない | マシン側の設定の `display_user`、表示アプリの実行ファイルの `lstat`、Info.plist の `CFBundleShortVersionString` (`plutil -extract`)。初期設定の前は「調べられない」 | ○ | ○ | ○ |
 | `fork-pr-approval` | fork からの PR の承認設定 | 確かめる画面の URL を案内するだけ | × | × | × |
-| `runner-group-access` | この Mac のランナーが入っている runner group の利用範囲 ([0050](0050-runner-group-access.md))。公開リポジトリを許す・選んだリポジトリが 0 件なら警告。限定と全 private は問題なし | GitHub のランナーの一覧の `runner_group_id` と runner group の API (App のインストールトークン)。秘密鍵は所有者でないと使えない (root も) | × | ○ | × |
+| `runner-group-access` | この Mac のランナーが入っている runner group の利用範囲 ([0050](0050-runner-group-access.md))。公開リポジトリを許す・選んだリポジトリが 0 件なら警告。限定と全 private は問題なし | runner group の API (一覧・group ごとのランナー・リポジトリの件数。App のインストールトークン)。秘密鍵は所有者でないと使えない (root も) | × | ○ | × |
 
 - `管理者 (sudo なし)` の列のうち、上の 5 つのコマンドが root なしで読めることは macOS 27.2 で確かめた。`_pochi` と root の列は、
   ファイルの権限と man page からの見込み (「まだ確かめていないこと」)

@@ -144,7 +144,7 @@ func GroupSettingsURL(webURL, org string, id int64) string {
 
 // GroupRef は、引き当てる runner group。ID が 0 でなければ ID で、0 なら名前で引く。
 //
-// 登録済みのランナーは、GitHub が返す runner_group_id で引く (名前の Default だけで範囲を決めつけない)。
+// 登録済みのランナーは、実際に入っている group の id で引く (GroupsOfRunners。名前の Default だけで範囲を決めつけない)。
 // これから登録するランナーは、設定 (pochi.yaml の group) の名前で引く。
 type GroupRef struct {
 	ID   int64
@@ -173,6 +173,60 @@ func (m *Manager) UsedGroups(ctx context.Context, org string, refs []GroupRef) (
 	if err != nil {
 		return nil, err
 	}
+	return m.usedGroups(ctx, org, groups, refs)
+}
+
+// GroupsOfRunners は、org のランナー names が、いま実際に入っている runner group と、どの group にも見つからなかった名前を返す。
+//
+// GitHub が返すランナーには、入っている group の id (runner_group_id) が付かない (#291)。group ごとの一覧
+// (`GET /orgs/{org}/actions/runner-groups/{id}/runners`) を、names がすべて見つかるまで読んで引き当てる。
+// 読めない group があっても、names がほかの group ですべて見つかれば誤りにしない。見つからない名前が残れば誤り
+// (読めなかった group に入っているかもしれないのに「見つからない」と言わない)。
+func (m *Manager) GroupsOfRunners(ctx context.Context, org string, names []string) (uses []GroupUse, missing []string, err error) {
+	groups, err := m.Groups(ctx, org)
+	if err != nil {
+		return nil, nil, err
+	}
+	left := map[string]bool{}
+	for _, name := range names {
+		left[strings.ToLower(name)] = true // GitHub はランナー名の大文字と小文字を区別しない
+	}
+	var refs []GroupRef
+	var readErr error
+	for _, g := range groups {
+		if len(left) == 0 {
+			break
+		}
+		list, err := m.runnersAt(ctx, org, m.apiURL("/orgs/%s/actions/runner-groups", org)+fmt.Sprintf("/%d/runners", g.ID))
+		if err != nil {
+			readErr = errors.Join(readErr, err)
+			continue
+		}
+		used := false
+		for _, r := range list {
+			if key := strings.ToLower(r.Name); left[key] {
+				delete(left, key)
+				used = true
+			}
+		}
+		if used {
+			refs = append(refs, GroupRef{ID: g.ID})
+		}
+	}
+	if len(left) > 0 && readErr != nil {
+		return nil, nil, readErr
+	}
+	for _, name := range names {
+		if left[strings.ToLower(name)] {
+			missing = append(missing, name)
+		}
+	}
+	uses, err = m.usedGroups(ctx, org, groups, refs)
+	return uses, missing, err
+}
+
+// usedGroups は、org の一覧 groups から refs を引き当てる (UsedGroups の本体)。
+func (m *Manager) usedGroups(ctx context.Context, org string, groups []Group, refs []GroupRef) ([]GroupUse, error) {
 	var uses []GroupUse
 	seen := map[int64]bool{}
 	missing := map[string]bool{}
@@ -191,9 +245,11 @@ func (m *Manager) UsedGroups(ctx context.Context, org string, refs []GroupRef) (
 		}
 		seen[g.ID] = true
 		if g.Visibility == VisibilitySelected {
-			if g.Repositories, err = m.GroupRepositoryCount(ctx, org, g.ID); err != nil {
+			n, err := m.GroupRepositoryCount(ctx, org, g.ID)
+			if err != nil {
 				return nil, err
 			}
+			g.Repositories = n
 		}
 		uses = append(uses, GroupUse{Ref: ref, Found: true, Group: g})
 	}

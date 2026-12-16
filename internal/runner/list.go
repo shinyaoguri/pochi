@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
-	"strings"
 
 	"github.com/shinyaoguri/pochi/internal/ghauth"
 )
@@ -45,8 +43,6 @@ type Registration struct {
 	Status string
 	// Busy はジョブを実行中か。
 	Busy bool
-	// GroupID は、ランナーが入っている runner group の id (runner_group_id)。応答に無ければ 0 (docs/decisions/0050)。
-	GroupID int64
 }
 
 // Online は、GitHub に接続しているか (ジョブ中でもよい)。
@@ -55,18 +51,14 @@ func (r Registration) Online() bool { return r.Status == "online" }
 // Registered は、org に登録されているセルフホストランナーを、GitHub での状態と一緒にすべて返す
 // (`GET /orgs/{org}/actions/runners`)。`pochi setup` が、登録したランナーが接続したかを確かめるのにも使う (docs/decisions/0039)。
 func (m *Manager) Registered(ctx context.Context, org string) ([]Registration, error) {
-	fail := func(err error) ([]Registration, error) {
-		return nil, fmt.Errorf("runner: %s のランナーの一覧を取得できない: %w", org, err)
-	}
 	if m.Tokens == nil {
-		return fail(errors.New("トークンの取得元が無い"))
+		return nil, fmt.Errorf("runner: %s のランナーの一覧を取得できない: %w", org, errors.New("トークンの取得元が無い"))
 	}
-	base := m.APIBaseURL
-	if base == "" {
-		base = ghauth.DefaultBaseURL
-	}
-	endpoint := fmt.Sprintf("%s/orgs/%s/actions/runners", strings.TrimRight(base, "/"), url.PathEscape(org))
+	return m.runnersAt(ctx, org, m.apiURL("/orgs/%s/actions/runners", org))
+}
 
+// runnersAt は、ランナーの一覧を返す endpoint (organization 全体か、runner group 1 つ) のページを最後までたどる。
+func (m *Manager) runnersAt(ctx context.Context, org, endpoint string) ([]Registration, error) {
 	var list []Registration
 	for page := 1; page <= maxRunnerPages; page++ {
 		total, got, err := m.runnersPage(ctx, org, fmt.Sprintf("%s?per_page=%d&page=%d", endpoint, runnersPerPage, page))
@@ -79,7 +71,7 @@ func (m *Manager) Registered(ctx context.Context, org string) ([]Registration, e
 			return list, nil
 		}
 	}
-	return fail(fmt.Errorf("%d 件を超えている", maxRunnerPages*runnersPerPage))
+	return nil, fmt.Errorf("runner: %s のランナーの一覧を取得できない: %d 件を超えている", org, maxRunnerPages*runnersPerPage)
 }
 
 // runnersPage は、ランナーの一覧の 1 ページを取る。
@@ -125,8 +117,6 @@ func (m *Manager) runnersPage(ctx context.Context, org, pageURL string) (total i
 			Name   string `json:"name"`
 			Status string `json:"status"`
 			Busy   bool   `json:"busy"`
-			// 文書では省略しうる値。無ければ 0 のまま
-			GroupID int64 `json:"runner_group_id"`
 		} `json:"runners"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
@@ -137,7 +127,7 @@ func (m *Manager) runnersPage(ctx context.Context, org, pageURL string) (total i
 		return fail(errors.New("応答に runners が無い"))
 	}
 	for _, r := range out.Runners {
-		list = append(list, Registration{Name: r.Name, Status: r.Status, Busy: r.Busy, GroupID: r.GroupID})
+		list = append(list, Registration{Name: r.Name, Status: r.Status, Busy: r.Busy})
 	}
 	return out.TotalCount, list, nil
 }

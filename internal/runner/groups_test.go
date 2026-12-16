@@ -271,3 +271,98 @@ func TestUsedGroupsErrors(t *testing.T) {
 		t.Error("トークンの取得元が無いのに進んだ")
 	}
 }
+
+// ランナーがいま入っている group を、group ごとの一覧から引き当てる。全部見つかったら、残りの group は読まない。
+func TestGroupsOfRunners(t *testing.T) {
+	groups := []string{
+		group(1, "Default", "all", ""),
+		group(2, "lab", "selected", ""),
+		group(3, "broken", "all", ""),
+		group(4, "other", "all", ""),
+	}
+	const base = "/orgs/mylab/actions/runner-groups"
+	// 100 件を超える group は、ページをたどる
+	crowd := make([]string, 101)
+	for i := range crowd {
+		crowd[i] = fmt.Sprintf(`{"name":"crowd-%d"}`, i)
+	}
+	crowd[100] = `{"name":"LATE-1"}`
+	members := map[string][]string{
+		base + "/1/runners": crowd,
+		base + "/2/runners": {`{"name":"MAC-1"}`, `{"name":"mac-2"}`, `{"name":"someone-else"}`},
+		base + "/4/runners": {`{"name":"mac-4"}`},
+	}
+	tests := []struct {
+		name     string
+		names    []string
+		groups   []int64
+		missing  []string
+		wantErr  bool
+		requests []string
+	}{
+		{"同じ group の 2 台", []string{"mac-1", "mac-2"}, []int64{2}, nil, false,
+			[]string{base, base + "/1/runners", base + "/1/runners", base + "/2/runners", base + "/2/repositories"}},
+		{"別々の group", []string{"mac-1", "late-1"}, []int64{1, 2}, nil, false,
+			[]string{base, base + "/1/runners", base + "/1/runners", base + "/2/runners", base + "/2/repositories"}},
+		{"読めない group があっても、ほかで見つかれば答える", []string{"mac-4"}, []int64{4}, nil, false, nil},
+		// 読めなかった group に入っているかもしれないので、「見つからない」とは言わない
+		{"読めない group があり、見つからない", []string{"mac-1", "nowhere"}, nil, nil, true, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, requests := groupsServer(t, nil, nil, func(w http.ResponseWriter, r *http.Request) {
+				list, ok := members[r.URL.Path]
+				switch {
+				case r.URL.Path == base:
+					fmt.Fprintf(w, `{"total_count":%d,"runner_groups":[%s]}`, len(groups), strings.Join(groups, ","))
+				case r.URL.Path == base+"/2/repositories":
+					fmt.Fprint(w, `{"total_count":3,"repositories":[]}`)
+				case ok:
+					var page int
+					fmt.Sscanf(r.URL.Query().Get("page"), "%d", &page)
+					start := min((page-1)*100, len(list))
+					fmt.Fprintf(w, `{"total_count":%d,"runners":[%s]}`, len(list), strings.Join(list[start:min(start+100, len(list))], ","))
+				default:
+					w.WriteHeader(http.StatusBadGateway)
+				}
+			})
+			uses, missing, err := m.GroupsOfRunners(context.Background(), "mylab", tt.names)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("誤り = %v", err)
+			}
+			var ids []int64
+			for _, u := range uses {
+				ids = append(ids, u.Group.ID)
+				if u.Group.ID == 2 && u.Group.Repositories != 3 {
+					t.Errorf("lab の件数 = %d", u.Group.Repositories)
+				}
+			}
+			if !slices.Equal(ids, tt.groups) || !slices.Equal(missing, tt.missing) {
+				t.Errorf("group = %v, 見つからない = %q", ids, missing)
+			}
+			var paths []string
+			for _, r := range *requests {
+				path, _, _ := strings.Cut(r, "?")
+				paths = append(paths, path)
+			}
+			if tt.requests != nil && !slices.Equal(paths, tt.requests) {
+				t.Errorf("リクエスト = %q\nwant %q", paths, tt.requests)
+			}
+		})
+	}
+}
+
+// すべての group を読めて、どこにも居なければ、その名前を返す。
+func TestGroupsOfRunnersMissing(t *testing.T) {
+	m, _ := groupsServer(t, nil, nil, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/runner-groups") {
+			fmt.Fprintf(w, `{"total_count":1,"runner_groups":[%s]}`, group(1, "Default", "all", ""))
+			return
+		}
+		fmt.Fprint(w, `{"total_count":1,"runners":[{"name":"mac-1"}]}`)
+	})
+	uses, missing, err := m.GroupsOfRunners(context.Background(), "mylab", []string{"mac-1", "Gone-1"})
+	if err != nil || len(uses) != 1 || !slices.Equal(missing, []string{"Gone-1"}) {
+		t.Errorf("uses = %+v, missing = %q, err = %v", uses, missing, err)
+	}
+}

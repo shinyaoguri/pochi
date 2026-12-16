@@ -7,21 +7,20 @@ import (
 	"io/fs"
 	"strings"
 
-	"github.com/shinyaoguri/pochi/internal/config"
 	"github.com/shinyaoguri/pochi/internal/ghauth"
 	"github.com/shinyaoguri/pochi/internal/machine"
 	"github.com/shinyaoguri/pochi/internal/runner"
 )
 
-// GitHub は、この Mac の GitHub App のトークンで organization のランナーと runner group を読む口。*runner.Manager が満たす。
+// GitHub は、この Mac の GitHub App のトークンで、organization のランナーが入っている runner group を読む口。*runner.Manager が満たす。
 type GitHub interface {
-	Registered(ctx context.Context, org string) ([]runner.Registration, error)
-	UsedGroups(ctx context.Context, org string, refs []runner.GroupRef) ([]runner.GroupUse, error)
+	GroupsOfRunners(ctx context.Context, org string, names []string) (uses []runner.GroupUse, missing []string, err error)
 }
 
 // checkRunnerGroupAccess は、この Mac のランナーが入っている runner group の利用範囲を調べる (docs/decisions/0050)。
 //
-// group は、GitHub が返すランナーの runner_group_id で引く (無ければ、登録したときの group の名前で引く)。
+// group は、登録したときの名前ではなく、GitHub でいま実際に入っているもので見る (GitHub の画面で別の group に移せるため。#291)。
+// どの group にも見つからないランナーは、範囲を決めつけずに「調べられない」にする。
 // 公開リポジトリを許す group と、選んだリポジトリが 0 件の group は警告、選んだリポジトリだけと、公開でないリポジトリすべては
 // 問題なし (研究室だけの organization では、すべての private リポジトリに使わせるのが意図どおりのことがある)。
 // GitHub App の秘密鍵はエージェントのユーザーしか読めないので、ほかのユーザー (root も) では「調べられない」になる。
@@ -42,13 +41,13 @@ func (c *Checker) checkRunnerGroupAccess(ctx context.Context) finding {
 	case err != nil:
 		return unknown("", "%s", message(err))
 	}
-	var local []runner.Instance
+	var names []string
 	for _, inst := range list {
 		if inst.Registered {
-			local = append(local, inst)
+			names = append(names, inst.Name)
 		}
 	}
-	if len(local) == 0 {
+	if len(names) == 0 {
 		return unknown(hintInit, "導入済みのランナーが無い")
 	}
 	if c.OpenGitHub == nil {
@@ -69,37 +68,13 @@ func (c *Checker) checkRunnerGroupAccess(ctx context.Context) finding {
 	default:
 		return unknown("ネットワークを確かめて、しばらくしてからやり直す。"+screen, "GitHub に問い合わせられない: %s", message(err))
 	}
-	regs, err := gh.Registered(ctx, m.Org)
-	if err != nil {
-		return githubUnknown(err, screen)
-	}
-	byName := map[string]runner.Registration{}
-	for _, r := range regs {
-		byName[strings.ToLower(r.Name)] = r // GitHub はランナー名の大文字と小文字を区別しない
-	}
-	refs := make([]runner.GroupRef, 0, len(local))
-	for _, inst := range local {
-		if r, ok := byName[strings.ToLower(inst.Name)]; ok && r.GroupID != 0 {
-			refs = append(refs, runner.GroupRef{ID: r.GroupID})
-			continue
-		}
-		name := inst.Group
-		if name == "" {
-			name = config.DefaultRunnerGroup
-		}
-		refs = append(refs, runner.GroupRef{Name: name})
-	}
-	uses, err := gh.UsedGroups(ctx, m.Org, refs)
+	uses, missing, err := gh.GroupsOfRunners(ctx, m.Org, names)
 	if err != nil {
 		return githubUnknown(err, screen)
 	}
 
 	var warns, fixes, unknowns, oks []string
 	for _, u := range uses {
-		if !u.Found {
-			unknowns = append(unknowns, fmt.Sprintf("runner group %s が %s に見つからない", u.Ref, m.Org))
-			continue
-		}
 		g := u.Group
 		url := runner.GroupSettingsURL("", m.Org, g.ID)
 		switch g.Access() {
@@ -114,6 +89,9 @@ func (c *Checker) checkRunnerGroupAccess(ctx context.Context) finding {
 		default:
 			unknowns = append(unknowns, g.Summary())
 		}
+	}
+	for _, name := range missing {
+		unknowns = append(unknowns, fmt.Sprintf("ランナー %s が %s のどの runner group にも見つからない", name, m.Org))
 	}
 	switch {
 	case len(warns) > 0:

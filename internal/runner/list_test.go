@@ -134,9 +134,8 @@ func TestRegisteredNamesPageLimit(t *testing.T) {
 func TestRegistered(t *testing.T) {
 	m, _ := runnersServer(t, nil, func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"total_count":3,"runners":[`+
-			`{"id":1,"name":"mac-1","status":"online","busy":false,"runner_group_id":1},`+
-			`{"id":2,"name":"mac-2","status":"online","busy":true,"runner_group_id":7},`+
-			// runner_group_id は省略されうる
+			`{"id":1,"name":"mac-1","status":"online","busy":false},`+
+			`{"id":2,"name":"mac-2","status":"online","busy":true},`+
 			`{"id":3,"name":"mac-3","status":"offline","busy":false}]}`)
 	})
 	got, err := m.Registered(context.Background(), "mylab")
@@ -144,8 +143,8 @@ func TestRegistered(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Registration{
-		{Name: "mac-1", Status: "online", GroupID: 1},
-		{Name: "mac-2", Status: "online", Busy: true, GroupID: 7},
+		{Name: "mac-1", Status: "online"},
+		{Name: "mac-2", Status: "online", Busy: true},
 		{Name: "mac-3", Status: "offline"},
 	}
 	if !slices.Equal(got, want) {

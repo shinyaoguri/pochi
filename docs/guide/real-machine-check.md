@@ -124,8 +124,7 @@ sudo -u _pochi /usr/local/bin/pochi doctor
 - [ ] `_pochi` の runner group の利用範囲が、エラーではなく group の範囲を表示する (write 権限のインストールトークンで runner group の read API が 200 を返す)。
   organization の画面で、ランナーの group の Repository access と "Allow public repositories" を変えると、次の結果が変わる:
   公開リポジトリを許す → 警告、選んだリポジトリを 0 件にする → 警告、選んだリポジトリだけ → 問題なし (件数が画面と合う。App のインストール先に無いリポジトリも数える) `[0050]`
-- [ ] ランナーを GitHub の画面で別の group に移すと、`pochi.yaml` の `group` が `Default` のままでも、移した先の group で判断する
-  (`runner_group_id` が応答に付いている。付いていなければ名前で引き、元の group のまま判断する) `[0050]`
+- [ ] ランナーを GitHub の画面で別の group に移すと、`pochi.yaml` の `group` が `Default` のままでも、移した先の group で判断する `[0050]`
 - [ ] (Free プランの organization があれば) `Default` が「すべてのリポジトリ」か「公開でないリポジトリすべて」として問題なしになる。
   (enterprise の organization があれば) 継承した group に「(enterprise から継承)」が付く `[0050]`
 
