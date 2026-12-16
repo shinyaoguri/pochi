@@ -2,6 +2,8 @@
 # 標準 renderer のテスト (renderer)、表示アプリのビルド・テスト (app) を回す。
 # ジョブ名は ruleset の required_status_checks に登録する名前なので、変えるときは ruleset も直す
 # (docs/decisions/0001 参照)。
+# 表示アプリは、関わる変更のときだけ app を走らせ、必須にはゲートの app-required を登録する (app と app-changes は登録しない。
+# docs/decisions/0053)。app は飛ばされると skipped になり、必須チェックとしては通ってしまうので、判定とその結果はゲートが確かめる。
 name: CI
 
 on:
@@ -194,9 +196,36 @@ jobs:
       - name: リリースのスクリプトのテスト
         run: node --test 'scripts/test/*.test.mjs'
 
+  app-changes:
+    # この変更が表示アプリに関わるか (app を走らせるか) を決める (docs/decisions/0053)。対象のパスは scripts/app-affected.mjs の APP_INPUTS。
+    # PR では、チェックアウトした merge commit と 1 つ目の親 (base ブランチの先端) の差分を見る。main への push はいつも対象。
+    # 差分を取れない・確かめられないときも対象にする (走らせて確かめる)。このジョブが落ちたら、app-required が止める
+    runs-on: ubuntu-latest
+    outputs:
+      affected: ${{ steps.decide.outputs.affected }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # merge commit と、その 2 つの親 (base ブランチの先端と PR の head) を取る
+          fetch-depth: 2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: 表示アプリに関わる変更かの判定
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -o pipefail
+          node scripts/app-affected.mjs changes --event "$EVENT" --head-sha "$HEAD_SHA" | tee -a "$GITHUB_OUTPUT"
+
   app:
     # 表示アプリの殻 (Swift) をビルド・テストし、.app に組み立てられることまで確かめる (docs/decisions/0029)。
-    # 画面に出す部分は CI では確かめられないので、手元で動かす (docs/guide/display-app.md)
+    # 画面に出す部分は CI では確かめられないので、手元で動かす (docs/guide/display-app.md)。
+    # 表示アプリに関わる変更のときだけ走る (app-changes)。必須チェックには、このジョブではなく app-required を登録する
+    needs: app-changes
+    if: needs.app-changes.outputs.affected == 'true'
     runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -204,3 +233,26 @@ jobs:
         run: swift test --package-path app
       - name: .app の組み立て
         run: ./scripts/build-app.sh
+
+  app-required:
+    # 表示アプリの必須チェック (ruleset に登録するのはこのジョブ。docs/decisions/0053)。いつも走り、
+    # 対象のときは app の成功だけを通し、対象でないときは app が飛ばされたときだけ通す。判定 (app-changes) が成功していなければ止める。
+    # always(): 前のジョブが落ちた・キャンセルされたときも、このジョブが skipped (= 通った扱い) にならないように。
+    # 段にも付ける: run がキャンセルされると、条件の無い段は飛ばされ、何も確かめずにジョブが成功してしまう
+    if: always()
+    needs: [app-changes, app]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: always()
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: always()
+        with:
+          node-version: 24
+      - name: 表示アプリの検査の結果
+        if: always()
+        env:
+          CHANGES_RESULT: ${{ needs.app-changes.result }}
+          AFFECTED: ${{ needs.app-changes.outputs.affected }}
+          APP_RESULT: ${{ needs.app.result }}
+        run: node scripts/app-affected.mjs gate --changes "$CHANGES_RESULT" --affected "$AFFECTED" --app "$APP_RESULT"
