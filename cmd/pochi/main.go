@@ -89,6 +89,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runLAN(fs.Args()[1:], stdout, stderr)
 	case "display-user":
 		return runDisplayUser(fs.Args()[1:], stdout, stderr)
+	case "maintenance":
+		return runMaintenance(fs.Args()[1:], stdout, stderr)
 	case "service":
 		return runService(fs.Args()[1:], stdout, stderr)
 	case "runner":
@@ -135,6 +137,7 @@ func usage(w io.Writer, fs *flag.FlagSet) {
   stats     ジョブの処理件数・実行時間・ランナーの稼働率を期間ごとに見る (pochi stats --help)
   lan       同じネットワークの別の端末のブラウザから見られるようにする (pochi lan --help)
   display-user  表示専用ユーザーのセッションで、閉じられない全画面で表示する (pochi display-user --help)
+  maintenance   保守の前に、実行中のジョブを完走させてからランナーを止める (pochi maintenance --help)
   app       このマシン専用の GitHub App を作る (pochi app create)
   service   ランナーとエージェントを LaunchDaemon として登録・操作する
   runner    公式のランナーを導入し、organization に登録・削除する (pochi runner --help)

@@ -11,9 +11,10 @@ import (
 // apply は actions を順に実行し、失敗を返す。actual は actions を決めたときのランナー。
 //
 // 1 つの失敗でほかのランナーの操作は止めない (ランナーは 1 つずつ別のディレクトリ・別の登録で、互いに依存しない)。
-// 例外は 2 つ。
+// 例外は 3 つ。
 //
 //   - 作り直しで、消せなかったランナーの代わりは作らない (数を増やさない)
+//   - 途中で休止が始まったら (Options.Paused)、残りは実行しない
 //   - ある organization への登録が失敗したら、その周期では同じ organization への登録をもう試さない。
 //     権限の不足や runner group の間違いは、残りも同じ理由で失敗する。1 回ごとに配布物の展開と
 //     GitHub API の呼び出しが要るので、count の数だけ繰り返さない。作り直しも、消す前に飛ばす
@@ -35,13 +36,16 @@ func (r *Reconciler) apply(ctx context.Context, actions []Action, actual []Runne
 	// refused は、この周期で登録に失敗した organization (scope を小文字にしたもの)
 	refused := map[string]bool{}
 	add := func(spec runner.Spec) {
+		if r.opts.Paused() {
+			return // 作り直しで消している間に、休止が始まった
+		}
 		if f := r.add(ctx, spec); fail(f) && f.Step == StepRegister {
 			refused[strings.ToLower(string(spec.Scope))] = true
 		}
 	}
 
 	for _, a := range actions {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || r.opts.Paused() {
 			break
 		}
 		switch a.Kind {
@@ -79,6 +83,11 @@ func (r *Reconciler) add(ctx context.Context, spec runner.Spec) *Failure {
 		return &Failure{Step: StepRegister, Message: err.Error()}
 	}
 	r.opts.Logf("ランナー %s を登録しました (%s・group %s)", inst.Name, inst.Scope, inst.Group)
+	if r.opts.Paused() {
+		// 登録している間に休止が始まった。起動しなければジョブは来ない。再開したあとの周期が KindStart で起こす
+		r.opts.Logf("保守のための休止中なので、ランナー %s は起動しません", inst.Name)
+		return nil
+	}
 	return r.install(ctx, inst.Name, inst.Dir)
 }
 

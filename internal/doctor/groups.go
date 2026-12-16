@@ -9,6 +9,7 @@ import (
 
 	"github.com/shinyaoguri/pochi/internal/ghauth"
 	"github.com/shinyaoguri/pochi/internal/machine"
+	"github.com/shinyaoguri/pochi/internal/maintenance"
 	"github.com/shinyaoguri/pochi/internal/runner"
 )
 
@@ -73,6 +74,10 @@ func (c *Checker) checkRunnerGroupAccess(ctx context.Context) finding {
 		return githubUnknown(err, screen)
 	}
 
+	// 保守のために休止している間は、ランナーをわざと空の group に入れている。解き忘れは maintenance の項目が知らせる
+	paused, err := maintenance.Load(c.Layout.MaintenanceFile)
+	resting := err == nil
+
 	var warns, fixes, unknowns, oks []string
 	for _, u := range uses {
 		g := u.Group
@@ -82,6 +87,10 @@ func (c *Checker) checkRunnerGroupAccess(ctx context.Context) finding {
 			warns = append(warns, g.Summary()+" (公開リポジトリのジョブも受け取る。外の人が fork から出した PR がこの Mac で動きうる)")
 			fixes = append(fixes, url+" で Allow public repositories をオフにする")
 		case runner.AccessNone:
+			if resting && g.ID == paused.GroupID {
+				oks = append(oks, g.Name+" (保守のための休止中で、ジョブを受け取らない)")
+				continue
+			}
 			warns = append(warns, g.Summary()+" (ジョブが来ない)")
 			fixes = append(fixes, url+" の Repository access で使わせるリポジトリを選ぶ")
 		case runner.AccessSelected, runner.AccessPrivate:

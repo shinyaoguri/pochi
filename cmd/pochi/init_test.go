@@ -145,6 +145,7 @@ func newInitFixture(t *testing.T) *initFixture {
 	layout.HooksDir = filepath.Join(root, "hooks")
 	layout.HookInboxDir = filepath.Join(root, "hooks", "inbox")
 	layout.MachineFile = filepath.Join(root, "machine.json")
+	layout.MaintenanceFile = filepath.Join(root, "maintenance.json")
 	layout.SudoersFile = filepath.Join(root, "sudoers.d", "pochi")
 	layout.InitLockFile = filepath.Join(root, "init.lock")
 	layout.InitStageLockFile = filepath.Join(root, "init-stage.lock")

@@ -441,6 +441,24 @@ sudo -u _pochi /bin/launchctl print-disabled system | grep pochi
 - [ ] `sudo pochi service start runner/<名前>` で戻ったあと、`disable` を付けずに `sudo launchctl bootout system/io.github.shinyaoguri.pochi.runner.<名前>` すると、
   `pochi service status` が `not-started` になり、次の周期でエージェントが起こし直す (GitHub にランナーが二重に並ばない) `[0024]`
 
+### 保守のための休止
+
+ランナーが 2 台以上ある状態で行う。手順は [maintenance.md](maintenance.md)。長いジョブ (たとえば `sleep 300` だけのステップ) を 1 本流してから始める。
+
+```bash
+sudo pochi maintenance on
+```
+
+- [ ] organization に runner group `pochi-maintenance` (Selected repositories の 0 件・公開リポジトリ不可) ができ、この Mac のランナーが全部そこへ移る (App のトークンで、権限の誤りが出ない) `[0060]`
+- [ ] 実行中のジョブが完走して success になる。待っている間に投入したジョブ (独自ラベルのものと、既定のラベルだけのもの) が `queued` のまま残る `[0060]`
+- [ ] ジョブが終わってから 60〜90 秒で「保守してよい状態です」と出て、`pochi service status` のランナーが `stopped` になる。`pochi maintenance status` に戻す先の group が出る `[0060]`
+- [ ] `pochi doctor` の「保守のための休止」が警告になり、表示アプリの隅の印が 1 件増える。`sudo -u _pochi pochi doctor` の「runner group の利用範囲」は警告にならない `[0060]`
+- [ ] 休止中に設定リポジトリの `count` を増やしても、ランナーが登録されない。`sudo pochi setup` が何も変えずに止まる。再開すると、増やした分が登録される `[0060]`
+- [ ] **休止したまま再起動しても**、ランナーが動かず、待たせたジョブも割り当てられない `[0060]`
+- [ ] `sudo pochi maintenance off` で、ランナーが元の group に戻って online になり、待たせたジョブが始まる。`/var/pochi/maintenance.json` が消える `[0060]`
+- [ ] 待っている間に Ctrl-C で止めても受付は止まったままで、もう一度 `on` を実行すると続きから待つ `[0060]`
+- [ ] pochi を入れた Mac が 2 台あれば、同時に `on` を実行して、どちらも同じ group に入り、片方を `off` にしてももう片方は休止したまま `[0060]`
+
 ## 7. 再起動
 
 FileVault が有効な Mac では、再起動のあと誰かがロックを解くまで LaunchDaemon は動かない ([ADR-0032](../decisions/0032-doctor.md))。

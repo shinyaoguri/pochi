@@ -104,6 +104,10 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `cmd/pochi/agent_update.go` — エージェントの側の更新 ([0045](docs/decisions/0045-managed-update.md))。1 分ごとに設定 (last-known-good)・ランナーの busy・結果のファイル・GitHub の最新 (latest のときだけ 6 時間ごと) を集めて `Decide` に渡し、
   要求は `sudo -n <bin> update start v<版>` の 1 コマンドだけ。snapshot の `agent.update` へ写す。`agentDeps.selfUpdate` のゼロ値は「扱わない」(テストがこの Mac の pochi を更新しないように)
 - `cmd/pochi/install.go` — `pochi install` (自分を `service.Layout.BinPath` へ置く) と `pochi uninstall` (`pochi init` の逆) ([0028](docs/decisions/0028-distribution-and-uninstall.md))
+- `cmd/pochi/maintenance.go` — `pochi maintenance on|off|status` ([0060](docs/decisions/0060-maintenance-drain.md))。root で動き、GitHub と記録に触る段は同じコマンドを `_pochi` として起こし直す。
+  `on` は空いたと確かめられたときだけランナーを止めて 0 で終わる。`pochi init` と同じ鍵を取る。`pochi setup`・`pochi init` は、休止中なら `refuseDuringMaintenance` で止まる
+- `internal/maintenance/` — 休止の手順 (空の runner group `pochi-maintenance` へ移す・60 秒を超えて空き続けるのを待つ・戻す) と、記録 (`/var/pochi/maintenance.json`)。
+  記録があることが「休止中」の正本で、読めない記録も休止中とみなす (`Active`)。ランナーを足す・起こす処理を新しく書くときは、これを見る
 - `cmd/pochi/doctor.go` — `pochi doctor` の表示と終了コード。検査は `internal/doctor`
 - `internal/doctor/` — 設定の抜けの検査 ([0032](docs/decisions/0032-doctor.md))。読むだけで、`sudo` を呼ばない。分からないものは「問題なし」にせず `Unknown` にする。
   項目を足すときは、id (変えない約束)・ADR の表・3 つの結果のテストを一緒に足す
@@ -155,7 +159,7 @@ cd website && npm ci && npm test && npm run build && npm run check
   ([config-repo.md](docs/design/config-repo.md))。スキーマを変えるときは表と雛形を一緒に直す
 - `internal/configsync/` — 設定リポジトリの取得 (ETag で確かめ、tarball を展開して検査) と last-known-good の保存
   ([0021](docs/decisions/0021-config-sync-and-last-known-good.md))。有効な設定・同期の状態・切り替えの通知を後続へ見せる
-- `internal/reconcile/` — ランナーの構成を設定 (`runners[]`) どおりに揃える: 操作を決める `Plan` (純粋な関数)・境界の向こうで実行する部分・
+- `internal/reconcile/` — ランナーの構成を設定 (`runners[]`) どおりに揃える (休止中 (`Options.Paused`) は比べるだけ。[0060](docs/decisions/0060-maintenance-drain.md)): 操作を決める `Plan` (純粋な関数)・境界の向こうで実行する部分・
   周期ときっかけで回す `Reconciler`・LaunchDaemon を sudoers が許したコマンドで操作する `SudoServices` ([0024](docs/decisions/0024-reconcile.md))・
   `pochi runner-user` を `_pochirunner` として呼ぶ `SudoRunnerUser` ([0036](docs/decisions/0036-separate-runner-user.md))。
   `RunnerNamePattern` を変えるときは、ADR の sudoers の規則と一緒に直す
@@ -189,6 +193,7 @@ cd website && npm ci && npm test && npm run build && npm run check
   トークンは `_pochi` が取り、ディレクトリを触る部分 (`AddLocal`・`RemoveLocal`) は `Switcher` 越しに `_pochirunner` として動かす (`switch.go`。[0036](docs/decisions/0036-separate-runner-user.md))。
   pochi が作ったディレクトリには印を置く。`AddLocal` は、登録 (`config.sh`) の前に `Manager.Probe` (`envprobe`) で確かめ、通らなければ作りかけを消して登録しない。
   `Probe` が無ければ登録しない (確かめずに通さない)。選んだ道具は `Manager.Tools` (マシン側の設定の `tools`) で、`AddRequest` で `_pochirunner` へ渡す
+  runner group の作成とランナーの移動は `groups_move.go` (使うのは `internal/maintenance` だけ)。
   runner group の利用範囲を読む (`groups.go`。[0050](docs/decisions/0050-runner-group-access.md))。分類 (`Group.Access`) は setup の表示 (`cmd/pochi/init_groups.go`) と doctor の `runner-group-access` で共有する。
   リポジトリの名前は読まず、件数だけを持つ (端末・ログ・状態に一覧を出さない)
 - `cmd/pochi/runner_user.go` — 隠しサブコマンド `pochi runner-user add|remove|forget|probe`。`_pochirunner` としてだけ動き、トークンは標準入力で受け取る。
@@ -212,7 +217,7 @@ cd website && npm ci && npm test && npm run build && npm run check
   ガイドは公開中の最新版のタグの `docs/guide/` をビルドのたびに取り込み (`scripts/import-guide.mjs`)、デモは `renderer/` を写して CSP を足す (`scripts/copy-demo.mjs`)。
   どちらの生成物もコミットしない。手で書くのは概要・デモ・「はじめる」の順路だけで、手順の本文は書き写さない。
   ビルドした `dist/` は `scripts/check-site.mjs` が検査する (内部リンクとサブパス・案内する版と配布物・デモの隔離)。テストは `scripts/test/`
-- `docs/guide/` — 使う人向けの手順 (導入・更新・取り除き、ランナーを使い始める、表示アプリ、別の端末からの閲覧、設定の抜けの検査) と、実機確認の手順 (`real-machine-check.md`)
+- `docs/guide/` — 使う人向けの手順 (導入・更新・取り除き、ランナーを使い始める、表示アプリ、別の端末からの閲覧、設定の抜けの検査、保守の前の休止) と、実機確認の手順 (`real-machine-check.md`)
 - `docs/design/` — 設計の叩き台
 - `docs/decisions/` — ADR (状態 / 文脈 / 決定 / 影響)。設計判断はここへ残す
 - `scripts/` — CI とローカルで共用するスクリプト (検査と、表示アプリの組み立て)。リリース ([0031](docs/decisions/0031-release-by-tag-and-github-releases.md)) のものは、

@@ -38,6 +38,8 @@ func (m *Manager) RegisteredNames(ctx context.Context, org string) ([]string, er
 
 // Registration は、GitHub に登録されているランナー 1 つの名前と状態。
 type Registration struct {
+	// ID は GitHub での番号。runner group を移すのに使う (MoveToGroup)。
+	ID   int64
 	Name string
 	// Status は GitHub の status (online / offline)。
 	Status string
@@ -114,6 +116,7 @@ func (m *Manager) runnersPage(ctx context.Context, org, pageURL string) (total i
 	var out struct {
 		TotalCount int `json:"total_count"`
 		Runners    []struct {
+			ID     int64  `json:"id"`
 			Name   string `json:"name"`
 			Status string `json:"status"`
 			Busy   bool   `json:"busy"`
@@ -127,7 +130,7 @@ func (m *Manager) runnersPage(ctx context.Context, org, pageURL string) (total i
 		return fail(errors.New("応答に runners が無い"))
 	}
 	for _, r := range out.Runners {
-		list = append(list, Registration{Name: r.Name, Status: r.Status, Busy: r.Busy})
+		list = append(list, Registration{ID: r.ID, Name: r.Name, Status: r.Status, Busy: r.Busy})
 	}
 	return out.TotalCount, list, nil
 }

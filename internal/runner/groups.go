@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,8 +17,8 @@ import (
 // runner group の利用範囲を読む (docs/decisions/0050)。
 //
 // GitHub App のインストール先と、この Mac にジョブを送れるリポジトリは別の設定で、後者は runner group の
-// Repository access で決まる。ここでは group の設定を読むだけで、変えない。リポジトリの名前は読まず、件数だけを持つ
-// (端末にもログにも、リポジトリの一覧を出さないため)。
+// Repository access で決まる。ここでは group の設定を読むだけで、変えない (保守の休止のために空の group を作ってランナーを
+// 移すのは groups_move.go)。リポジトリの名前は読まず、件数だけを持つ (端末にもログにも、リポジトリの一覧を出さないため)。
 
 const (
 	// groupsPerPage は、runner group の一覧の 1 ページの件数 (API の上限)。
@@ -26,8 +27,8 @@ const (
 	maxGroupPages = 10
 )
 
-// ErrGroupsForbidden は、runner group を読めなかった (403・404) ときに返す。
-var ErrGroupsForbidden = errors.New("runner: runner group を読む権限が無い")
+// ErrGroupsForbidden は、runner group を読めない・変えられない (403・404) ときに返す。
+var ErrGroupsForbidden = errors.New("runner: runner group を扱う権限が無い")
 
 // runner group の visibility (GitHub API の値)。
 const (
@@ -197,7 +198,7 @@ func (m *Manager) GroupsOfRunners(ctx context.Context, org string, names []strin
 		if len(left) == 0 {
 			break
 		}
-		list, err := m.runnersAt(ctx, org, m.apiURL("/orgs/%s/actions/runner-groups", org)+fmt.Sprintf("/%d/runners", g.ID))
+		list, err := m.GroupRunners(ctx, org, g.ID)
 		if err != nil {
 			readErr = errors.Join(readErr, err)
 			continue
@@ -349,6 +350,12 @@ func (m *Manager) apiURL(format, org string) string {
 
 // apiGet は endpoint を m.Tokens のトークンで GET し、200 なら本文を返す。403・404 は ErrGroupsForbidden を包む。
 func (m *Manager) apiGet(ctx context.Context, endpoint string) ([]byte, error) {
+	return m.api(ctx, http.MethodGet, endpoint, nil, http.StatusOK)
+}
+
+// api は endpoint を m.Tokens のトークンで呼び、応答が want なら本文を返す。payload は nil でなければ JSON の本文。
+// 403・404 は ErrGroupsForbidden を包む。
+func (m *Manager) api(ctx context.Context, method, endpoint string, payload []byte, want int) ([]byte, error) {
 	if m.Tokens == nil {
 		return nil, errors.New("トークンの取得元が無い")
 	}
@@ -358,7 +365,11 @@ func (m *Manager) apiGet(ctx context.Context, endpoint string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	var reqBody io.Reader
+	if payload != nil {
+		reqBody = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, reqBody)
 	if err != nil {
 		return nil, err
 	}
@@ -366,6 +377,9 @@ func (m *Manager) apiGet(ctx context.Context, endpoint string) ([]byte, error) {
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	req.Header.Set("User-Agent", userAgent)
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	resp, err := m.httpClient().Do(req)
 	if err != nil {
 		return nil, err
@@ -377,7 +391,7 @@ func (m *Manager) apiGet(ctx context.Context, endpoint string) ([]byte, error) {
 		return nil, err
 	}
 	switch resp.StatusCode {
-	case http.StatusOK:
+	case want:
 		return body, nil
 	case http.StatusForbidden, http.StatusNotFound:
 		// 権限が足りないと 403、App が organization を見られないと 404 になる

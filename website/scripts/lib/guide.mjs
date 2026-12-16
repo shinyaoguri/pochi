@@ -8,7 +8,7 @@ const GH = `https://github.com/${REPO}`;
 export const EXCLUDED = new Set(["real-machine-check"]);
 
 // サイドバーの並び。載っていないページは後ろに名前順で並ぶ
-export const ORDER = ["install", "update", "using-runners", "display-app", "lan-view", "doctor"];
+export const ORDER = ["install", "update", "using-runners", "display-app", "lan-view", "doctor", "maintenance"];
 
 const SEMVER = /^v(\d+)\.(\d+)\.(\d+)$/;
 

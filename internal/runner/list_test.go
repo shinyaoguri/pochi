@@ -143,9 +143,9 @@ func TestRegistered(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Registration{
-		{Name: "mac-1", Status: "online"},
-		{Name: "mac-2", Status: "online", Busy: true},
-		{Name: "mac-3", Status: "offline"},
+		{ID: 1, Name: "mac-1", Status: "online"},
+		{ID: 2, Name: "mac-2", Status: "online", Busy: true},
+		{ID: 3, Name: "mac-3", Status: "offline"},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %+v\nwant %+v", got, want)

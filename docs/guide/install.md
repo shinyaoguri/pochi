@@ -301,6 +301,7 @@ sudo pochi uninstall
 - GitHub に届かないなどで登録を解除できないときは、何も消さずに止まります。登録を残して進むなら `--keep-registrations` を付け、
   残った登録は organization の Settings > Actions > Runners から消します
 - GitHub App と設定リポジトリは消しません。最後に消し方 (URL) を表示します
+- [休止](maintenance.md)を使ったことがあれば、organization に runner group `pochi-maintenance` が残ります。ほかの Mac が使っていなければ、Settings > Actions > Runner groups から消せます
 - 表示専用ユーザー ([display-app.md](display-app.md)) を使っていたら、ログインのたびに表示アプリを起こす LaunchAgent を外します。
   アカウント `pochi-display` はホームごと消すことになるので消さず、消し方を表示します
 
@@ -310,4 +311,5 @@ sudo pochi uninstall
   中身を空にしたいときも、ファイルは消さない (`: > ファイル` で空にする)。launchd はログファイルを作り直さないので、消すとエージェントやランナーが起動しなくなる。
   消えてしまったら、`pochi service status` に注意が出る。`sudo pochi service install agent` (ランナーは `runner/<名前>`) で作り直し、起こし直す
 - LaunchDaemon の状態: `pochi service status`
+- 再起動や道具の更新の前に、ジョブを終わらせてからランナーを止める: `sudo pochi maintenance on` ([maintenance.md](maintenance.md))
 - 設定の抜け (ディスクの暗号化・共有サービス・置き場の権限など): `sudo pochi doctor` ([doctor.md](doctor.md))

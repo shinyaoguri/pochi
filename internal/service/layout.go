@@ -71,6 +71,8 @@ type Layout struct {
 	HookInboxDir string
 	// MachineFile はマシン側の設定 (internal/machine。docs/decisions/0025) の置き場。
 	MachineFile string
+	// MaintenanceFile は、保守のための休止の記録 (internal/maintenance。docs/decisions/0060)。休止している間だけある。
+	MaintenanceFile string
 	// LogDir は LaunchDaemon の標準出力・標準エラーの出力先。
 	LogDir string
 	// LaunchDaemonsDir は plist の置き場。
@@ -122,6 +124,7 @@ func DefaultLayout() Layout {
 		HooksDir:         "/var/pochi/hooks",
 		HookInboxDir:     "/var/pochi/hooks/inbox",
 		MachineFile:      "/var/pochi/machine.json",
+		MaintenanceFile:  "/var/pochi/maintenance.json",
 		LogDir:           "/Library/Logs/pochi",
 		LaunchDaemonsDir: "/Library/LaunchDaemons",
 		LaunchAgentsDir:  "/Library/LaunchAgents",
