@@ -98,7 +98,7 @@ jobs:
       - name: テスト
         run: go test -count=1 ./...
       - name: ビルドキャッシュの保存 (main で 1 日 1 回)
-        if: github.event_name == 'push' && steps.restore.outputs.cache-hit != 'true'
+        if: steps.restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.gocache.outputs.dir }}
@@ -142,7 +142,7 @@ jobs:
         # -v: internal/host のテストが実機で取れた値をログに出す
         run: go test -count=1 -v ./...
       - name: ビルドキャッシュの保存 (main で 1 日 1 回)
-        if: github.event_name == 'push' && steps.restore.outputs.cache-hit != 'true'
+        if: steps.restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.gocache.outputs.dir }}
@@ -179,7 +179,7 @@ jobs:
       - name: テスト (競合検査)
         run: go test -count=1 -race ./...
       - name: ビルドキャッシュの保存 (main で 1 日 1 回)
-        if: github.event_name == 'push' && steps.restore.outputs.cache-hit != 'true'
+        if: steps.restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.gocache.outputs.dir }}
@@ -279,7 +279,7 @@ jobs:
             cover.html
           retention-days: 14
       - name: ビルドキャッシュの保存 (main で 1 日 1 回)
-        if: github.event_name == 'push' && steps.restore.outputs.cache-hit != 'true'
+        if: steps.restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.gocache.outputs.dir }}
