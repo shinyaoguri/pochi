@@ -188,7 +188,7 @@ jobs:
   go-coverage:
     # Go の文カバレッジを測り、比較元との増減を run の Summary に出す (#174)。数値では合否を決めない。
     # 比較元は、PR なら base ブランチの先端 (PR を取り込んだ merge commit との差が、その PR の増減)、main への push なら 1 つ前の main。
-    # 同じランナー・同じ Go で両方を測る。テストが落ちたときも、レポートを出したあとでジョブが落ちる (手元での測り方は CONTRIBUTING.md)
+    # 同じランナー・同じ Go で両方を測る (main の成果物を再利用しない理由は docs/decisions/0059)。テストが落ちたときも、レポートを出したあとでジョブが落ちる (手元での測り方は CONTRIBUTING.md)
     runs-on: ubuntu-latest
     # go test (期限は既定の 10 分) をこの変更と比較元で 2 回回すので、2 回とも期限まで止まってもレポートが出る長さにする。実績の最大 137 秒 (P90 98 秒)
     timeout-minutes: 25
