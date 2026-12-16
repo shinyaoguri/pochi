@@ -2,7 +2,8 @@
 
 ## 状態
 
-採用 (2026-12-16)。#250。実機での確認 (下の「まだ確かめていないこと」) が残っている
+採用 (2026-12-16)。#250。登録済みのランナーの group の引き方を、応答に `runner_group_id` が付かないと分かって直した (2026-12-17。#291)。
+実機での確認 (下の「まだ確かめていないこと」) が残っている
 
 ## 文脈
 
@@ -29,7 +30,7 @@ Repository access で決まる。`pochi.yaml` の `runners[].group` を省くと
 |---|---|---|
 | `GET /orgs/{org}/actions/runner-groups` (ページをたどる) | `id`・`name`・`default`・`inherited`・`visibility`・`allows_public_repositories`・`restricted_to_workflows`・`selected_workflows` の件数 | `selected_workflows` の中身 (ワークフローのパス) |
 | `GET /orgs/{org}/actions/runner-groups/{id}/repositories?per_page=1` (使う group のうち `visibility` が `selected` のものだけ) | `total_count` | リポジトリの中身 (1 件だけ頼み、読まずに捨てる) |
-| `GET /orgs/{org}/actions/runners` (いまも読んでいる) | 各ランナーの `runner_group_id` (文書では省略されうる) | |
+| `GET /orgs/{org}/actions/runner-groups/{id}/runners` (doctor だけ。この Mac のランナーがすべて見つかるまで、group の一覧の順に) | ランナーの `name` | ほかの Mac のランナー (名前を比べるだけで、出さない) |
 
 - **App の権限は足さない。** 文書 ([permissions-required-for-github-apps](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps)) では、
   runner group の read API は Organization の Self-hosted runners の read で呼べる。write は read を含むので、いまの App で読める見込み。
@@ -71,8 +72,11 @@ Repository access で決まる。`pochi.yaml` の `runners[].group` を省くと
 
 `pochi doctor` の項目 `runner-group-access` (表は [0032](0032-doctor.md))。
 
-- 導入済みのランナー (登録の済んだもの) ごとに、GitHub のランナーの一覧の `runner_group_id` で group を引く。**名前の `Default` だけで範囲を決めつけない。**
-  `runner_group_id` が返らないランナーと、GitHub の一覧に無いランナーは、登録したときの group の名前 (印) で引く
+- 導入済みのランナー (登録の済んだもの) が、いま入っている group を、group ごとのランナーの一覧から引き当てる。**登録したときの group の名前 (印) で範囲を決めつけない。**
+  人が GitHub の画面でランナーを別の group に移すと、印の group と実際の範囲がずれるため
+- どの group にも見つからないランナーがあれば「調べられない」。一覧を読めない group があっても、ランナーがほかの group ですべて見つかれば判断する
+- 初めはランナーの一覧の `runner_group_id` で引き、無ければ印の名前で引いていた。実際の応答には、一覧にも単体の取得にも `runner_group_id` が付かず (#250)、
+  いつも印の名前で引いて、移したあとの group を見落としていた (#291)
 - 警告が 1 つでもあれば警告 (見えた問題を先に知らせる)。警告が無く、読めない group があれば「調べられない」
 - トークンはエージェントと同じ `machineTokens` で作る。秘密鍵は所有者 (`_pochi`) しか使えない (`ghauth.LoadPrivateKey`) ので、
   管理者と root では「調べられない」になり、`sudo -u _pochi /usr/local/bin/pochi doctor` を案内する。エージェントは `_pochi` で動くので、1 日 1 回の検査で調べられる
@@ -86,12 +90,12 @@ Repository access で決まる。`pochi.yaml` の `runners[].group` を省くと
 | 選んだリポジトリの一覧を読み、名前を表示する | 不採用。件数と画面の URL で足りる。名前を読むと、端末やログに出す経路が増える |
 | 公開許可なら登録を止める | 不採用。0005 の「警告だけ」に反する。公開リポジトリで使う覚悟のある organization もありうる |
 | 全 private (`Default` の既定) を警告にする | 不採用。研究室だけの organization では意図どおりで、警告が出続けると、ほかの警告まで読まれなくなる |
-| group を名前で引く (`pochi.yaml` の `group`) | doctor では不採用。設定を変えた直後や、人が GitHub の画面でランナーを別の group に移したとき、実際の範囲とずれる。setup はまだ登録していないので名前で引く |
+| group を名前で引く (`pochi.yaml` の `group`) | doctor では不採用。登録したときの名前も同じ。設定を変えた直後や、人が GitHub の画面でランナーを別の group に移したとき、実際の範囲とずれる。setup はまだ登録していないので名前で引く |
 
 ## まだ確かめていないこと
 
-- write 権限のインストールトークンで、runner group の read API (一覧とリポジトリ) が 200 を返すか (文書に、write が read を含むことの明記が無い)
-- 実際の応答に `runner_group_id` が付くか。`total_count` が、App のインストール先のリポジトリに絞られずに数えられるか
+- write 権限のインストールトークンで、runner group の read API (一覧・リポジトリ・ランナー) が 200 を返すか (文書に、write が read を含むことの明記が無い)
+- `total_count` が、App のインストール先のリポジトリに絞られずに数えられるか
 - Free プランの organization の `Default` (Repository access を選べない) が、どの `visibility` で返るか
 - enterprise から継承した group (`inherited`) の見え方
 - 確かめる画面の URL (`/settings/actions/runner-groups/<id>`) が、その group の設定を開くか
@@ -102,6 +106,6 @@ Repository access で決まる。`pochi.yaml` の `runners[].group` を省くと
 ## 影響
 
 - `pochi setup` (初期設定の段) が、登録の前に GitHub へ 1〜(使う selected の group の数 + 1) 回問い合わせる。読めなくても止まらない
-- エージェントは 1 日 1 回と起動のたびに、App のトークンを取り直して、ランナーの一覧と runner group を読む (導入済みのランナーがあるときだけ)
+- エージェントは 1 日 1 回と起動のたびに、App のトークンを取り直して、runner group の一覧と、group ごとのランナーの一覧を読む (導入済みのランナーがあるときだけ。多くて group の数だけ増える)
 - `sudo pochi doctor` (root) では、この項目は「調べられない」になる。すべて調べるには、`sudo pochi doctor` と `sudo -u _pochi pochi doctor` の両方を打つ
 - fork からの PR の承認設定 (`fork-pr-approval`) は、これまでどおり別に扱う

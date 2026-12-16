@@ -344,11 +344,11 @@ func TestDoctorGitHub(t *testing.T) {
 		case "/app/installations/777/access_tokens":
 			w.WriteHeader(http.StatusCreated)
 			fmt.Fprintf(w, `{"token":"ghs_dummy","expires_at":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
-		case "/orgs/mylab/actions/runners":
+		case "/orgs/mylab/actions/runner-groups/3/runners":
 			if r.Header.Get("Authorization") != "Bearer ghs_dummy" {
 				t.Errorf("インストールトークンで呼んでいない")
 			}
-			fmt.Fprint(w, `{"total_count":1,"runners":[{"id":1,"name":"mac-mini-1","runner_group_id":3}]}`)
+			fmt.Fprint(w, `{"total_count":1,"runners":[{"id":1,"name":"mac-mini-1"}]}`)
 		case "/orgs/mylab/actions/runner-groups":
 			fmt.Fprint(w, `{"total_count":1,"runner_groups":[{"id":3,"name":"lab","visibility":"selected"}]}`)
 		case "/orgs/mylab/actions/runner-groups/3/repositories":
@@ -369,13 +369,9 @@ func TestDoctorGitHub(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	regs, err := gh.Registered(context.Background(), m.Org)
-	if err != nil || len(regs) != 1 || regs[0].GroupID != 3 {
-		t.Fatalf("Registered = %+v, %v", regs, err)
-	}
-	uses, err := gh.UsedGroups(context.Background(), m.Org, []runner.GroupRef{{ID: 3}})
-	if err != nil || len(uses) != 1 || uses[0].Group.Access() != runner.AccessSelected || uses[0].Group.Repositories != 2 {
-		t.Errorf("UsedGroups = %+v, %v", uses, err)
+	uses, missing, err := gh.GroupsOfRunners(context.Background(), m.Org, []string{"mac-mini-1"})
+	if err != nil || len(missing) != 0 || len(uses) != 1 || uses[0].Group.Access() != runner.AccessSelected || uses[0].Group.Repositories != 2 {
+		t.Errorf("GroupsOfRunners = %+v, %q, %v", uses, missing, err)
 	}
 
 	// 鍵が無ければ、GitHub へ行かずに止まる (doctor は「初期設定のあとで」と案内する)
