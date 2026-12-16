@@ -21,14 +21,18 @@ jobs:
     runs-on: ${{ vars.POCHI_VALIDATE_RUNS_ON && fromJSON(vars.POCHI_VALIDATE_RUNS_ON) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
+      # 使う Go の版 (go version の 1 行) は setup-go がログに出す。setup-go は GOTOOLCHAIN=local にするので、pochi もこの版で作られる
       - uses: actions/setup-go@v7
         with:
           go-version: stable
           # このリポジトリに go.sum は無いので、依存のキャッシュは使わない
           cache: false
       - name: pochi を入れる
-        # validate は負荷を取らないので cgo は要らない。macOS のランナーに C コンパイラ (Command Line Tools) が無くても入る
-        run: CGO_ENABLED=0 go install github.com/shinyaoguri/pochi/cmd/pochi@latest
+        # validate は負荷を取らないので cgo は要らない。macOS のランナーに C コンパイラ (Command Line Tools) が無くても入る。
+        # @latest は実行のたびに解決し直すので、検査が失敗しても追えるよう、入った版をこの段で出しておく
+        run: |
+          CGO_ENABLED=0 go install github.com/shinyaoguri/pochi/cmd/pochi@latest
+          pochi --version
       - name: 設定を検査する (pochi validate)
         # ランナーを登録できるのは、このリポジトリの owner (pochi init で決めた organization) だけ
         run: pochi validate --org "${{ github.repository_owner }}"
