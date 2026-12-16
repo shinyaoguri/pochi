@@ -17,6 +17,7 @@ import (
 	"github.com/shinyaoguri/pochi/internal/jobhook"
 	"github.com/shinyaoguri/pochi/internal/jobinfo"
 	"github.com/shinyaoguri/pochi/internal/machine"
+	"github.com/shinyaoguri/pochi/internal/maintenance"
 	"github.com/shinyaoguri/pochi/internal/protocol"
 	"github.com/shinyaoguri/pochi/internal/reconcile"
 	"github.com/shinyaoguri/pochi/internal/runner"
@@ -230,6 +231,7 @@ func newWiring(deps agentDeps, m machine.Machine, model *state.Model, logger *lo
 		Activity:        w.activity,
 		Listing:         w.listing,
 		HoldRemovals:    w.holdRemovals,
+		Paused:          pausedBy(layout.MaintenanceFile, newRepeated(logger, "", "休止の記録を読めるようになりました")),
 		ListingFreshFor: activityFreshFor,
 		Now:             deps.clock.Now,
 		NewTimer:        deps.clock.NewTimer,
@@ -358,6 +360,19 @@ func (w *wiring) activity(name string) reconcile.Activity {
 func (w *wiring) holdRemovals(cfg *config.Config) bool {
 	a := w.adopt()
 	return a.cfg != cfg || a.holdRemovals
+}
+
+// pausedBy は reconcile.Options.Paused に渡す関数を返す。休止の記録 path があるかで決める (docs/decisions/0060)。
+// 読めないときも休止中として扱い、理由を problems に残す。
+func pausedBy(path string, problems *repeated) func() bool {
+	return func() bool {
+		active, err := maintenance.Active(path)
+		if err != nil {
+			err = fmt.Errorf("%w。休止中として扱い、ランナーを変えません", err)
+		}
+		problems.report(err)
+		return active
+	}
 }
 
 // listing は reconcile.Options.Listing に渡す。GitHub の一覧のうち、最後まで読めたものだけを渡す

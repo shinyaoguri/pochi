@@ -137,6 +137,9 @@ type fixture struct {
 
 func ptr[T any](v T) *T { return &v }
 
+// pausedRecord は、group 9 へ移して休止している記録。
+const pausedRecord = `{"version":1,"started_at":"2026-12-17T03:00:00Z","group_id":9,"runners":[]}`
+
 // heldAfter は、v0.4.0 への更新が reason で失敗して止まった agent.update。
 func heldAfter(reason string) *protocol.Update {
 	return &protocol.Update{Mode: protocol.UpdatePinned, Target: ptr("0.4.0"), Status: protocol.UpdateHeld,
@@ -162,6 +165,7 @@ func newFixture(t *testing.T) *fixture {
 	l.HooksDir = filepath.Join(l.DataDir, "hooks")
 	l.HookInboxDir = filepath.Join(l.HooksDir, "inbox")
 	l.MachineFile = filepath.Join(l.DataDir, "machine.json")
+	l.MaintenanceFile = filepath.Join(l.DataDir, "maintenance.json")
 	l.LogDir = filepath.Join(root, "logs")
 	l.LaunchDaemonsDir = filepath.Join(root, "LaunchDaemons")
 	l.SudoersFile = filepath.Join(root, "sudoers")
@@ -716,6 +720,21 @@ func TestChecks(t *testing.T) {
 		{"対象なし", RunnerGroupAccess, func(_ *testing.T, f *fixture) {
 			f.github.groups[0].Visibility, f.github.groups[0].Repositories = "selected", 0
 		}, Warning, "ジョブが来ない", "使わせるリポジトリを選ぶ"},
+		// 休止中は、わざと空の group に入れている。休止していなければ、同じ group でも警告する
+		{"休止用の group で休止中", RunnerGroupAccess, func(t *testing.T, f *fixture) {
+			f.github.in["mac-1-1"], f.github.in["mac-1-2"] = 9, 9
+			f.github.groups = append(f.github.groups, runner.Group{ID: 9, Name: "pochi-maintenance", Visibility: "selected"})
+			write(t, f.Layout.MaintenanceFile, pausedRecord, 0o644)
+		}, OK, "休止中", ""},
+		{"休止用の group に残っている", RunnerGroupAccess, func(_ *testing.T, f *fixture) {
+			f.github.in["mac-1-1"] = 9
+			f.github.groups = append(f.github.groups, runner.Group{ID: 9, Name: "pochi-maintenance", Visibility: "selected"})
+		}, Warning, "ジョブが来ない", ""},
+		{"休止していない", Maintenance, nil, OK, "休止していない", ""},
+		{"休止中", Maintenance, func(t *testing.T, f *fixture) { write(t, f.Layout.MaintenanceFile, pausedRecord, 0o644) }, Warning,
+			"2026-12-", "sudo pochi maintenance off"},
+		{"休止の記録が壊れている", Maintenance, func(t *testing.T, f *fixture) { write(t, f.Layout.MaintenanceFile, "{", 0o644) }, Unknown, "読めない", ""},
+
 		// 登録したときの group が Default でも、ランナーがいま実際に入っている group で決める
 		{"移した先で決める", RunnerGroupAccess, func(_ *testing.T, f *fixture) {
 			f.github.in["mac-1-1"] = 7
@@ -933,7 +952,8 @@ func TestItemIDsAreStable(t *testing.T) {
 		}
 	}
 	want := []string{"filevault", "remote-login", "screen-sharing", "firewall", "command-line-tools", "data-permissions", "log-files",
-		"private-key", "sudoers", "runner-version", "update-held", "display-app-version", "fork-pr-approval", "runner-group-access"}
+		"private-key", "sudoers", "runner-version", "update-held", "display-app-version", "fork-pr-approval", "runner-group-access",
+		"maintenance"}
 	if !slices.Equal(got, want) {
 		t.Errorf("項目 = %q, want %q", got, want)
 	}

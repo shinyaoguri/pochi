@@ -240,6 +240,11 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 	} else if legacy {
 		return fail(legacyLayoutError(layout))
 	}
+	if !*dryRun {
+		if err := refuseDuringMaintenance(layout); err != nil {
+			return fail(err)
+		}
+	}
 	saved, err := deps.loadMachine(layout.MachineFile)
 	initialized := err == nil
 	var known *machine.Machine

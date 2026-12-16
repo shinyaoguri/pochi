@@ -201,6 +201,10 @@ type Options struct {
 	// 設定の一部の項目を反映できないとき (別の organization を指す scope。docs/decisions/0026・#149) に、
 	// その項目の分のランナーを「設定に無い」として消さないために使う。nil なら保留しない。周期ごとに呼ぶ。
 	HoldRemovals func(cfg *config.Config) bool
+	// Paused は、保守のために休止しているか (docs/decisions/0060) を返す。true の間は、読んで比べるだけで、何も実行しない
+	// (足りないランナーを元の runner group に登録し直したり、止めたものを起こしたりしない)。残りがあれば StateSyncing のままにし、
+	// 再開した次の周期で進める。nil なら休止しない。操作 1 つごとに呼ぶ。
+	Paused func() bool
 	// MissingAfter は、一覧に続けて見えなかったら登録が消えたとみなす長さ。0 なら DefaultMissingAfter。
 	MissingAfter time.Duration
 	// ListingFreshFor は、一覧を使ってよい長さ。0 なら DefaultListingFreshFor。
@@ -279,6 +283,9 @@ func New(opts Options) (*Reconciler, error) {
 	}
 	if opts.Activity == nil {
 		opts.Activity = func(string) Activity { return ActivityUnknown }
+	}
+	if opts.Paused == nil {
+		opts.Paused = func() bool { return false }
 	}
 	if opts.MissingAfter <= 0 {
 		opts.MissingAfter = DefaultMissingAfter
@@ -499,7 +506,7 @@ func (r *Reconciler) Reconcile(ctx context.Context) error {
 		failures = append(failures, Failure{Step: StepObserve, Message: err.Error()})
 	} else {
 		pending = r.plan(cfg, actual)
-		if slices.ContainsFunc(pending, func(a Action) bool { return a.Kind != KindWait && a.Kind != KindHold }) {
+		if slices.ContainsFunc(pending, func(a Action) bool { return a.Kind != KindWait && a.Kind != KindHold }) && !r.opts.Paused() {
 			r.update(func() { r.applying = true })
 			failures = r.apply(ctx, pending, actual)
 			// 実行したあとの姿を読み直す。残った操作は、次の周期が行うものと同じになる

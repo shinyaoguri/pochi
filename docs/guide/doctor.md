@@ -53,3 +53,4 @@ sudo pochi doctor
 | 表示専用ユーザーの表示アプリの版 | [表示専用ユーザー](display-app.md#表示専用ユーザーで常時表示する)を使う Mac で、pochi が置いた表示アプリが無いか、pochi と版が違うと警告になる。本体の更新のあとで表示アプリを置けなかったときに起きる。`sudo pochi setup` で揃える。手元でビルドした pochi では版を比べない |
 | fork からの PR の承認設定 | pochi からは読めないので、いつも「調べられない」になる。表示された URL を organization の管理者が開いて確かめる |
 | runner group の利用範囲 | この Mac のランナーがいま入っている runner group (GitHub の画面で移したら、移した先) が、公開リポジトリのジョブも受け取る設定か、選んだリポジトリが 0 件 (ジョブが来ない) だと警告になる。選んだリポジトリだけと、公開でないリポジトリすべては問題なし ([ランナーを使い始める](using-runners.md#1-runner-group-を選ぶ))。GitHub App の秘密鍵で問い合わせるので、`sudo pochi doctor` (root) では「調べられない」になる。`sudo -u _pochi /usr/local/bin/pochi doctor` で調べる (エージェントも 1 日 1 回調べる)。出すのは件数と設定の画面の URL だけで、リポジトリの名前は出さない ([ADR-0050](../decisions/0050-runner-group-access.md)) |
+| 保守のための休止 | `sudo pochi maintenance on` で休止したままだと警告になる。保守が終わっていれば `sudo pochi maintenance off` で戻す ([保守の前にランナーを休止する](maintenance.md)) |

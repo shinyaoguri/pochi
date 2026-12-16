@@ -592,7 +592,7 @@ func (c *Checker) checkForkPRApproval(context.Context) finding {
 // message は、ほかのパッケージの誤りから、先頭のパッケージ名 (`service: ` など) を除いて表示用にする。
 func message(err error) string {
 	text := err.Error()
-	for _, prefix := range []string{"service: ", "ghauth: ", "runner: "} {
+	for _, prefix := range []string{"service: ", "ghauth: ", "runner: ", "maintenance: "} {
 		text = strings.TrimPrefix(text, prefix)
 	}
 	return text

@@ -45,6 +45,8 @@ const (
 	ForkPRApproval   ID = "fork-pr-approval"
 	// RunnerGroupAccess は runner group の利用範囲 (docs/decisions/0050)。
 	RunnerGroupAccess ID = "runner-group-access"
+	// Maintenance は、保守のための休止を解き忘れていないか (docs/decisions/0060)。
+	Maintenance ID = "maintenance"
 )
 
 // Status は 1 項目の結果。ゼロ値は Unknown (結果を入れ忘れても「問題なし」にならない)。
@@ -203,6 +205,7 @@ func (c *Checker) items() []item {
 		{DisplayAppVer, "表示専用ユーザーの表示アプリの版", c.checkDisplayAppVersion},
 		{ForkPRApproval, "fork からの PR の承認設定", c.checkForkPRApproval},
 		{RunnerGroupAccess, "runner group の利用範囲", c.checkRunnerGroupAccess},
+		{Maintenance, "保守のための休止", c.checkMaintenance},
 	}
 }
 

@@ -336,6 +336,10 @@ func initMain(ctx context.Context, deps initDeps, args []string, stdout, stderr 
 		if code, ok := c.resolve(); !ok {
 			return code
 		}
+		// 鍵を取ってから見る。休止を始める側も同じ鍵を持つので、このあとで休止が始まることは無い
+		if err := refuseDuringMaintenance(c.layout); err != nil {
+			return c.fail(err)
+		}
 	}
 	// root が隠しユーザーとして起こした段 (か、sudo -u _pochi で直接呼ばれたとき)。計画は親が見せてある
 	if stage {

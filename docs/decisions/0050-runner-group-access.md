@@ -80,6 +80,7 @@ Repository access で決まる。`pochi.yaml` の `runners[].group` を省くと
 - 警告が 1 つでもあれば警告 (見えた問題を先に知らせる)。警告が無く、読めない group があれば「調べられない」
 - トークンはエージェントと同じ `machineTokens` で作る。秘密鍵は所有者 (`_pochi`) しか使えない (`ghauth.LoadPrivateKey`) ので、
   管理者と root では「調べられない」になり、`sudo -u _pochi /usr/local/bin/pochi doctor` を案内する。エージェントは `_pochi` で動くので、1 日 1 回の検査で調べられる
+- 保守のために休止している間は、休止用の group の「選んだリポジトリが 0 件」を警告にしない。ほかの group は、いつもどおり調べる ([0060](0060-maintenance-drain.md))
 - 状態の配信に載るのは、これまでどおり警告の id (`runner-group-access`) だけ。group の名前も件数も載せない
 
 ## 検討した案

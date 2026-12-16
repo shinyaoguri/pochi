@@ -43,6 +43,7 @@ func newInstallFixture(t *testing.T) *installFixture {
 	layout.SecretsDir = filepath.Join(layout.DataDir, "secrets")
 	layout.ConfigDir = filepath.Join(layout.DataDir, "config")
 	layout.MachineFile = filepath.Join(layout.DataDir, "machine.json")
+	layout.MaintenanceFile = filepath.Join(layout.DataDir, "maintenance.json")
 	layout.LogDir = filepath.Join(root, "Logs", "pochi")
 	layout.LaunchDaemonsDir = filepath.Join(root, "LaunchDaemons")
 	// 表示専用ユーザーの LaunchAgent と表示アプリも、この Mac の本物を見ない

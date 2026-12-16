@@ -36,7 +36,7 @@ Mac ごとに次の 2 つを organization に用意します。
 2. 任意で、キャラクターを画面に出す表示アプリを入れる。同じ画面を別の端末のブラウザから見ることもできます (既定では見せません)
 
 手順は [導入・更新・取り除き](docs/guide/install.md)・[表示アプリ](docs/guide/display-app.md)・[別の端末からの閲覧](docs/guide/lan-view.md)・
-[設定の抜けの検査](docs/guide/doctor.md) にあります。ランナーをどのリポジトリに使わせるか (runner group) は [ランナーを使い始める](docs/guide/using-runners.md)。
+[設定の抜けの検査](docs/guide/doctor.md)・[保守の前の休止](docs/guide/maintenance.md) にあります。ランナーをどのリポジトリに使わせるか (runner group) は [ランナーを使い始める](docs/guide/using-runners.md)。
 
 ## ジョブを流す人
 
