@@ -2,6 +2,8 @@
 # 標準 renderer は npm の依存を持たない (docs/decisions/0008・0027)。npm の依存はサイトの中だけに置く (docs/decisions/0043)。
 version: 2
 updates:
+  # ワークフローの Action は `@<コミット SHA> # vX.Y.Z` で固定してあり、SHA とコメントを一緒に書き換える (docs/decisions/0054)。
+  # templates/config/ (設定リポジトリの雛形) は見ない
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
