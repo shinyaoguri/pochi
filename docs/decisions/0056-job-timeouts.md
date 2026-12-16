@@ -2,7 +2,7 @@
 
 ## 状態
 
-採用 (2026-12-16)。#276。**実 CI で上限に当てる試験はしていない** (「まだ確かめていないこと」)
+採用 (2026-12-16)。#276。実 CI で上限に当てたときの動きは「実 CI で上限に当てた結果」
 
 ## 文脈
 
@@ -100,8 +100,15 @@ sign の environment `release` に承認者を置いても、承認を待つ間�
 - `go test` に `-timeout` を付ける・外部コマンドに期限や再試行を足すときは、その期限より長いことを確かめる
 - 雛形の `validate.yml` の変更は template リポジトリ (pochi-config-template) へ写す。写すまで Freshness がずれを報告する。雛形から作った既存の設定リポジトリには入らない
 
-## まだ確かめていないこと
+## 実 CI で上限に当てた結果
 
-- 実 CI で上限に当たったときに、ログに上限を超えた旨が出て、取り消しと同じ扱いになるか。つまり `cancelled()` で動く段 (Release の publish の片付け) は動き、
-  `!cancelled()` の段 (`go-coverage` のレポート) は動かないか。`go-coverage` の上限を 2 回の期限より長くしたのは、このためでもある。
-  公開や署名の実処理を使った中断試験はしない。試すなら、止まるだけの段と `if: cancelled()` の段を持つ使い捨てのワークフローを、上限 1 分で動かして見る
+2026-12-16 に、止まるだけの段のあとに `if:` の違う段を並べ、後続のジョブを 2 つ付けた使い捨てのワークフローを、上限 1 分で 1 回動かした
+([run 49725402598](https://github.com/shinyaoguri/pochi/actions/runs/49725402598)。公開や署名の実処理は使っていない)。
+
+- 上限は取り消しと同じ扱いになる。ジョブも止まった段も cancelled で、注記に `The job has exceeded the maximum execution time of 1m0s` が出る。
+  止まった段のログは、止められるまでの出力が残る
+- 段のプロセスには、60 秒で SIGINT が届き、終わらなかったので 10 秒後に打ち切られた
+- 同じジョブの後続の段は、`cancelled()`・`failure() || cancelled()`・`always()` が動き、条件なし・`failure()`・`!cancelled()` は飛んだ。
+  つまり Release の publish の片付け (`failure() || cancelled()`) は動き、`go-coverage` のレポート (`!cancelled()`) は動かない
+- 後続のジョブは、`!cancelled()` でも `always()` でも動き、`needs.<ジョブ>.result` は `cancelled` だった (run の結論も cancelled になるが、後続のジョブの `cancelled()` は真にならない)。
+  つまり Freshness の `check` が上限で切られても `report` は動いて「結果を出せなかった」と書き、`app` が切られても `app-required` は動いて止める
