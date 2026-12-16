@@ -227,6 +227,8 @@ cd website && npm ci && npm test && npm run build && npm run check
   `install-actionlint.sh` は actionlint を公式リリースから取り、書いた SHA-256 と照合してから置く (CI の `lint`。版は人が上げる) ([0054](docs/decisions/0054-pin-workflow-dependencies.md))
 - `.github/workflows/` — Action は `uses: owner/repo@<40 桁の SHA> # vX.Y.Z` で固定する (Dependabot が SHA とコメントを書き換える。形が違うと `scripts/test/check-action-pins.test.mjs` が落ちる)。
   `templates/config/` の雛形は固定しない ([0054](docs/decisions/0054-pin-workflow-dependencies.md))
+- `.github/workflows/ci.yml` — Go のジョブは `setup-go` のキャッシュを切り、ビルドキャッシュをジョブごと・日ごとのキーで持つ (保存は main だけ。[0057](docs/decisions/0057-go-build-cache.md))。
+  `go test` には `-count=1` を付ける。Go のジョブを足したら同じ段を置く (`scripts/test/ci-go-cache.test.mjs` が確かめる)
 - `.github/workflows/release.yml` — 人が起こすリリース (既定は `dry_run`)。版の正本は git のタグで、リリースはリポジトリのファイルを変えない。
   タグを手で打たない。**人に頼まれずに起こさない**。`CHANGELOG.md` には書き足さない (変更履歴はリリースノート)
 - `.github/workflows/freshness.yml` — 週次のリンク切れ検知、`templates/config/` と template リポジトリのずれの検知 (`scripts/check-template-drift.sh`)、公式の macOS ランナーの道具の増減の検知 (`scripts/runner-image-tools.mjs`)。
