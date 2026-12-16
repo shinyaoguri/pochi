@@ -19,6 +19,8 @@ jobs:
     # 既定は GitHub ホストのランナー。枠が無いときだけ、変数 POCHI_VALIDATE_RUNS_ON (JSON の配列。
     # 例: ["self-hosted","macOS","ARM64"]) で切り替える。自分のランナーに向ける注意は README.md を参照
     runs-on: ${{ vars.POCHI_VALIDATE_RUNS_ON && fromJSON(vars.POCHI_VALIDATE_RUNS_ON) || 'ubuntu-latest' }}
+    # 自分のランナーに向けたときも、止まったまま占有し続けないように切る。pochi を入れて (go install) 検査するだけなので、10 分あれば足りる
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       # 使う Go の版 (go version の 1 行) は setup-go がログに出す。setup-go は GOTOOLCHAIN=local にするので、pochi もこの版で作られる

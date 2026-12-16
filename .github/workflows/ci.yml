@@ -24,6 +24,8 @@ concurrency:
 jobs:
   lint:
     runs-on: ubuntu-latest
+    # 実績の最大 15 秒 (P90 10 秒)。actionlint の取得 (curl) が止まったときもここで切る (根拠の表は docs/decisions/0056)
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: workflow の静的検査 (actionlint)
@@ -41,6 +43,8 @@ jobs:
   pr-policy:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    # 実績の最大 13 秒 (P90 9 秒)
+    timeout-minutes: 5
     env:
       PR_TITLE: ${{ github.event.pull_request.title }}
     steps:
@@ -52,6 +56,8 @@ jobs:
     # OS に依存しない部分はここで検査する。darwin 専用のファイル (cgo) はビルドされず、
     # internal/host はスタブ (ErrUnsupported) でテストされる (docs/decisions/0013)
     runs-on: ubuntu-latest
+    # go test の期限 (既定の 10 分) が止まったテストのダンプを出してから落ちるよう、それより長くする。実績の最大 68 秒 (P90 59 秒)
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -76,6 +82,8 @@ jobs:
     # darwin 専用の部分 (cgo で macOS の API を呼ぶ) を実機の macOS でビルド・テストする。
     # macOS のイメージは版を固定する (macos-latest は移行期に Xcode ごと入れ替わる)
     runs-on: macos-26
+    # go test の期限 (既定の 10 分) より長くする。実績の最大 198 秒 (P90 76 秒。macOS の VM の用意の 2 分ほどを含む)
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -97,6 +105,8 @@ jobs:
     # go-macos の通常のテストに任せる。競合を見つけると、テストは "race detected during execution of test" で落ち、
     # ログの "WARNING: DATA RACE" の下に、競合した読み書きのスタック (ファイルと行) が出る
     runs-on: ubuntu-latest
+    # go test の期限 (既定の 10 分) より長くする。実績の最大 89 秒 (P90 81 秒)
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -110,6 +120,8 @@ jobs:
     # 比較元は、PR なら base ブランチの先端 (PR を取り込んだ merge commit との差が、その PR の増減)、main への push なら 1 つ前の main。
     # 同じランナー・同じ Go で両方を測る。テストが落ちたときも、レポートを出したあとでジョブが落ちる (手元での測り方は CONTRIBUTING.md)
     runs-on: ubuntu-latest
+    # go test (期限は既定の 10 分) をこの変更と比較元で 2 回回すので、2 回とも期限まで止まってもレポートが出る長さにする。実績の最大 137 秒 (P90 98 秒)
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -186,6 +198,8 @@ jobs:
     # リリースのスクリプト (版の計算・ノート) を node --test で確かめる。
     # npm の依存は持たないので、install の段は無い (docs/decisions/0027・0031)
     runs-on: ubuntu-latest
+    # 実績の最大 20 秒 (P90 15 秒)
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -201,6 +215,8 @@ jobs:
     # PR では、チェックアウトした merge commit と 1 つ目の親 (base ブランチの先端) の差分を見る。main への push はいつも対象。
     # 差分を取れない・確かめられないときも対象にする (走らせて確かめる)。このジョブが落ちたら、app-required が止める
     runs-on: ubuntu-latest
+    # 数秒で終わる判定で、内側の期限は無い (docs/decisions/0056)
+    timeout-minutes: 5
     outputs:
       affected: ${{ steps.decide.outputs.affected }}
     steps:
@@ -227,6 +243,8 @@ jobs:
     needs: app-changes
     if: needs.app-changes.outputs.affected == 'true'
     runs-on: macos-26
+    # swift test は全体の期限を持たない。実績の最大 144 秒 (P90 102 秒。Swift はいつもキャッシュ無しでビルドする)
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: テスト
@@ -242,6 +260,8 @@ jobs:
     if: always()
     needs: [app-changes, app]
     runs-on: ubuntu-latest
+    # 数秒で終わる判定で、内側の期限は無い (docs/decisions/0056)
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: always()

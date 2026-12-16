@@ -35,6 +35,8 @@ jobs:
   plan:
     # 出してよいコミットかを確かめ、版とリリースノートを決める
     runs-on: ubuntu-latest
+    # 実績の最大 18 秒。人が起こすまれなワークフローなので、余裕を大きめに取る (根拠の表は docs/decisions/0056)
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read
@@ -87,6 +89,8 @@ jobs:
     # cgo と Swift を使うので、macOS の上でビルドする。イメージの版は ci.yml の go-macos・app と揃える
     needs: plan
     runs-on: macos-26
+    # 実績の最大 111 秒 (配布物を作るのが 68〜88 秒。キャッシュを使わないので、いつもキャッシュが空の値)
+    timeout-minutes: 15
     permissions:
       contents: read
     env:
@@ -117,6 +121,8 @@ jobs:
     if: ${{ !inputs.dry_run }}
     needs: build
     runs-on: ubuntu-latest
+    # 実績 8 秒 (1 回)。environment の承認を待つ間はジョブが始まっていないので数えない
+    timeout-minutes: 10
     environment: release
     permissions:
       contents: read
@@ -147,6 +153,9 @@ jobs:
     if: ${{ !inputs.dry_run }}
     needs: [plan, sign]
     runs-on: ubuntu-latest
+    # 実績の最大 29 秒。上限に当たると取り消しと同じ扱いになり、最後の段が下書きを消す。
+    # 中断のあとで何を確かめるかは CONTRIBUTING.md の「途中で止まったとき」
+    timeout-minutes: 10
     permissions:
       contents: write # 下書きの Release を作り、公開し、片付ける
       actions: read # 公開の直前に、このコミットの CI を確かめ直す
