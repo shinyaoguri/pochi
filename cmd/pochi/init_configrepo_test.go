@@ -33,6 +33,11 @@ type fakeAdmin struct {
 	file    []byte
 	fileErr error
 	putErr  error
+	// empty は、リポジトリにブランチが 1 つも無いか (template の複製に失敗して残ったものなど)。書き込むと false になる。
+	// emptyErr があれば Empty はそれを返す。waitErr は WaitBranch が返す誤り。
+	empty    bool
+	emptyErr error
+	waitErr  error
 	// puts は PutFile に渡された中身と sha。
 	puts    [][]byte
 	putSHAs []string
@@ -67,7 +72,12 @@ func (a *fakeAdmin) Create(_ context.Context, owner, name, template string) (con
 
 func (a *fakeAdmin) WaitBranch(_ context.Context, _, _, branch string) error {
 	a.log("WaitBranch %s", branch)
-	return nil
+	return a.waitErr
+}
+
+func (a *fakeAdmin) Empty(_ context.Context, owner, name string) (bool, error) {
+	a.log("Empty %s/%s", owner, name)
+	return a.empty, a.emptyErr
 }
 
 func (a *fakeAdmin) File(_ context.Context, _, _, branch, path string) (configrepo.File, error) {
@@ -89,6 +99,9 @@ func (a *fakeAdmin) PutFile(_ context.Context, _, _, branch, path string, conten
 	a.puts = append(a.puts, content)
 	a.putSHAs = append(a.putSHAs, sha)
 	a.file = content
+	if a.empty {
+		a.empty, a.fileErr = false, nil
+	}
 	return nil
 }
 
@@ -303,6 +316,86 @@ func TestInitAdminFailuresFallBack(t *testing.T) {
 			// 4 の段 (App から読めるかの確認) とランナーの導入まで進む
 			if code != exitOK || indexOf(*events, "createApp") < 0 || len(f.gh.added) == 0 {
 				t.Fatalf("終了コード %d・events %q・ランナー %d\n%s\n%s", code, *events, len(f.gh.added), out, errOut)
+			}
+		})
+	}
+}
+
+// template の複製に失敗すると、GitHub はリポジトリだけを残し、中身は空のままになる (#295)。
+// 作った直後でも、前の回に残ったものでも、このマシンの pochi.yaml を最初のコミットとして書く。
+func TestInitWritesConfigToEmptyRepo(t *testing.T) {
+	noBranch := fmt.Errorf("%w: main", configrepo.ErrNoBranch)
+	cases := map[string]struct {
+		setup   func(a *fakeAdmin)
+		created bool
+	}{
+		"作った直後に空のまま":  {func(a *fakeAdmin) { a.empty, a.fileErr, a.waitErr = true, noBranch, noBranch }, true},
+		"前の回の空が残っている": {func(a *fakeAdmin) { a.exists, a.empty, a.fileErr = true, true, noBranch }, false},
+		// 空のリポジトリへの応答が「ブランチが無い」と見分けられなくても、空だと確かめられれば書く
+		"読めない理由が別の誤り": {func(a *fakeAdmin) {
+			a.exists, a.empty, a.fileErr = true, true, errors.New("409 Git Repository is empty.")
+		}, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newInitFixture(t)
+			admin, events := withAdmin(f)
+			tc.setup(admin)
+			code, out, errOut := f.run("--org", "mylab")
+			if code != exitOK {
+				t.Fatalf("終了コード %d\n%s\n%s", code, out, errOut)
+			}
+			if got := indexOf(*events, "Create ") >= 0; got != tc.created {
+				t.Errorf("リポジトリを作った = %v, want %v", got, tc.created)
+			}
+			want, err := initialConfig(f.machine())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(admin.puts) != 1 || string(admin.puts[0]) != string(want) || admin.putSHAs[0] != "" {
+				t.Fatalf("書いた pochi.yaml = %q (sha %q), want 1 回で\n%s", admin.puts, admin.putSHAs, want)
+			}
+			if len(admin.added) != 1 {
+				t.Errorf("App のインストール先に足した回数 = %d, want 1", len(admin.added))
+			}
+			// 検査の CI が無いことを黙っていない
+			for _, s := range []string{"空だった", "templates/config"} {
+				if !strings.Contains(out, s) {
+					t.Errorf("出力に %q が無い:\n%s", s, out)
+				}
+			}
+			if got := strings.Contains(out, "複製"); got != tc.created {
+				t.Errorf("複製が終わらなかったことの表示 = %v, want %v:\n%s", got, tc.created, out)
+			}
+		})
+	}
+}
+
+// 中身のあるリポジトリと、空だと確かめられないリポジトリには書かない。
+func TestInitDoesNotWriteWhenRepoIsNotKnownEmpty(t *testing.T) {
+	noBranch := fmt.Errorf("%w: main", configrepo.ErrNoBranch)
+	cases := map[string]func(a *fakeAdmin){
+		"見るブランチだけが無い": func(a *fakeAdmin) { a.exists, a.fileErr = true, noBranch },
+		"空かを確かめられない":  func(a *fakeAdmin) { a.exists, a.fileErr, a.emptyErr = true, noBranch, errors.New("500 boom") },
+		"読めないが空ではない":  func(a *fakeAdmin) { a.exists, a.fileErr = true, errors.New("500 boom") },
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newInitFixture(t)
+			admin, events := withAdmin(f)
+			setup(admin)
+			code, out, errOut := f.run("--org", "mylab")
+			if code != exitOK {
+				t.Fatalf("終了コード %d\n%s\n%s", code, out, errOut)
+			}
+			if indexOf(*events, "Empty ") < 0 {
+				t.Errorf("空かを確かめていない: %q", *events)
+			}
+			if len(admin.puts) != 0 {
+				t.Errorf("pochi.yaml を書いた: %q", admin.puts)
+			}
+			if !strings.Contains(out, "4 の段で、置く内容を表示します") {
+				t.Errorf("手で置く案内が無い:\n%s", out)
 			}
 		})
 	}

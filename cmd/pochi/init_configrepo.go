@@ -22,6 +22,7 @@ type adminRepos interface {
 	Repo(ctx context.Context, owner, name string) (configrepo.Repo, error)
 	Create(ctx context.Context, owner, name, template string) (configrepo.Repo, error)
 	WaitBranch(ctx context.Context, owner, name, branch string) error
+	Empty(ctx context.Context, owner, name string) (bool, error)
 	File(ctx context.Context, owner, name, branch, path string) (configrepo.File, error)
 	PutFile(ctx context.Context, owner, name, branch, path string, content []byte, sha, message string) error
 	Installation(ctx context.Context, org string, appID int64) (configrepo.Installation, error)
@@ -90,9 +91,12 @@ func (c *initCmd) prepareConfigRepo(ctx context.Context) (a *adminStage, code in
 			from = c.o.template + " から"
 		}
 		fmt.Fprintf(c.stdout, "設定リポジトリ %s/%s (private) を、%s作りました\n", repo.Owner, repo.Name, from)
-		// template からの作成は非同期で終わる。ブランチが無いままなら、pochi.yaml を書く手前で分かる
+		// template からの作成は非同期で終わり、複製に失敗しても作成の応答は成功のまま、空のリポジトリが残る (#295)。
+		// App のインストール先には空でも選べるので、止めずに進む。空のままなら、App ID が決まったあとで writeConfig が書く
 		if err := a.repos.WaitBranch(ctx, repo.Owner, repo.Name, repo.Branch); err != nil {
-			fmt.Fprintf(c.stdout, "ブランチ %s ができたことを確かめられません (%v)\n", repo.Branch, err)
+			fmt.Fprintf(c.stdout, `ブランチ %s ができたことを確かめられません (%v)。
+  中身の複製が終わっていないか、失敗しています。リポジトリは消さずに進んでください。空のままなら、App を用意したあとで pochi.yaml を書きます
+`, repo.Branch, err)
 		}
 	default:
 		return a.giveUp("設定リポジトリを確かめられませんでした", err), exitOK, true
@@ -160,19 +164,31 @@ func (a *adminStage) finish(ctx context.Context) {
 
 // writeConfig は、このマシンの pochi.yaml を設定リポジトリに書く。既にこのマシンのものなら書かない (コミットを増やさない)。
 // template の仮の値のままなら、その値だけを書き換える。別のマシンのもの・読めない中身なら、何も変えない。
+// リポジトリが空なら (template の複製に失敗して残ったもの。#295)、最初のコミットとして置く。
 func (a *adminStage) writeConfig(ctx context.Context) {
 	c, m := a.c, a.c.saved
 	repo := m.ConfigRepo
 	file, err := a.repos.File(ctx, repo.Owner, repo.Name, repo.Branch, config.FileName)
+	empty := false
+	if err != nil && !errors.Is(err, configrepo.ErrNotFound) {
+		// 空のリポジトリだと確かめられたときだけ書く。中身のあるリポジトリに、ブランチを増やすことはしない
+		if ok, eerr := a.repos.Empty(ctx, repo.Owner, repo.Name); eerr == nil {
+			empty = ok
+		}
+	}
 	var content []byte
 	var sha, done string
 	switch {
-	case errors.Is(err, configrepo.ErrNotFound):
+	case empty || errors.Is(err, configrepo.ErrNotFound):
 		if content, err = initialConfig(m); err != nil {
 			fmt.Fprintf(c.stdout, "pochi.yaml の雛形を作れません (%v)\n", err)
 			return
 		}
 		done = fmt.Sprintf("設定リポジトリに pochi.yaml を置きました (マシン ID %s・App ID %d・%s のランナー 1 つ)", m.ID, m.AppID, m.Org)
+		if empty {
+			done += "。\n  リポジトリが空だったので、README と、設定を検査する CI (pochi validate) は入っていません。" +
+				"要るなら https://github.com/shinyaoguri/pochi/tree/main/templates/config から写してください"
+		}
 	case errors.Is(err, configrepo.ErrNoBranch):
 		fmt.Fprintf(c.stdout, "設定リポジトリにブランチ %s が無いので、pochi.yaml を書きません。4 の段で、置く内容を表示します\n", repo.Branch)
 		return
