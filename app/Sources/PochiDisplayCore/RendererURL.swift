@@ -38,7 +38,7 @@ public enum RendererURL {
         return Resolved(url: base, problems: problems)
     }
 
-    private static func webURL(_ text: String) -> URL? {
+    static func webURL(_ text: String) -> URL? {
         guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
             let host = url.host(), !host.isEmpty
         else { return nil }

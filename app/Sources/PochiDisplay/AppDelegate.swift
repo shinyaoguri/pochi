@@ -15,6 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var fullscreen = FullscreenController(settings: settings, mode: mode)
     private let maintenance = Maintenance()
     private var statusItem: NSStatusItem?
+    private var runners: RunnerMenu = .checking
+    private var runnerTask: Task<Void, Never>?
     /// ログアウト・再起動・電源断の途中か、保守でログアウトを頼んだあと。キオスクでも終了を通す
     private var sessionEnding = false
 
@@ -30,11 +32,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         fullscreen.onEscape = { [weak self] in self?.fullscreen.stop(reason: "Esc") }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "pawprint.fill", accessibilityDescription: "pochi")
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
         statusItem = item
+        watchRunners()
 
         if settings.startsFullscreenOnLaunch { fullscreen.start(reason: "起動") }
     }
@@ -52,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        runnerTask?.cancel()
         fullscreen.stop(reason: "アプリの終了")
     }
 
@@ -96,9 +99,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - メニュー
 
+    /// 全画面を閉じると WebView は破棄されるので、通常起動の間は独立して読む。
+    private func watchRunners() {
+        showRunners(settings.mock == nil ? .checking : .mock)
+        guard settings.mock == nil else { return }
+        let url = RunnerMenu.endpoint(settings.agentURL)
+        runnerTask = Task { [weak self] in
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForResource = 3
+            let session = URLSession(configuration: config)
+            defer { session.invalidateAndCancel() }
+            while !Task.isCancelled {
+                let menu = await RunnerMenu.read(from: url) { try await session.data(for: $0) }
+                guard !Task.isCancelled, let self else { return }
+                if menu != runners { showRunners(menu) }
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+
+    private func showRunners(_ menu: RunnerMenu) {
+        runners = menu
+        let button = statusItem?.button
+        button?.image = menu.icon.image
+        let label = "pochi　\(menu.summary)"
+        button?.toolTip = label
+        button?.setAccessibilityLabel(label)
+    }
+
     /// 開くたびに作り直す。ディスプレイの増減と、システム設定で変えられたログイン項目を映すため。
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        menu.addItem(NSMenuItem(title: runners.summary, action: nil, keyEquivalent: ""))
+        for row in runners.rows {
+            menu.addItem(NSMenuItem(title: row, action: nil, keyEquivalent: ""))
+        }
+        menu.addItem(.separator())
         menu.addItem(
             item(fullscreen.isOn ? "全画面表示を終了 (Esc)" : "全画面表示を開始", #selector(toggleFullscreen)))
         menu.addItem(.separator())
