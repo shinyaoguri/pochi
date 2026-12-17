@@ -25,7 +25,7 @@ import (
 const (
 	// updateTick は、要求するかを決め直す間隔。
 	updateTick = time.Minute
-	// updateLatestEvery は、latest のときに GitHub Releases の最新を調べ直す間隔。
+	// updateLatestEvery は、latest の定期照会の間隔。更新を要求する周期にも照会する。
 	// updateLatestRetry は、調べられなかったときに調べ直すまでの長さ。
 	updateLatestEvery = 6 * time.Hour
 	updateLatestRetry = 30 * time.Minute
@@ -157,20 +157,7 @@ func (u *selfUpdater) tick(ctx context.Context) {
 	if v, ok := want.Pinned(); ok {
 		in.Mode, in.Pinned = selfupdate.ModePinned, v
 	} else if want.Latest() {
-		in.Mode = selfupdate.ModeLatest
-		if !now.Before(u.latestNext) {
-			v, err := u.deps.latest(ctx)
-			if ctx.Err() != nil {
-				return
-			}
-			u.latestProblems.report(err)
-			if err == nil {
-				u.latest, u.latestNext = v, now.Add(updateLatestEvery)
-			} else {
-				u.latestNext = now.Add(updateLatestRetry)
-			}
-		}
-		in.Latest = u.latest
+		in.Mode, in.Latest = selfupdate.ModeLatest, u.latest
 	}
 	in.Busy = u.busy()
 
@@ -180,7 +167,25 @@ func (u *selfUpdater) tick(ctx context.Context) {
 	in.Result, in.Request = res, req
 
 	d := selfupdate.Decide(in)
-	if (resErr != nil || reqErr != nil) && in.Mode != selfupdate.ModeManual {
+	filesOK := resErr == nil && reqErr == nil
+	// 待っている間に latest から外れた版を要求しない。定期照会と再要求が重なっても照会は 1 回。
+	ready := d.Request && filesOK && !now.Before(u.requestRetry)
+	if in.Mode == selfupdate.ModeLatest && (ready || !now.Before(u.latestNext)) {
+		v, err := u.deps.latest(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		u.latestProblems.report(err)
+		if err == nil {
+			u.latest, u.latestNext = v, now.Add(updateLatestEvery)
+		} else {
+			// 古い候補を捨て、照会が回復するまでは要求も再照会の前倒しもしない。
+			u.latest, u.latestNext = "", now.Add(updateLatestRetry)
+		}
+		in.Latest = u.latest
+		d = selfupdate.Decide(in)
+	}
+	if !filesOK && in.Mode != selfupdate.ModeManual {
 		// 前の結果が分からないまま要求すると、やり直さない失敗を繰り返しかねない
 		d = selfupdate.Decision{Target: d.Target, Status: selfupdate.StatusUnknown, Why: "更新の結果を読めない"}
 	}

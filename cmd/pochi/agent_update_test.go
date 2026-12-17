@@ -188,6 +188,8 @@ func TestSelfUpdaterLatest(t *testing.T) {
 		t.Errorf("調べた回数 %d、要求 %q", f.latests, f.requests)
 	}
 
+	// 同じ版を再要求しない間は、次の定期照会まで待つ。
+	f.result = &selfupdate.Result{Target: "0.4.0", Outcome: selfupdate.Failed, Reason: selfupdate.ReasonBroken, FinishedAt: f.now}
 	f.latest = "0.5.0"
 	f.now = f.now.Add(updateLatestEvery - time.Minute)
 	f.tick()
@@ -198,6 +200,65 @@ func TestSelfUpdaterLatest(t *testing.T) {
 	f.tick()
 	if f.latests != 3 || f.requests[len(f.requests)-1] != "/usr/local/bin/pochi 0.5.0" {
 		t.Errorf("6 時間後に調べ直さない (%d 回、要求 %q)", f.latests, f.requests)
+	}
+}
+
+func TestSelfUpdaterRechecksLatestAfterBusy(t *testing.T) {
+	for _, tc := range []struct {
+		latest string
+		status protocol.UpdateStatus
+		want   []string
+	}{
+		{"0.3.0", protocol.UpdateIdle, nil},
+		{"0.2.9", protocol.UpdateIdle, nil},
+		{"0.4.0", protocol.UpdateApplying, []string{"/usr/local/bin/pochi 0.4.0"}},
+		{"0.5.0", protocol.UpdateApplying, []string{"/usr/local/bin/pochi 0.5.0"}},
+	} {
+		t.Run(tc.latest, func(t *testing.T) {
+			f := newUpdaterFixture(t, config.UpdateLatest)
+			f.busy = true
+			f.wantUpdate(f.tick(), protocol.UpdateLatest, "0.4.0", protocol.UpdateApplying)
+			f.result = &selfupdate.Result{Target: "0.4.0", Outcome: selfupdate.Deferred, Reason: selfupdate.ReasonBusy, FinishedAt: f.now}
+			f.latest = tc.latest
+			f.now = f.now.Add(selfupdate.BusyRetry)
+			f.wantUpdate(f.tick(), protocol.UpdateLatest, "0.4.0", protocol.UpdateWaiting)
+			if f.latests != 1 || len(f.requests) != 1 {
+				t.Fatalf("空く前に再照会か再要求をした: 照会 %d 回、要求 %q", f.latests, f.requests)
+			}
+
+			f.busy = false
+			f.now = f.now.Add(time.Minute)
+			f.wantUpdate(f.tick(), protocol.UpdateLatest, tc.latest, tc.status)
+			if f.latests != 2 || !slices.Equal(f.requests[1:], tc.want) {
+				t.Errorf("照会 %d 回、再要求 %q、want 2 回、%q", f.latests, f.requests[1:], tc.want)
+			}
+		})
+	}
+}
+
+func TestSelfUpdaterLatestRetryAfterLookupFailure(t *testing.T) {
+	f := newUpdaterFixture(t, config.UpdateLatest)
+	f.tick()
+	f.result = &selfupdate.Result{Target: "0.4.0", Outcome: selfupdate.Failed, Reason: selfupdate.ReasonUnavailable, Attempts: 1, FinishedAt: f.now}
+	f.latestErr = errors.New("届かない")
+	f.now = f.now.Add(selfupdate.BackoffBase - time.Minute)
+	f.wantUpdate(f.tick(), protocol.UpdateLatest, "0.4.0", protocol.UpdateWaiting)
+	if f.latests != 1 {
+		t.Fatalf("待ち時間のうちに再照会した (%d 回)", f.latests)
+	}
+	f.now = f.now.Add(time.Minute)
+	f.wantUpdate(f.tick(), protocol.UpdateLatest, "", protocol.UpdateUnknown)
+	f.latestErr = nil
+	f.latest = "0.5.0"
+	f.now = f.now.Add(updateLatestRetry - time.Minute)
+	f.wantUpdate(f.tick(), protocol.UpdateLatest, "", protocol.UpdateUnknown)
+	if f.latests != 2 || len(f.requests) != 1 {
+		t.Fatalf("照会失敗後の待ち時間: 照会 %d 回、要求 %q", f.latests, f.requests)
+	}
+	f.now = f.now.Add(time.Minute)
+	f.wantUpdate(f.tick(), protocol.UpdateLatest, "0.5.0", protocol.UpdateApplying)
+	if f.latests != 3 || !slices.Equal(f.requests[1:], []string{"/usr/local/bin/pochi 0.5.0"}) {
+		t.Errorf("回復後: 照会 %d 回、要求 %q", f.latests, f.requests)
 	}
 }
 
@@ -217,8 +278,8 @@ func TestSelfUpdaterRequestFailure(t *testing.T) {
 	f.requestErr = nil
 	f.now = f.now.Add(time.Minute)
 	f.wantUpdate(f.tick(), protocol.UpdatePinned, "0.3.1", protocol.UpdateApplying)
-	if len(f.requests) != 2 {
-		t.Errorf("30 分たっても要求し直さない: %q", f.requests)
+	if f.latests != 0 || !slices.Equal(f.requests, []string{"/usr/local/bin/pochi 0.3.1", "/usr/local/bin/pochi 0.3.1"}) {
+		t.Errorf("版固定での再要求: 照会 %d 回、要求 %q", f.latests, f.requests)
 	}
 }
 
