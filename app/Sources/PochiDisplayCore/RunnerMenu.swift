@@ -6,12 +6,28 @@ public struct RunnerMenu: Equatable, Sendable {
     public enum Icon: Sendable { case idle, busy, partial, offline, unknown }
 
     public let icon: Icon
-    public let summary: String
-    public let rows: [String]
+    public let heading: String
+    public let rows: [Row]
+    public let details: [Detail]
 
-    public static let checking = RunnerMenu(icon: .unknown, summary: "ランナーを確認中…", rows: [])
-    public static let unavailable = RunnerMenu(icon: .unknown, summary: "エージェントから状態を取得できません", rows: [])
-    public static let mock = RunnerMenu(icon: .unknown, summary: "モック表示中（ランナーの確認は停止中）", rows: [])
+    public struct Detail: Equatable, Sendable {
+        public let icon: Icon
+        public let text: String
+    }
+
+    public struct Row: Equatable, Sendable {
+        public let name: String
+        public let status: Detail
+        public var title: String { "\(name)　\(status.text)" }
+    }
+
+    public var summary: String {
+        details.isEmpty ? heading : heading + "  ·  " + details.map(\.text).joined(separator: "  ")
+    }
+
+    public static let checking = RunnerMenu(icon: .unknown, heading: "ランナーを確認中…", rows: [], details: [])
+    public static let unavailable = RunnerMenu(icon: .unknown, heading: "エージェントから状態を取得できません", rows: [], details: [])
+    public static let mock = RunnerMenu(icon: .unknown, heading: "モック表示中（ランナーの確認は停止中）", rows: [], details: [])
 
     private struct Snapshot: Decodable {
         struct Runner: Decodable {
@@ -25,6 +41,15 @@ public struct RunnerMenu: Equatable, Sendable {
 
     private enum Status: String, CaseIterable {
         case busy, idle, offline, unknown
+
+        var icon: Icon {
+            switch self {
+            case .busy: .busy
+            case .idle: .idle
+            case .offline: .offline
+            case .unknown: .unknown
+            }
+        }
 
         var label: String {
             switch self {
@@ -45,15 +70,14 @@ public struct RunnerMenu: Equatable, Sendable {
         let rows = snapshot.runners.map { runner in
             let status = Status(rawValue: runner.status) ?? .unknown
             counts[status, default: 0] += 1
-            return "\(runner.name)　\(status.label)"
+            return Row(name: runner.name, status: Detail(icon: status.icon, text: status.label))
         }
-        guard !rows.isEmpty else { return Self(icon: .unknown, summary: "ランナー 0 台", rows: []) }
 
         let icon: Icon
         // ほかの枠のジョブが動いていても、未接続・未確認を隠さない。
         if let offline = counts[.offline] {
             icon = offline == rows.count ? .offline : .partial
-        } else if counts[.unknown] != nil {
+        } else if rows.isEmpty || counts[.unknown] != nil {
             icon = .unknown
         } else if counts[.busy] != nil {
             icon = .busy
@@ -61,10 +85,9 @@ public struct RunnerMenu: Equatable, Sendable {
             icon = .idle
         }
         let details = Status.allCases.compactMap { status in
-            counts[status].map { "\(status.label) \($0)" }
+            counts[status].map { Detail(icon: status.icon, text: "\(status.label) \($0)") }
         }
-        let summary = "ランナー \(rows.count) 台  ·  " + details.joined(separator: "  ")
-        return Self(icon: icon, summary: summary, rows: rows)
+        return Self(icon: icon, heading: "ランナー \(rows.count) 台", rows: rows, details: details)
     }
 
     /// renderer と同じ基準 URL から v1/state を解決する。

@@ -130,10 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 開くたびに作り直す。ディスプレイの増減と、システム設定で変えられたログイン項目を映すため。
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        menu.addItem(NSMenuItem(title: runners.summary, action: nil, keyEquivalent: ""))
-        for row in runners.rows {
-            menu.addItem(NSMenuItem(title: row, action: nil, keyEquivalent: ""))
-        }
+        runners.addItems(to: menu)
         menu.addItem(.separator())
         menu.addItem(
             item(fullscreen.isOn ? "全画面表示を終了 (Esc)" : "全画面表示を開始", #selector(toggleFullscreen)))
