@@ -116,3 +116,22 @@ export function checkDemo(html) {
   }
   return [];
 }
+
+// 新しいガイドも、自動生成された目次から開けて、デモとガイドの入口に戻れること。
+export function checkNavigation(pages, base) {
+  const errors = [];
+  const start = "start/index.html";
+  const demo = "demo/index.html";
+  const guides = [...pages.keys()].filter((file) => file.startsWith("guide/") && file.endsWith("/index.html"));
+  for (const file of ["index.html", demo, start, ...guides]) {
+    const html = pages.get(file) ?? "";
+    const links = new Set(collectRefs(html));
+    for (const dest of [start, demo, ...(file === start ? guides : [])]) {
+      if (dest !== file && !links.has(pageURL(dest, base))) errors.push(`${file}: ${dest} への入口が無い`);
+    }
+    if ((file === start || guides.includes(file)) && !/<site-search\b/.test(html)) {
+      errors.push(`${file}: ガイドの検索が無い`);
+    }
+  }
+  return errors;
+}

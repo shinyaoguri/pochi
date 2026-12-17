@@ -1,0 +1,78 @@
+---
+import { BASE, REPO_URL } from "../lib/site";
+import "../styles/brand.css";
+
+const path = Astro.url.pathname.slice(BASE.length);
+const guide = path.startsWith("guide/") || path === "start/";
+---
+
+<header class="site-header">
+  <a class="logo" href={BASE}>
+    <svg viewBox="0 0 20 18" fill="currentColor" aria-hidden="true">
+      <path d="M5 0h4v5H5zm6 0h4v5h-4zM0 5h4v5H0zm16 0h4v5h-4zM7 7h6v2h2v2h2v5h-2v1h-3v-1H8v1H5v-1H3v-5h2V9h2z" />
+    </svg>
+    pochi
+  </a>
+  <nav aria-label="サイト内のページ">
+    <a href={BASE + "demo/"} aria-current={path === "demo/" ? "page" : undefined}>
+      デモ
+    </a>
+    <a href={BASE + "start/"} aria-current={guide ? "location" : undefined}>
+      ガイド
+    </a>
+    <a href={REPO_URL}>GitHub ↗</a>
+  </nav>
+</header>
+
+<style>
+  .site-header,
+  nav,
+  a {
+    display: flex;
+    align-items: center;
+  }
+  .site-header {
+    max-width: 78rem;
+    margin-inline: auto;
+    height: clamp(60px, 7.3vw, 85px);
+    padding-inline: var(--pad);
+    border-bottom: 1px solid var(--line);
+    justify-content: space-between;
+    font-family: var(--site-font);
+    color: var(--ink);
+  }
+  a {
+    gap: 8px;
+    min-height: 44px;
+    color: inherit;
+    text-decoration: none;
+  }
+  a:hover {
+    color: var(--orange);
+  }
+  .logo {
+    font:
+      800 clamp(26px, 3.1vw, 38px)/1 ui-rounded,
+      "Avenir Next",
+      sans-serif;
+    letter-spacing: -0.025em;
+  }
+  .logo svg {
+    width: 0.96em;
+    transform: rotate(-13deg);
+    color: var(--orange);
+  }
+  nav {
+    height: 100%;
+    gap: min(3.4vw, 2.65rem);
+    font-size: clamp(12px, 1.42vw, 16px);
+    font-weight: 650;
+  }
+  nav a {
+    height: 100%;
+  }
+  [aria-current] {
+    color: var(--orange);
+    box-shadow: inset 0 -3px;
+  }
+</style>

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkDemo, checkLinks, checkRelease, collectRefs, pageURL } from "../lib/check.mjs";
+import { checkDemo, checkLinks, checkNavigation, checkRelease, collectRefs, pageURL } from "../lib/check.mjs";
 import { DEMO_CSP, injectCSP } from "../lib/demo.mjs";
 
 const GH = "https://github.com/shinyaoguri/pochi";
@@ -85,4 +85,22 @@ test("CSP が無い・外へ通信できるデモを落とす", () => {
   assert.match(checkDemo(loose)[0], /connect-src/);
   const none = `<meta http-equiv="Content-Security-Policy" content="img-src 'self'">`;
   assert.match(checkDemo(none)[0], /connect-src/, "connect-src も default-src も無ければどこへでも通信できる");
+});
+
+test("デモと公開ガイドの間を行き来でき、検索は全ガイドにある", () => {
+  const pages = new Map([
+    ["index.html", '<a href="/pochi/demo/">デモ</a><a href="/pochi/start/">ガイド</a>'],
+    ["demo/index.html", '<a href="/pochi/start/">ガイド</a>'],
+    ["start/index.html", '<site-search></site-search><a href="/pochi/demo/">デモ</a><a href="/pochi/guide/new/">新しい手順</a>'],
+    ["guide/new/index.html", '<site-search class="search"></site-search><a href="/pochi/demo/">デモ</a><a href="/pochi/start/">ガイド</a>'],
+  ]);
+  assert.deepEqual(checkNavigation(pages, base), []);
+  // 存在するリンクだけを検査する checkLinks では、入口が消えたことを検出できない。
+  pages.set("start/index.html", '<site-search></site-search><a href="/pochi/demo/">デモ</a>');
+  pages.set("guide/new/index.html", '<a href="/pochi/start/">ガイド</a>');
+  const issues = checkNavigation(pages, base);
+  assert.equal(issues.length, 3);
+  assert.match(issues.join(" "), /start.*guide\/new/);
+  assert.match(issues.join(" "), /guide\/new.*demo/);
+  assert.match(issues.join(" "), /guide\/new.*検索/);
 });

@@ -1,5 +1,6 @@
 ---
-import { BASE, release, REPO_URL, RELEASE_URL, guideURL } from "../lib/site";
+import { BASE, release, RELEASE_URL, guideURL } from "../lib/site";
+import SiteHeader from "../components/SiteHeader.astro";
 import Hero from "../components/home/Hero.astro";
 import Pricing from "../components/home/Pricing.astro";
 import Architecture from "../components/home/Architecture.astro";
@@ -19,24 +20,21 @@ import "../styles/home.css";
     />
     <link rel="icon" href={BASE + "favicon.svg"} type="image/svg+xml" />
     <link rel="canonical" href={new URL(BASE, Astro.site)} />
+    <script is:inline>
+      // ガイドで明示的に選んだテーマを引き継ぐ。自動なら CSS で端末の設定に従う。
+      try {
+        const theme = localStorage.getItem("starlight-theme");
+        if (theme === "light" || theme === "dark") document.documentElement.style.colorScheme = theme;
+      } catch {
+        // ストレージを利用できない場合も自動にする。
+      }
+    </script>
   </head>
   <body>
     <a class="skip" href="#main">
       本文へ移動
     </a>
-    <header>
-      <a class="logo" href={BASE}>
-        <svg viewBox="0 0 20 18" fill="currentColor" aria-hidden="true">
-          <path d="M5 0h4v5H5zm6 0h4v5h-4zM0 5h4v5H0zm16 0h4v5h-4zM7 7h6v2h2v2h2v5h-2v1h-3v-1H8v1H5v-1H3v-5h2V9h2z" />
-        </svg>
-        pochi
-      </a>
-      <nav>
-        <a href={BASE + "demo/"}>デモ</a>
-        <a href={BASE + "start/"}>ガイド</a>
-        <a href={REPO_URL}>GitHub ↗</a>
-      </nav>
-    </header>
+    <SiteHeader />
     <main id="main" data-pagefind-body>
       <Hero />
       <div class="tech">

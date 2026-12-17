@@ -1,0 +1,49 @@
+---
+import Search from "@astrojs/starlight/components/Search.astro";
+import ThemeSelect from "@astrojs/starlight/components/ThemeSelect.astro";
+import TableOfContents from "@astrojs/starlight/components/TableOfContents.astro";
+import { RELEASE_URL, release } from "../lib/site";
+
+const { hasSidebar, toc } = Astro.locals.starlightRoute;
+---
+
+<slot name="header" />
+<div class:list={["site-frame", { "with-guide": hasSidebar }]}>
+  {hasSidebar && (
+    <aside class="guide-sidebar print:hidden" aria-label="ガイドのナビゲーション">
+      <div class="guide-meta">
+        <strong>ガイド</strong>
+        <a href={RELEASE_URL}>{release.tag} ↗</a>
+      </div>
+      <Search />
+      <details class="guide-menu" open>
+        <summary>ガイド一覧</summary>
+        <nav aria-label="ガイド一覧" id="starlight__sidebar">
+          <slot name="sidebar" />
+        </nav>
+      </details>
+      {toc && (
+        <details class="page-menu">
+          <summary>このページの目次</summary>
+          <TableOfContents />
+        </details>
+      )}
+      <div class="sl-hidden md:sl-block">
+        <ThemeSelect />
+      </div>
+    </aside>
+  )}
+  <slot />
+</div>
+
+<script>
+  const menu = document.querySelector<HTMLDetailsElement>(".guide-menu");
+  if (menu) {
+    const desktop = matchMedia("(min-width: 50rem)");
+    const adapt = () => {
+      menu.open = desktop.matches;
+    };
+    adapt();
+    desktop.addEventListener("change", adapt);
+  }
+</script>
