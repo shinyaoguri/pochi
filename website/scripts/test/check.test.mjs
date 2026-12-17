@@ -66,7 +66,7 @@ test("版の食い違い・リリースに無い配布物・「最新」や main
   assert.match(errors.join("\n"), /リリースに無い配布物を案内している: pochi-macos-arm64\.tar\.gz/);
 });
 
-test("配布物の URL が 1 つも無ければ落とす (ガイドを取り込めていない)", () => {
+test("配布物の URL が 1 つも無ければ落とす", () => {
   assert.match(checkRelease({ pages: new Map([["index.html", "<p></p>"]]), ...latest })[0], /1 つも無い/);
 });
 
@@ -87,20 +87,24 @@ test("CSP が無い・外へ通信できるデモを落とす", () => {
   assert.match(checkDemo(none)[0], /connect-src/, "connect-src も default-src も無ければどこへでも通信できる");
 });
 
-test("デモと公開ガイドの間を行き来でき、検索は全ガイドにある", () => {
+test("トップのデモ・導入・公開版ガイドと旧 URL の転送先を確かめる", () => {
+  const release = { tag: "v1.0.0", guides: ["install"] };
+  const docs = GH + "/tree/v1.0.0/docs/guide";
+  const install = GH + "/blob/v1.0.0/docs/guide/install.md";
+  const home = `<a href="#demo"></a><a href="#install"></a><a href="${docs}"></a><a href="${install}"></a>
+    <iframe src="/pochi/renderer/index.html?mock=working"></iframe>`;
+  const redirect = (to) => `<meta http-equiv="refresh" content="0;url=${to}"><a href="${to}">移動</a>`;
   const pages = new Map([
-    ["index.html", '<a href="/pochi/demo/">デモ</a><a href="/pochi/start/">ガイド</a>'],
-    ["demo/index.html", '<a href="/pochi/start/">ガイド</a>'],
-    ["start/index.html", '<site-search></site-search><a href="/pochi/demo/">デモ</a><a href="/pochi/guide/new/">新しい手順</a>'],
-    ["guide/new/index.html", '<site-search class="search"></site-search><a href="/pochi/demo/">デモ</a><a href="/pochi/start/">ガイド</a>'],
+    ["index.html", home],
+    ["demo/index.html", redirect(base + "#demo")],
+    ["start/index.html", redirect(base + "#install")],
+    ["guide/install/index.html", redirect(install)],
   ]);
-  assert.deepEqual(checkNavigation(pages, base), []);
-  // 存在するリンクだけを検査する checkLinks では、入口が消えたことを検出できない。
-  pages.set("start/index.html", '<site-search></site-search><a href="/pochi/demo/">デモ</a>');
-  pages.set("guide/new/index.html", '<a href="/pochi/start/">ガイド</a>');
-  const issues = checkNavigation(pages, base);
-  assert.equal(issues.length, 3);
-  assert.match(issues.join(" "), /start.*guide\/new/);
-  assert.match(issues.join(" "), /guide\/new.*demo/);
-  assert.match(issues.join(" "), /guide\/new.*検索/);
+  assert.deepEqual(checkNavigation(pages, base, release), []);
+  pages.delete("demo/index.html");
+  pages.set("start/index.html", redirect(base + "#demo"));
+  pages.set("index.html", home.replace("iframe", "img") + `<a href="${install.replace("install.md", "absent.md")}"></a>
+    <a href="${install.replace("v1.0.0", "main")}"></a><a href="/pochi/start/"></a>`);
+  const errors = checkNavigation(pages, base, release).join("\n");
+  for (const term of ["demo/index", "start/index", "iframe", "absent.md", "main", "/pochi/start/"]) assert.ok(errors.includes(term), term);
 });

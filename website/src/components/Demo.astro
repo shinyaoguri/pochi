@@ -1,6 +1,6 @@
 ---
 // 標準 renderer のモックを使う。リンク先を名前付き iframe にし、JS が無くても切り替えられるようにする。
-import { BASE } from "../lib/site";
+import { BASE, guideURL } from "../lib/site";
 import Shiba from "./home/Shiba.astro";
 
 const src = (name: string) => BASE + "renderer/index.html?mock=" + name;
@@ -52,55 +52,59 @@ const scenes = [
 const initial = scenes.find((s) => s.name === "working")!;
 ---
 
-<div class="demo not-content">
-  <div class="screen">
-    <iframe
-      name="pochi-demo"
-      src={src(initial.name)}
-      title="表示アプリのデモ（サンプルデータ）"
-      referrerpolicy="no-referrer"
-    ></iframe>
-    <div class="poster" hidden>
-      <Shiba />
-    </div>
-    <button type="button" hidden>
-      停止
-    </button>
-  </div>
-  <nav aria-label="デモの場面">
-    <strong>場面を選ぶ</strong>
-    {scenes.map((s) => (
-      <a
-        href={src(s.name)}
-        target="pochi-demo"
-        aria-current={s === initial ? "true" : undefined}
-        data-label={s.label}
-        data-note={s.note}
-      >
-        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-          <path d={s.icon} />
-        </svg>
-        <span>
-          {s.label}
-          <small>{s.hint}</small>
-        </span>
-      </a>
-    ))}
-  </nav>
-  <p class="caption" aria-live="polite" aria-atomic="true" hidden>
-    <strong>{initial.label}</strong>
-    <span>{initial.note}</span>
+<section id="demo" aria-labelledby="demo-title">
+  <div class="eyebrow">表示アプリのデモ</div>
+  <h2 id="demo-title">ビルドの様子を、ぽちの動きで。</h2>
+  <p>
+    ジョブの開始と終了を知らせる GitHub Actions の job hooks と、Mac の CPU・メモリ使用率に合わせて、
+    ぽちの動きが変わります。場面を選んで、実際の表示アプリの画面を試せます。
   </p>
-</div>
-<div class="follow not-content">
-  <div>
-    <strong>自分の Mac にも、ぽちを。</strong>
-    <p>デモはサンプルデータで動きます。GitHub API やお使いの Mac のエージェントには接続しません。</p>
+  <div class="demo">
+    <div class="screen">
+      <iframe
+        name="pochi-demo"
+        loading="lazy"
+        src={src(initial.name)}
+        title="表示アプリのデモ（サンプルデータ）"
+        referrerpolicy="no-referrer"
+      ></iframe>
+      <div class="poster" hidden>
+        <Shiba />
+      </div>
+      <button type="button" hidden>
+        停止
+      </button>
+    </div>
+    <nav aria-label="デモの場面">
+      <strong>場面を選ぶ</strong>
+      {scenes.map((s) => (
+        <a
+          href={src(s.name)}
+          target="pochi-demo"
+          aria-current={s === initial ? "true" : undefined}
+          data-label={s.label}
+          data-note={s.note}
+        >
+          <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+            <path d={s.icon} />
+          </svg>
+          <span>
+            {s.label}
+            <small>{s.hint}</small>
+          </span>
+        </a>
+      ))}
+    </nav>
+    <p class="caption" aria-live="polite" aria-atomic="true" hidden>
+      <strong>{initial.label}</strong>
+      <span>{initial.note}</span>
+    </p>
   </div>
-  <a href={BASE + "start/"}>
-    ガイドを読む <span>→</span>
-  </a>
-</div>
+  <div class="follow">
+    <p>サンプルデータを使用しています。GitHub API やお使いの Mac には接続しません。</p>
+    <a href={guideURL("display-app")}>表示アプリの設定 ↗</a>
+  </div>
+</section>
 
 <script>
   const demo = document.querySelector<HTMLElement>(".demo")!;
@@ -145,6 +149,14 @@ const initial = scenes.find((s) => s.name === "working")!;
 </script>
 
 <style>
+  #demo {
+    padding-block: max(32px, 4cqw);
+    border-top: 1px solid var(--line);
+  }
+  .demo nav a {
+    margin: 0;
+    width: 100%;
+  }
   .demo {
     margin-block: clamp(1.25rem, 3vw, 2.25rem);
     display: grid;
@@ -241,7 +253,7 @@ const initial = scenes.find((s) => s.name === "working")!;
     gap: 0.85em;
     font-size: 0.95em;
     color: var(--sub);
-    min-height: 3.6em;
+    min-height: 2lh;
     align-self: start;
   }
   .caption strong {
@@ -253,7 +265,7 @@ const initial = scenes.find((s) => s.name === "working")!;
     align-items: center;
     justify-content: space-between;
     gap: 1rem;
-    padding-block: 1.75rem;
+    padding-top: 1rem;
     border-top: 1px solid var(--line);
     color: var(--ink);
   }
@@ -263,21 +275,8 @@ const initial = scenes.find((s) => s.name === "working")!;
     margin-top: 0.35em;
   }
   .follow a {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 1.2em;
-    padding: 0.7em 1.35em;
-    font-weight: 700;
-    border-radius: 2rem;
-    background: var(--orange);
-    color: var(--paper);
-    text-decoration: none;
     flex: none;
-  }
-  .follow a:hover {
-    text-decoration: underline;
-    text-underline-offset: 0.3em;
+    margin: 0;
   }
   @media (max-width: 48rem) {
     .demo {
@@ -308,10 +307,12 @@ const initial = scenes.find((s) => s.name === "working")!;
     }
     .follow {
       flex-direction: column;
-      align-items: stretch;
+      gap: 0.25em;
+      align-items: start;
     }
     .caption:not([hidden]) {
       gap: 0.55em;
+      min-height: 3lh;
       font-size: 0.9rem;
     }
     button {
@@ -321,6 +322,9 @@ const initial = scenes.find((s) => s.name === "working")!;
     }
   }
   @media (max-width: 22rem) {
+    .caption:not([hidden]) {
+      min-height: 4lh;
+    }
     nav svg {
       display: none;
     }

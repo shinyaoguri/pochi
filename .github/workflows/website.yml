@@ -1,5 +1,5 @@
 # 公式サイト (website/) のビルド・検査と、GitHub Pages への公開 (docs/decisions/0043)。
-# ガイドは公開中の最新版のタグから取り込むので、新しいリリースが出たら、サイトに変更が無くても作り直す。
+# 導入コマンドとガイドの一覧は公開中の最新版のタグから読むので、新しいリリースが出たら、サイトに変更が無くても作り直す。
 # リリースは GITHUB_TOKEN で公開されて release イベントが立たないため、毎日の schedule で拾う。
 #
 # 公開 (deploy) は、人が Settings > Pages の Source を GitHub Actions にし、リポジトリ変数 WEBSITE_DEPLOY を true にしてから動く。
@@ -42,7 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # ガイドは公開中の最新版のタグから取り込む (scripts/import-guide.mjs)
+          # 導入コマンドとガイドの一覧は公開中の最新版のタグから読む (scripts/prepare-release.mjs)
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
@@ -55,7 +55,7 @@ jobs:
         run: npm ci
       - name: スクリプトのテスト
         run: npm test
-      - name: ビルド (ガイドの取り込みとデモの写しを含む)
+      - name: ビルド (導入コマンドの取得とデモの写しを含む)
         run: npm run build
       - name: 検査 (内部リンク・案内する版と配布物・デモの隔離)
         env:

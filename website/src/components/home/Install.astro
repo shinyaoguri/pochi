@@ -1,0 +1,203 @@
+---
+import { guideURL, release } from "../../lib/site";
+const placeholder = "<org>";
+const prefix = release.command.slice(0, -placeholder.length);
+---
+
+<section id="install" aria-labelledby="install-title">
+  <div class="eyebrow">インストール · {release.tag}</div>
+  <h2 id="install-title">手元の Mac で、最初のジョブを。</h2>
+  <ol>
+    <li>
+      <h3>Mac と権限を確認する</h3>
+      <p>
+        Apple シリコン搭載の Mac（M1 以降、macOS 13 以上）を用意します。 この Mac で <code>sudo</code>{" "}
+        を使えるアカウントと、GitHub Organization の管理者権限が必要です。
+      </p>
+    </li>
+    <li>
+      <h3>ターミナルでセットアップする</h3>
+      <p>
+        <code>&lt;org&gt;</code> を Organization 名に置き換えて、ホームなど書き込める場所で次の 1
+        行を実行します。 スクリプトが配布物を取得してチェックサムを照合し、<code>sudo</code>{" "}
+        で初期設定を始めます。
+      </p>
+      <div class="customize" hidden>
+        <label for="org">GitHub Organization</label>
+        <input
+          id="org"
+          type="text"
+          autocomplete="off"
+          autocapitalize="none"
+          spellcheck="false"
+          placeholder="例　my-org"
+          aria-describedby="org-note"
+        />
+      </div>
+      <div class="code">
+        <div class="title">
+          Terminal
+          <button type="button" disabled hidden>
+            コピー
+          </button>
+        </div>
+        <pre>{prefix}<b>{placeholder}</b></pre>
+      </div>
+      <div role="status" id="org-note"></div>
+      <a href={guideURL("install")}>詳しいインストール手順とトラブル対処 ↗</a>
+    </li>
+    <li>
+      <h3>GitHub とつなぐ</h3>
+      <p>
+        画面の案内に沿って GitHub App と設定リポジトリを用意します。 セットアップの最後にランナーが{" "}
+        <code>online</code> と表示されたら接続完了です。 runner group
+        で信頼できるリポジトリだけに利用を許可し、ワークフローの <code>runs-on</code> に実行先を指定します。
+      </p>
+      <a href={guideURL("using-runners")}>最初のジョブを流す手順 ↗</a>
+    </li>
+  </ol>
+</section>
+
+<script>
+  import { organization } from "../../lib/organization";
+
+  const install = document.querySelector("#install")!;
+  const input = install.querySelector("input")!;
+  const copy = install.querySelector("button")!;
+  const command = install.querySelector("pre")!;
+  const argument = command.querySelector("b")!;
+  const placeholder = argument.textContent;
+  const note = install.querySelector("#org-note")!;
+  function update() {
+    const name = organization(input.value);
+    argument.textContent = name ?? placeholder;
+    copy.disabled = !name;
+    const error = !name && input.value.trim() !== "";
+    input.setAttribute("aria-invalid", String(error));
+    note.textContent = error
+      ? "英数字と単独のハイフンで 39 文字以内の名前を入力してください。先頭と末尾は英数字です。"
+      : name
+        ? ""
+        : "Organization 名を入力すると、置き換えたコマンドをコピーできます。";
+  }
+  input.addEventListener("input", update);
+  window.addEventListener("pageshow", update);
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(command.textContent!);
+      note.textContent = "コマンドをコピーしました。";
+    } catch {
+      window.getSelection()?.selectAllChildren(command);
+      note.textContent = "選択されたコマンドを手動でコピーしてください。";
+    }
+  });
+  update();
+  install.querySelector<HTMLElement>(".customize")!.hidden = copy.hidden = false;
+</script>
+
+<style>
+  section#install {
+    margin: 0;
+    padding: max(2rem, 5cqw) var(--pad);
+    border-top: 1px solid var(--line);
+    background: var(--paper);
+  }
+  ol {
+    list-style: none;
+    padding: 0;
+    margin: 2em 0 0;
+    counter-reset: step;
+  }
+  li {
+    position: relative;
+    padding-left: 3.4em;
+    counter-increment: step;
+  }
+  li + li {
+    margin-top: 2em;
+  }
+  li::before {
+    content: counter(step);
+    position: absolute;
+    left: 0;
+    top: -0.2em;
+    width: 2.25em;
+    line-height: 2.25;
+    text-align: center;
+    border-radius: 50%;
+    background: var(--tint);
+    color: var(--orange);
+    font-weight: 800;
+  }
+  #install p {
+    max-width: 55em;
+    margin-top: 0.5em;
+  }
+  .customize {
+    display: flex;
+    gap: 0.5em 1em;
+    align-items: center;
+    flex-wrap: wrap;
+    font-weight: 650;
+    margin-top: 1em;
+  }
+  input {
+    min-height: 44px;
+    border: 1px solid var(--sub);
+    border-radius: 0.55em;
+    background: var(--panel);
+    color: var(--ink);
+    padding-inline: 0.75em;
+    font: 1rem var(--mono);
+    max-width: 100%;
+  }
+  .code {
+    margin-top: 1em;
+    border-radius: 14px;
+    overflow: hidden;
+  }
+  .title {
+    padding-block: 0.5em;
+  }
+  button {
+    font: 650 0.9rem var(--site-font);
+    min-height: 44px;
+    padding-inline: 1.2em;
+    border: 1px solid #fff6e682;
+    background: transparent;
+    border-radius: 2em;
+  }
+  button:disabled {
+    color: #c7c3bd;
+    cursor: default;
+  }
+  button:enabled {
+    color: #28272b;
+    background: #ffb66b;
+  }
+  button:enabled:hover {
+    background: #ffcc96;
+  }
+  #org-note {
+    margin-top: 0.5em;
+    font-size: 0.88em;
+    color: var(--sub);
+  }
+  @container (max-width: 740px) {
+    li {
+      padding-left: 0;
+    }
+    #install h3 {
+      padding-left: 3em;
+      min-height: 2.2em;
+      display: flex;
+      align-items: center;
+    }
+    li::before {
+      top: 0;
+    }
+    input {
+      width: 100%;
+    }
+  }
+</style>

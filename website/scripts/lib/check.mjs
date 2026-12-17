@@ -86,7 +86,7 @@ const FORBIDDEN = [
 // tag はサイトが取り込んだ版、latest は GitHub の最新のリリースの版、assets はそのリリースの配布物の名前。
 export function checkRelease({ pages, tag, latest, assets }) {
   const errors = [];
-  if (tag !== latest) errors.push(`取り込んだガイドの版 ${tag} が、公開中の最新版 ${latest} と違う`);
+  if (tag !== latest) errors.push(`サイトの版 ${tag} が、公開中の最新版 ${latest} と違う`);
   const names = new Set(assets);
   const download = new RegExp(`${GH.replace(/[.]/g, "\\.")}/releases/download/([^/"'\\s<>]+)/([^"'\\s<>)?#]+)`, "g");
   let found = 0;
@@ -100,7 +100,7 @@ export function checkRelease({ pages, tag, latest, assets }) {
       else if (!names.has(m[2])) errors.push(`${file}: ${latest} のリリースに無い配布物を案内している: ${m[2]}`);
     }
   }
-  if (found === 0) errors.push("配布物の URL が 1 つも無い (ガイドを取り込めていない)");
+  if (found === 0) errors.push("配布物の URL が 1 つも無い (導入手順を確認してください)");
   return errors;
 }
 
@@ -117,20 +117,38 @@ export function checkDemo(html) {
   return [];
 }
 
-// 新しいガイドも、自動生成された目次から開けて、デモとガイドの入口に戻れること。
-export function checkNavigation(pages, base) {
+// 旧 URL は転送専用。トップから直接、公開タグに実在するガイドだけを案内する。
+export function checkNavigation(pages, base, { tag, guides }) {
   const errors = [];
-  const start = "start/index.html";
-  const demo = "demo/index.html";
-  const guides = [...pages.keys()].filter((file) => file.startsWith("guide/") && file.endsWith("/index.html"));
-  for (const file of ["index.html", demo, start, ...guides]) {
-    const html = pages.get(file) ?? "";
-    const links = new Set(collectRefs(html));
-    for (const dest of [start, demo, ...(file === start ? guides : [])]) {
-      if (dest !== file && !links.has(pageURL(dest, base))) errors.push(`${file}: ${dest} への入口が無い`);
+  const home = pages.get("index.html") ?? "";
+  const links = new Set(collectRefs(home));
+  const directory = `${GH}/tree/${tag}/docs/guide`;
+  const guide = (name) => `${GH}/blob/${tag}/docs/guide/${name}.md`;
+  const allowed = new Set([directory, ...guides.map(guide)]);
+  for (const dest of ["#demo", "#install", directory, guide("install")]) {
+    if (!links.has(dest)) errors.push(`index.html: ${dest} への入口が無い`);
+  }
+  for (const ref of links) {
+    if (!URL.canParse(ref, ORIGIN + base)) continue; // 不正な URL は checkLinks が報告する
+    const url = new URL(ref, ORIGIN + base);
+    if (url.origin === ORIGIN && ["start", "demo", "guide"].includes(url.pathname.slice(base.length).split("/")[0])) {
+      errors.push(`index.html: 旧 URL を指している ${ref}`);
     }
-    if ((file === start || guides.includes(file)) && !/<site-search\b/.test(html)) {
-      errors.push(`${file}: ガイドの検索が無い`);
+    if (ref.startsWith(GH + "/") && ref.includes("/docs/guide") && !allowed.has(ref)) {
+      errors.push(`index.html: 公開版のガイドに無い ${ref}`);
+    }
+  }
+  if (![...home.matchAll(/<iframe\b[^>]*>/gi)].some(([frame]) =>
+    collectRefs(frame).some((url) => url.startsWith(base + "renderer/index.html?mock=")))) {
+    errors.push("index.html: デモの iframe が無い");
+  }
+  const redirects = new Map([["start", base + "#install"], ["demo", base + "#demo"]]);
+  for (const name of guides) redirects.set("guide/" + name, guide(name));
+  for (const [path, target] of redirects) {
+    const file = path + "/index.html";
+    const html = pages.get(file) ?? "";
+    if (!html.includes(`content="0;url=${target}"`) || !collectRefs(html).includes(target)) {
+      errors.push(`${file}: ${target} への転送が無い`);
     }
   }
   return errors;

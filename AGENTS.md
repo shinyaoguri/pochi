@@ -70,7 +70,7 @@ CI の `go-coverage` ジョブは、Go の文カバレッジと比較元から�
 ワークフローのジョブには `timeout-minutes` を付け、横に根拠 (実績と内側の期限) を 1 行書く。上限は `go test` の期限 (既定の 10 分) などの内側の期限より長くする ([0056](docs/decisions/0056-job-timeouts.md))。
 
 `website/` か `renderer/` を変えたときは、公式サイトのビルドと検査も通す (CI の Website ワークフローの `build` ジョブ。必須チェックではない)。
-ガイドは公開中の最新版のタグから取り込むので、タグを取ってある (`git fetch --tags`) こと。網が無ければ `CHECK_OFFLINE=1` で版の照合を飛ばせる:
+導入コマンドとガイドの一覧は公開中の最新版のタグから読むので、タグを取ってある (`git fetch --tags`) こと。網が無ければ `CHECK_OFFLINE=1` で版の照合を飛ばせる:
 
 ```bash
 cd website && npm ci && npm test && npm run build && npm run check
@@ -232,9 +232,9 @@ cd website && npm ci && npm test && npm run build && npm run check
   `--kiosk-user <名前>` で起こすと、そのユーザーのセッションでだけ閉じられない全画面になる (`KioskPolicy`。[0046](docs/decisions/0046-display-user-kiosk.md))。
   手元で自分の名前を渡して試すと Esc でも終われないので、バックグラウンドで起こして止める。Info.plist の `PochiKioskUser` はこの動きを知る版の印で、`pochi display-user` が見る (`service.DisplayAppKioskKey` と一致させる)。
   LaunchAgent が渡すユーザー名は `service.DisplayUserName`
-- `website/` — 公式サイト (Astro + Starlight。[0043](docs/decisions/0043-website.md))。npm の依存はこの中だけに置く。
-  ガイドは公開中の最新版のタグの `docs/guide/` をビルドのたびに取り込み (`scripts/import-guide.mjs`)、デモは `renderer/` を写して CSP を足す (`scripts/copy-demo.mjs`)。
-  どちらの生成物もコミットしない。手で書くのは概要・デモ・「はじめる」の順路だけで、手順の本文は書き写さない。
+- `website/` — 公式サイト (Astro。[0043](docs/decisions/0043-website.md))。npm の依存はこの中だけに置く。
+  トップにデモとインストール手順を載せる。導入コマンドとリンク先を公開タグの `docs/guide/` から取り出し (`scripts/prepare-release.mjs`)、デモは `renderer/` を写して CSP を足す (`scripts/copy-demo.mjs`)。
+  どちらの生成物もコミットしない。詳しい手順は GitHub の同じタグを指す。旧 URL には転送だけを残す。
   ビルドした `dist/` は `scripts/check-site.mjs` が検査する (内部リンクとサブパス・案内する版と配布物・デモの隔離)。テストは `scripts/test/`
 - `docs/guide/` — 使う人向けの手順 (導入・更新・取り除き、ランナーを使い始める、表示アプリ、別の端末からの閲覧、設定の抜けの検査、保守の前の休止) と、実機確認の手順 (`real-machine-check.md`)
 - `docs/design/` — 設計の叩き台

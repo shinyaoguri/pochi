@@ -48,7 +48,7 @@ main の ruleset は、CI のジョブ名を required status checks に登録し
 Settings → Rules → Rulesets → `main` の Require status checks に `app-required` を足す (`app` と `app-changes` は足さない)。
 
 公式サイト (`website/`) と renderer を変えたときは、サイトのビルドと検査も通す (CI の Website ワークフロー。[ADR-0043](docs/decisions/0043-website.md))。
-ガイドは公開中の最新版のタグから取り込むので、先に `git fetch --tags` しておく:
+導入コマンドとガイドの一覧は公開中の最新版のタグから読むので、先に `git fetch --tags` しておく:
 
 ```bash
 cd website && npm ci && npm test && npm run build && npm run check

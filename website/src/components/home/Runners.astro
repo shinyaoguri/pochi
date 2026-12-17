@@ -19,8 +19,8 @@ const build = runnerExample(initial);
       Mac にランナーがもう 1 つ加わります。
     </p>
     <p>
-      エージェントは Mac ごとの GitHub App で認証し、既定で 60
-      秒ごとに変更を確認します。設定の取得や検証に失敗したときは、前回の有効な設定で動き続けます。
+      エージェントは Mac ごとの GitHub App
+      で認証し、定期的に変更を確認します。設定の取得や検証に失敗したときは、前回の有効な設定で動き続けます。
     </p>
   </div>
   <div class="example">
@@ -34,7 +34,7 @@ const build = runnerExample(initial);
     <span>labels</span>: [<b>team-mac</b>]
 <mark>    <span>count</span>: <b class="num">{initial}</b></mark></pre>
     </div>
-    <div class="demo">
+    <div class="runner-demo">
       <div class="choose" hidden>
         登録枠を試す
         <div role="group" aria-label="ランナーの数の例">
@@ -63,7 +63,7 @@ const build = runnerExample(initial);
 <section class="next">
   <div class="version">
     {hasGuide("admission") ? (
-      <a href={guideURL("admission")}>受付枠の試算ガイド →</a>
+      <a href={guideURL("admission")}>受付枠の試算ガイド ↗</a>
     ) : (
       <>
         開発版 <span>未リリース</span>
@@ -109,9 +109,7 @@ const build = runnerExample(initial);
       ジョブの <code>runs-on</code> に、設定例のラベル <code>team-mac</code> を加えます。GitHub Actions
       が、指定したラベルをすべて持つ空きランナーにジョブを割り当てます。
     </p>
-    <a href={guideURL("using-runners")}>
-      ジョブの流し方を読む <span>→</span>
-    </a>
+    <a href={guideURL("using-runners")}>ジョブの流し方を読む ↗</a>
   </div>
   <div class="code">
     <div class="title">
