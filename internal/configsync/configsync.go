@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	// DefaultDir は last-known-good の既定の置き場。`_pochi` だけが入れる /var/pochi の下に置く
+	// DefaultDir は last-known-good の既定の置き場。/var/pochi の下の、`_pochi` だけが入れる (0700) ディレクトリ
 	// (置き場の正本は docs/decisions/0017。import ではつながず、値をそろえる)。
 	DefaultDir = "/var/pochi/config"
 	// DefaultBranch は Options.Branch を省いたときに見るブランチ。

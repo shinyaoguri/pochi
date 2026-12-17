@@ -37,7 +37,7 @@ const (
 	ConfigRepoPrefix = "pochi-config-"
 
 	// fileMode は保存するファイルの権限。秘密は入っていないので、読むのは誰でもよい
-	// (置き場の /var/pochi が _pochi だけのものなので、実際に読めるのは _pochi と root)。
+	// (置き場の /var/pochi はほかの人も通り抜けられるので、ジョブ (_pochirunner) からも読める。docs/decisions/0036)。
 	fileMode = 0o644
 	// maxFileSize は読み込む上限。中身は数百バイト。
 	maxFileSize = 64 << 10
