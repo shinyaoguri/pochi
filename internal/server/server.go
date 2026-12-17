@@ -41,7 +41,7 @@ const (
 	displayPrefix = "/v1/display/"
 	// ActivityPath は、ランナーがジョブを実行中かのエージェントの判定 (renderer は使わない。この Mac の中の待ち受けだけ)。
 	ActivityPath = "/v1/agent/activity"
-	// StatsPath は、ジョブと稼働の期間ごとの集計 (renderer は使わない。この Mac の中の待ち受けだけ)。
+	// StatsPath は、ジョブと稼働の期間ごとの集計 (この Mac の中の待ち受けだけ)。
 	StatsPath = "/v1/agent/stats"
 
 	// DefaultKeepAlive は、SSE の接続に何も送らないまま過ぎたらコメント行を送る間隔。
@@ -96,7 +96,7 @@ type Options struct {
 	// リクエストのたびに呼ぶ。nil なら ActivityPath は 404。LAN の待ち受けでは使わない。
 	Activity func(name string) string
 	// Stats は、期間 [from, to) のジョブと稼働の集計を返す (JSON にして返す。docs/decisions/0052)。
-	// `pochi stats` が読む。リクエストのたびに呼ぶ。nil なら StatsPath は 404。LAN の待ち受けでは使わない。
+	// `pochi stats` と標準 renderer が読む。リクエストのたびに呼ぶ。nil なら StatsPath は 404。LAN の待ち受けでは使わない。
 	Stats func(from, to time.Time) (any, error)
 	// LAN を渡すと、別の端末から見せるための待ち受けになる。AllowedOrigins・AllowedHosts は使わない。
 	LAN *LANOptions
