@@ -181,6 +181,7 @@ cd website && npm ci && npm test && npm run build && npm run check
   ([0038](docs/decisions/0038-init-prepares-config-repo-with-admin-gh.md))。エージェントからは使わない。トークンの取得 (`SUDO_USER` として `gh auth token`) は `cmd/pochi/init_admin.go`、
   init の 2 の段への組み込みは `cmd/pochi/init_configrepo.go`。template の仮の値 (`id: my-mac`・`app_id: 1`) を変えたら、`templateMachineID`・`templateAppID` も直す
 - [`templates/update-probe/`](templates/update-probe/README.md) — 先行機の更新前後にジョブの受付・片付けと hook を確かめる手動検査の雛形と、管理側の判定処理 (#330)。実機の指定や配信は行わない。
+  `report.mjs` は観測から許可した項目だけを渡し、`ledger.mjs` は管理側の非公開台帳で繰り返す異常と修正後の回復を追う ([0067](docs/decisions/0067-probe-incidents.md))。外部へ起票しない。
 - `templates/config/` — 設定リポジトリの雛形 (template リポジトリ `pochi-config-template` の中身の正本)。
   中のワークフローはこのリポジトリの CI としては動かない。`go test` が、雛形が `pochi validate` を通ることを確かめる
 - `internal/ghapp/` — GitHub App を manifest フローで作る (`pochi app create`。[0016](docs/decisions/0016-app-manifest-flow.md))。秘密鍵は `KeySaver` に渡すだけで、保管は持たない
