@@ -57,7 +57,29 @@ html, body {
   color: #f0b4a8;
 }
 
-#peers[data-count="0"] .name,
-#peers[data-count="1"] .name {
+#peers:not([data-focus])[data-count="0"] .name,
+#peers:not([data-focus])[data-count="1"] .name {
   display: none;
+}
+
+/* focus (表示アプリ): この Mac を大きく、仲間を帯に小さく並べる。置き場所と大きさは runtime/peers-page.js の focusLayout が決める */
+#peers[data-focus] {
+  display: block;
+}
+
+#peers[data-focus] > .self,
+#peers[data-focus] > .band {
+  position: absolute;
+}
+
+#peers[data-focus] > .band {
+  gap: 2px;
+}
+
+#peers[data-focus] .name {
+  left: 4px;
+  top: 4px;
+  max-width: calc(100% - 8px);
+  padding: 1px 6px;
+  font-size: 11px;
 }

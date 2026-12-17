@@ -216,7 +216,7 @@ cd website && npm ci && npm test && npm run build && npm run check
 - テストは対象と同じディレクトリの `_test.go`
 - `renderer/` — 標準 renderer ([renderer.md](docs/design/renderer.md)・[0027](docs/decisions/0027-renderer-host-and-layer-plugins.md))。
   `runtime/` がホスト (依存ゼロ)、`plugins/` がレイヤープラグインと登録表 (`registry.js`)、`builtin/` が同梱の標準素材 (仮素材)、
-  `peers.html` (と `peers.js`・`peers.css`・`runtime/peers-page.js`) が別の端末向けの一覧のページ (仲間を `index.html?source=parent` の iframe で並べる。[0064](docs/decisions/0064-lan-peers.md)。公式サイトのデモには写さない)、
+  `peers.html` (と `peers.js`・`peers.css`・`runtime/peers-page.js`) が別の端末向けと表示アプリの一覧のページ (仲間を `index.html?source=parent` の iframe で並べる。[0064](docs/decisions/0064-lan-peers.md)。表示アプリは `?focus=self&agent=` で自分を大きく出す。[0065](docs/decisions/0065-display-app-peers.md)。公式サイトのデモには写さない)、
   `dev/scenarios/` がモックの筋書き。`?mock=demo` で、エージェント無しで動かせる。テストは `renderer/test/` (`node --test`)。
   `idle`・`working`・`busy`・`success`・`failure` の筋書きは公式サイトのデモが名前で指す (`renderer/test/scenarios.test.js`)
   `plugins/lottie/` は Lottie を描くプラグインで、lottie-web の light 版を `vendor/` に同梱する ([0049](docs/decisions/0049-lottie-plugin.md))。同梱物は手で直さず、`vendor/VENDOR.md` の手順で取り直す。
@@ -224,6 +224,7 @@ cd website && npm ci && npm test && npm run build && npm run check
   標準プラグインの `with` を変えるときは、`plugins/<id>/with.schema.json`・例 (`test/plugin-cases/`)・`internal/displaypack` を一緒に直す (Go と JS のテストが同じ例を読む。[0030](docs/decisions/0030-pack-format-v1.md))
 - `app/` — 表示アプリの殻 (Swift Package。依存なし。[0029](docs/decisions/0029-display-app-shell.md))。`Sources/PochiDisplayCore` が画面なしでテストできる部分、
   `Sources/PochiDisplay` が AppKit・WebKit に触る薄い部分。renderer のオリジン (`RendererBundle.origin`) は、`cmd/pochi/agent.go` の `displayAppOrigin` と一致させる。
+  既定の入口は一覧のページ (`RendererURL.resolve`。`mock` か `rendererURL` があれば 1 台分の renderer)。
   `.app` は `scripts/build-app.sh` が `app/build/` に組み立てる。動かすと画面を覆うので、短く済ませて止める (Esc で終わる)。`.go` ファイルは置かない。
   `--kiosk-user <名前>` で起こすと、そのユーザーのセッションでだけ閉じられない全画面になる (`KioskPolicy`。[0046](docs/decisions/0046-display-user-kiosk.md))。
   手元で自分の名前を渡して試すと Esc でも終われないので、バックグラウンドで起こして止める。Info.plist の `PochiKioskUser` はこの動きを知る版の印で、`pochi display-user` が見る (`service.DisplayAppKioskKey` と一致させる)。

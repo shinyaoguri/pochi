@@ -92,7 +92,7 @@ public struct RunnerMenu: Equatable, Sendable {
 
     /// renderer と同じ基準 URL から v1/state を解決する。
     public static func endpoint(_ agentURL: String?) -> URL {
-        let base = agentURL.flatMap(RendererURL.webURL) ?? URL(string: "http://127.0.0.1:27624/")!
+        let base = agentURL.flatMap(RendererURL.webURL) ?? RendererURL.defaultAgent
         return URL(string: "v1/state", relativeTo: base)!.absoluteURL
     }
 

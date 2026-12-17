@@ -8,10 +8,16 @@ import Testing
         RendererURL.resolve(agentURL: agent, rendererURL: renderer, mock: mock)
     }
 
-    @Test func defaultsToBundledRenderer() {
-        #expect(resolve() == .init(url: URL(string: "pochi://app/index.html")!, problems: []))
+    /// 既定は同梱の一覧のページで、この Mac を大きく、仲間を帯に並べる。読み先は既定のエージェントも書いて渡す。
+    @Test func defaultsToBundledPeersPage() {
+        #expect(resolve() == .init(url: URL(string: "pochi://app/peers.html?focus=self&agent=http://127.0.0.1:27624/")!, problems: []))
+        let url = resolve(agent: "http://127.0.0.1:9999").url
+        #expect(url.path() == "/peers.html")
+        #expect(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+            == [.init(name: "focus", value: "self"), .init(name: "agent", value: "http://127.0.0.1:9999")])
     }
 
+    /// モックのときは、今までどおり 1 台分の renderer を開く。
     @Test func passesAgentAndMockAsQuery() {
         let url = resolve(agent: "http://127.0.0.1:9999", mock: "demo").url
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
@@ -30,10 +36,16 @@ import Testing
         #expect(url.absoluteString == "http://localhost:5173/?debug&mock=offline")
     }
 
+    /// 別の renderer を指定したら、その URL をそのまま開く (一覧のページにはしない)。
+    @Test func customRendererGetsAgentOnly() {
+        let url = resolve(agent: "http://127.0.0.1:9999", renderer: "http://localhost:5173/").url
+        #expect(url.absoluteString == "http://localhost:5173/?agent=http://127.0.0.1:9999")
+    }
+
     @Test(arguments: ["file:///etc/passwd", "ftp://example.com/", "javascript:alert(1)", "localhost:5173", "http://", "なにか"])
     func fallsBackOnBadURLs(bad: String) {
         let resolved = resolve(agent: bad, renderer: bad)
-        #expect(resolved.url == RendererBundle.indexURL)
+        #expect(resolved.url == resolve().url)
         #expect(resolved.problems.count == 2)
     }
 }
