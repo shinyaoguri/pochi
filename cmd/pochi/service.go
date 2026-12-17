@@ -49,7 +49,7 @@ func runService(args []string, stdout, stderr io.Writer) int {
 	return serviceMain(context.Background(), deps, args, stdout, stderr)
 }
 
-const serviceUsage = `pochi service — ランナーとエージェントを _pochi ユーザーの LaunchDaemon として動かす
+const serviceUsage = `pochi service — エージェントとランナーを LaunchDaemon として動かす (エージェントは _pochi、ランナーは _pochirunner のユーザーで)
 
 使い方:
   pochi service install   [--dry-run] [--bin <パス>] agent
@@ -63,7 +63,7 @@ const serviceUsage = `pochi service — ランナーとエージェントを _po
 
 install・uninstall・start・stop は管理者権限が要る。実行する操作を先に表示するので、
 --dry-run で確かめてから sudo を付けて実行する。stop は再起動しても止まったままにし、start で戻す。
-uninstall は登録を外すだけで、_pochi ユーザーとデータ・ログは残す。
+uninstall は登録を外すだけで、_pochi と _pochirunner のユーザーとデータ・ログは残す。
 
 install runner/<名前> は、ランナーのディレクトリ (既定は pochi runner add が作ったもの) が _pochirunner の持ち物で、
 ほかの人が入れないことを確かめる。揃っていなくても当て直さずに止まる (ジョブの置いたものを root が辿らないため)。

@@ -44,7 +44,8 @@ const (
 	defaultPollInterval = time.Second
 )
 
-// defaultHookInbox は job hook の受け口 (docs/decisions/0018) の既定の場所。_pochi だけが入れるデータの根の下に置く。
+// defaultHookInbox は job hook の受け口 (docs/decisions/0018) の既定の場所。データの根の下に置き、入れるのは
+// エージェント (_pochi) と、グループで書く hook (_pochirunner) だけ (docs/decisions/0036)。
 // ランナーに hook を配置する側 (jobhook.Install) にも同じ場所を渡す。
 func defaultHookInbox() string {
 	return filepath.Join(service.DefaultLayout().DataDir, "hooks", "inbox")

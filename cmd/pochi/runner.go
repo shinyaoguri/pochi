@@ -116,7 +116,7 @@ const runnerUsage = `pochi runner — 公式のランナー (actions/runner) を
   pochi runner remove [--dry-run] --app-id <App ID> [--key <秘密鍵>] <ランナー名>...
   pochi runner list
 
-setup は _pochi ユーザーと置き場 (/var/pochi) を用意する。--key を付けると、pochi app create が保存した
+setup は _pochi と _pochirunner のユーザーと置き場 (/var/pochi) を用意する。--key を付けると、pochi app create が保存した
 秘密鍵を _pochi だけが読める置き場へ写す。管理者権限が要るので、操作を表示してから実行する (sudo を付ける)。
 
 add・remove・list は _pochi として実行する (sudo -u _pochi pochi runner ...)。管理者権限は使わない。
@@ -314,8 +314,9 @@ func keyInstallStep(l service.Layout, src string) (service.Step, error) {
 
 // asRunnerUser は、ランナーを動かすユーザーとして実行されているかを確かめる。違えば案内を出して false を返す。
 //
-// 登録と削除は `_pochi` として行う。秘密鍵とランナーのディレクトリは `_pochi` だけが読め、
-// config.sh は root での実行を拒み、エージェントも同じ権限で同じ操作をする (docs/decisions/0020)。
+// 登録と削除は `_pochi` として行う。秘密鍵は `_pochi` だけが読め、config.sh は root での実行を拒み、
+// エージェントも同じ権限で同じ操作をする (docs/decisions/0020)。ランナーのディレクトリを触る部分だけは、
+// sudoers の規則で `_pochirunner` に切り替える (docs/decisions/0036)。
 func (c *runnerCmd) asRunnerUser() bool {
 	want := c.deps.local.Layout.User
 	name, err := c.deps.username()

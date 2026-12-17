@@ -414,6 +414,31 @@ func TestServiceHelp(t *testing.T) {
 	}
 }
 
+// ヘルプは、ランナーを _pochirunner の LaunchDaemon として書く (docs/decisions/0036)。
+// ユーザーを分ける前の「ランナーとエージェントを _pochi ユーザーの LaunchDaemon として」が残っていた (#326)
+func TestServiceHelpNamesRunnerUser(t *testing.T) {
+	deps, _ := newServiceDeps(t, 501)
+	var stdout, stderr bytes.Buffer
+	if code := serviceMain(context.Background(), deps, []string{"--help"}, &stdout, &stderr); code != exitOK {
+		t.Fatalf("終了コード = %d", code)
+	}
+	help := stdout.String()
+	first, _, _ := strings.Cut(help, "\n")
+	check(t, "1 行目", first, "エージェントは _pochi")
+	check(t, "1 行目", first, "ランナーは _pochirunner")
+	check(t, "uninstall の行", helpLine(help, "uninstall は"), "_pochi と _pochirunner のユーザー")
+}
+
+// helpLine は、ヘルプの中で prefix から始まる最初の行を返す。無ければ空。
+func helpLine(help, prefix string) string {
+	for line := range strings.SplitSeq(help, "\n") {
+		if strings.HasPrefix(line, prefix) {
+			return line
+		}
+	}
+	return ""
+}
+
 // ランナーの置き場がエージェントのユーザーの持ち物 (ユーザーを分ける前の置き方) なら、置き場を当て直さずに止まる。
 // 実機の _pochi の代わりに、いまのユーザーと、その持ち物のディレクトリを使う
 func TestServiceInstallStopsOnLegacyLayout(t *testing.T) {

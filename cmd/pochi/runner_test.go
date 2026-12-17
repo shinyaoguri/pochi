@@ -162,6 +162,16 @@ func TestRunnerHelp(t *testing.T) {
 	}
 }
 
+// setup は _pochi と _pochirunner の両方を作る (service.Layout.accounts。docs/decisions/0036)。ヘルプもそう書く (#326)
+func TestRunnerHelpNamesRunnerUser(t *testing.T) {
+	f := newRunnerFixture(t, "_pochi", 450)
+	code, stdout, _ := f.run("--help")
+	if code != exitOK {
+		t.Fatalf("終了コード = %d", code)
+	}
+	check(t, "setup の行", helpLine(stdout, "setup は"), "_pochi と _pochirunner のユーザー")
+}
+
 func TestRunnerRefusesOtherOS(t *testing.T) {
 	f := newRunnerFixture(t, "_pochi", 450)
 	f.deps.goos = "linux"
