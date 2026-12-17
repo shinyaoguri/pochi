@@ -22,6 +22,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/shinyaoguri/pochi/internal/protocol"
 )
 
 // LANPagePath は、トークンを Cookie に替えるページの場所。トークンを `#` のあとに付けて渡す
@@ -75,6 +77,8 @@ type LANOptions struct {
 	Renderer fs.FS
 	// Now は時計。nil なら time.Now。
 	Now func() time.Time
+	// Peers は仲間の名簿 (docs/decisions/0064)。nil なら名簿を配らず (/v1/peers は 404)、仲間の名乗りを知らせない。
+	Peers Peers
 }
 
 // lan は、別の端末から見せるための待ち受けが持つもの。
@@ -83,6 +87,8 @@ type lan struct {
 	login, renderer map[string]staticFile
 	logf            func(string, ...any)
 	maxConns        int64
+	// peerEvents は、仲間を名乗る SSE の接続の枠。ブラウザの枠 (Server.events) とは別に数える。
+	peerEvents eventPool
 
 	mu         sync.Mutex
 	lastReject time.Time
@@ -114,6 +120,7 @@ func newLAN(opts LANOptions, logf func(string, ...any)) (*lan, error) {
 		opts.Now = time.Now
 	}
 	l := &lan{LANOptions: opts, logf: logf, maxConns: maxLANConns}
+	l.peerEvents.limit = MaxPeerEventClients
 	page, err := fs.Sub(loginFiles, "login")
 	if err == nil {
 		l.login, err = loadStatic(page)
@@ -222,6 +229,10 @@ func (s *Server) serveLAN(w http.ResponseWriter, r *http.Request) {
 		l.setCookie(w, token)
 	}
 	h.Set("Content-Security-Policy", rendererCSP)
+	if r.URL.Path == protocol.PeersPath {
+		l.servePeers(w, r, s)
+		return
+	}
 	// 開いたままの SSE は、トークンを作り直したら切る。期限は、つなぐときにだけ見る
 	if s.serveProtocol(w, r, func() bool { return signed(cookie, l.Token()) }) {
 		return

@@ -29,7 +29,6 @@ import (
 	"path"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/shinyaoguri/pochi/internal/protocol"
@@ -113,20 +112,20 @@ type Options struct {
 
 // Server は状態プロトコルを配る HTTP サーバー。
 type Server struct {
-	source          Source
-	origins         map[string]bool
-	extraHosts      []string
-	displayDir      func() string
-	activity        func(string) string
-	stats           func(from, to time.Time) (any, error)
-	keepAlive       time.Duration
-	writeTimeout    time.Duration
-	maxEventClients int64
-	newTicker       func(time.Duration) (<-chan time.Time, func())
-	logf            func(string, ...any)
-	lan             *lan // nil なら、この Mac の中だけに配る
+	source       Source
+	origins      map[string]bool
+	extraHosts   []string
+	displayDir   func() string
+	activity     func(string) string
+	stats        func(from, to time.Time) (any, error)
+	keepAlive    time.Duration
+	writeTimeout time.Duration
+	newTicker    func(time.Duration) (<-chan time.Time, func())
+	logf         func(string, ...any)
+	lan          *lan // nil なら、この Mac の中だけに配る
 
-	eventClients atomic.Int64
+	// events は SSE の接続の枠 (仲間を名乗る接続は、別の端末向けの待ち受けでは lan.peerEvents で数える)。
+	events eventPool
 }
 
 // New は Server を作る。許可するオリジンの書き方が誤っていればエラーにする。
@@ -135,18 +134,18 @@ func New(opts Options) (*Server, error) {
 		return nil, errors.New("server: Source が無い")
 	}
 	s := &Server{
-		source:          opts.Source,
-		origins:         map[string]bool{},
-		extraHosts:      opts.AllowedHosts,
-		displayDir:      opts.DisplayDir,
-		activity:        opts.Activity,
-		stats:           opts.Stats,
-		keepAlive:       opts.KeepAlive,
-		writeTimeout:    opts.WriteTimeout,
-		maxEventClients: int64(opts.MaxEventClients),
-		newTicker:       opts.NewTicker,
-		logf:            opts.Logf,
+		source:       opts.Source,
+		origins:      map[string]bool{},
+		extraHosts:   opts.AllowedHosts,
+		displayDir:   opts.DisplayDir,
+		activity:     opts.Activity,
+		stats:        opts.Stats,
+		keepAlive:    opts.KeepAlive,
+		writeTimeout: opts.WriteTimeout,
+		newTicker:    opts.NewTicker,
+		logf:         opts.Logf,
 	}
+	s.events.limit = int64(opts.MaxEventClients)
 	for _, raw := range opts.AllowedOrigins {
 		origin, err := normalizeOrigin(raw)
 		if err != nil {
@@ -165,8 +164,8 @@ func New(opts Options) (*Server, error) {
 	if s.writeTimeout <= 0 {
 		s.writeTimeout = DefaultWriteTimeout
 	}
-	if s.maxEventClients <= 0 {
-		s.maxEventClients = DefaultMaxEventClients
+	if s.events.limit <= 0 {
+		s.events.limit = DefaultMaxEventClients
 	}
 	if s.newTicker == nil {
 		s.newTicker = func(d time.Duration) (<-chan time.Time, func()) {
@@ -420,13 +419,15 @@ func (s *Server) serveState(w http.ResponseWriter, r *http.Request) {
 // 通知は 1 つにまとまるので、遅れたクライアントにも溜めずに最新の snapshot を送る。
 //
 // alive が nil でなければ、書くたびに先に確かめ、false になったら接続を終える (トークンが作り直されたとき)。
+//
+// 別の端末向けの待ち受けでは、仲間を名乗る接続 (protocol.PeerIDHeader) を、ブラウザとは別の枠で数え、名簿へ知らせる。
 func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request, alive func() bool) {
-	if s.eventClients.Add(1) > s.maxEventClients {
-		s.eventClients.Add(-1)
+	pool := s.eventPool(r)
+	if !pool.acquire() {
 		http.Error(w, "too many event streams", http.StatusServiceUnavailable)
 		return
 	}
-	defer s.eventClients.Add(-1)
+	defer pool.release()
 
 	rc := http.NewResponseController(w)
 	h := w.Header()
@@ -435,6 +436,7 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request, alive func(
 	if r.Method == http.MethodHead {
 		return
 	}
+	s.announce(r)
 
 	// 先に購読する。最初の snapshot を作ってから購読するまでの間の変化を取りこぼさない
 	changed, cancel := s.source.Subscribe()

@@ -122,14 +122,17 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `internal/server/` — `/v1/state`・`/v1/events` (SSE)・`/v1/display/...` の配信。`Host` と `Origin` の検査、`display/` の境界を持つ。
   `/v1/agent/activity` は、`pochi setup` がランナーを入れ直す前に読む、設定の同期と同じ判定 (`Options.Activity`。#248)。この Mac の中の待ち受けだけで答える。
   別の端末に見せるための待ち受けは、`LANOptions` を渡した別の `Server` (`lan.go`。[0033](docs/decisions/0033-lan-view.md)): トークンと Cookie・renderer の静的ファイル・
-  トークンを渡すページ (`login/`)。認証の無い `--listen` の側には、この Mac の外から届く道を作らない
+  トークンを渡すページ (`login/`)・仲間の名簿 (`/v1/peers`。`LANOptions.Peers`)。仲間からの SSE (名乗り付き) はブラウザとは別の枠で数える。認証の無い `--listen` の側には、この Mac の外から届く道を作らない
 - `internal/lantoken/` — 閲覧のトークンの作成・保管 (`/var/pochi/secrets/lan-token`) と、動いている間の作り直しに追いつく読み手
+- `internal/peers/` — 閲覧のトークンを共有する同じネットワークの pochi (仲間) の名簿 (`/var/pochi/lan-peers.json`) と、仲間ごとの `/v1/events` の購読 ([0064](docs/decisions/0064-lan-peers.md))。
+  名乗り (`Pochi-Peer-Id`・`Pochi-Peer-Port`) を受けたら接続元へつなぎ返し、同じトークンで入れて `machine.id` が合った相手だけを載せる。仲間へ書き込む口は無い。
+  HTTP サーバーとは `server.Peers` でつなぐ (配線は `cmd/pochi/agent_lan.go`)。上限と時間の数字を変えるときは ADR の表と一緒に直す
 - `cmd/pochi/display_user.go` — `pochi display-user on|off|status` ([0046](docs/decisions/0046-display-user-kiosk.md))。root で表示専用ユーザー `pochi-display` (sysadminctl がパスワードを聞く。pochi は受け取らない) と、
   全ユーザー向けの LaunchAgent を置き、マシン側の設定 (`display_user`) は `_pochi` として書く。計画と状態の読み取りは `internal/service/display_user.go`。
   印 (`DisplayUserMarker`) の無い同名のアカウントには触らず、アカウントは消さない。`pochi setup` は `display_user` があれば同じ段を起こし直し、`pochi uninstall` は LaunchAgent を外す。
   表示アプリは、この pochi と同じ版のリリースから取り (`dist.FetchApp`)、`codesign` と Info.plist を確かめて root の所有の `service.Layout.DisplayApp` に置く。人が `/Applications` に置いたものには触らない
   ([0047](docs/decisions/0047-managed-display-app.md))。隠しの `refresh` は、更新ジョブが本体を置いたあとに起こすもので、root でだけ動き、対話せず、アカウントを作らない
-- `cmd/pochi/lan.go`・`agent_lan.go` — `pochi lan` (見せる・やめる・作り直す。置き場には `_pochi` として触る) と、エージェントが別の端末向けの待ち受けを開く部分
+- `cmd/pochi/lan.go`・`agent_lan.go` — `pochi lan` (見せる・やめる・作り直す・`--join` で仲間に入る。置き場には `_pochi` として触り、仲間のリンクは引数でなく標準入力で渡す) と、エージェントが別の端末向けの待ち受けと仲間の名簿を開く部分
 - `renderer.go` — 標準 renderer の静的ファイルの埋め込み (`go:embed`)。`renderer/` に `.go` を置かないため、ここだけ根に置く
 - `schema/v1/` — 状態プロトコルの JSON Schema と、その例 (表示側が fixture に使う)。監視側にも表示側にも属さない契約なので `internal/` の外に置く
 - `schema/display/v1/` — パックの書式 (`display.json`・`character.json`・`scene.json`) の JSON Schema と、通る例・弾く例 (`cases/`)

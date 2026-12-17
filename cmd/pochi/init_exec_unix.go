@@ -23,7 +23,16 @@ import (
 // 補助グループは、LaunchDaemon (InitGroups) と同じくユーザーのものを与える。エージェントのユーザーは、ランナーのグループの
 // 権限でランナーの印を読む (docs/decisions/0036)。
 func execAs(layout service.Layout) func(ctx context.Context, username string, argv []string, stdout, stderr io.Writer) error {
+	run := execAsWithInput(layout)
 	return func(ctx context.Context, username string, argv []string, stdout, stderr io.Writer) error {
+		return run(ctx, username, argv, nil, stdout, stderr)
+	}
+}
+
+// execAsWithInput は execAs と同じで、子プロセスの標準入力に stdin を渡す (nil なら何も渡さない)。
+// 秘密 (閲覧のトークンの入ったリンクなど) を、ほかのユーザーからプロセスの一覧で見える引数に載せずに渡すのに使う。
+func execAsWithInput(layout service.Layout) func(ctx context.Context, username string, argv []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	return func(ctx context.Context, username string, argv []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		u, err := user.Lookup(username)
 		if err != nil {
 			return fmt.Errorf("ユーザー %s が見つからない: %w", username, err)
@@ -53,7 +62,7 @@ func execAs(layout service.Layout) func(ctx context.Context, username string, ar
 			cmd.Dir = layout.RunnerHomeDir
 			cmd.Env = []string{"HOME=" + layout.RunnerHomeDir, "USER=" + username, "LOGNAME=" + username, "PATH=" + service.JobPath()}
 		}
-		cmd.Stdout, cmd.Stderr = stdout, stderr
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 		return cmd.Run()
 	}
 }

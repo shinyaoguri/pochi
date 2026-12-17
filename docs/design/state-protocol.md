@@ -93,6 +93,7 @@ renderer は表示側が同梱するので、エージェントは配りませ�
 | `GET /login` | 要らない | トークンを渡すページ。リンクは `http://<この Mac>:27625/login#<トークン>` |
 | `POST /login` | 要らない | `{"token": "<トークン>"}` (`Content-Type: application/json`) を受け取り、合っていれば `204` と Cookie を返す。違えば `401` |
 | `GET /v1/...` | Cookie | 上の表と同じ |
+| `GET /v1/peers` | Cookie | 仲間 (閲覧のトークンを共有する pochi) の名簿。`{"peers": [{"id": "<マシン ID>", "url": "http://<アドレス>:<ポート>/", "connected": true}]}`。`connected` は、この Mac がいまその仲間を読めているか。仲間の名簿を持たない (マシン ID が分からない) ときは `404` ([ADR-0064](../decisions/0064-lan-peers.md)) |
 | `GET /`・そのほか | Cookie | 標準 renderer。認証が無ければ、`/` は `/login` へ送る |
 
 - 認証が無い・切れた・トークンが作り直されたときは `401` を返す。`EventSource` は再接続をやめるので、renderer は `/v1/state` を確かめ、`401` なら `/login` へ移る。
@@ -100,6 +101,8 @@ renderer は表示側が同梱するので、エージェントは配りませ�
 - `Host` は、接続が届いた IP アドレスか、この Mac の名前 (`<名前>.local`・ホスト名) だけを受ける
 - `Origin` は同じオリジンだけを受け、CORS のヘッダーは返さない。`--allow-origin` と `--allow-host` は、こちらには効かない
 - SSE の上限 (32 本) は、この Mac の中への配信とは別に数える
+- 仲間の pochi は、`/v1/events` を読むときにヘッダー `Pochi-Peer-Id` (マシン ID) と `Pochi-Peer-Port` (待ち受けのポート) で名乗る。
+  受けた側は接続元のアドレスとそのポートへつなぎ返し、同じトークンで入れて `machine.id` が合ったときだけ仲間にする。名乗った SSE は、ブラウザの 32 本とは別の 16 本で数える
 - 操作の入口は無い。`POST /login` は Cookie を渡すだけで、エージェントの状態を変えない
 - 平文の HTTP なので、同じネットワークで通信を見られる相手には、状態も Cookie も読まれうる
 
