@@ -1,13 +1,15 @@
 // Package jobinfo は、job hooks だけでは分からないジョブの情報を GitHub API で補う (docs/decisions/0007・0022)。
 //
-// やることは 2 つで、どちらも読むだけの API を呼ぶ。
+// Tracker は次の 2 つを読み取り専用の API で調べる。
 //
 //   - hook で拾ったジョブ (jobhook.Event) について、workflow jobs API からジョブ名・URL・結果 (conclusion) を引く
 //   - organization のランナーの一覧から、このマシンのランナーの idle / busy / offline を引く
 //     (hook が届かないときにも、最低限の状態を保つため)
 //
-// 状態プロトコルの snapshot に写すのは、このパッケージの外 (#15) で行う。外へ見せるのは
+// 状態プロトコルの snapshot に写すのは、このパッケージの外 (#15) で行う。Tracker が外へ見せるのは
 // 「補完の結果 (Find・Jobs)・ランナーの状態 (Runners)・変わったことの通知 (Subscribe)」だけ。
+//
+// RunReader は自機の担当外も含めて、許可したワークフロー実行の全体を別に読む (ADR-0066)。
 //
 // 補完できないジョブ (App が入っていないリポジトリなど) は StateUnavailable になるだけで、失敗は返さない。
 // 表示は hook の値だけで続けられる。
@@ -205,12 +207,17 @@ type Tracker struct {
 	listed   []string
 	listedAt time.Time
 
+	apiPause
+
+	subs map[chan struct{}]struct{}
+}
+
+// apiPause は Tracker と RunReader が別々に持つ。待ち時間の決め方だけを共有する。
+type apiPause struct {
 	// pauseUntil より前には、どの問い合わせもしない (レート制限・401)。
 	pauseUntil time.Time
 	// rateLimitStreak は、戻る時刻の分からないレート制限が続いた回数。
 	rateLimitStreak int
-
-	subs map[chan struct{}]struct{}
 }
 
 // attemptKey は run の 1 回の試行。workflow jobs API を引く単位。
@@ -614,7 +621,7 @@ func (t *Tracker) pollRunners(ctx context.Context) {
 		}
 		return
 	}
-	t.succeeded(now)
+	t.succeeded(now, t.client.rate)
 	if !res.notModified {
 		t.runnersETag = res.etag
 		runners := make([]Runner, 0, len(res.items))
@@ -751,7 +758,7 @@ func (t *Tracker) pollAttempt(ctx context.Context, key attemptKey) {
 		}
 		return
 	}
-	t.succeeded(now)
+	t.succeeded(now, t.client.rate)
 	t.repo(key.repo, now).ok = true
 	if !res.notModified {
 		a.etag, a.jobs = res.etag, res.items
@@ -810,15 +817,15 @@ func (t *Tracker) repo(name string, now time.Time) *repoState {
 }
 
 // succeeded は、応答を受け取れたときの後始末をする。残りが少なければ、戻る時刻まで問い合わせを止める。mu を持って呼ぶ。
-func (t *Tracker) succeeded(now time.Time) {
+func (t *apiPause) succeeded(now time.Time, r rateInfo) {
 	t.rateLimitStreak = 0
-	if r := t.client.rate; r.ok && r.remaining <= r.limit/reserveDivisor && r.reset.After(now) {
+	if r.ok && r.remaining <= r.limit/reserveDivisor && r.reset.After(now) {
 		t.pause(r.reset, now)
 	}
 }
 
 // failed は、失敗の種類を返す。レート制限と 401 では、問い合わせを止める。mu を持って呼ぶ。
-func (t *Tracker) failed(err error, now time.Time) errKind {
+func (t *apiPause) failed(err error, now time.Time) errKind {
 	var ae *apiError
 	if !errors.As(err, &ae) {
 		return errTemporary
@@ -839,7 +846,7 @@ func (t *Tracker) failed(err error, now time.Time) errKind {
 }
 
 // pause は、until まで問い合わせを止める。mu を持って呼ぶ。
-func (t *Tracker) pause(until, now time.Time) {
+func (t *apiPause) pause(until, now time.Time) {
 	// 応答の値がおかしくても、上限より長くは止めない
 	if limit := now.Add(maxPause); until.After(limit) {
 		until = limit

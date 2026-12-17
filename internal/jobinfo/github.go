@@ -76,6 +76,8 @@ type rateInfo struct {
 
 // apiJob は workflow jobs API の 1 件のうち、使う項目だけ。
 type apiJob struct {
+	RunID      int64  `json:"run_id"`
+	RunAttempt int    `json:"run_attempt"` // 応答に無いことがある
 	ID         int64  `json:"id"`
 	Name       string `json:"name"`
 	HTMLURL    string `json:"html_url"`
@@ -105,9 +107,11 @@ type listResult[T any] struct {
 	items []T
 	// truncated は、ページの上限 (maxPages) で打ち切り、total_count まで読めなかった。items は途中まで。
 	truncated bool
+	// incomplete はページ間の件数の変化・途中の空ページなど。全件を必要とする RunReader が見る。
+	incomplete bool
 }
 
-// client は、補完に要る GitHub API の 2 つの一覧を持つ。並行には呼ばない (Tracker.Poll が 1 つずつ呼ぶ)。
+// client は Tracker と RunReader がそれぞれ 1 つずつ持ち、並行には呼ばない。
 type client struct {
 	tokens ghauth.TokenSource
 	// http はリダイレクトをたどらない。たどった先へトークンを送らないため
@@ -116,6 +120,8 @@ type client struct {
 	base string
 	// rate は、最後に受けた応答のレート制限の値。
 	rate rateInfo
+	// budget は RunReader だけが使う。ページの途中でも制限に達したら次を読まない。
+	budget *apiPause
 }
 
 func newClient(opts Options) *client {
@@ -158,6 +164,7 @@ func (c *client) listRunners(ctx context.Context, org, etag string) (listResult[
 // ページの番号は自分で数える (応答の Link ヘッダーの URL へはトークンを送らない)。
 func list[P, T any](ctx context.Context, c *client, path, what, etag string, unpack func(P) (int, []T)) (listResult[T], error) {
 	var out listResult[T]
+	var expected int
 	for page := 1; page <= maxPages; page++ {
 		// 2 ページ目以降は無条件に取る。1 ページ目が変わっていれば、続きも取り直す
 		pageETag := ""
@@ -169,18 +176,24 @@ func list[P, T any](ctx context.Context, c *client, path, what, etag string, unp
 			return listResult[T]{}, fmt.Errorf("%sの一覧を取得できない: %w", what, err)
 		}
 		if resp.notModified {
-			return listResult[T]{notModified: true}, nil
+			return listResult[T]{notModified: true, incomplete: pageETag == ""}, nil
 		}
 		var body P
 		if err := json.Unmarshal(resp.body, &body); err != nil {
 			return listResult[T]{}, &apiError{kind: errTemporary, message: what + "の一覧の応答を解釈できない"}
 		}
 		total, items := unpack(body)
+		if page == 1 {
+			expected = total
+		} else if total != expected {
+			out.incomplete = true
+		}
 		out.items = append(out.items, items...)
 		if page == 1 {
 			out.etag = resp.etag
 		}
 		if len(items) == 0 || len(out.items) >= total {
+			out.incomplete = out.incomplete || len(out.items) != total
 			return out, nil
 		}
 		// 1 ページに収まらなかった。次からは条件つきにしない
@@ -200,6 +213,22 @@ type response struct {
 // get はトークンを載せて GET する。etag が空でなければ If-None-Match に載せる
 // (304 は primary のレート制限を消費しない — docs/decisions/0022)。
 func (c *client) get(ctx context.Context, pathAndQuery, etag string) (response, error) {
+	if c.budget == nil {
+		return c.request(ctx, pathAndQuery, etag)
+	}
+	if c.now().Before(c.budget.pauseUntil) {
+		return response{}, ErrRunPaused
+	}
+	resp, err := c.request(ctx, pathAndQuery, etag)
+	if err != nil {
+		c.budget.failed(err, c.now())
+	} else {
+		c.budget.succeeded(c.now(), c.rate)
+	}
+	return resp, err
+}
+
+func (c *client) request(ctx context.Context, pathAndQuery, etag string) (response, error) {
 	token, err := c.tokens.Token(ctx)
 	if err != nil {
 		// 秘密鍵が無いのか GitHub に届かないのかは、ここからは見分けられない。一時的な失敗として扱う

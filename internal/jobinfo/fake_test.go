@@ -25,6 +25,7 @@ const testToken = "dummy-installation-token"
 type fakeJob struct {
 	ID          int64    `json:"id"`
 	RunID       int64    `json:"run_id"`
+	RunAttempt  int      `json:"run_attempt,omitempty"`
 	Name        string   `json:"name"`
 	HTMLURL     string   `json:"html_url"`
 	Status      string   `json:"status"`
@@ -90,6 +91,7 @@ type fakeGitHub struct {
 	jobs    map[string][]fakeJob
 	runners []fakeRunner
 	// jobsReply と runnersReply は、nil でなければ通常の応答の代わりに呼ばれる
+	runReply     http.HandlerFunc
 	jobsReply    http.HandlerFunc
 	runnersReply http.HandlerFunc
 	// headers は、nil でなければすべての応答の前に呼ばれる (レート制限のヘッダーを付けるのに使う)
@@ -102,6 +104,16 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 	g := &fakeGitHub{jobs: make(map[string][]fakeJob)}
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /repos/{owner}/{repo}/actions/runs/{run}", func(w http.ResponseWriter, r *http.Request) {
+		g.mu.Lock()
+		reply := g.runReply
+		g.mu.Unlock()
+		if reply == nil {
+			notFound(w)
+			return
+		}
+		reply(w, r)
+	})
 	mux.HandleFunc("GET /repos/{owner}/{repo}/actions/runs/{run}/attempts/{attempt}/jobs", func(w http.ResponseWriter, r *http.Request) {
 		key := r.PathValue("owner") + "/" + r.PathValue("repo") + "/" + r.PathValue("run") + "/" + r.PathValue("attempt")
 		g.mu.Lock()
@@ -205,6 +217,12 @@ func (g *fakeGitHub) setRunners(runners ...fakeRunner) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.runners = runners
+}
+
+func (g *fakeGitHub) setRunReply(h http.HandlerFunc) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.runReply = h
 }
 
 func (g *fakeGitHub) setJobsReply(h http.HandlerFunc) {
