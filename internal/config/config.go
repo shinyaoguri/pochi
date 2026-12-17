@@ -57,11 +57,33 @@ type Config struct {
 	GitHub      GitHub
 	// Update は pochi 本体の更新のしかた (docs/decisions/0045)。update を書かなければゼロ値 (手動)。
 	Update Update
+	// Admission はこの Mac 全体の受付枠の試算。ゼロ値なら試算しない。
+	Admission Admission
 	// Runners はこのマシンに置くランナー。空なら、pochi が作ったランナーをすべて外す。
 	Runners []Runner
 
 	lines   map[string]int  // 項目のパス → pochi.yaml の行。コードで組み立てた Config では空
 	invalid map[string]bool // 型が合わず読めなかった項目。Validate で二重に指摘しない
+}
+
+// Admission は受付枠の試算の設定 (ADR-0063)。実際の受付は変えない。
+type Admission struct {
+	Mode     string
+	MinCount int
+}
+
+const (
+	AdmissionOff     = "off"
+	AdmissionObserve = "observe"
+)
+
+// SlotCount はこの Mac に登録する枠数の合計。
+func (c *Config) SlotCount() int {
+	total := 0
+	for _, r := range c.Runners {
+		total += r.Count
+	}
+	return total
 }
 
 // Sync は設定の取得のしかた。
@@ -227,6 +249,17 @@ func (c *Config) Validate() Problems {
 		_, pinned := c.Update.Pinned()
 		v.check("update.version", pinned || c.Update.Version == UpdateManual || c.Update.Latest(),
 			"%s・%s・v<版> (例: v0.3.1) のどれかを書いてください (いま %q)", UpdateManual, UpdateLatest, c.Update.Version)
+	}
+
+	if _, written := c.lines["admission"]; written || c.Admission != (Admission{}) {
+		a := c.Admission
+		v.check("admission.mode", a.Mode == AdmissionOff || a.Mode == AdmissionObserve, `"off"・observe のどちらかを書いてください`)
+		total := c.SlotCount()
+		if a.Mode == AdmissionObserve && total == 0 {
+			v.add("admission.min_count", "試算にはランナーが 1 枠以上必要です")
+		} else if a.MinCount < 1 || (total > 0 && a.MinCount > total) {
+			v.add("admission.min_count", "1 以上で、登録する枠の合計 (%d) を超えない整数を書いてください", total)
+		}
 	}
 
 	for i, r := range c.Runners {

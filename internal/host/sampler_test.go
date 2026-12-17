@@ -442,3 +442,28 @@ func TestSamplerConcurrentLatest(t *testing.T) {
 		}
 	}
 }
+
+func TestOnSampleSkipsHeldValues(t *testing.T) {
+	good := sampleOf(CPUTicks{}, 50, 0)
+	bad := good
+	bad.SwapErr = errRead
+	seq := &script{results: []result{ok(good), ok(good), ok(bad), ng(errRead)}}
+	var got []*protocol.Host
+	n := 0
+	s := NewSampler(WithReader(seq.read), WithWorkPaths("test"), WithWorkReader(func([]string) (WorkSpace, error) {
+		n++
+		if n == 3 {
+			return WorkSpace{}, errRead
+		}
+		return WorkSpace{AvailBytes: 1}, nil
+	}), WithOnSample(func(_ time.Time, h *protocol.Host) { got = append(got, h) }))
+	for range 4 {
+		_ = s.sample()
+	}
+	if len(got) != 4 || got[0] != nil || got[1] == nil || got[1].Work == nil || got[1].Swap == nil || got[2] == nil || got[2].Swap != nil || got[2].Work != nil || got[3] != nil {
+		t.Fatalf("その周期の計測 = %+v", got)
+	}
+	if h := s.Latest(); h == nil || h.Swap == nil || h.Work == nil {
+		t.Fatalf("表示用の直前の値を失った: %+v", h)
+	}
+}

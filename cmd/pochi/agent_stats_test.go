@@ -274,16 +274,6 @@ func TestHostLoad(t *testing.T) {
 	}
 }
 
-func TestSlotCount(t *testing.T) {
-	cfg := &config.Config{Runners: []config.Runner{{Count: 2}, {Count: 3}}}
-	if got := slotCount(cfg); got != 5 {
-		t.Errorf("slotCount = %d", got)
-	}
-	if got := slotCount(&config.Config{}); got != 0 {
-		t.Errorf("slotCount (空) = %d", got)
-	}
-}
-
 func TestDefaultStatsDir(t *testing.T) {
 	if got := defaultStatsDir(service.DefaultLayout()); got != "/var/pochi/home/stats" {
 		t.Errorf("defaultStatsDir = %q", got)

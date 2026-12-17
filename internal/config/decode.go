@@ -106,7 +106,7 @@ func (d *decoder) integer(n *node, path string) (int64, bool) {
 
 func (d *decoder) decodeRoot(root *node) {
 	c := d.cfg
-	f := d.fields(root, "", "version", "id", "display_name", "sync", "github", "update", "runners")
+	f := d.fields(root, "", "version", "id", "display_name", "sync", "github", "update", "runners", "admission")
 	if f == nil {
 		return
 	}
@@ -149,6 +149,21 @@ func (d *decoder) decodeRoot(root *node) {
 		}
 	}
 
+	if n, ok := f["admission"]; ok {
+		if af := d.fields(n, "admission", "mode", "min_count"); af != nil {
+			c.Admission.MinCount = 1
+			if m, ok := af["mode"]; ok {
+				c.Admission.Mode, _ = d.str(m, "admission.mode")
+			} else {
+				d.fail("admission.mode", n.line, `"off"・observe のどちらかを書いてください`)
+			}
+			if m, ok := af["min_count"]; ok {
+				if v, ok := d.integer(m, "admission.min_count"); ok {
+					c.Admission.MinCount = d.toInt(v, m, "admission.min_count")
+				}
+			}
+		}
+	}
 	n, ok := f["runners"]
 	switch {
 	case !ok:

@@ -201,6 +201,7 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 	// wire は、設定の同期・API の補完・リコンサイルの配線。作れるまで nil。起動時に作れなかったときは、
 	// 読み直しのゴルーチンがあとで 1 度だけ入れるので、読む側は毎回 Load する (#148)
 	var wire atomic.Pointer[wiring]
+	var localConfig *config.Config
 	displayDir := func() string {
 		if w := wire.Load(); w != nil {
 			return w.displayDir()
@@ -225,6 +226,7 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 			fmt.Fprintf(stderr, "pochi agent: --config-dir の設定を読めません (pochi validate %s で確かめてください): %v\n", *configDir, err)
 			return exitError
 		}
+		localConfig = cfg
 		model.SetMachine(cfg.ID, cfg.DisplayName)
 		// 手元のディレクトリなので、同期するものは無い。リビジョンも確かめた時刻も無いまま ok にする
 		model.SetSync(protocol.Sync{Status: protocol.SyncOK})
@@ -357,7 +359,9 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 
 	// 負荷。取れないビルド (darwin 以外か、cgo 無し) では値なしのまま (snapshot の host は null) 動き続ける
 	hostErrors := newRepeated(logger, "負荷を取れません: ", "負荷を取れるようになりました")
-	sampler := host.NewSampler(append(agentHostOptions(logger, hostErrors, deps.workPaths), deps.samplerOptions...)...)
+	opts := agentHostOptions(logger, hostErrors, deps.workPaths)
+	opts = append(opts, host.WithOnSample(observeAdmission(&wire, localConfig, deps.layout.MaintenanceFile, logger)))
+	sampler := host.NewSampler(append(opts, deps.samplerOptions...)...)
 	run(func() {
 		if err := sampler.Run(ctx); errors.Is(err, host.ErrUnsupported) {
 			logger.Print("このビルドでは負荷を取れません (darwin 以外か、cgo 無しでビルドした)。host は null のまま配ります")

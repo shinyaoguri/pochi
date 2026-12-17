@@ -7,7 +7,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/shinyaoguri/pochi/internal/config"
 	"github.com/shinyaoguri/pochi/internal/jobhook"
 	"github.com/shinyaoguri/pochi/internal/jobinfo"
 	"github.com/shinyaoguri/pochi/internal/jobstats"
@@ -104,7 +103,7 @@ func (s *agentStats) sample(model *state.Model, w *wiring) {
 	}
 	s.rec.API(apiResults(w.tracker.Jobs())...)
 	if a := w.adopt(); a.cfg != nil {
-		s.rec.Config(a.sha, slotCount(a.cfg))
+		s.rec.Config(a.sha, a.cfg.SlotCount())
 	}
 }
 
@@ -144,13 +143,4 @@ func apiResults(jobs []jobinfo.Job) []jobstats.APIResult {
 		})
 	}
 	return out
-}
-
-// slotCount は、設定の枠数 (runners[].count の合計)。
-func slotCount(cfg *config.Config) int {
-	n := 0
-	for _, r := range cfg.Runners {
-		n += r.Count
-	}
-	return n
 }
