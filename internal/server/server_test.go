@@ -375,7 +375,7 @@ func TestSlowClientDoesNotBlockOthers(t *testing.T) {
 	var slowest time.Duration
 	diag := func() string {
 		return fmt.Sprintf("%d 回目・%s 経過・数えている接続 %d 本・読むほうが最後に受け取った ID %q・最も遅かった受信 %s",
-			round, time.Since(began).Round(time.Millisecond), r.srv.eventClients.Load(), lastID, slowest)
+			round, time.Since(began).Round(time.Millisecond), r.srv.events.open.Load(), lastID, slowest)
 	}
 	// 途中で落ちたとき (読めない・時間切れ) にも、どこまで進んだかを残す
 	t.Cleanup(func() {
@@ -416,7 +416,7 @@ func TestSlowClientDoesNotBlockOthers(t *testing.T) {
 	waitClients := func(what string, done func(n int64) bool) {
 		t.Helper()
 		deadline := time.Now().Add(waitLimit)
-		for !done(r.srv.eventClients.Load()) {
+		for !done(r.srv.events.open.Load()) {
 			if time.Now().After(deadline) {
 				t.Fatalf("%s を %s 待っても変わらない", what, waitLimit)
 			}
@@ -439,7 +439,7 @@ func TestSlowClientDoesNotBlockOthers(t *testing.T) {
 
 	// 切られたあとも、読むほうには最新の状態が届く
 	change()
-	if n := r.srv.eventClients.Load(); n != 1 {
+	if n := r.srv.events.open.Load(); n != 1 {
 		t.Errorf("数えている接続 = %d 本 (読むほうの 1 本のはず)", n)
 	}
 }

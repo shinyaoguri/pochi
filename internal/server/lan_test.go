@@ -46,7 +46,8 @@ func (f *lanFixture) advance(d time.Duration) {
 	f.now = f.now.Add(d)
 }
 
-func startLAN(t *testing.T, opts Options) *lanFixture {
+// startLAN は、別の端末向けの待ち受けを動かす。configure で LANOptions を書き換えられる。
+func startLAN(t *testing.T, opts Options, configure ...func(*LANOptions)) *lanFixture {
 	t.Helper()
 	f := &lanFixture{token: testToken, now: t0}
 	opts.LAN = &LANOptions{
@@ -58,6 +59,9 @@ func startLAN(t *testing.T, opts Options) *lanFixture {
 			"runtime/host.js": {Data: []byte("export {}")},
 			"builtin/a.png":   {Data: []byte("png")},
 		},
+	}
+	for _, c := range configure {
+		c(opts.LAN)
 	}
 	opts.Logf = func(format string, args ...any) {
 		f.mu.Lock()

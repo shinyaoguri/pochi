@@ -56,7 +56,7 @@ func newLANCmdFixture(t *testing.T) *lanCmdFixture {
 		},
 	}
 	// 隠しユーザーとして同じコマンドを起こす代わりに、ユーザーだけを変えて入り直す
-	f.deps.runAs = func(ctx context.Context, user string, argv []string, stdout, stderr io.Writer) error {
+	f.deps.runAs = func(ctx context.Context, user string, argv []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		f.ranAs = append(f.ranAs, append([]string{user}, argv...))
 		if f.runErr != nil {
 			return f.runErr
@@ -64,6 +64,10 @@ func newLANCmdFixture(t *testing.T) *lanCmdFixture {
 		child := f.deps
 		child.euid = 250
 		child.username = func() (string, error) { return user, nil }
+		child.stdin = stdin
+		if stdin == nil {
+			child.stdin = strings.NewReader("")
+		}
 		if code := lanMain(ctx, child, argv[2:], stdout, stderr); code != exitOK {
 			return fmt.Errorf("exit status %d", code)
 		}

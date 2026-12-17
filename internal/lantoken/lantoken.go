@@ -38,6 +38,11 @@ func New() string {
 	return rand.Text()
 }
 
+// Valid は、token が New の作る形かを返す (`pochi lan on --join` が、仲間のリンクのトークンを確かめるのに使う)。
+func Valid(token string) bool {
+	return pattern.MatchString(token)
+}
+
 // Save は token を path に権限 600 で書く。既にあれば置き換える。親ディレクトリは作らない (置き場は `pochi init` が用意する)。
 func Save(path, token string) error {
 	if !pattern.MatchString(token) {

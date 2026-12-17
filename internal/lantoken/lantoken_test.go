@@ -45,9 +45,15 @@ func TestSaveAndLoad(t *testing.T) {
 
 func TestSaveRejectsWeakToken(t *testing.T) {
 	path := filepath.Join(t.TempDir(), FileName)
-	for _, token := range []string{"", "himitsu", strings.ToLower(New()), New() + "\n"} {
+	if !Valid(New()) {
+		t.Error("New の作るトークンを受け付けない")
+	}
+	for _, token := range []string{"", "himitsu", strings.ToLower(New()), New() + "\n", New() + "A"} {
 		if err := Save(path, token); err == nil {
 			t.Errorf("%q を書いた", token)
+		}
+		if Valid(token) {
+			t.Errorf("Valid(%q) = true", token)
 		}
 	}
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {

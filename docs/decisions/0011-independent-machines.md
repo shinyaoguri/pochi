@@ -2,7 +2,8 @@
 
 ## 状態
 
-採用 (2026-12-02)。[0003](0003-gitops-config-repository.md) の「設定リポジトリを研究室で 1 つ」と、[0004](0004-github-app-authentication.md) の「App を研究室で 1 つ・秘密鍵をマシンごと」を置き換える
+採用 (2026-12-02)。[0003](0003-gitops-config-repository.md) の「設定リポジトリを研究室で 1 つ」と、[0004](0004-github-app-authentication.md) の「App を研究室で 1 つ・秘密鍵をマシンごと」を置き換える。
+別の端末からの閲覧のトークンと仲間の名簿だけは、[0064](0064-lan-peers.md) で仲間のあいだで共有することにした
 
 ## 文脈
 

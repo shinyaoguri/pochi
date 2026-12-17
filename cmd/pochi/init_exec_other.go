@@ -19,3 +19,10 @@ func execAs(service.Layout) func(ctx context.Context, username string, argv []st
 		return errors.New("この OS ではユーザーを切り替えられない")
 	}
 }
+
+// execAsWithInput も、unix 以外ではビルドを通すためのスタブ。
+func execAsWithInput(service.Layout) func(ctx context.Context, username string, argv []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	return func(context.Context, string, []string, io.Reader, io.Writer, io.Writer) error {
+		return errors.New("この OS ではユーザーを切り替えられない")
+	}
+}
