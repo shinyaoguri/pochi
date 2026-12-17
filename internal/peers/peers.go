@@ -62,11 +62,13 @@ type timing struct {
 	cooldown time.Duration
 	// saveSeen は、つながっている仲間の「最後につながった時刻」を、ファイルに書き直す間隔。
 	saveSeen time.Duration
+	// display は、仲間の display/ のファイル 1 つを中継し終えるまでの上限 (internal/server が送り切る上限と同じ)。
+	display time.Duration
 }
 
 var defaultTiming = timing{
 	retryMin: time.Second, retryMax: time.Minute, idle: 45 * time.Second, gossip: time.Minute,
-	tick: 5 * time.Second, request: 10 * time.Second, cooldown: 30 * time.Second, saveSeen: time.Hour,
+	tick: 5 * time.Second, request: 10 * time.Second, cooldown: 30 * time.Second, saveSeen: time.Hour, display: time.Minute,
 }
 
 // Options は Manager の設定。
@@ -368,6 +370,20 @@ func (m *Manager) List() []protocol.PeerEntry {
 		}
 	}
 	slices.SortFunc(list, func(a, b protocol.PeerEntry) int { return strings.Compare(a.ID, b.ID) })
+	return list
+}
+
+// States は、名簿の確かめ済みの仲間の状態 (最後に読めた snapshot) を、マシン ID の順に返す。
+func (m *Manager) States() []protocol.PeerState {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	list := []protocol.PeerState{}
+	for _, p := range m.peers {
+		if p.known {
+			list = append(list, protocol.PeerState{ID: p.id, Connected: p.connected, Snapshot: p.snapshot})
+		}
+	}
+	slices.SortFunc(list, func(a, b protocol.PeerState) int { return strings.Compare(a.ID, b.ID) })
 	return list
 }
 

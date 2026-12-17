@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -50,6 +52,10 @@ func startPeerAgent(t *testing.T, id, token string, seed ...*peerAgent) *peerAge
 	if err := peers.Save(lanPeersPath(f.layout), entries); err != nil {
 		t.Fatal(err)
 	}
+	// 偽の GitHub が持つのは mac-mini-1 の設定リポジトリだけ。ほかの台は設定を取れず、display/ を配らない
+	if id == "mac-mini-1" {
+		f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
+	}
 	p := &peerAgent{id: id, f: f, client: &lanClient{t: t}}
 	f.listenLAN = func(string) (net.Listener, error) {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -82,6 +88,73 @@ func (p *peerAgent) roster() []string {
 	return out
 }
 
+// waitPeerEvents は、一覧のページの SSE (/v1/peers/events) を読み、want のマシンが並び、全員の状態がつながった snapshot で
+// 届くまで待つ。
+func waitPeerEvents(t *testing.T, p *peerAgent, want ...string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.client.base+protocol.PeerEventsPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(p.client.cookie)
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("%s の GET %s = %d", p.id, protocol.PeerEventsPath, resp.StatusCode)
+	}
+	var machines []string
+	connected := map[string]bool{}
+	br := bufio.NewReader(resp.Body)
+	event := ""
+	for {
+		ok := slices.Equal(machines, want)
+		for _, id := range want {
+			ok = ok && connected[id]
+		}
+		if ok {
+			return
+		}
+		line, err := br.ReadString('\n')
+		if err != nil {
+			t.Fatalf("%s の一覧 = %v、つながった = %v、want %v: %v", p.id, machines, connected, want, err)
+		}
+		line = strings.TrimSuffix(line, "\n")
+		switch {
+		case strings.HasPrefix(line, "event: "):
+			event = strings.TrimPrefix(line, "event: ")
+		case strings.HasPrefix(line, "data: ") && event == protocol.EventPeers:
+			var list protocol.PeerMachines
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &list); err != nil {
+				t.Fatal(err)
+			}
+			machines = nil
+			for _, m := range list.Machines {
+				machines = append(machines, m.ID)
+				if m.Self != (m.ID == p.id) {
+					t.Errorf("%s の一覧で %s の self = %v", p.id, m.ID, m.Self)
+				}
+			}
+		case strings.HasPrefix(line, "data: ") && event == protocol.EventPeer:
+			var st struct {
+				ID        string `json:"id"`
+				Connected bool   `json:"connected"`
+				Snapshot  *struct {
+					Machine protocol.Machine `json:"machine"`
+				} `json:"snapshot"`
+			}
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &st); err != nil {
+				t.Fatal(err)
+			}
+			connected[st.ID] = st.Connected && st.Snapshot != nil && st.Snapshot.Machine.ID == st.ID
+		}
+	}
+}
+
 func waitRoster(t *testing.T, p *peerAgent, want ...string) {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
@@ -108,6 +181,25 @@ func TestAgentPeersFindEachOther(t *testing.T) {
 	waitRoster(t, a, "mac-mini-2 true", "mac-mini-3 true")
 	waitRoster(t, b, "mac-mini-1 true", "mac-mini-3 true")
 	waitRoster(t, c, "mac-mini-1 true", "mac-mini-2 true")
+
+	// どの 1 台の一覧のページにも、全員が並ぶ。仲間の display/ は、その 1 台が中継する
+	waitPeerEvents(t, a, "mac-mini-1", "mac-mini-2", "mac-mini-3")
+	waitPeerEvents(t, c, "mac-mini-1", "mac-mini-2", "mac-mini-3")
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if resp, _ := a.client.do(http.MethodGet, "/v1/display/display.json", ""); resp.StatusCode == http.StatusOK {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("A が display/ を配らない\nログ:\n%s", a.agent.stderr.String())
+		}
+	}
+	relayed, got := c.client.do(http.MethodGet, "/peers/mac-mini-1/v1/display/display.json", "")
+	if relayed.StatusCode != http.StatusOK || got != wiredDisplayJSON || !strings.HasPrefix(relayed.Header.Get("Content-Security-Policy"), "sandbox") {
+		t.Errorf("C が中継した A の display.json = %d %q %v", relayed.StatusCode, got, relayed.Header)
+	}
+	if resp, _ := c.client.do(http.MethodGet, "/peers/mac-mini-2/v1/display/display.json", ""); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("display/ の無い B の中継 = %d", resp.StatusCode)
+	}
 
 	// 名簿は、起こし直したときのためにファイルにも残る
 	deadline := time.Now().Add(15 * time.Second)

@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -56,6 +55,7 @@ func startLAN(t *testing.T, opts Options, configure ...func(*LANOptions)) *lanFi
 		Names: func() []string { return []string{"Mac-Mini-1.local"} },
 		Renderer: fstest.MapFS{
 			"index.html":      {Data: []byte("<title>renderer</title>")},
+			"peers.html":      {Data: []byte("<title>peers</title>")},
 			"runtime/host.js": {Data: []byte("export {}")},
 			"builtin/a.png":   {Data: []byte("png")},
 		},
@@ -116,7 +116,8 @@ func TestLANRequiresCookie(t *testing.T) {
 	display := filepath.Join(displayTree(t), "display")
 	f := startLAN(t, Options{DisplayDir: func() string { return display }})
 	protected := []string{"/v1/state", "/v1/events", "/v1/display/display.json", "/v1/display/nai.json",
-		"/runtime/host.js", "/builtin/a.png", "/nai", "/?debug"}
+		"/runtime/host.js", "/builtin/a.png", "/nai", "/?debug", "/peers.html",
+		protocol.PeersPath, protocol.PeerEventsPath, "/peers/mac-mini-2/v1/display/display.json"}
 	bad := map[string]string{
 		"Cookie なし":   "",
 		"でたらめ":        cookieName + "=abc",
@@ -135,7 +136,7 @@ func TestLANRequiresCookie(t *testing.T) {
 			}
 			resp, body := f.get(path, headers)
 			want := http.StatusUnauthorized
-			if path == "/?debug" {
+			if path == "/?debug" || path == "/peers.html" {
 				want = http.StatusSeeOther
 			}
 			if resp.StatusCode != want || strings.Contains(body, "machine") || strings.Contains(body, "shiba") {
@@ -144,7 +145,7 @@ func TestLANRequiresCookie(t *testing.T) {
 			if resp.Header.Get("Cache-Control") != "no-store" {
 				t.Errorf("%s: GET %s の Cache-Control = %q", name, path, resp.Header.Get("Cache-Control"))
 			}
-			if path == "/?debug" && resp.Header.Get("Location") != "/login" {
+			if want == http.StatusSeeOther && resp.Header.Get("Location") != "/login" {
 				t.Errorf("%s: 行き先 = %q", name, resp.Header.Get("Location"))
 			}
 		}
@@ -433,22 +434,28 @@ func TestLANRenderer(t *testing.T) {
 		return f.get(path, headers)
 	}
 
-	// 読み先の指定が無ければ、このサーバーを読むように付けて開き直させる。ほかのクエリは残す
-	for path, want := range map[string]url.Values{
-		"/": {"agent": {"/"}}, "/index.html": {"agent": {"/"}}, "/?debug=1": {"agent": {"/"}, "debug": {"1"}},
-	} {
+	// 読み先の指定が無い入口は、この Mac と仲間を並べる一覧のページへ送る (docs/decisions/0064)
+	for _, path := range []string{"/", "/index.html", "/?debug=1"} {
 		resp, _ := get(path)
-		loc, err := url.Parse(resp.Header.Get("Location"))
-		if resp.StatusCode != http.StatusSeeOther || err != nil || loc.Path != "/" || loc.Host != "" || loc.Query().Encode() != want.Encode() {
+		if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/peers.html" || resp.Header.Get("Cache-Control") != "no-store" {
 			t.Errorf("GET %s = %d → %q", path, resp.StatusCode, resp.Header.Get("Location"))
 		}
 	}
-	resp, body := get("/?agent=%2F")
-	if resp.StatusCode != http.StatusOK || body != "<title>renderer</title>" || resp.Header.Get("Content-Type") != "text/html; charset=utf-8" {
-		t.Errorf("GET / = %d %q %q", resp.StatusCode, resp.Header.Get("Content-Type"), body)
+	// 読み先を付ければ、今までどおり 1 台分の renderer
+	for _, path := range []string{"/?agent=%2F", "/index.html?agent=%2F&source=parent"} {
+		resp, body := get(path)
+		if resp.StatusCode != http.StatusOK || body != "<title>renderer</title>" || resp.Header.Get("Content-Type") != "text/html; charset=utf-8" {
+			t.Errorf("GET %s = %d %q %q", path, resp.StatusCode, resp.Header.Get("Content-Type"), body)
+		}
 	}
-	if resp.Header.Get("Content-Security-Policy") != rendererCSP {
-		t.Errorf("CSP = %q", resp.Header.Get("Content-Security-Policy"))
+	resp, body := get("/peers.html")
+	if resp.StatusCode != http.StatusOK || body != "<title>peers</title>" {
+		t.Errorf("GET /peers.html = %d %q", resp.StatusCode, body)
+	}
+	// 一覧のページが、同じオリジンの renderer を iframe に並べられる。よそのページの中には入れさせない
+	csp := resp.Header.Get("Content-Security-Policy")
+	if csp != rendererCSP || !strings.Contains(csp, "frame-ancestors 'self'") || !strings.Contains(csp, "frame-src 'self'") {
+		t.Errorf("CSP = %q", csp)
 	}
 
 	resp, _ = get("/runtime/host.js")

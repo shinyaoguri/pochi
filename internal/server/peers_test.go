@@ -1,10 +1,14 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -12,15 +16,119 @@ import (
 	"github.com/shinyaoguri/pochi/internal/protocol"
 )
 
-// fakePeers は名簿の代わり。名乗りを受け取った順に announced へ流す。
+// fakePeers は名簿の代わり。名乗りを受け取った順に announced へ、display/ を求められた順に opened へ流す。
 type fakePeers struct {
 	mu        sync.Mutex
 	list      []protocol.PeerEntry
+	states    []protocol.PeerState
+	subs      map[chan struct{}]struct{}
 	announced chan string
+	// files は、display/ の中継で仲間が返すもの ("<id>/<name>" ごと)。無ければ 404。
+	files   map[string]fakeFile
+	openErr error
+	opened  chan string
+}
+
+// fakeFile は、仲間が display/ のファイルに返す答え。
+type fakeFile struct {
+	status int
+	header map[string]string
+	body   string
+	length int64 // 0 なら body の長さ、負なら長さを付けない
 }
 
 func newFakePeers(list ...protocol.PeerEntry) *fakePeers {
-	return &fakePeers{list: list, announced: make(chan string, 64)}
+	return &fakePeers{list: list, subs: map[chan struct{}]struct{}{}, announced: make(chan string, 64),
+		files: map[string]fakeFile{}, opened: make(chan string, 64)}
+}
+
+func (p *fakePeers) States() []protocol.PeerState {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.states)
+}
+
+func (p *fakePeers) Subscribe() (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	p.mu.Lock()
+	p.subs[ch] = struct{}{}
+	p.mu.Unlock()
+	return ch, func() {
+		p.mu.Lock()
+		delete(p.subs, ch)
+		p.mu.Unlock()
+	}
+}
+
+// setStates は仲間の状態を置き換えて、購読している相手へ知らせる。
+func (p *fakePeers) setStates(states ...protocol.PeerState) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.states = states
+	for ch := range p.subs {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (p *fakePeers) OpenDisplay(_ context.Context, id, name, method string, header http.Header) (*http.Response, error) {
+	p.opened <- strings.Join([]string{id, name, method, header.Get("If-None-Match"), header.Get("Cookie")}, " ")
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.openErr != nil {
+		return nil, p.openErr
+	}
+	file, ok := p.files[id+"/"+name]
+	if !ok {
+		file = fakeFile{status: http.StatusNotFound, body: "404 page not found\n"}
+	}
+	resp := &http.Response{StatusCode: file.status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(file.body)),
+		ContentLength: int64(len(file.body))}
+	if file.length != 0 {
+		resp.ContentLength = file.length
+	}
+	for k, v := range file.header {
+		resp.Header.Set(k, v)
+	}
+	return resp, nil
+}
+
+func peerState(id string, connected bool, snapshot string) protocol.PeerState {
+	st := protocol.PeerState{ID: id, Connected: connected}
+	if snapshot != "" {
+		st.Snapshot = json.RawMessage(snapshot)
+	}
+	return st
+}
+
+// peerMachines は次のイベントを、並べるマシンの一覧として読む。
+func (s *stream) peerMachines() []protocol.PeerMachine {
+	s.t.Helper()
+	var got protocol.PeerMachines
+	s.peerEvent(protocol.EventPeers, &got)
+	return got.Machines
+}
+
+// peerState は次のイベントを、1 台の状態として読む。
+func (s *stream) peerState() protocol.PeerState {
+	s.t.Helper()
+	var got protocol.PeerState
+	s.peerEvent(protocol.EventPeer, &got)
+	return got
+}
+
+func (s *stream) peerEvent(want string, v any) {
+	s.t.Helper()
+	_ = s.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	event, data, comment, err := s.next()
+	if err != nil || event != want || comment != "" {
+		s.t.Fatalf("event = %q (want %q), data = %q, comment = %q, err = %v", event, want, data, comment, err)
+	}
+	if err := json.Unmarshal([]byte(data), v); err != nil {
+		s.t.Fatalf("%s: %v", data, err)
+	}
 }
 
 func (p *fakePeers) List() []protocol.PeerEntry {
@@ -141,4 +249,210 @@ func TestLANAnnounceNeedsValidRequest(t *testing.T) {
 		t.Errorf("HEAD = %d", resp.StatusCode)
 	}
 	peers.nothingAnnounced(t, "HEAD")
+}
+
+// 一覧のページの SSE は、この Mac と仲間の全員をマシン ID の順に並べ、最初に全員を、以降は変わったものだけを送る。
+func TestLANPeerEvents(t *testing.T) {
+	peers := newFakePeers()
+	peers.setStates(peerState("mac-mini-1", true, `{"machine":{"id":"mac-mini-1"}}`), peerState("mac-mini-3", false, ""))
+	f := startLAN(t, Options{}, withPeers(peers))
+	f.model.SetMachine("mac-mini-2", "ぽち 2 号")
+	s := f.eventsAt(protocol.PeerEventsPath, map[string]string{"Cookie": f.cookie()})
+	if s.resp.Header.Get("Content-Type") != "text/event-stream" || s.resp.Header.Get("Cache-Control") != "no-store" {
+		t.Errorf("ヘッダー = %v", s.resp.Header)
+	}
+
+	want := []protocol.PeerMachine{{ID: "mac-mini-1"}, {ID: "mac-mini-2", Self: true}, {ID: "mac-mini-3"}}
+	if got := s.peerMachines(); !slices.Equal(got, want) {
+		t.Fatalf("並べるマシン = %+v", got)
+	}
+	if got := s.peerState(); got.ID != "mac-mini-1" || got.Self || !got.Connected || string(got.Snapshot) != `{"machine":{"id":"mac-mini-1"}}` {
+		t.Errorf("仲間の状態 = %+v %s", got, got.Snapshot)
+	}
+	self := s.peerState()
+	if self.ID != "mac-mini-2" || !self.Self || !self.Connected {
+		t.Errorf("この Mac の状態 = %+v", self)
+	}
+	if problems := f.schema.ValidateStrict(self.Snapshot); len(problems) > 0 {
+		t.Errorf("この Mac の snapshot がスキーマに合わない: %s\n  %s", self.Snapshot, strings.Join(problems, "\n  "))
+	}
+	if got := s.peerState(); got.ID != "mac-mini-3" || got.Connected || string(got.Snapshot) != "null" {
+		t.Errorf("読めていない仲間の状態 = %+v %s", got, got.Snapshot)
+	}
+
+	// 変わった 1 台だけを送る
+	peers.setStates(peerState("mac-mini-1", true, `{"machine":{"id":"mac-mini-1"}}`), peerState("mac-mini-3", true, `{"machine":{"id":"mac-mini-3"}}`))
+	if got := s.peerState(); got.ID != "mac-mini-3" || !got.Connected {
+		t.Errorf("つながった仲間 = %+v", got)
+	}
+	f.model.SetHost(&protocol.Host{CPU: 0.5, Mem: 0.5, Thermal: protocol.ThermalNominal})
+	if got := s.peerState(); got.ID != "mac-mini-2" || !strings.Contains(string(got.Snapshot), `"cpu":0.5`) {
+		t.Errorf("この Mac の変化 = %+v %s", got, got.Snapshot)
+	}
+
+	// 仲間が増えたら一覧と、増えた 1 台を送る。減ったら一覧だけを送る
+	peers.setStates(peerState("mac-mini-0", false, ""), peerState("mac-mini-1", true, `{"machine":{"id":"mac-mini-1"}}`),
+		peerState("mac-mini-3", true, `{"machine":{"id":"mac-mini-3"}}`))
+	if got := s.peerMachines(); len(got) != 4 || got[0].ID != "mac-mini-0" {
+		t.Errorf("増えたあとの一覧 = %+v", got)
+	}
+	if got := s.peerState(); got.ID != "mac-mini-0" {
+		t.Errorf("増えた仲間 = %+v", got)
+	}
+	peers.setStates(peerState("mac-mini-0", false, ""), peerState("mac-mini-3", true, `{"machine":{"id":"mac-mini-3"}}`))
+	if got := s.peerMachines(); len(got) != 3 || slices.ContainsFunc(got, func(m protocol.PeerMachine) bool { return m.ID == "mac-mini-1" }) {
+		t.Errorf("減ったあとの一覧 = %+v", got)
+	}
+	f.model.SetHost(&protocol.Host{CPU: 0.25, Mem: 0.5, Thermal: protocol.ThermalNominal})
+	if got := s.peerState(); got.ID != "mac-mini-2" {
+		t.Errorf("減ったあとに届いたもの = %+v", got)
+	}
+	// 外れた仲間が戻ってきたら、改めて送る (前に送ったものを覚えたままにしない)
+	peers.setStates(peerState("mac-mini-0", false, ""), peerState("mac-mini-1", true, `{"machine":{"id":"mac-mini-1"}}`),
+		peerState("mac-mini-3", true, `{"machine":{"id":"mac-mini-3"}}`))
+	s.peerMachines()
+	if got := s.peerState(); got.ID != "mac-mini-1" {
+		t.Errorf("戻ってきた仲間 = %+v", got)
+	}
+}
+
+// 名簿を持たないときも、一覧のページにはこの Mac だけを送る。この Mac の中の待ち受けには無い。
+func TestLANPeerEventsWithoutRoster(t *testing.T) {
+	f := startLAN(t, Options{})
+	f.model.SetMachine("mac-mini-2", "")
+	s := f.eventsAt(protocol.PeerEventsPath, map[string]string{"Cookie": f.cookie()})
+	if got := s.peerMachines(); !slices.Equal(got, []protocol.PeerMachine{{ID: "mac-mini-2", Self: true}}) {
+		t.Errorf("並べるマシン = %+v", got)
+	}
+	if got := s.peerState(); got.ID != "mac-mini-2" || !got.Self {
+		t.Errorf("この Mac の状態 = %+v", got)
+	}
+	if resp, _ := start(t, Options{}).get(protocol.PeerEventsPath, nil); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("この Mac の中の待ち受け = %d", resp.StatusCode)
+	}
+}
+
+// 一覧のページの SSE はブラウザのものなので、ブラウザの枠で数える。トークンを作り直したら切る。
+func TestLANPeerEventsAreBrowserStreams(t *testing.T) {
+	ticks := make(chan time.Time)
+	f := startLAN(t, Options{MaxEventClients: 1, NewTicker: func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} }},
+		withPeers(newFakePeers()))
+	cookie := map[string]string{"Cookie": f.cookie()}
+	s := f.eventsAt(protocol.PeerEventsPath, cookie)
+	s.peerMachines()
+	s.peerState()
+	// 本文 (SSE) は読まない。枠が空いていると返ってこない
+	if resp := f.request(http.MethodGet, eventsPath, cookie); resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("ブラウザの 2 本目 = %d", resp.StatusCode)
+	}
+
+	f.setToken(otherToken)
+	ticks <- t0
+	_ = s.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, _, comment, err := s.next(); err == nil {
+		t.Errorf("古い接続に送った: %q", comment)
+	}
+}
+
+// 仲間の display/ は、名簿の仲間のものだけを、形を確かめたパスで中継する。この Mac の display/ と同じヘッダーを付ける。
+func TestLANPeerDisplay(t *testing.T) {
+	peers := newFakePeers(protocol.PeerEntry{ID: "mac-mini-2", URL: "http://192.0.2.12:27625/", Connected: true})
+	peers.files["mac-mini-2/display.json"] = fakeFile{status: http.StatusOK, body: `{"version":1}`,
+		header: map[string]string{"Content-Type": "application/json", "ETag": `"v1"`, "Last-Modified": "Wed, 02 Dec 2026 12:00:00 GMT", "Set-Cookie": "x=y"}}
+	peers.files["mac-mini-2/characters/shiba/a b%.png"] = fakeFile{status: http.StatusOK, body: "png"}
+	peers.files["mac-mini-2/big.png"] = fakeFile{status: http.StatusOK, body: "x", length: maxRelayedDisplay + 1}
+	peers.files["mac-mini-2/chunked.png"] = fakeFile{status: http.StatusOK, body: "x", length: -1}
+	peers.files["mac-mini-2/broken.json"] = fakeFile{status: http.StatusInternalServerError, body: "boom"}
+	peers.files["mac-mini-2/moved.json"] = fakeFile{status: http.StatusFound, header: map[string]string{"Location": "http://192.0.2.99/"}}
+	f := startLAN(t, Options{}, withPeers(peers))
+	cookie := f.cookie()
+	get := func(path string, extra ...string) (*http.Response, string) {
+		t.Helper()
+		headers := map[string]string{"Cookie": cookie}
+		for i := 0; i+1 < len(extra); i += 2 {
+			headers[extra[i]] = extra[i+1]
+		}
+		return f.get(path, headers)
+	}
+	opened := func() string {
+		t.Helper()
+		select {
+		case got := <-peers.opened:
+			return got
+		default:
+			return ""
+		}
+	}
+
+	resp, body := get("/peers/mac-mini-2/v1/display/display.json")
+	h := resp.Header
+	if resp.StatusCode != http.StatusOK || body != `{"version":1}` || h.Get("Content-Type") != "application/json" || h.Get("ETag") != `"v1"` ||
+		h.Get("Last-Modified") == "" || h.Get("Content-Length") != "13" || h.Get("Cache-Control") != "no-cache" ||
+		h.Get("Content-Security-Policy") != "sandbox; default-src 'none'" || h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Set-Cookie") != "" {
+		t.Errorf("中継 = %d %q %v", resp.StatusCode, body, h)
+	}
+	// 仲間には、条件付き GET のヘッダーのほかは渡さない (見ている端末の Cookie も)
+	if got := opened(); got != "mac-mini-2 display.json GET  " {
+		t.Errorf("仲間への要求 = %q", got)
+	}
+	peers.files["mac-mini-2/display.json"] = fakeFile{status: http.StatusNotModified, header: map[string]string{"ETag": `"v1"`}}
+	if resp, body := get("/peers/mac-mini-2/v1/display/display.json", "If-None-Match", `"v1"`); resp.StatusCode != http.StatusNotModified ||
+		body != "" || resp.Header.Get("ETag") != `"v1"` {
+		t.Errorf("変わっていないファイル = %d %q %v", resp.StatusCode, body, resp.Header)
+	}
+	if got := opened(); got != `mac-mini-2 display.json GET "v1" ` {
+		t.Errorf("条件付きの要求 = %q", got)
+	}
+	if resp, body := get("/peers/mac-mini-2/v1/display/characters/shiba/a%20b%25.png"); resp.StatusCode != http.StatusOK || body != "png" ||
+		resp.Header.Get("Content-Type") != "application/octet-stream" {
+		t.Errorf("escape した名前 = %d %q %v", resp.StatusCode, body, resp.Header)
+	}
+	if got := opened(); got != "mac-mini-2 characters/shiba/a b%.png GET  " {
+		t.Errorf("escape した名前の要求 = %q", got)
+	}
+	if resp := f.request(http.MethodHead, "/peers/mac-mini-2/v1/display/characters/shiba/a%20b%25.png", map[string]string{"Cookie": cookie}); resp.StatusCode != http.StatusOK ||
+		resp.Header.Get("Content-Length") != "3" {
+		t.Errorf("HEAD = %d %v", resp.StatusCode, resp.Header)
+	}
+	if got := opened(); !strings.Contains(got, " HEAD ") {
+		t.Errorf("HEAD の要求 = %q", got)
+	}
+
+	// 名簿に無い仲間・形の正しくないパスは、仲間に問い合わせずに 404
+	for _, path := range []string{"/peers/mac-mini-9/v1/display/display.json", "/peers/mac-mini-2/v1/state", "/peers/mac-mini-2/v1/events",
+		"/peers/mac-mini-2/v1/display/", "/peers/mac-mini-2/v1/display/../../v1/state", "/peers/mac-mini-2/v1/display/.git/config",
+		"/peers/mac-mini-2/v1/display/a//b.json", "/peers/mac-mini-2", "/peers/", "/peers//v1/display/display.json",
+		"/peers/mac-mini-2/display.json"} {
+		if resp, body := get(path); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("GET %s = %d %q", path, resp.StatusCode, body)
+		}
+		if got := opened(); got != "" {
+			t.Errorf("GET %s で仲間に問い合わせた: %q", path, got)
+		}
+	}
+	// 仲間の 404 は 404、ほかの答え・大きすぎるもの・長さの分からないもの・つながらないときは 502
+	if resp, _ := get("/peers/mac-mini-2/v1/display/nai.json"); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("仲間に無いファイル = %d", resp.StatusCode)
+	}
+	for _, name := range []string{"big.png", "chunked.png", "broken.json", "moved.json"} {
+		if resp, body := get("/peers/mac-mini-2/v1/display/" + name); resp.StatusCode != http.StatusBadGateway || strings.Contains(body, "boom") ||
+			resp.Header.Get("Location") != "" {
+			t.Errorf("%s = %d %q %v", name, resp.StatusCode, body, resp.Header)
+		}
+	}
+	peers.mu.Lock()
+	peers.openErr = errors.New("つながらない")
+	peers.mu.Unlock()
+	if resp, _ := get("/peers/mac-mini-2/v1/display/display.json"); resp.StatusCode != http.StatusBadGateway {
+		t.Errorf("つながらない仲間 = %d", resp.StatusCode)
+	}
+
+	// 名簿を持たない待ち受けと、この Mac の中の待ち受けには無い
+	none := startLAN(t, Options{})
+	if resp, _ := none.get("/peers/mac-mini-2/v1/display/display.json", map[string]string{"Cookie": none.cookie()}); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("名簿の無い待ち受け = %d", resp.StatusCode)
+	}
+	if resp, _ := start(t, Options{}).get("/peers/mac-mini-2/v1/display/display.json", nil); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("この Mac の中の待ち受け = %d", resp.StatusCode)
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -39,6 +40,9 @@ type fakePeer struct {
 	streams    int
 	announced  []string // 名乗りのヘッダー ("<id> <port>")
 	cut        chan struct{}
+	generation int               // Cookie の世代。上げると、出した Cookie が効かなくなる (トークンは同じまま)
+	files      map[string]string // display/ のファイル。ETag は `"<中身>"`
+	displayed  []string          // display/ への要求 ("<method> <パス> <If-None-Match> <ほかのヘッダーの名前>")
 }
 
 func newFakePeer(t *testing.T, id, token string) *fakePeer {
@@ -49,6 +53,7 @@ func newFakePeer(t *testing.T, id, token string) *fakePeer {
 	mux.HandleFunc("GET /v1/events", p.events)
 	mux.HandleFunc("GET /v1/state", p.state)
 	mux.HandleFunc("GET /v1/peers", p.peers)
+	mux.HandleFunc("GET /v1/display/{name...}", p.display)
 	p.srv = httptest.NewServer(mux)
 	t.Cleanup(func() {
 		p.disconnect()
@@ -87,7 +92,7 @@ func (p *fakePeer) authorized(r *http.Request) bool {
 	c, err := r.Cookie("pochi_lan_view")
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return err == nil && c.Value == "signed-"+p.token
+	return err == nil && c.Value == fmt.Sprintf("signed-%s/%d", p.token, p.generation)
 }
 
 func (p *fakePeer) login(w http.ResponseWriter, r *http.Request) {
@@ -99,12 +104,13 @@ func (p *fakePeer) login(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	p.logins++
 	ok := body.Token == p.token
+	value := fmt.Sprintf("signed-%s/%d", p.token, p.generation)
 	p.mu.Unlock()
 	if !ok {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: "pochi_lan_view", Value: "signed-" + body.Token, Path: "/"})
+	http.SetCookie(w, &http.Cookie{Name: "pochi_lan_view", Value: value, Path: "/"})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -169,6 +175,45 @@ func (p *fakePeer) peers(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(list)
 }
 
+func (p *fakePeer) display(w http.ResponseWriter, r *http.Request) {
+	if !p.authorized(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var others []string
+	for key := range r.Header {
+		switch key {
+		case "If-None-Match", "Cookie", "User-Agent", "Accept-Encoding":
+		default:
+			others = append(others, key)
+		}
+	}
+	slices.Sort(others)
+	p.mu.Lock()
+	p.displayed = append(p.displayed, strings.Join([]string{r.Method, r.URL.Path, r.Header.Get("If-None-Match"), strings.Join(others, ",")}, " "))
+	body, ok := p.files[r.PathValue("name")]
+	p.mu.Unlock()
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("ETag", `"`+body+`"`)
+	if r.Header.Get("If-None-Match") == `"`+body+`"` {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+	if r.Method == http.MethodHead {
+		return
+	}
+	// 半分ずつ、間を空けて送る (受け取った側が、本文を読み終えるまで要求を生かしておくか)
+	half := len(body) / 2
+	w.Write([]byte(body[:half]))
+	w.(http.Flusher).Flush()
+	time.Sleep(20 * time.Millisecond)
+	w.Write([]byte(body[half:]))
+}
+
 // testManager は、待ち時間を縮めて動かした Manager。
 type testManager struct {
 	*Manager
@@ -200,7 +245,8 @@ func newTestManager(t *testing.T, file string) *testManager {
 		t.Fatal(err)
 	}
 	m.t = timing{retryMin: 10 * time.Millisecond, retryMax: 50 * time.Millisecond, idle: 5 * time.Second, gossip: 50 * time.Millisecond,
-		tick: 20 * time.Millisecond, request: 2 * time.Second, cooldown: 100 * time.Millisecond, saveSeen: time.Hour}
+		tick: 20 * time.Millisecond, request: 2 * time.Second, cooldown: 100 * time.Millisecond, saveSeen: time.Hour,
+		display: 2 * time.Second}
 	tm.Manager = m
 	return tm
 }
@@ -529,5 +575,80 @@ func TestNew(t *testing.T) {
 		if _, err := New(opts); err == nil {
 			t.Errorf("%s: 誤りにならない", name)
 		}
+	}
+}
+
+// 仲間の display/ は、名簿の確かめ済みの仲間からだけ、条件付き GET のヘッダーだけを付けて読む。Cookie が切れていたら入り直す。
+func TestOpenDisplay(t *testing.T) {
+	b := newFakePeer(t, "mac-mini-2", tokenA)
+	b.set(func(p *fakePeer) {
+		p.files = map[string]string{"display.json": `{"version":1}`, "characters/a b%#?.png": "png"}
+	})
+	tm := newTestManager(t, writeRoster(t, Entry{ID: "mac-mini-2", URL: b.url()}))
+	tm.run()
+	waitFor(t, "mac-mini-2 につながる", func() bool { return slices.Equal(tm.listed(), []string{"mac-mini-2 true"}) })
+
+	read := func(name, method string, header http.Header) (int, string, http.Header) {
+		t.Helper()
+		resp, err := tm.OpenDisplay(context.Background(), "mac-mini-2", name, method, header)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, name, err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, string(body), resp.Header
+	}
+	lastRequest := func() string {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if len(b.displayed) == 0 {
+			return ""
+		}
+		return b.displayed[len(b.displayed)-1]
+	}
+
+	if status, body, _ := read("display.json", http.MethodGet, nil); status != http.StatusOK || body != `{"version":1}` {
+		t.Errorf("display.json = %d %q", status, body)
+	}
+	// 渡すのは条件付き GET のヘッダーだけ
+	header := http.Header{"If-None-Match": {`"{"version":1}"`}, "Authorization": {"Bearer x"}, "Cookie": {"a=b"}, "X-Forwarded-For": {"192.0.2.1"}}
+	if status, _, h := read("display.json", http.MethodGet, header); status != http.StatusNotModified || h.Get("ETag") == "" {
+		t.Errorf("変わっていない display.json = %d %v", status, h)
+	}
+	if got := lastRequest(); got != `GET /v1/display/display.json "{"version":1}" ` {
+		t.Errorf("仲間への要求 = %q", got)
+	}
+	// 名前は escape して渡す
+	if status, body, _ := read("characters/a b%#?.png", http.MethodGet, nil); status != http.StatusOK || body != "png" {
+		t.Errorf("escape の要る名前 = %d %q (%q)", status, body, lastRequest())
+	}
+	if status, body, _ := read("characters/a b%#?.png", http.MethodHead, nil); status != http.StatusOK || body != "" || !strings.HasPrefix(lastRequest(), "HEAD ") {
+		t.Errorf("HEAD = %d %q (%q)", status, body, lastRequest())
+	}
+	if status, _, _ := read("nai.json", http.MethodGet, nil); status != http.StatusNotFound {
+		t.Errorf("無いファイル = %d", status)
+	}
+
+	// 仲間が Cookie を出し直していたら (トークンは同じ)、login し直して 1 度だけやり直す
+	logins, _, _ := b.counts()
+	b.set(func(p *fakePeer) { p.generation++ })
+	if status, body, _ := read("display.json", http.MethodGet, nil); status != http.StatusOK || body != `{"version":1}` {
+		t.Errorf("Cookie が切れたあと = %d %q", status, body)
+	}
+	if after, _, _ := b.counts(); after != logins+1 {
+		t.Errorf("login %d 回 (前は %d 回)", after, logins)
+	}
+
+	// 名簿に無い仲間・確かめていない仲間は読まない
+	if _, err := tm.OpenDisplay(context.Background(), "mac-mini-9", "display.json", http.MethodGet, nil); !errors.Is(err, ErrUnknownPeer) {
+		t.Errorf("名簿に無い仲間 = %v", err)
+	}
+	stranger := newFakePeer(t, "mac-mini-3", tokenB)
+	tm.Announce("mac-mini-3", stranger.addr())
+	if _, err := tm.OpenDisplay(context.Background(), "mac-mini-3", "display.json", http.MethodGet, nil); !errors.Is(err, ErrUnknownPeer) {
+		t.Errorf("確かめていない仲間 = %v", err)
 	}
 }

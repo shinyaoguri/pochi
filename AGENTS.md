@@ -122,7 +122,7 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `internal/server/` — `/v1/state`・`/v1/events` (SSE)・`/v1/display/...` の配信。`Host` と `Origin` の検査、`display/` の境界を持つ。
   `/v1/agent/activity` は、`pochi setup` がランナーを入れ直す前に読む、設定の同期と同じ判定 (`Options.Activity`。#248)。この Mac の中の待ち受けだけで答える。
   別の端末に見せるための待ち受けは、`LANOptions` を渡した別の `Server` (`lan.go`。[0033](docs/decisions/0033-lan-view.md)): トークンと Cookie・renderer の静的ファイル・
-  トークンを渡すページ (`login/`)・仲間の名簿 (`/v1/peers`。`LANOptions.Peers`)。仲間からの SSE (名乗り付き) はブラウザとは別の枠で数える。認証の無い `--listen` の側には、この Mac の外から届く道を作らない
+  トークンを渡すページ (`login/`)・仲間の名簿 (`/v1/peers`。`LANOptions.Peers`)・一覧のページの SSE (`/v1/peers/events`) と仲間の `display/` の中継 (`/peers/<ID>/v1/display/`) (`peers.go`)。仲間からの SSE (名乗り付き) はブラウザとは別の枠で数える。認証の無い `--listen` の側には、この Mac の外から届く道を作らない
 - `internal/lantoken/` — 閲覧のトークンの作成・保管 (`/var/pochi/secrets/lan-token`) と、動いている間の作り直しに追いつく読み手
 - `internal/peers/` — 閲覧のトークンを共有する同じネットワークの pochi (仲間) の名簿 (`/var/pochi/lan-peers.json`) と、仲間ごとの `/v1/events` の購読 ([0064](docs/decisions/0064-lan-peers.md))。
   名乗り (`Pochi-Peer-Id`・`Pochi-Peer-Port`) を受けたら接続元へつなぎ返し、同じトークンで入れて `machine.id` が合った相手だけを載せる。仲間へ書き込む口は無い。
@@ -214,6 +214,7 @@ cd website && npm ci && npm test && npm run build && npm run check
 - テストは対象と同じディレクトリの `_test.go`
 - `renderer/` — 標準 renderer ([renderer.md](docs/design/renderer.md)・[0027](docs/decisions/0027-renderer-host-and-layer-plugins.md))。
   `runtime/` がホスト (依存ゼロ)、`plugins/` がレイヤープラグインと登録表 (`registry.js`)、`builtin/` が同梱の標準素材 (仮素材)、
+  `peers.html` (と `peers.js`・`peers.css`・`runtime/peers-page.js`) が別の端末向けの一覧のページ (仲間を `index.html?source=parent` の iframe で並べる。[0064](docs/decisions/0064-lan-peers.md)。公式サイトのデモには写さない)、
   `dev/scenarios/` がモックの筋書き。`?mock=demo` で、エージェント無しで動かせる。テストは `renderer/test/` (`node --test`)。
   `idle`・`working`・`busy`・`success`・`failure` の筋書きは公式サイトのデモが名前で指す (`renderer/test/scenarios.test.js`)
   `plugins/lottie/` は Lottie を描くプラグインで、lottie-web の light 版を `vendor/` に同梱する ([0049](docs/decisions/0049-lottie-plugin.md))。同梱物は手で直さず、`vendor/VENDOR.md` の手順で取り直す。

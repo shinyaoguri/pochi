@@ -11,10 +11,12 @@ const from = fileURLToPath(new URL("../../renderer/", import.meta.url));
 const to = fileURLToPath(new URL("../public/renderer/", import.meta.url));
 
 rmSync(to, { recursive: true, force: true });
-// テストと package.json は配らない
+// テストと package.json は配らない。エージェントが配る一覧のページ (仲間を並べる。docs/decisions/0064) も、
+// デモでは読む先が無いので配らない (中の renderer が使う runtime/source-parent.js は main.js が読むので残す)
 cpSync(from, to, {
   recursive: true,
-  filter: (src) => !/[\\/]renderer[\\/](test|package\.json)$/.test(src) && !src.endsWith(".DS_Store"),
+  filter: (src) =>
+    !/[\\/]renderer[\\/](test|package\.json|peers\.(html|js|css)|runtime[\\/]peers-page\.js)$/.test(src) && !src.endsWith(".DS_Store"),
 });
 writeFileSync(`${to}index.html`, injectCSP(readFileSync(`${from}index.html`, "utf8")));
 console.log("renderer をデモとして写しました");

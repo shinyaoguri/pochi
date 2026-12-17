@@ -429,7 +429,6 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request, alive func(
 	}
 	defer pool.release()
 
-	rc := http.NewResponseController(w)
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("Cache-Control", "no-store")
@@ -445,18 +444,7 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request, alive func(
 	defer stop()
 
 	var last []byte
-	write := func(chunks ...[]byte) error {
-		if alive != nil && !alive() {
-			return errors.New("server: 見せてよい相手ではなくなった")
-		}
-		s.setWriteDeadline(w, s.writeTimeout)
-		for _, chunk := range chunks {
-			if _, err := w.Write(chunk); err != nil {
-				return err
-			}
-		}
-		return rc.Flush()
-	}
+	write := s.sseWriter(w, alive)
 	send := func() error {
 		data, err := s.snapshotJSON()
 		if err != nil {
@@ -488,6 +476,23 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request, alive func(
 				return
 			}
 		}
+	}
+}
+
+// sseWriter は、SSE の接続に書く関数を返す。書くたびに alive (nil なら確かめない) を確かめ、期限を付けて書き、送り出す。
+func (s *Server) sseWriter(w http.ResponseWriter, alive func() bool) func(chunks ...[]byte) error {
+	rc := http.NewResponseController(w)
+	return func(chunks ...[]byte) error {
+		if alive != nil && !alive() {
+			return errors.New("server: 見せてよい相手ではなくなった")
+		}
+		s.setWriteDeadline(w, s.writeTimeout)
+		for _, chunk := range chunks {
+			if _, err := w.Write(chunk); err != nil {
+				return err
+			}
+		}
+		return rc.Flush()
 	}
 }
 
