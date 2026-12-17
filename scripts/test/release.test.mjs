@@ -3,11 +3,12 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildNotes, escapeMarkdown, latestTag, nextTag, planRelease, SECTIONS } from "../release.mjs";
+import { adviseRelease, formatAdvice } from "../release-advice.mjs";
 
 const script = fileURLToPath(new URL("../release.mjs", import.meta.url));
 
@@ -166,4 +167,130 @@ test("使い方の誤りは、stdout に何も出さずに失敗する", () => {
     assert.equal(res.stdout, "");
     assert.match(res.stderr, /^release: /);
   }
+});
+
+// 版を決める前の読み取り専用の試算。手動リリースと同じ一時リポジトリで比べる。
+function trial(name) {
+  const r = repository(name);
+  r.commit("初回");
+  let n = 0;
+  return {
+    ...r,
+    change(subject, ...paths) {
+      for (const path of paths) {
+        const file = join(r.cwd, path);
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, String(++n));
+      }
+      r.git("add", ".");
+      r.commit(subject);
+    },
+    advice: () => adviseRelease(r.cwd),
+  };
+}
+
+test("サイトの feat とテストだけなら配布不要。本体の修正だけが patch 候補", () => {
+  const r = trial("advice");
+  r.git("tag", "v0.9.9");
+  r.git("tag", "v0.10.0");
+  r.change("feat(website): 足す", "website/src/index.astro", "cmd/pochi/main_test.go", "renderer/test/ui.js", "app/Tests/X.swift", "renderer_test.go");
+  assert.equal(r.advice().status, "skip");
+  r.change("fix: 直す", "internal/jobinfo/github.go", "docs/guide/install.md");
+  const advice = r.advice();
+  assert.equal(advice.status, "candidate");
+  assert.equal(advice.next, "v0.10.1");
+  assert.equal(advice.head, r.git("rev-parse", "HEAD").trim());
+  assert.equal(advice.previous, "v0.10.0");
+  assert.equal(advice.changes.length, 2);
+  assert.match(formatAdvice(advice), /v0\.10\.1/);
+  r.change("feat: 加える", "renderer/dev/scenarios/example.json");
+  assert.equal(r.advice().next, "v0.11.0");
+  assert.equal(r.advice().status, "review");
+  assert.equal(r.git("tag", "--list"), "v0.10.0\nv0.9.9\n");
+  assert.equal(r.git("status", "--porcelain"), "");
+});
+
+test("修正の件名でも、手動移行・入れ直し・署名・更新・互換性の確認箇所をすべて残す", () => {
+  const r = trial("sensitive");
+  r.git("tag", "v0.1.0");
+  r.change("fix: 機密ダミー", "cmd/pochi/init.go", "internal/jobhook/hook.sh", "internal/dist/allowed_signers",
+    "cmd/pochi/agent_update.go", "internal/protocol/state.go");
+  r.change("fix: 修正", "internal/jobinfo/github.go");
+  const advice = r.advice();
+  assert.equal(advice.status, "review");
+  const summary = formatAdvice(advice);
+  for (const reason of ["手動移行", "入れ直し", "署名", "更新経路", "互換性"]) assert.ok(summary.includes(reason), reason);
+  assert.doesNotMatch(summary, /機密ダミー/);
+});
+
+test("分類できないパス・件名や test に混じった本体の変更は保留。! は minor", () => {
+  for (const [name, subject, path] of [
+    ["unknown", "fix: x", "other/\n# ダミー"],
+    ["subject", "無題", "cmd/pochi/main.go"],
+    ["mixed", "test: x", "internal/discord/ownership.go"],
+  ]) {
+    const r = trial(name);
+    r.git("tag", "v0.1.0");
+    r.change(subject, path);
+    const advice = r.advice();
+    assert.equal(advice.status, "review");
+    assert.equal(advice.next, null);
+    assert.doesNotMatch(formatAdvice(advice), /ダミー/);
+  }
+  const r = trial("breaking");
+  r.git("tag", "v0.1.0");
+  r.change("fix(cli)!: 変える", "cmd/pochi/main.go");
+  assert.equal(r.advice().status, "review");
+  assert.equal(r.advice().next, "v0.2.0");
+});
+
+test("配布物から文書への移動で削除を見落とさず、元に戻った差分は数えない", () => {
+  const r = trial("rename");
+  r.change("fix: 作る", "cmd/pochi/update.go");
+  r.git("tag", "v0.1.0");
+  r.git("mv", "cmd/pochi/update.go", "README.md");
+  r.commit("docs: 移す");
+  assert.match(formatAdvice(r.advice()), /更新経路/);
+  r.git("mv", "README.md", "cmd/pochi/update.go");
+  r.commit("fix: 戻す");
+  assert.equal(r.advice().status, "skip");
+});
+
+test("タグなし・浅い履歴・別系統の最新タグでは推奨しない。同一タグなら配布不要", () => {
+  const r = trial("history");
+  assert.equal(r.advice().status, "review");
+  assert.equal(r.advice().next, null);
+  r.git("tag", "v0.1.0");
+  assert.equal(r.advice().status, "skip");
+  r.git("checkout", "-qb", "other");
+  r.commit("fix: 別系統");
+  r.git("tag", "v0.2.0");
+  r.git("checkout", "-q", "main");
+  assert.equal(r.advice().status, "review");
+  r.change("fix: x", "cmd/pochi/main.go");
+  r.git("tag", "-d", "v0.2.0");
+  r.git("merge", "--no-ff", "other", "-m", "fix: 合流");
+  assert.equal(r.advice().status, "review");
+  assert.equal(r.advice().next, null);
+  r.git("tag", "v0.3.0"); // 浅い履歴でもタグ自体は見える
+  const cwd = join(base, "advice-shallow");
+  execFileSync("git", ["clone", "--quiet", "--depth=1", `file://${r.cwd}`, cwd], { env, stdio: "pipe" });
+  const shallow = adviseRelease(cwd);
+  assert.equal(shallow.previous, "v0.3.0");
+  assert.equal(shallow.status, "review");
+  assert.match(formatAdvice(shallow), /浅い履歴/);
+});
+
+test("試算は同じリポジトリの main push の CI 成功時、その SHA だけを読み取る", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/release-advice.yml", import.meta.url), "utf8");
+  assert.match(workflow, /workflow_run:\s+workflows: \[CI\]\s+types: \[completed\]\s+branches: \[main\]/);
+  for (const condition of ["event == 'push'", "conclusion == 'success'", "head_repository.full_name == github.repository"]) {
+    assert.ok(workflow.includes("github.event.workflow_run." + condition), condition);
+  }
+  assert.match(workflow, /ref: \$\{\{ github.event.workflow_run.head_sha \}\}/);
+  assert.match(workflow, /fetch-depth: 0/);
+  assert.match(workflow, /persist-credentials: false/);
+  assert.match(workflow, /permissions:\s+contents: read/);
+  assert.doesNotMatch(workflow, /write|secrets\.|environment:|workflow_dispatch|release\.yml/);
+  assert.match(workflow, /node scripts\/release-advice\.mjs >> "\$GITHUB_STEP_SUMMARY"/);
 });

@@ -136,6 +136,10 @@ go test -short -run '^$' -bench . -benchtime 1x ./internal/jobclean    # 1,000 �
 
 版の正本は git のタグ `v0.x.y` ([ADR-0031](docs/decisions/0031-release-by-tag-and-github-releases.md))。リリースのための PR は要らない。
 
+main の CI が成功すると、Actions の **Release advice** の Summary に、前回タグからの変更、推奨版、確認箇所が出る
+([ADR-0068](docs/decisions/0068-release-advice.md))。手元ではタグと履歴を揃えて `node scripts/release-advice.mjs` で HEAD までを試算できる。
+「修正候補」でも互換性は未確認。差分を確かめてから人が版を選ぶ。試算でタグや Release は作られない。
+
 - 変更履歴は手で書かない。リリースノートが、前のタグからの PR タイトルを type ごとに並べる (だから PR タイトルは使う人が読む文にする)
 - 出すのは main の先端で、CI が通っているときだけ。まず `dry_run` (既定) で起こし、run の画面のノートと、artifact の配布物を見る
 
