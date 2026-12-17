@@ -1,0 +1,6 @@
+[
+  { "name": "with を省く", "result": "valid", "at": "", "with": {} },
+  { "name": "共通のキーだけ", "result": "valid", "at": "", "with": { "scene": "room", "character": "shiba", "when": { "state": ["idle"] } } },
+  { "name": "知らないキー", "result": "unknown_key", "at": "with.kind", "with": { "kind": "steam" } },
+  { "name": "with が配列", "result": "invalid", "at": "with", "with": [] }
+]

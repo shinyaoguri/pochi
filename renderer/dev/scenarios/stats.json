@@ -1,0 +1,16 @@
+{
+  "steps": [
+    { "state": "working", "jobs": [{ "repo": "mylab/paper", "workflow": "build", "job": "latex", "actor": "alice", "event": "pull_request", "ref": "feat/figure", "startedAgo": 25 }],
+      "doctor": { "warnings": ["filevault"] } }
+  ],
+  "stats": {
+    "today": {
+      "jobs": { "completed": 42, "success": 38, "failure": 3, "cancelled": 1, "other": 0, "unknown": 0 },
+      "duration": { "median": 184 }, "runners": { "utilization": 0.302 }, "notes": []
+    },
+    "week": {
+      "jobs": { "completed": 238, "success": 220, "failure": 12, "cancelled": 6, "other": 0, "unknown": 0 },
+      "duration": { "median": 168 }, "runners": { "utilization": 0.426 }, "notes": []
+    }
+  }
+}

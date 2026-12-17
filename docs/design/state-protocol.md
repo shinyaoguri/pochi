@@ -16,7 +16,7 @@ v1 として確定しています。実装は `internal/protocol` (型)・`inter
 | `GET /v1/events` | Server-Sent Events。接続直後に `snapshot` を 1 回送り、以降は変化があるたびに `snapshot` を送る |
 | `GET /v1/display/...` | 設定リポジトリの `display/` 配下のファイル (エージェントは中身を解釈せずに配る。書式は [character-pack.md](character-pack.md)) |
 | `GET /v1/agent/activity?runner=<名前>` | ランナーがジョブを実行中かのエージェントの判定 (下記)。renderer は使わない |
-| `GET /v1/agent/stats?from=<時刻>&to=<時刻>` | ジョブの処理件数・実行時間・稼働率の期間ごとの集計 (`pochi stats` が読む。[ADR-0052](../decisions/0052-job-stats.md))。この Mac の中の待ち受けだけで答え、別の端末向けの待ち受けでは `404`。renderer は使わない。形は `internal/jobstats` の `Summary` が正本 |
+| `GET /v1/agent/stats?from=<時刻>&to=<時刻>` | ジョブの処理件数・実行時間・稼働率の期間ごとの集計 (`pochi stats` と標準 renderer の `stats` レイヤーが使う。[ADR-0052](../decisions/0052-job-stats.md))。この Mac の中の待ち受けだけで答え、別の端末向けの待ち受けでは `404`。形は `internal/jobstats` の `Summary` が正本 |
 
 renderer は表示側が同梱するので、エージェントは配りません ([ADR-0012](../decisions/0012-split-monitor-and-display.md)。別の端末に見せるときだけは配ります)。
 読み取り専用で、受け付けるメソッドは `GET`・`HEAD` (と CORS の preflight の `OPTIONS`) だけです。
