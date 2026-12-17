@@ -2,7 +2,8 @@
 
 ## 状態
 
-採用 (2026-12-02)。[0006](0006-job-status-sources.md) を置き換える
+採用 (2026-12-02)。[0006](0006-job-status-sources.md) を置き換える。
+hook とジョブを動かすユーザーは [0036](0036-separate-runner-user.md) で `_pochirunner` に改めた (「影響」の `_pochi` は、そう決める前の記述。#325)
 
 ## 文脈
 
