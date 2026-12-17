@@ -561,6 +561,56 @@ func TestUpdateStatusShowsAgent(t *testing.T) {
 	}
 }
 
+// status の最後の案内は、エージェントのいまの見立てと食い違わない (#297)。
+// 設定で手動に戻したり別の版を選び直したりしたあとは、前の結果の版を「もう一度要求します」と言わない。
+func TestUpdateStatusHintFollowsAgent(t *testing.T) {
+	same, other := "0.3.1", "0.3.2"
+	const (
+		again    = "時間をおいて、エージェントがもう一度要求します"
+		giveUp   = "この版はもう自動では試しません"
+		stopped  = "設定で自動の更新をやめたので、この結果の版はもう要求しません"
+		switched = "設定で選んだ版が変わったので、この結果の版はもう要求しません (いまの対象は v0.3.2)"
+	)
+	for name, tc := range map[string]struct {
+		outcome selfupdate.Outcome
+		reason  selfupdate.Reason
+		update  *protocol.Update
+		err     error
+		want    string // 空なら、どの案内も出ない
+	}{
+		"手動に戻した":         {outcome: selfupdate.Failed, reason: selfupdate.ReasonNotFound, update: &protocol.Update{Mode: protocol.UpdateManual, Status: protocol.UpdateIdle}, want: stopped},
+		"別の版に固定し直した":     {outcome: selfupdate.Failed, reason: selfupdate.ReasonNotFound, update: &protocol.Update{Mode: protocol.UpdatePinned, Target: &other, Status: protocol.UpdateApplying}, want: switched},
+		"最新が別の版になった":     {outcome: selfupdate.Deferred, reason: selfupdate.ReasonBusy, update: &protocol.Update{Mode: protocol.UpdateLatest, Target: &other, Status: protocol.UpdateWaiting}, want: switched},
+		"やり直さない失敗のあと手動へ": {outcome: selfupdate.Failed, reason: selfupdate.ReasonBroken, update: &protocol.Update{Mode: protocol.UpdateManual, Status: protocol.UpdateIdle}, want: stopped},
+		"同じ版で待っている":      {outcome: selfupdate.Failed, reason: selfupdate.ReasonNotFound, update: &protocol.Update{Mode: protocol.UpdatePinned, Target: &same, Status: protocol.UpdateWaiting}, want: again},
+		"同じ版で見送り":        {outcome: selfupdate.Deferred, reason: selfupdate.ReasonBusy, update: &protocol.Update{Mode: protocol.UpdatePinned, Target: &same, Status: protocol.UpdateWaiting}, want: again},
+		"同じ版でやり直さない失敗":   {outcome: selfupdate.Failed, reason: selfupdate.ReasonBroken, update: &protocol.Update{Mode: protocol.UpdatePinned, Target: &same, Status: protocol.UpdateHeld}, want: giveUp},
+		"最新をまだ調べていない":    {outcome: selfupdate.Failed, reason: selfupdate.ReasonNotFound, update: &protocol.Update{Mode: protocol.UpdateLatest, Status: protocol.UpdateUnknown}, want: again},
+		"エージェントに届かない":    {outcome: selfupdate.Failed, reason: selfupdate.ReasonNotFound, update: &protocol.Update{Mode: protocol.UpdateManual}, err: errors.New("connection refused"), want: again},
+		"エージェントが扱っていない":  {outcome: selfupdate.Deferred, reason: selfupdate.ReasonBusy, want: again},
+		"適用済みには案内が無い":    {outcome: selfupdate.Applied, update: &protocol.Update{Mode: protocol.UpdateManual, Status: protocol.UpdateIdle}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newUpdateFixture(t)
+			f.agentUpdate, f.agentErr = tc.update, tc.err
+			now := time.Now()
+			res := selfupdate.Result{Target: same, From: updateCurrent, Outcome: tc.outcome, Reason: tc.reason, StartedAt: now, FinishedAt: now, Attempts: 2}
+			if err := selfupdate.WriteResult(f.layout.UpdateResultPath(), res); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			if code := updateMain(context.Background(), f.deps, []string{"status"}, &out, &out); code != exitOK {
+				t.Errorf("code %d", code)
+			}
+			for _, hint := range []string{again, giveUp, stopped, switched} {
+				if got := strings.Contains(out.String(), hint); got != (hint == tc.want) {
+					t.Errorf("%q が出る = %v:\n%s", hint, got, out.String())
+				}
+			}
+		})
+	}
+}
+
 func TestOneLine(t *testing.T) {
 	if got := oneLine("a\nb\tc"); got != "a b c" {
 		t.Errorf("oneLine = %q", got)

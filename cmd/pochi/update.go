@@ -436,9 +436,10 @@ func oneLine(s string) string {
 func updateStatus(ctx context.Context, deps updateDeps, stdout, stderr io.Writer) int {
 	l := deps.layout
 	fmt.Fprintf(stdout, "この pochi の版: %s\n", displayVersion(deps.version))
-	switch u, err := deps.agentUpdate(ctx); {
-	case err != nil:
-		fmt.Fprintf(stdout, "エージェント: 状態を読めません (動いていないかもしれません): %v\n", err)
+	u, agentErr := deps.agentUpdate(ctx)
+	switch {
+	case agentErr != nil:
+		fmt.Fprintf(stdout, "エージェント: 状態を読めません (動いていないかもしれません): %v\n", agentErr)
 	case u == nil:
 		fmt.Fprintln(stdout, "エージェント: 更新を扱っていません (pochi init が済んでいないか、自動更新を持たない版)")
 	default:
@@ -471,13 +472,36 @@ func updateStatus(ctx context.Context, deps updateDeps, stdout, stderr io.Writer
 	if res.Attempts > 0 {
 		fmt.Fprintf(stdout, "  同じ版で続けて %d 回\n", res.Attempts)
 	}
-	switch {
+	if res.Outcome != selfupdate.Failed && res.Outcome != selfupdate.Deferred {
+		return exitOK
+	}
+	if agentErr != nil {
+		u = nil
+	}
+	switch superseded := supersededText(u, res.Target); {
+	case superseded != "":
+		fmt.Fprintln(stdout, superseded)
 	case res.Outcome == selfupdate.Failed && !res.Reason.Retryable():
 		fmt.Fprintf(stdout, "この版はもう自動では試しません。設定で別の版を選ぶか、この Mac で sudo pochi setup を実行してください。ログ: %s\n", l.LogPath(service.UpdateLabel()))
-	case res.Outcome == selfupdate.Failed || res.Outcome == selfupdate.Deferred:
+	default:
 		fmt.Fprintln(stdout, "時間をおいて、エージェントがもう一度要求します")
 	}
 	return exitOK
+}
+
+// supersededText は、エージェントのいまの見立て u から、結果の版 target をもう要求しないと分かるとき、
+// そのことを人が読む形にする (#297)。分からなければ (見立てが無い・最新の版をまだ調べていない・同じ版) 空を返し、
+// 結果だけで案内させる。
+func supersededText(u *protocol.Update, target string) string {
+	switch {
+	case u == nil:
+		return ""
+	case u.Mode == protocol.UpdateManual:
+		return "設定で自動の更新をやめたので、この結果の版はもう要求しません"
+	case u.Target != nil && *u.Target != target:
+		return "設定で選んだ版が変わったので、この結果の版はもう要求しません (いまの対象は v" + *u.Target + ")"
+	}
+	return ""
 }
 
 // updateModeText は、設定で選んだ更新のしかたを人が読む形にする。
