@@ -10,12 +10,14 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 	"unicode"
 
 	"github.com/shinyaoguri/pochi/internal/dist"
+	"github.com/shinyaoguri/pochi/internal/jobhook"
 	"github.com/shinyaoguri/pochi/internal/protocol"
 	"github.com/shinyaoguri/pochi/internal/selfupdate"
 	"github.com/shinyaoguri/pochi/internal/service"
@@ -24,8 +26,10 @@ import (
 // 設定リポジトリから pochi 本体を更新する仕組みの root の側 (docs/decisions/0045)。
 //
 //   - `pochi update start v<版>`: エージェントが sudoers の規則で root として呼ぶ。要求を書いて更新ジョブを kickstart するだけ
-//   - `pochi update run`: 更新ジョブ (root の LaunchDaemon) の中身。取得・署名と照合の確認・install --dry-run・busy の確認・install
+//   - `pochi update run`: 更新ジョブ (root の LaunchDaemon) の中身。取得・署名と照合の確認・install --dry-run・
+//     (ジョブの実行中に入れてよい版でなければ) busy の確認・install
 //   - `pochi update status`: 最後の結果を表示する。sudo は要らない
+//   - `pochi update compat`: 隠しサブコマンド。この版がジョブの実行中に入れ替えてよい版かの手がかりを出す (docs/decisions/0061)
 
 const updateUsage = `pochi update — 設定リポジトリで選んだ版へ、pochi 本体を更新する仕組みの root の側 (docs/decisions/0045)
 
@@ -65,6 +69,9 @@ type updateDeps struct {
 	lock func(path string) (unlock func(), ok bool, err error)
 	// exists は、path にファイルがあるかを返す (更新中の印)。
 	exists func(path string) (bool, error)
+	// compat は、この版が名乗る、ジョブの実行中に入れ替えてよいかの手がかり (docs/decisions/0061)。
+	// 取り出した版の手がかりが、これを全部含むときだけ、ジョブの実行中でも置く。
+	compat selfupdate.Compat
 	// agentUpdate は、エージェントの状態の配信 (/v1/state) の agent.update を読む (pochi update status)。
 	// エージェントが更新を扱っていなければ nil で、誤りも nil。
 	agentUpdate func(ctx context.Context) (*protocol.Update, error)
@@ -97,6 +104,7 @@ func newUpdateDeps() updateDeps {
 			}
 			return nil
 		},
+		compat:      selfCompat(),
 		lock:        flockFile,
 		exists:      fileExists,
 		agentUpdate: agentUpdateAt("http://" + defaultListen + "/v1/state"),
@@ -150,9 +158,39 @@ func updateMain(ctx context.Context, deps updateDeps, args []string, stdout, std
 			return exitUsage
 		}
 		return updateRun(ctx, deps, stdout, stderr)
+	case "compat":
+		// 隠しサブコマンド。新しい版へ移る前の版 (更新ジョブ・pochi setup) が、取り出したこの版に聞く (docs/decisions/0061)
+		if flags.NArg() > 0 {
+			fmt.Fprintf(stderr, "pochi update compat: 余分な引数 %q\n", flags.Args())
+			return exitUsage
+		}
+		fmt.Fprintln(stdout, deps.compat)
+		return exitOK
 	}
 	fmt.Fprintf(stderr, "pochi update: 未知のサブコマンド %q\n\n%s", sub, updateUsage)
 	return exitUsage
+}
+
+// selfCompat は、この版が `pochi update compat` で名乗る手がかり (docs/decisions/0061)。
+func selfCompat() selfupdate.Compat {
+	return selfupdate.Compat{JobClean: slices.Clone(jobhook.AcceptedContracts)}
+}
+
+// safeDuringJobs は、取り出した版 bin が、ジョブの実行中に入れ替えてよい版かを聞く (docs/decisions/0061)。
+// `update compat` を持たない版・読めない出力は、入れ替えてよいと名乗らない版として扱う。why は人が読む理由。
+func safeDuringJobs(ctx context.Context, output func(context.Context, []string) (string, error), bin string, cur selfupdate.Compat) (safe bool, why string) {
+	out, err := output(ctx, []string{bin, "update", "compat"})
+	if err != nil {
+		return false, "ジョブの実行中に入れてよいかを名乗らない版"
+	}
+	next, err := selfupdate.ParseCompat(out)
+	if err != nil {
+		return false, "ジョブの実行中に入れてよいかの名乗りを読めない版"
+	}
+	if !next.SafeDuringJobs(cur) {
+		return false, fmt.Sprintf("job hooks の呼び出しの形が合わない版 (いまの版 %v、その版 %v)", cur.JobClean, next.JobClean)
+	}
+	return true, ""
 }
 
 // parseStartVersion は、`update start` の版を読む。sudoers の規則 (service.UpdateStartPattern) と同じく、v を付けた 3 桁だけを受け付ける。
@@ -319,13 +357,18 @@ func applyUpdate(ctx context.Context, deps updateDeps, target string, stdout, st
 		return failed(selfupdate.ReasonNeedsSetup, "v%s の pochi install --dry-run が止まった (この Mac で sudo pochi setup が要る): %s", target, lastLine(errBuf.String(), err))
 	}
 
-	// 4. 置き換える直前に、ジョブを実行中のランナーが無いことを確かめ直す。確かめられなければ見送る
-	busy, err := deps.busyRunners(ctx)
-	switch {
-	case err != nil:
-		return selfupdate.Deferred, selfupdate.ReasonBusy, fmt.Sprintf("エージェントの状態を読めないので、ジョブを実行中か確かめられない: %v", err)
-	case len(busy) > 0:
-		return selfupdate.Deferred, selfupdate.ReasonBusy, "ジョブを実行中のランナーがある: " + strings.Join(busy, ", ")
+	// 4. ジョブの実行中に入れてよい版なら、ランナーが空くのを待たない (docs/decisions/0061)。
+	// そうでない版は、置き換える直前に、ジョブを実行中のランナーが無いことを確かめ直す。確かめられなければ見送る
+	if safe, why := safeDuringJobs(ctx, deps.output, bin, deps.compat); safe {
+		fmt.Fprintf(stdout, "v%s は、ジョブの実行中でも止めずに入れられる版です (ランナーが空くのを待ちません)\n", target)
+	} else {
+		busy, err := deps.busyRunners(ctx)
+		switch {
+		case err != nil:
+			return selfupdate.Deferred, selfupdate.ReasonBusy, fmt.Sprintf("%s で、エージェントの状態を読めないので、ジョブを実行中か確かめられない: %v", why, err)
+		case len(busy) > 0:
+			return selfupdate.Deferred, selfupdate.ReasonBusy, why + " で、ジョブを実行中のランナーがある: " + strings.Join(busy, ", ")
+		}
 	}
 
 	// 5. 取り出した版の install が、置く・エージェントを起こし直す・確かめる・だめなら戻す (#124)

@@ -16,6 +16,7 @@ import (
 
 	"github.com/shinyaoguri/pochi/internal/dist"
 	"github.com/shinyaoguri/pochi/internal/protocol"
+	"github.com/shinyaoguri/pochi/internal/selfupdate"
 	"github.com/shinyaoguri/pochi/internal/server"
 )
 
@@ -33,6 +34,8 @@ type setupFetchDeps struct {
 	releases setupReleases
 	// busyRunners は、エージェントの状態でジョブを実行しているランナーの名前を返す。読めなければ誤り。
 	busyRunners func(ctx context.Context) ([]string, error)
+	// compat は、この版が名乗る、ジョブの実行中に入れ替えてよいかの手がかり (updateDeps の同名のもの。docs/decisions/0061)。
+	compat selfupdate.Compat
 	// mkdirTemp は、取得した配布物を置く、ほかのユーザーが書けない空のディレクトリを作る。
 	mkdirTemp func() (string, error)
 	removeAll func(path string) error
@@ -47,6 +50,7 @@ func newSetupFetchDeps() setupFetchDeps {
 		version:     version,
 		releases:    &dist.Client{},
 		busyRunners: agentBusyRunners,
+		compat:      selfCompat(),
 		mkdirTemp:   func() (string, error) { return os.MkdirTemp("", "pochi-setup-") },
 		removeAll:   os.RemoveAll,
 		output: func(ctx context.Context, argv []string) (string, error) {
@@ -217,16 +221,6 @@ func setupFetch(ctx context.Context, deps setupFetchDeps, req setupFetchRequest,
 		return true, exitError
 	}
 
-	// 新しい版の init は、ランナーの LaunchDaemon を入れ直すことがある (ジョブが止まる)。ジョブ中なら置き換えない。
-	// ここは取得の前の早めの確認で、入れ直す直前には init の 6 の段がもう一度確かめる (#152。取得の間に始まったジョブのため)
-	if busy, err := deps.busyRunners(ctx); err != nil {
-		if req.initialized {
-			fmt.Fprintf(stdout, "エージェントの状態を読めないので、ジョブを実行中のランナーがあるかは確かめていません (%v)\n", err)
-		}
-	} else if len(busy) > 0 {
-		return fail("ジョブを実行中のランナーがあるので、更新を止めました (%s)。何も変えていません。ジョブが終わってから、同じコマンドをやり直してください", strings.Join(busy, ", "))
-	}
-
 	dir, err := deps.mkdirTemp()
 	if err != nil {
 		return fail("配布物を置く一時ディレクトリを作れません: %v", err)
@@ -248,6 +242,19 @@ func setupFetch(ctx context.Context, deps setupFetchDeps, req setupFetchRequest,
 	if _, err := deps.output(ctx, []string{bin, "setup", "--help"}); err != nil {
 		return fail(`v%s の pochi には setup が無いので、setup では移れません。何も変えていません。
 その版へ戻すなら、その版の配布物を展開して sudo ./pochi install で置き、sudo pochi init --org <org> をやり直してください`, target)
+	}
+
+	// ジョブの実行中に入れてよい版なら、ランナーが空くのを待たない (docs/decisions/0061)。ランナーの LaunchDaemon の入れ直しが要るときは、
+	// 引き継いだ版の init の 6 の段が、ジョブを実行中のランナーだけ入れ直しを見送る (同じ版の setup と同じ。#152)。
+	// 入れてよいと名乗らない版は、今までどおり、ジョブを実行中のランナーがあれば何も変えずに止まる
+	if safe, why := safeDuringJobs(ctx, deps.output, bin, deps.compat); safe {
+		fmt.Fprintf(stdout, "v%s は、ジョブの実行中でも止めずに入れられる版です (ランナーを入れ直すときは、ジョブを実行中のものを見送ります)\n", target)
+	} else if busy, err := deps.busyRunners(ctx); err != nil {
+		if req.initialized {
+			fmt.Fprintf(stdout, "エージェントの状態を読めないので、ジョブを実行中のランナーがあるかは確かめていません (%v)\n", err)
+		}
+	} else if len(busy) > 0 {
+		return fail("v%s は%sで、ジョブを実行中のランナーがあるので、更新を止めました (%s)。何も変えていません。ジョブが終わってから、同じコマンドをやり直してください", target, why, strings.Join(busy, ", "))
 	}
 
 	argv := append([]string{bin}, handoffArgs(req.flags, target)...)

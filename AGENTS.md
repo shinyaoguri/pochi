@@ -98,9 +98,12 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `cmd/pochi/update.go` — `pochi update start|run|status` ([0045](docs/decisions/0045-managed-update.md))。`start` はエージェントが sudoers の規則で root として呼び、要求を書いて更新ジョブ
   (`service.UpdateJob`。root で動く唯一の LaunchDaemon) を kickstart するだけ。`run` が取得・署名と照合の確認・取り出した版の `install --dry-run`・busy の確認・`install` を行い、
   結果を `internal/selfupdate` の形で `/Library/Logs/pochi/update-result.json` に書く。更新ジョブの中の `install` は、更新ジョブ自身の LaunchDaemon を入れ直さない。
-  本体の版が変わったら、結果を書いたあとで置いた版の `display-user refresh` を起こす。失敗しても結果は変えない ([0047](docs/decisions/0047-managed-display-app.md))
+  本体の版が変わったら、結果を書いたあとで置いた版の `display-user refresh` を起こす。失敗しても結果は変えない ([0047](docs/decisions/0047-managed-display-app.md))。
+  取り出した版の隠しの `update compat` が、いまの版の受け付ける hook の呼び出しの形 (`jobhook.AcceptedContracts`) を全部含めば、busy の確認を飛ばす
+  ([0061](docs/decisions/0061-update-during-jobs.md)。`pochi setup` の版の取得 (`setup_fetch.go`) も同じ)
 - `internal/selfupdate/` — 更新の要求と結果のファイルの形と、理由ごとのやり直しの可否 (`Reason.Retryable`)。書くのは root、読むのはエージェントと人。
-  エージェントが要求するかを決める `Decide` (純粋な関数。待ち時間の数字を変えるときは ADR-0045 と `docs/guide/update.md` の表と一緒に直す) も持つ
+  エージェントが要求するかを決める `Decide` (純粋な関数。待ち時間の数字を変えるときは ADR-0045 と `docs/guide/update.md` の表と一緒に直す) も持つ。
+  busy でも要求し、同じ版が busy で見送られていれば空くのを待つ ([0061](docs/decisions/0061-update-during-jobs.md))
 - `cmd/pochi/agent_update.go` — エージェントの側の更新 ([0045](docs/decisions/0045-managed-update.md))。1 分ごとに設定 (last-known-good)・ランナーの busy・結果のファイル・GitHub の最新 (latest のときだけ 6 時間ごと) を集めて `Decide` に渡し、
   要求は `sudo -n <bin> update start v<版>` の 1 コマンドだけ。snapshot の `agent.update` へ写す。`agentDeps.selfUpdate` のゼロ値は「扱わない」(テストがこの Mac の pochi を更新しないように)
 - `cmd/pochi/install.go` — `pochi install` (自分を `service.Layout.BinPath` へ置く) と `pochi uninstall` (`pochi init` の逆) ([0028](docs/decisions/0028-distribution-and-uninstall.md))
@@ -141,7 +144,9 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `internal/ghauth/` — GitHub App の秘密鍵の保管と、インストールトークンの取得元 (`TokenSource`)。
   GitHub API を呼ぶパッケージは `TokenSource` を受け取る ([0015](docs/decisions/0015-app-key-storage-and-token-source.md))
 - `internal/jobhook/` — job hooks でジョブの開始・終了を受け取る。hook スクリプト (`hook.sh`。バイナリに埋め込む) と、受け口の読み取り ([0018](docs/decisions/0018-job-hook-inbox.md))。
-  hook は追記のあとで `pochi job-clean` を呼び、開始 hook だけは片付けられなければ 0 以外で終わる ([0040](docs/decisions/0040-per-runner-job-area.md))
+  hook は追記のあとで `pochi job-clean` を呼び、開始 hook だけは片付けられなければ 0 以外で終わる ([0040](docs/decisions/0040-per-runner-job-area.md))。
+  hook は本体の更新では書き直されず、ジョブの途中で入れ替わった pochi も呼ぶので、呼び出しの形 (`Contract`・`contract.go`) は版をまたぐ約束 ([0061](docs/decisions/0061-update-during-jobs.md))。
+  変えるときは番号と `AcceptedContracts` の扱いを ADR と一緒に決める (`job-clean` の引数・終了コード・読む環境変数・印を残さないことをテストが固定する)
 - `internal/jobclean/` — ジョブの前後に、ランナー 1 つの作業領域 (HOME・TMPDIR) と作業ディレクトリ (`_work`) を初期状態に戻す ([0040](docs/decisions/0040-per-runner-job-area.md))。
   `os.Root` の上で消し、リンクをたどらず、mount 先に降りない。`_work` の直下で残すもの (`RunnerManaged`) は actions/runner が管理するもの。
   そのうち道具のキャッシュ (`_work/_tool`) は、容量と期限 (`CachePolicy`。既定は 5 GiB・7 日) で回収する (`toolcache.go`)。上限の数字を変えるときは ADR の表と一緒に直す
@@ -172,6 +177,7 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `internal/service/` — `_pochi`・`_pochirunner` ユーザーと置き場、LaunchDaemon ([0017](docs/decisions/0017-launchdaemon-service-layout.md)・[0036](docs/decisions/0036-separate-runner-user.md))。操作の組み立てと実行を分け、マシンに触るのは `Commander` の向こうだけ。
   sudoers の文面 (`sudoers.go`) のランナー名の正規表現は、`internal/reconcile` の `RunnerNamePattern` と一致させる ([0025](docs/decisions/0025-init-and-machine-settings.md))。
   更新の要求の規則 (`UpdateStartPattern`) は、`cmd/pochi/update.go` の `parseStartVersion` と一致させる ([0045](docs/decisions/0045-managed-update.md))
+  置き場の pochi は、隣の一時ファイル (`Layout.StagingBinPath`) に権限まで付けてから `mv` で置き換える (`install -S` は名前を付け替えてから権限を付け、その間 job hooks が起こせない。[0061](docs/decisions/0061-update-during-jobs.md))。
   ジョブの `HOME`・`TMPDIR` はランナーごとの作業領域 (`Layout.JobArea`。`/var/pochi/jobs/<名前>`) で、中はジョブの持ち物として root が辿らない。
   作るのは `_pochirunner` 自身 (`internal/runner` の `AddLocal` と、置き直すときの `Layout.JobAreaSteps`) ([0040](docs/decisions/0040-per-runner-job-area.md))
 - `internal/machine/` — マシン側の設定 (`/var/pochi/machine.json`: マシン ID・organization・App ID・設定リポジトリ・別の端末に見せるポート) の読み書き。秘密は入れない

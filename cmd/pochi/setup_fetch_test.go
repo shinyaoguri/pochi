@@ -78,6 +78,9 @@ type fetchFixture struct {
 	startErr       error
 	// handoffErr は、引き継いだ setup の結果。
 	handoffErr error
+	// compatOut と compatErr は、取り出した版の update compat の結果 (docs/decisions/0061)。既定は何も名乗らない版
+	compatOut string
+	compatErr error
 }
 
 func newFetchFixture(current string) *fetchFixture {
@@ -89,8 +92,10 @@ func newFetchFixture(current string) *fetchFixture {
 		version:  current,
 		releases: ff.rel,
 		busyRunners: func(context.Context) ([]string, error) {
+			f.calls = append(f.calls, "busy")
 			return ff.busy, ff.busyErr
 		},
+		compat:    selfCompat(),
 		mkdirTemp: func() (string, error) { return "/tmp/pochi-setup-1", nil },
 		removeAll: func(path string) error {
 			f.calls = append(f.calls, "rm "+path)
@@ -107,6 +112,8 @@ func newFetchFixture(current string) *fetchFixture {
 					v = strings.TrimPrefix(strings.Fields(f.calls[len(f.calls)-2])[1], "v")
 				}
 				return "pochi " + v + "\n", nil
+			case argv[1] == "update" && argv[2] == "compat":
+				return ff.compatOut, ff.compatErr
 			case ff.noSetup:
 				return "", errors.New("exit status 2")
 			}
@@ -132,6 +139,8 @@ func TestSetupUpdatesToLatest(t *testing.T) {
 		"fetch 0.4.0 /tmp/pochi-setup-1",
 		"output --version",
 		"output setup --help",
+		"output update compat",
+		"busy",
 		"handoff /tmp/pochi-setup-1/pochi setup --verify-timeout=2m0s --version=v0.4.0",
 		"rm /tmp/pochi-setup-1",
 	}
@@ -514,7 +523,8 @@ func TestAgentBusyRunnersFromState(t *testing.T) {
 	}
 }
 
-// 取得の前の確認: 状態の応答で busy のランナーがあれば、配布物を取らずに止まる (#152・#173)。
+// 引き継ぐ前の確認: ジョブの実行中に入れてよいと名乗らない版で、状態の応答で busy のランナーがあれば、引き継がずに止まる
+// (#152・#173・docs/decisions/0061)。入れてよいかは取り出してみないと分からないので、確認は取得のあと。
 func TestSetupStopsUpdateOnBusyState(t *testing.T) {
 	ff := newFetchFixture("0.3.0")
 	srv := newStateServer(t, stateWith(runnerJSON("mac-mini-1", "idle", false), runnerJSON("mac-mini-2", "busy", false)))
@@ -523,10 +533,58 @@ func TestSetupStopsUpdateOnBusyState(t *testing.T) {
 	if code != exitError {
 		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
 	}
-	if want := []string{"latest"}; !slices.Equal(ff.calls, want) {
+	want := []string{"latest", "fetch 0.4.0 /tmp/pochi-setup-1", "output --version", "output setup --help", "output update compat", "rm /tmp/pochi-setup-1"}
+	if !slices.Equal(ff.calls, want) {
 		t.Errorf("段が違う:\n got %q\nwant %q", ff.calls, want)
 	}
 	check(t, "stderr", stderr, "ジョブを実行中のランナーがあるので、更新を止めました (mac-mini-2)")
+}
+
+// ジョブの実行中に入れてよい版 (docs/decisions/0061) は、ジョブを実行中のランナーがあっても引き継ぐ。
+// ランナーの入れ直しは、引き継いだ版の init の 6 の段が、ジョブを実行中のものだけ見送る (TestSetupHoldsRunnerBusyAfterFetchState)。
+func TestSetupUpdatesDuringJobs(t *testing.T) {
+	ff := newFetchFixture("0.3.0")
+	ff.busy = []string{"mac-1-2"}
+	ff.compatOut = selfCompat().String() + "\n"
+	code, stdout, stderr := ff.setup()
+	if code != exitOK {
+		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+	}
+	if slices.Contains(ff.calls, "busy") {
+		t.Errorf("入れてよい版なのに、ランナーが空いているかを確かめた: %q", ff.calls)
+	}
+	if !slices.ContainsFunc(ff.calls, func(c string) bool { return strings.HasPrefix(c, "handoff ") }) {
+		t.Errorf("引き継いでいない: %q", ff.calls)
+	}
+	check(t, "stdout", stdout, "v0.4.0 は、ジョブの実行中でも止めずに入れられる版です")
+}
+
+// ジョブの実行中に入れてよいと名乗らない版は、ジョブを実行中のランナーがあれば、引き継がずに止まる。
+func TestSetupWaitsForVersionsUnsafeDuringJobs(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		compatOut string
+		compatErr error
+		why       string
+	}{
+		{"update compat を持たない版", "", errors.New("exit status 2"), "名乗らない版"},
+		{"hook の呼び出しの形が合わない", `{"jobClean":[2]}`, nil, "形が合わない版"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ff := newFetchFixture("0.3.0")
+			ff.busy = []string{"mac-1-2"}
+			ff.compatOut, ff.compatErr = tc.compatOut, tc.compatErr
+			code, _, stderr := ff.setup()
+			if code != exitError {
+				t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
+			}
+			if slices.ContainsFunc(ff.calls, func(c string) bool { return strings.HasPrefix(c, "handoff ") }) {
+				t.Errorf("引き継いだ: %q", ff.calls)
+			}
+			check(t, "stderr", stderr, tc.why)
+			check(t, "stderr", stderr, "何も変えていません")
+		})
+	}
 }
 
 // 取得の間にジョブが始まった: 取得の前の応答では idle でも、入れ直す直前の応答で busy なら、

@@ -109,7 +109,7 @@ func TestSelfUpdaterRequestsPinned(t *testing.T) {
 	}
 }
 
-// 見送り: 手動・設定が無い・同じ版・busy では要求しない。
+// 見送り: 手動・設定が無い・同じ版・ジョブの実行中に入れない版で busy、では要求しない。
 func TestSelfUpdaterHolds(t *testing.T) {
 	for name, tc := range map[string]struct {
 		change func(f *updaterFixture)
@@ -121,8 +121,14 @@ func TestSelfUpdaterHolds(t *testing.T) {
 		"manual":       {change: func(f *updaterFixture) { f.version = config.UpdateManual }, mode: protocol.UpdateManual, status: protocol.UpdateIdle},
 		"設定がまだ無い":      {change: func(f *updaterFixture) { f.noConfig = true }, mode: protocol.UpdateManual, status: protocol.UpdateIdle},
 		"同じ版":          {change: func(f *updaterFixture) { f.version = "v0.3.0" }, mode: protocol.UpdatePinned, target: "0.3.0", status: protocol.UpdateIdle},
-		"ランナーが busy":   {change: func(f *updaterFixture) { f.busy = true }, mode: protocol.UpdatePinned, target: "0.3.1", status: protocol.UpdateWaiting},
-		"最新が古い":        {change: func(f *updaterFixture) { f.version, f.latest = config.UpdateLatest, "0.2.9" }, mode: protocol.UpdateLatest, target: "0.2.9", status: protocol.UpdateIdle},
+		"busy で見送られた版で、ランナーが busy": {
+			change: func(f *updaterFixture) {
+				f.busy = true
+				f.result = &selfupdate.Result{Target: "0.3.1", Outcome: selfupdate.Deferred, Reason: selfupdate.ReasonBusy, Attempts: 1, FinishedAt: f.now.Add(-time.Hour)}
+			},
+			mode: protocol.UpdatePinned, target: "0.3.1", status: protocol.UpdateWaiting,
+		},
+		"最新が古い": {change: func(f *updaterFixture) { f.version, f.latest = config.UpdateLatest, "0.2.9" }, mode: protocol.UpdateLatest, target: "0.2.9", status: protocol.UpdateIdle},
 		"やり直さない失敗": {
 			change: func(f *updaterFixture) {
 				f.result = &selfupdate.Result{Target: "0.3.1", Outcome: selfupdate.Failed, Reason: selfupdate.ReasonBroken, Attempts: 1, FinishedAt: f.now.Add(-24 * time.Hour)}
@@ -216,10 +222,21 @@ func TestSelfUpdaterRequestFailure(t *testing.T) {
 	}
 }
 
+// ジョブの実行中に入れてよい版かは、更新ジョブが取り出して見分けるので、ランナーが busy でも要求する (docs/decisions/0061)。
+func TestSelfUpdaterRequestsWhileBusy(t *testing.T) {
+	f := newUpdaterFixture(t, "v0.3.1")
+	f.busy = true
+	f.wantUpdate(f.tick(), protocol.UpdatePinned, "0.3.1", protocol.UpdateApplying)
+	if want := []string{"/usr/local/bin/pochi 0.3.1"}; !slices.Equal(f.requests, want) {
+		t.Errorf("要求 = %q、want %q", f.requests, want)
+	}
+}
+
 // 待っている間は、毎分は記録しない。
 func TestSelfUpdaterLogsChangesOnly(t *testing.T) {
 	f := newUpdaterFixture(t, "v0.3.1")
 	f.busy = true
+	f.result = &selfupdate.Result{Target: "0.3.1", Outcome: selfupdate.Deferred, Reason: selfupdate.ReasonBusy, Attempts: 1, FinishedAt: f.now.Add(-time.Hour)}
 	for range 5 {
 		f.tick()
 		f.now = f.now.Add(updateTick)

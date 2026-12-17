@@ -107,6 +107,12 @@ func (l Layout) PreviousBinPath() string {
 	return l.BinPath + ".previous"
 }
 
+// StagingBinPath は、`pochi install` が新しい pochi を BinPath へ置く前に、持ち主と権限を付けて書いておく一時ファイル (BinPath の隣)。
+// 書き終えてから名前を付け替えるので、BinPath は古いか新しいかのどちらかの、実行できる pochi を指し続ける (docs/decisions/0061)。
+func (l Layout) StagingBinPath() string {
+	return l.BinPath + ".new"
+}
+
 // DefaultLayout は実機での配置を返す (docs/decisions/0017)。
 func DefaultLayout() Layout {
 	return Layout{

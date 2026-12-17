@@ -188,8 +188,17 @@ func (f *installFixture) pending(t *testing.T) bool {
 	return pending
 }
 
+// installLine は、src を dst へ写す行 (直前の版を残すとき)。
 func installLine(src, dst string) string {
 	return service.Quote([]string{"/usr/bin/install", "-S", "-o", "root", "-g", "wheel", "-m", "755", src, dst})
+}
+
+// placeLines は、src を dst (置き場の pochi) へ置く行。隣の一時ファイルに権限まで付けて書き、名前を付け替える (docs/decisions/0061)。
+func placeLines(src, dst string) []string {
+	return []string{
+		service.Quote([]string{"/usr/bin/install", "-o", "root", "-g", "wheel", "-m", "755", src, dst + ".new"}),
+		service.Quote([]string{"/bin/mv", "-f", dst + ".new", dst}),
+	}
 }
 
 func TestInstallPlacesBinary(t *testing.T) {
@@ -198,10 +207,9 @@ func TestInstallPlacesBinary(t *testing.T) {
 	if code != exitOK {
 		t.Fatalf("終了コード = %d (stderr: %s)", code, stderr)
 	}
-	want := []string{
+	want := append([]string{
 		service.Quote([]string{"/usr/bin/install", "-d", "-o", "root", "-g", "wheel", "-m", "755", filepath.Dir(f.layout.BinPath)}),
-		installLine(f.src, f.layout.BinPath),
-	}
+	}, placeLines(f.src, f.layout.BinPath)...)
 	if got := f.cmd.mutations(); !slices.Equal(got, want) {
 		t.Errorf("実行したコマンドが違う:\n got %q\nwant %q", got, want)
 	}
@@ -242,7 +250,9 @@ func TestInstallWithoutRootOnlyShowsPlan(t *testing.T) {
 			if code != tc.code {
 				t.Errorf("終了コード = %d, want %d", code, tc.code)
 			}
-			check(t, "stdout", stdout, installLine(f.src, f.layout.BinPath))
+			for _, line := range placeLines(f.src, f.layout.BinPath) {
+				check(t, "stdout", stdout, line)
+			}
 			if got := f.cmd.mutations(); len(got) != 0 {
 				t.Errorf("実行した: %q", got)
 			}

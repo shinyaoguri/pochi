@@ -23,6 +23,7 @@ const (
 	chownPath     = "/usr/sbin/chown"
 	chmodPath     = "/bin/chmod"
 	mkdirPath     = "/bin/mkdir"
+	mvPath        = "/bin/mv"
 	// dseditgroupPath はグループのメンバーを足すのに使う。dscl の -append と違い、既にいるメンバーを重ねて書かない
 	dseditgroupPath = "/usr/sbin/dseditgroup"
 )

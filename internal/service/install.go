@@ -44,8 +44,20 @@ func (m *Manager) PlanInstallBinary(src string) ([]Step, error) {
 	} else if err != nil {
 		return nil, fmt.Errorf("service: %s を確かめられない: %w", dir, err)
 	}
-	return append(steps, run("pochi を root の所有で置く (一時ファイルに書いてから置き換える)",
-		installPath, "-S", "-o", "root", "-g", "wheel", "-m", "755", src, dst)), nil
+	return append(steps, m.placeBinary("pochi を root の所有で置く", src)...), nil
+}
+
+// placeBinary は、src を BinPath へ root の所有で置く操作を返す。隣の一時ファイル (StagingBinPath) に持ち主と権限を付けて書いてから、
+// mv (rename) で名前を付け替える。BinPath は、置き換えの最中も古いか新しいかのどちらかの、実行できる pochi を指す。
+//
+// job hooks はジョブの実行中にも BinPath の pochi を起こすので (`pochi job-clean`)、ここが途切れるとジョブが止まる (docs/decisions/0061)。
+// macOS の `install -S` は、一時ファイルの名前を付け替えてから持ち主と権限を付けるので、その間は 0600 で、ジョブのユーザーは起こせない。
+func (m *Manager) placeBinary(desc, src string) []Step {
+	staging := m.Layout.StagingBinPath()
+	return []Step{
+		run(desc+" (隣の一時ファイルに、持ち主と権限を付けて書く)", installPath, "-o", "root", "-g", "wheel", "-m", "755", src, staging),
+		run(desc+" (一時ファイルの名前を付け替えて置き換える)", mvPath, "-f", staging, m.Layout.BinPath),
+	}
 }
 
 // PlanKeepPrevious は、いま BinPath にある pochi を PreviousBinPath へ写す操作を返す (更新に失敗したら戻すため)。
@@ -81,8 +93,7 @@ func (m *Manager) PlanRestorePrevious() ([]Step, error) {
 	if err := check(prev); err != nil {
 		return nil, fmt.Errorf("service: 直前の版 %s を戻せない: %w", prev, err)
 	}
-	return []Step{run("直前の版に戻す (一時ファイルに書いてから置き換える)",
-		installPath, "-S", "-o", "root", "-g", "wheel", "-m", "755", prev, m.Layout.BinPath)}, nil
+	return m.placeBinary("直前の版に戻す", prev), nil
 }
 
 // rootRegular は、path が root の所有の通常のファイルかを返す。無ければ false。
@@ -152,6 +163,7 @@ func (m *Manager) PlanTeardown(ctx context.Context) ([]Step, error) {
 	for _, bin := range []struct{ desc, path string }{
 		{"pochi のバイナリを消す", l.BinPath},
 		{"更新の前に残した pochi のバイナリを消す", l.PreviousBinPath()},
+		{"置き換えの途中で残った pochi の一時ファイルを消す", l.StagingBinPath()},
 	} {
 		if ok, _ := rootRegular(bin.path); ok {
 			steps = append(steps, Step{Kind: StepRemoveFile, Desc: bin.desc, Path: bin.path})

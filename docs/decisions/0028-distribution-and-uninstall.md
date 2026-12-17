@@ -5,6 +5,7 @@
 採用 (2026-12-11)。#57
 導入・更新の手順は、[0039](0039-setup-as-single-entry.md) で `sudo pochi setup` にまとめた。`pochi install` は setup の段として残る。
 設定リポジトリからの自動更新 ([0045](0045-managed-update.md)) は、root の更新ジョブが取り出した版の `pochi install` を起こす。`install` は更新ジョブの LaunchDaemon もエージェントと一緒に置く
+置き場の pochi を `install -S` で写すのをやめ、隣の一時ファイルに権限まで付けてから `mv` で名前を付け替えるようにした ([0061](0061-update-during-jobs.md)。`install -S` は名前を付け替えてから権限を付けるので、その間に job hooks が起こせない)
 
 ## 文脈
 

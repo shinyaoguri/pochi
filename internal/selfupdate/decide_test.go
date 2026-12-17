@@ -34,16 +34,38 @@ func TestDecide(t *testing.T) {
 		},
 
 		// 見送り
-		"手動":         {in: Input{Now: now, Current: "0.3.0", Mode: ModeManual}, status: StatusIdle},
-		"モードが空":      {in: Input{Now: now, Current: "0.3.0"}, status: StatusIdle},
-		"同じ版":        {in: pinned("0.3.0"), status: StatusIdle, target: "0.3.0"},
-		"最新が同じ版":     {in: latest("0.3.0"), status: StatusIdle, target: "0.3.0"},
-		"最新が古い":      {in: latest("0.2.9"), status: StatusIdle, target: "0.2.9"},
-		"最新が分からない":   {in: latest(""), status: StatusUnknown},
-		"手元のビルド":     {in: with(pinned("0.3.1"), func(in *Input) { in.Current = "0.0.0" }), status: StatusHeld, target: "0.3.1"},
-		"Go が作った版":   {in: with(latest("0.3.1"), func(in *Input) { in.Current = "0.2.2-0.20261201-abcdef" }), status: StatusHeld, target: "0.3.1"},
-		"読めない版":      {in: pinned("v0.3.1"), status: StatusHeld, target: "v0.3.1"},
-		"ランナーが busy": {in: with(pinned("0.3.1"), func(in *Input) { in.Busy = true }), status: StatusWaiting, target: "0.3.1"},
+		"手動":       {in: Input{Now: now, Current: "0.3.0", Mode: ModeManual}, status: StatusIdle},
+		"モードが空":    {in: Input{Now: now, Current: "0.3.0"}, status: StatusIdle},
+		"同じ版":      {in: pinned("0.3.0"), status: StatusIdle, target: "0.3.0"},
+		"最新が同じ版":   {in: latest("0.3.0"), status: StatusIdle, target: "0.3.0"},
+		"最新が古い":    {in: latest("0.2.9"), status: StatusIdle, target: "0.2.9"},
+		"最新が分からない": {in: latest(""), status: StatusUnknown},
+		"手元のビルド":   {in: with(pinned("0.3.1"), func(in *Input) { in.Current = "0.0.0" }), status: StatusHeld, target: "0.3.1"},
+		"Go が作った版": {in: with(latest("0.3.1"), func(in *Input) { in.Current = "0.2.2-0.20261201-abcdef" }), status: StatusHeld, target: "0.3.1"},
+		"読めない版":    {in: pinned("v0.3.1"), status: StatusHeld, target: "v0.3.1"},
+		// ジョブの実行中に入れてよい版かは、更新ジョブが取り出して見分ける (docs/decisions/0061)
+		"ランナーが busy でも、まず要求する": {in: with(pinned("0.3.1"), func(in *Input) { in.Busy = true }), status: StatusApplying, target: "0.3.1", request: true},
+		"busy で見送られた版は、ランナーが空くのを待つ": {
+			in: with(pinned("0.3.1"), func(in *Input) {
+				in.Busy = true
+				in.Result = &Result{Target: "0.3.1", Outcome: Deferred, Reason: ReasonBusy, Attempts: 2, FinishedAt: ago(time.Hour)}
+			}),
+			status: StatusWaiting, target: "0.3.1",
+		},
+		"別の版が busy で見送られても、この版は busy のまま要求する": {
+			in: with(pinned("0.3.2"), func(in *Input) {
+				in.Busy = true
+				in.Result = &Result{Target: "0.3.1", Outcome: Deferred, Reason: ReasonBusy, Attempts: 2, FinishedAt: ago(time.Hour)}
+			}),
+			status: StatusApplying, target: "0.3.2", request: true,
+		},
+		"失敗のあとの待ち時間が過ぎれば、busy でも要求する": {
+			in: with(pinned("0.3.1"), func(in *Input) {
+				in.Busy = true
+				in.Result = failed(ReasonUnavailable, 1, 30*time.Minute)
+			}),
+			status: StatusApplying, target: "0.3.1", request: true,
+		},
 		"要求したばかり": {
 			in:     with(pinned("0.3.1"), func(in *Input) { in.Request = &Request{Version: "0.3.1", RequestedAt: ago(4 * time.Minute)} }),
 			status: StatusApplying, target: "0.3.1",
