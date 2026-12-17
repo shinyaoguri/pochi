@@ -28,6 +28,8 @@ type env struct {
 	logs  []string
 	opts  Options
 	extra func(*Options)
+	// load は observe が渡す負荷 (nil なら測れていない)
+	load *Load
 }
 
 func newEnv(t *testing.T) *env {
@@ -77,7 +79,7 @@ func (e *env) observe(from, to time.Time, states map[string]string) {
 	}
 	for at := from; !at.After(to); at = at.Add(time.Second) {
 		e.now = at
-		e.rec.Observe(at, runners)
+		e.rec.Observe(at, runners, e.load)
 	}
 }
 
@@ -795,7 +797,7 @@ func TestClosedRecorderIgnoresWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.rec.Hook(Hook{Started: true, At: mins(2), Runner: "mac-1"})
-	e.rec.Observe(mins(3), nil)
+	e.rec.Observe(mins(3), nil, nil)
 	e.rec.Config("x", 1)
 	e.rec.API(APIResult{Runner: "mac-1", HookStartedAt: mins(2), Conclusion: "success"})
 	if err := e.rec.Close(); err != nil {

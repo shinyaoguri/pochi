@@ -85,7 +85,7 @@ func TestSummarizeWhileWriting(t *testing.T) {
 			now = t0.Add(time.Duration(i) * time.Second)
 			at := now
 			mu.Unlock()
-			rec.Observe(at, busy)
+			rec.Observe(at, busy, nil)
 			if i%60 == 0 {
 				rec.Hook(Hook{Started: true, At: at, Runner: "mac-1", RunID: int64(i), Attempt: 1})
 			}

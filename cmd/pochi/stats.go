@@ -19,7 +19,7 @@ import (
 	"github.com/shinyaoguri/pochi/internal/server"
 )
 
-const statsUsage = `pochi stats — ジョブの処理件数・実行時間・ランナーの稼働率を期間ごとに見る
+const statsUsage = `pochi stats — ジョブの処理件数・実行時間・ランナーの稼働率・負荷を期間ごとに見る
 
 この Mac のエージェントが記録したものを集計して表示する (sudo は要らない。手順と数字の読み方は docs/guide/stats.md)。
 期間の端は 10 分の区切りへ広げる。記録は 92 日 (多ければ 16 MiB) まで残る。
@@ -268,6 +268,8 @@ func renderStats(w io.Writer, s jobstats.Summary, loc *time.Location) {
 		}
 	}
 
+	renderLoad(p, s.Load, u.Span)
+
 	c := s.Config
 	p("")
 	p("構成 (設定のリビジョンと枠数 = runners[].count の合計)")
@@ -287,6 +289,48 @@ func renderStats(w io.Writer, s jobstats.Summary, loc *time.Location) {
 	}
 	p("  - 割り当てを待った時間 (キュー) は記録していません。GitHub で確かめる手順は docs/guide/stats.md にあります")
 	w.Write(b.Bytes())
+}
+
+// renderLoad は負荷の積算を文にする。値の無いもの (分母が 0・未確認) は「—」「未確認」と書き、0 と書かない。
+func renderLoad(p func(string, ...any), l jobstats.LoadSummary, span float64) {
+	p("")
+	p("負荷 (計測できた %s / %s)", formatSeconds(l.Measured), formatSeconds(span))
+	if l.Measured == 0 {
+		p("  計測できていません (エージェントが止まっていた・負荷を取れなかった・負荷を記録しない版だった)")
+		return
+	}
+	high := strconv.Itoa(int(math.Round(jobstats.HighLoad*100))) + "%"
+	p("  CPU: 平均 %s・%s 以上だった時間 %s", percentOrDash(l.CPUMean), high, percentOrDash(l.CPUHigh))
+	p("  メモリ: 平均 %s・最大 %s・%s 以上だった時間 %s", percentOrDash(l.MemMean), percentOrDash(l.MemMax), high, percentOrDash(l.MemHigh))
+	if l.SwapOut != nil && l.SwapOutPerHour != nil {
+		used := "—"
+		if l.SwapUsedMax != nil {
+			used = formatBytes(float64(*l.SwapUsedMax))
+		}
+		p("  スワップ: 書き出し %s (1 時間あたり %s)・使用の最大 %s (計測できた %s)",
+			formatBytes(*l.SwapOut), formatBytes(*l.SwapOutPerHour), used, formatSeconds(l.SwapMeasured))
+	} else {
+		p("  スワップ: 未確認 (計測できていません)")
+	}
+	p("  熱状態: fair 以上だった時間 %s (serious 以上 %s)", percentOrDash(l.ThermalElevated), percentOrDash(l.ThermalSerious))
+	if l.WorkAvailMin != nil {
+		p("  作業先の空き: 最小 %s (計測できた %s)", formatBytes(float64(*l.WorkAvailMin)), formatSeconds(l.WorkMeasured))
+	} else {
+		p("  作業先の空き: 未確認 (計測できていません)")
+	}
+	if len(l.ByBusy) == 0 {
+		return
+	}
+	p("  同時に busy だった数ごと (負荷を計測できた時間・CPU・メモリ・1 時間あたりのスワップの書き出し・熱状態 fair 以上):")
+	for _, b := range l.ByBusy {
+		swap := "未確認"
+		if b.SwapOutPerHour != nil {
+			swap = formatBytes(*b.SwapOutPerHour) + "/時"
+		}
+		p("    %d 台  %s  CPU 平均 %s・%s 以上 %s  メモリ 最大 %s・%s 以上 %s  書き出し %s  fair 以上 %s",
+			b.Busy, formatSeconds(b.Measured), percentOrDash(b.CPUMean), high, percentOrDash(b.CPUHigh),
+			percentOrDash(b.MemMax), high, percentOrDash(b.MemHigh), swap, percentOrDash(b.ThermalElevated))
+	}
 }
 
 // statsNote は、集計の注意 (jobstats.Note*) を文にする。
@@ -310,6 +354,11 @@ func statsNote(note string, s jobstats.Summary, clock func(time.Time) string) st
 		return "終わった時刻が分からないジョブは、終わったジョブの件数と実行時間に入れていません"
 	case jobstats.NoteConfigChanged:
 		return "期間の途中で構成が変わりました。比べるときは、変化の前と後で期間を分けてください (--from・--to)"
+	case jobstats.NoteNoLoad:
+		return "ランナーの状態を計測できた間に、負荷を計測できていません (負荷を取れなかった・負荷を記録しない版だった)。負荷の数字は出せません"
+	case jobstats.NotePartialLoad:
+		return fmt.Sprintf("ランナーの状態を計測できた間のうち %s は、負荷を計測できていません (負荷を取れなかった・負荷を記録しない版だった)。負荷の数字は計測できた間だけのものです",
+			formatSeconds(max(s.Runners.Measured-s.Load.Measured, 0)))
 	}
 	return note
 }
@@ -332,6 +381,31 @@ func formatSeconds(secs float64) string {
 // formatPercent は 0〜1 の割合を「35.2%」の形にする。
 func formatPercent(v float64) string {
 	return strconv.FormatFloat(math.Round(v*1000)/10, 'f', 1, 64) + "%"
+}
+
+// percentOrDash は割合を formatPercent で書く。値が無ければ「—」。
+func percentOrDash(v *float64) string {
+	if v == nil {
+		return "—"
+	}
+	return formatPercent(*v)
+}
+
+// formatBytes はバイト数を「1.5 GiB」「512.0 MiB」「0 B」の形にする (1024 の累乗)。
+func formatBytes(v float64) string {
+	units := []string{"KiB", "MiB", "GiB", "TiB"}
+	if v < 1024 {
+		return fmt.Sprintf("%d B", int64(math.Round(v)))
+	}
+	unit := ""
+	for _, u := range units {
+		v /= 1024
+		unit = u
+		if v < 1024 {
+			break
+		}
+	}
+	return strconv.FormatFloat(v, 'f', 1, 64) + " " + unit
 }
 
 // shortRevision は設定のリビジョンを 7 文字に縮める。

@@ -20,6 +20,7 @@ type Summary struct {
 	Jobs     Jobs         `json:"jobs"`
 	Duration Distribution `json:"duration"`
 	Runners  Usage        `json:"runners"`
+	Load     LoadSummary  `json:"load"`
 	Config   Config       `json:"config"`
 	// Notes は、数字を読むときの注意 (Note* の値)。
 	Notes []string `json:"notes"`
@@ -91,6 +92,50 @@ type RunnerUsage struct {
 	Utilization *float64 `json:"utilization"`
 }
 
+// LoadSummary はマシンの負荷の積算。負荷は snapshot の host を 1 秒ごとに読んで積算したもので、host が null の秒は測れていない。
+// 割合の分母は、それぞれを測れた秒数。分母が 0 なら null で、0 と書かない。
+type LoadSummary struct {
+	// Measured は期間のうち負荷を測れた長さ。Unmeasured は Usage.Span のうち測れなかった長さ
+	// (エージェントが止まっていた・記録より前・観測の間が空いた・負荷を取れなかった・負荷を記録しない版だった)。
+	Measured   float64 `json:"measuredSeconds"`
+	Unmeasured float64 `json:"unmeasuredSeconds"`
+	LoadFigures
+	// SwapMeasured はスワップを測れた長さ。SwapUsedMax はその間のスワップの使用の最大 (バイト)。測れていなければ null。
+	SwapMeasured float64 `json:"swapMeasuredSeconds"`
+	SwapUsedMax  *uint64 `json:"swapUsedMaxBytes"`
+	// WorkMeasured はジョブの作業先の空きを測れた長さ。WorkAvailMin はその間の空きの最小 (バイト)。測れていなければ null。
+	WorkMeasured float64 `json:"workMeasuredSeconds"`
+	WorkAvailMin *uint64 `json:"workAvailMinBytes"`
+	// ByBusy は、同時に busy だったランナーの数ごとの負荷 (数の順)。負荷を測れた秒が無い数は載せない。
+	ByBusy []LoadByBusy `json:"byBusy"`
+}
+
+// LoadByBusy は、同時に busy だったランナーの数が Busy だった間の負荷。
+type LoadByBusy struct {
+	Busy int `json:"busy"`
+	// Measured はその間に負荷を測れた長さ。SwapMeasured はそのうちスワップを測れた長さ。
+	Measured     float64 `json:"measuredSeconds"`
+	SwapMeasured float64 `json:"swapMeasuredSeconds"`
+	LoadFigures
+}
+
+// LoadFigures は、負荷を測れた間の CPU・メモリ・スワップの書き出し・熱状態。分母が 0 なら null。
+type LoadFigures struct {
+	// CPUMean は CPU の使用率の平均 (0〜1)。CPUHigh は使用率が HighLoad 以上だった時間の割合。
+	CPUMean *float64 `json:"cpuMean"`
+	CPUHigh *float64 `json:"cpuHighShare"`
+	// MemMean・MemMax はメモリの使用率の平均と最大。MemHigh は使用率が HighLoad 以上だった時間の割合。
+	MemMean *float64 `json:"memMean"`
+	MemMax  *float64 `json:"memMax"`
+	MemHigh *float64 `json:"memHighShare"`
+	// SwapOut はスワップを測れた間にスワップへ書き出した量 (バイト)、SwapOutPerHour はその 1 時間あたり。
+	SwapOut        *float64 `json:"swapOutBytes"`
+	SwapOutPerHour *float64 `json:"swapOutBytesPerHour"`
+	// ThermalElevated は熱状態が fair 以上だった時間の割合、ThermalSerious は serious 以上だった時間の割合。
+	ThermalElevated *float64 `json:"thermalElevatedShare"`
+	ThermalSerious  *float64 `json:"thermalSeriousShare"`
+}
+
 // Config は期間の中の構成 (設定のリビジョンと枠数)。
 type Config struct {
 	// AtStart は期間の始まりの構成。記録が無ければ null。
@@ -129,6 +174,10 @@ const (
 	NoteEndUnknown = "end_unknown"
 	// NoteConfigChanged は、期間の中で構成が変わった。前後を分けて比べる。
 	NoteConfigChanged = "config_changed"
+	// NoteNoLoad は、ランナーの状態を観測できた間に、負荷を 1 秒も測れていない (負荷を取れない・負荷を記録しない版だった)。
+	NoteNoLoad = "no_load"
+	// NotePartialLoad は、ランナーの状態を観測できた間のうち 1 分以上、負荷を測れていない。負荷の数字は測れた間だけのもの。
+	NotePartialLoad = "partial_load"
 )
 
 // 標本の数の下限。
@@ -181,6 +230,7 @@ func summarize(recs []record, from, to, now time.Time, retention time.Duration) 
 	jobs := buildJobs(kept, now)
 	s.Jobs, s.Duration = countJobs(jobs, from, to, span)
 	s.Runners = sumUsage(kept, from, to, span)
+	s.Load = sumLoad(kept, from, to, span)
 	s.Config = configIn(recs, from, to)
 	s.Notes = notes(s)
 	return s
@@ -473,6 +523,73 @@ func sumUsage(recs []record, from, to time.Time, span time.Duration) Usage {
 	return u
 }
 
+// sumLoad は、期間 [from, to) の 10 分ごとの負荷の積算を足す。
+func sumLoad(recs []record, from, to time.Time, span time.Duration) LoadSummary {
+	l := LoadSummary{ByBusy: []LoadByBusy{}}
+	var bins []loadBin
+	var swapMax, workMin uint64
+	swapSeen, workSeen := false, false
+	for _, rec := range recs {
+		if rec.K != kindLoad || rec.T.Before(from) || !rec.T.Before(to) {
+			continue
+		}
+		swapSecs := 0.0
+		for i, b := range rec.L {
+			for len(bins) <= i {
+				bins = append(bins, loadBin{})
+			}
+			bins[i].add(b)
+			swapSecs += b.SS
+		}
+		if swapSecs > 0 {
+			swapMax, swapSeen = max(swapMax, rec.SX), true
+		}
+		if rec.WS > 0 {
+			if !workSeen || rec.WM < workMin {
+				workMin = rec.WM
+			}
+			workSeen = true
+			l.WorkMeasured += rec.WS
+		}
+	}
+	var total loadBin
+	for i, b := range bins {
+		total.add(b)
+		if b.S <= 0 {
+			continue
+		}
+		l.ByBusy = append(l.ByBusy, LoadByBusy{Busy: i, Measured: roundMilli(b.S), SwapMeasured: roundMilli(b.SS), LoadFigures: loadFigures(b)})
+	}
+	l.LoadFigures = loadFigures(total)
+	l.Measured = roundMilli(min(total.S, span.Seconds()))
+	l.Unmeasured = roundMilli(max(span.Seconds()-l.Measured, 0))
+	l.SwapMeasured = roundMilli(min(total.SS, span.Seconds()))
+	l.WorkMeasured = roundMilli(min(l.WorkMeasured, span.Seconds()))
+	if swapSeen {
+		l.SwapUsedMax = &swapMax
+	}
+	if workSeen {
+		l.WorkAvailMin = &workMin
+	}
+	return l
+}
+
+// loadFigures は積算 b から、平均と割合を出す。分母 (負荷・スワップを測れた秒) が 0 のものは nil。
+func loadFigures(b loadBin) LoadFigures {
+	var f LoadFigures
+	if b.S > 0 {
+		share := func(v float64) *float64 { return ptr(round(v/b.S, 4)) }
+		f.CPUMean, f.CPUHigh = share(b.C), share(b.CH)
+		f.MemMean, f.MemMax, f.MemHigh = share(b.M), ptr(round(b.MX, 4)), share(b.MH)
+		f.ThermalElevated, f.ThermalSerious = share(b.TF+b.TS+b.TC), share(b.TS+b.TC)
+	}
+	if b.SS > 0 {
+		f.SwapOut = ptr(math.Round(b.SO))
+		f.SwapOutPerHour = ptr(math.Round(b.SO / (b.SS / 3600)))
+	}
+	return f
+}
+
 // utilization は busy / (idle + busy)。分母が 0 なら nil (観測が無いことを 0 % と書かない)。
 func utilization(idle, busy float64) *float64 {
 	if idle+busy <= 0 {
@@ -540,6 +657,13 @@ func notes(s Summary) []string {
 	}
 	if s.Config.Mixed {
 		n = append(n, NoteConfigChanged)
+	}
+	// 負荷は、ランナーの状態を観測できた間と比べる (エージェントが止まっていた間は、上の計測できていないの注意に出る)
+	switch {
+	case u.Measured > 0 && s.Load.Measured == 0:
+		n = append(n, NoteNoLoad)
+	case u.Measured-s.Load.Measured >= unmeasuredNotice.Seconds():
+		n = append(n, NotePartialLoad)
 	}
 	return n
 }

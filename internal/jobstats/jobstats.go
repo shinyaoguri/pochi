@@ -7,13 +7,16 @@
 // 記録に、リポジトリ・ワークフロー・起こした人・ref・コミット・ジョブ名・URL は入れない。
 // hook と API の結果を突き合わせるのには、リポジトリ・run・試行から作った短いハッシュ (JobHash) を使う。
 //
-// 入力は、このパッケージの型 (Hook・APIResult・RunnerState) で受け取る。ほかの部品 (jobhook・jobinfo・state) の値を写すのは
+// マシンの負荷 (Load) も、ランナーの状態と同じ 10 分ごと・同時に busy だった数ごとに積算する (docs/decisions/0052 の追記 #247)。
+//
+// 入力は、このパッケージの型 (Hook・APIResult・RunnerState・Load) で受け取る。ほかの部品 (jobhook・jobinfo・state) の値を写すのは
 // エージェントの配線の役目 (docs/decisions/0026)。
 package jobstats
 
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"math"
 	"strconv"
 	"time"
 )
@@ -36,6 +39,9 @@ const (
 	// lostAfter は、終わりを見ていないジョブを実行中とみなし続ける長さ。セルフホストランナーのジョブは最長 5 日。
 	lostAfter = 6 * 24 * time.Hour
 
+	// HighLoad は、CPU とメモリの使用率が「高い」とみなす下限。この値以上だった秒を数える。
+	HighLoad = 0.9
+
 	// recordVersion は記録の行の版。キーの追加では上げず、意味を変えるときに上げる。
 	recordVersion = 1
 	// FileName は記録のファイルの名前。1 つ前の世代は FileName + ".1"。
@@ -54,6 +60,7 @@ const (
 	kindAPI   = "api"   // API の補完の最終結果
 	kindSlots = "slots" // 10 分ごとのランナーの状態の積算
 	kindRev   = "rev"   // 設定のリビジョンと枠数
+	kindLoad  = "load"  // 10 分ごとのマシンの負荷の積算 (slots と同じときに書く)
 )
 
 // ランナーの状態。値は状態プロトコルの runners[].status と同じ文字列。
@@ -117,6 +124,22 @@ type RunnerState struct {
 	Status string
 }
 
+// Load は、ある時点のマシンの負荷 (snapshot の host を写したもの)。負荷を測れていない時点は nil で渡す。
+type Load struct {
+	// CPU と Mem は CPU とメモリの使用率 (0〜1)。
+	CPU float64
+	Mem float64
+	// Thermal は熱状態 (nominal・fair・serious・critical)。ほかの値は nominal として数える。
+	Thermal string
+	// SwapMeasured は、スワップを測れているか。false なら SwapUsedBytes と SwapOutBytesPerSec は使わない (0 ではなく未確認)。
+	SwapMeasured       bool
+	SwapUsedBytes      uint64
+	SwapOutBytesPerSec uint64
+	// WorkMeasured は、ジョブの作業先の空きを測れているか。false なら WorkAvailBytes は使わない (余裕があるのではなく未確認)。
+	WorkMeasured   bool
+	WorkAvailBytes uint64
+}
+
 // JobHash は、hook と API の結果を突き合わせるための、ジョブの短いハッシュ (16 進 12 文字)。
 // リポジトリ・run・試行から作り、元の値は記録に残さない。仮名化であって匿名化ではない (run の ID は時刻に沿った連番なので、
 // リポジトリを知る人は総当たりで当てられる)。記録は _pochi だけが読み、集計 (Summary) には出さない (docs/decisions/0052)。
@@ -158,6 +181,57 @@ type record struct {
 	// rev: 設定のリビジョンと枠数 (runners[].count の合計)
 	Rev string `json:"rev,omitempty"`
 	N   *int   `json:"n,omitempty"`
+
+	// load: 同時に busy だった数ごとの負荷の積算 (添字が数)、スワップの使用の最大、作業先の空きを測れた秒数と空きの最小
+	L  []loadBin `json:"l,omitempty"`
+	SX uint64    `json:"sx,omitempty"`
+	WS float64   `json:"ws,omitempty"`
+	WM uint64    `json:"wm,omitempty"`
+}
+
+// loadBin は、load の行の、同時に busy だった数 1 つぶんの負荷の積算。0 の項目は書かない。
+// 秒数と「使用率 × 秒」の和はミリ秒で (slots と同じ)、使用率の最大は 4 桁で、バイトは整数に丸める。
+type loadBin struct {
+	// S は負荷を測れた秒数。C と M は、CPU とメモリの使用率 × 秒の和 (S で割ると平均)。
+	S float64 `json:"s,omitempty"`
+	C float64 `json:"c,omitempty"`
+	M float64 `json:"m,omitempty"`
+	// CH と MH は、CPU とメモリの使用率が HighLoad 以上だった秒数。MX はメモリの使用率の最大。
+	CH float64 `json:"ch,omitempty"`
+	MH float64 `json:"mh,omitempty"`
+	MX float64 `json:"mx,omitempty"`
+	// SS はスワップを測れた秒数、SO はその間にスワップへ書き出したバイト数 (1 秒あたりの書き出し × 秒)。
+	SS float64 `json:"ss,omitempty"`
+	SO float64 `json:"so,omitempty"`
+	// TF・TS・TC は、熱状態が fair・serious・critical だった秒数。
+	TF float64 `json:"tf,omitempty"`
+	TS float64 `json:"ts,omitempty"`
+	TC float64 `json:"tc,omitempty"`
+}
+
+// add は o を b に足す (最大は大きい方)。
+func (b *loadBin) add(o loadBin) {
+	b.S += o.S
+	b.C += o.C
+	b.M += o.M
+	b.CH += o.CH
+	b.MH += o.MH
+	b.MX = max(b.MX, o.MX)
+	b.SS += o.SS
+	b.SO += o.SO
+	b.TF += o.TF
+	b.TS += o.TS
+	b.TC += o.TC
+}
+
+// rounded は記録に書くために丸めた写し。
+func (b loadBin) rounded() loadBin {
+	return loadBin{
+		S: roundMilli(b.S), C: roundMilli(b.C), M: roundMilli(b.M),
+		CH: roundMilli(b.CH), MH: roundMilli(b.MH), MX: round(b.MX, 4),
+		SS: roundMilli(b.SS), SO: math.Round(b.SO),
+		TF: roundMilli(b.TF), TS: roundMilli(b.TS), TC: roundMilli(b.TC),
+	}
 }
 
 // timePtr は、ゼロ値なら nil を、そうでなければ秒に揃えた UTC の時刻を指すポインタを返す。

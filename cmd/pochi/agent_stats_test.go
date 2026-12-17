@@ -18,6 +18,7 @@ import (
 	"github.com/shinyaoguri/pochi/internal/host"
 	"github.com/shinyaoguri/pochi/internal/jobinfo"
 	"github.com/shinyaoguri/pochi/internal/jobstats"
+	"github.com/shinyaoguri/pochi/internal/protocol"
 	"github.com/shinyaoguri/pochi/internal/server"
 	"github.com/shinyaoguri/pochi/internal/service"
 )
@@ -156,7 +157,7 @@ func TestAgentRecordsStats(t *testing.T) {
 	}
 }
 
-// マシン側の設定が無くても、hook とランナーの状態は記録する。実行時間は hook の時刻から出す。
+// マシン側の設定が無くても、hook とランナーの状態と負荷は記録する。実行時間は hook の時刻から出す。
 func TestAgentRecordsStatsWithoutWiring(t *testing.T) {
 	dir := t.TempDir()
 	configDir := filepath.Join(dir, "config")
@@ -178,9 +179,14 @@ func TestAgentRecordsStatsWithoutWiring(t *testing.T) {
 	a.appendHook("mac-mini-1-1", hookLine("completed", "mac-mini-1-1", 1, start.Add(42*time.Second)))
 	from := func() time.Time { return start.Add(-time.Hour) }
 	to := func() time.Time { return time.Now().Add(time.Hour) }
-	got := a.statsUntil("hook のジョブが載る", from, to, func(s jobstats.Summary) bool {
-		return s.Jobs.Completed == 1 && s.Runners.Measured > 0
+	got := a.statsUntil("hook のジョブと負荷が載る", from, to, func(s jobstats.Summary) bool {
+		return s.Jobs.Completed == 1 && s.Runners.Measured > 0 && s.Load.Measured >= 0.5
 	})
+	// 負荷は snapshot の host (fakeLoad は CPU 25%・メモリ 50%) を写したもの。記録の秒数はミリ秒で丸めるので、平均は近ければよい
+	if l := got.Load; l.CPUMean == nil || *l.CPUMean < 0.24 || *l.CPUMean > 0.26 || l.MemMax == nil || *l.MemMax != 0.5 ||
+		len(l.ByBusy) != 1 || l.ByBusy[0].Busy != 0 {
+		t.Errorf("Load = %+v", l)
+	}
 	if got.Jobs.Unknown != 1 || got.Duration.FromHook != 1 || got.Duration.Min == nil || *got.Duration.Min != 42 {
 		t.Errorf("Jobs = %+v, Duration = %+v", got.Jobs, got.Duration)
 	}
@@ -247,6 +253,24 @@ func TestAPIResults(t *testing.T) {
 		if got[i] != want[i] {
 			t.Errorf("[%d] = %+v, want %+v", i, got[i], want[i])
 		}
+	}
+}
+
+// hostLoad は snapshot の負荷を写す。swap・work が無ければ未確認のまま、host が無ければ nil (測れていない)。
+func TestHostLoad(t *testing.T) {
+	if got := hostLoad(nil); got != nil {
+		t.Errorf("hostLoad(nil) = %+v", got)
+	}
+	h := &protocol.Host{CPU: 0.5, Mem: 0.25, Thermal: protocol.ThermalSerious}
+	if got := *hostLoad(h); got != (jobstats.Load{CPU: 0.5, Mem: 0.25, Thermal: "serious"}) {
+		t.Errorf("hostLoad = %+v", got)
+	}
+	h.Swap = &protocol.HostSwap{UsedBytes: 10, InBytesPerSec: 1, OutBytesPerSec: 2}
+	h.Work = &protocol.HostWork{AvailBytes: 30, TotalBytes: 40}
+	want := jobstats.Load{CPU: 0.5, Mem: 0.25, Thermal: "serious",
+		SwapMeasured: true, SwapUsedBytes: 10, SwapOutBytesPerSec: 2, WorkMeasured: true, WorkAvailBytes: 30}
+	if got := *hostLoad(h); got != want {
+		t.Errorf("hostLoad = %+v, want %+v", got, want)
 	}
 }
 

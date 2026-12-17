@@ -87,11 +87,19 @@ type slotAcc struct {
 	measured float64
 	runners  map[string]*[4]float64
 	conc     []float64
+	// load は同時に busy だった数ごとの負荷の積算 (添字が数)。swapMax はスワップの使用の最大 (どれかの SS が 0 より大きいときだけ意味がある)。
+	// workSecs は作業先の空きを測れた秒数で、workMin はその間の空きの最小
+	load     []loadBin
+	swapMax  uint64
+	workSecs float64
+	workMin  uint64
 }
 
 type observation struct {
 	at      time.Time
 	runners []RunnerState
+	// load は負荷。測れていなければ nil
+	load *Load
 }
 
 // Open は、記録の置き場を用意し、残っている記録から書いたものを覚え直して、起動の記録を書く。
@@ -285,7 +293,7 @@ func parseRecords(data []byte) []record {
 			continue
 		}
 		switch rec.K {
-		case kindBoot, kindStart, kindEnd, kindAPI, kindSlots, kindRev:
+		case kindBoot, kindStart, kindEnd, kindAPI, kindSlots, kindRev, kindLoad:
 			out = append(out, rec)
 		}
 	}
@@ -328,7 +336,7 @@ func apiSignature(rec record) string {
 func (r *Recorder) write(rec record) {
 	rec.V = recordVersion
 	rec.T = rec.T.UTC()
-	if rec.K != kindSlots {
+	if rec.K != kindSlots && rec.K != kindLoad {
 		rec.T = rec.T.Truncate(time.Second)
 	}
 	line, err := json.Marshal(rec)
@@ -485,10 +493,11 @@ func (r *Recorder) Config(revision string, slots int) {
 	r.write(r.rev)
 }
 
-// Observe は、時刻 at のランナーの状態を受け取る。直前の観測から at までを、直前の状態として積算する (壁時計で測る)。
+// Observe は、時刻 at のランナーの状態と負荷 (測れていなければ nil) を受け取る。直前の観測から at までを、
+// 直前の状態と負荷として積算する (壁時計で測る)。負荷は、同時に busy だった数ごとに分けて積算する。
 // 間が MaxGap より空いた (か、時計が戻った) ときは、その間を積算しない (計測不能)。
-// 10 分の区切りを過ぎたら、積算した 10 分を 1 行書く。
-func (r *Recorder) Observe(at time.Time, runners []RunnerState) {
+// 10 分の区切りを過ぎたら、積算した 10 分を書く (ランナーの状態の行と、負荷を測れていれば負荷の行)。
+func (r *Recorder) Observe(at time.Time, runners []RunnerState, load *Load) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
@@ -500,17 +509,22 @@ func (r *Recorder) Observe(at time.Time, runners []RunnerState) {
 	at = at.Round(0)
 	if r.last != nil {
 		if dt := at.Sub(r.last.at); dt > 0 && dt <= MaxGap {
-			r.accumulate(r.last.at, at, r.last.runners)
+			r.accumulate(r.last.at, at, r.last.runners, r.last.load)
 		}
 	}
 	if r.slot != nil && !at.Before(r.slot.start.Add(BucketSize)) {
 		r.flush()
 	}
-	r.last = &observation{at: at, runners: slices.Clone(runners)}
+	obs := &observation{at: at, runners: slices.Clone(runners)}
+	if load != nil {
+		l := *load
+		obs.load = &l
+	}
+	r.last = obs
 }
 
-// accumulate は from から to までを、状態 runners として積算する。10 分の区切りをまたぐときは分ける。mu を持って呼ぶ。
-func (r *Recorder) accumulate(from, to time.Time, runners []RunnerState) {
+// accumulate は from から to までを、状態 runners と負荷 load として積算する。10 分の区切りをまたぐときは分ける。mu を持って呼ぶ。
+func (r *Recorder) accumulate(from, to time.Time, runners []RunnerState, load *Load) {
 	for from.Before(to) {
 		start := floorBucket(from)
 		end := start.Add(BucketSize)
@@ -542,7 +556,47 @@ func (r *Recorder) accumulate(from, to time.Time, runners []RunnerState) {
 			r.slot.conc = append(r.slot.conc, 0)
 		}
 		r.slot.conc[busy] += secs
+		if load != nil {
+			r.slot.addLoad(busy, secs, load)
+		}
 		from = end
+	}
+}
+
+// addLoad は、同時に busy だった数が busy の secs 秒を、負荷 l として積算する。
+func (s *slotAcc) addLoad(busy int, secs float64, l *Load) {
+	for len(s.load) <= busy {
+		s.load = append(s.load, loadBin{})
+	}
+	b := &s.load[busy]
+	b.S += secs
+	b.C += l.CPU * secs
+	b.M += l.Mem * secs
+	if l.CPU >= HighLoad {
+		b.CH += secs
+	}
+	if l.Mem >= HighLoad {
+		b.MH += secs
+	}
+	b.MX = max(b.MX, l.Mem)
+	switch l.Thermal {
+	case "fair":
+		b.TF += secs
+	case "serious":
+		b.TS += secs
+	case "critical":
+		b.TC += secs
+	}
+	if l.SwapMeasured {
+		b.SS += secs
+		b.SO += float64(l.SwapOutBytesPerSec) * secs
+		s.swapMax = max(s.swapMax, l.SwapUsedBytes)
+	}
+	if l.WorkMeasured {
+		if s.workSecs == 0 || l.WorkAvailBytes < s.workMin {
+			s.workMin = l.WorkAvailBytes
+		}
+		s.workSecs += secs
 	}
 }
 
@@ -550,6 +604,9 @@ func (r *Recorder) accumulate(from, to time.Time, runners []RunnerState) {
 func (r *Recorder) flush() {
 	if r.slot != nil && r.slot.measured > 0 {
 		r.write(r.slot.record())
+		if rec, ok := r.slot.loadRecord(); ok {
+			r.write(rec)
+		}
 	}
 	r.slot = nil
 	cutoff := r.opts.Now().Add(-dedupWindow)
@@ -582,6 +639,24 @@ func (s *slotAcc) record() record {
 	return record{V: recordVersion, K: kindSlots, T: s.start, M: roundMilli(s.measured), RS: rs, CC: cc}
 }
 
+// loadRecord は積算した 10 分の負荷を、記録の 1 行にする。負荷を 1 秒も測れていなければ false。
+func (s *slotAcc) loadRecord() (record, bool) {
+	measured := false
+	bins := make([]loadBin, len(s.load))
+	for i, b := range s.load {
+		bins[i] = b.rounded()
+		measured = measured || b.S > 0
+	}
+	if !measured {
+		return record{}, false
+	}
+	rec := record{V: recordVersion, K: kindLoad, T: s.start, L: bins, SX: s.swapMax}
+	if s.workSecs > 0 {
+		rec.WS, rec.WM = roundMilli(s.workSecs), s.workMin
+	}
+	return rec, true
+}
+
 // Close は積算中の 10 分を書いて、ファイルを閉じる。以後の記録は捨てる。集計 (Summarize) は続けて使える。
 func (r *Recorder) Close() error {
 	r.mu.Lock()
@@ -609,6 +684,9 @@ func (r *Recorder) Summarize(from, to time.Time) (Summary, error) {
 	var pending []record
 	if r.slot != nil && r.slot.measured > 0 {
 		pending = append(pending, r.slot.record())
+		if rec, ok := r.slot.loadRecord(); ok {
+			pending = append(pending, rec)
+		}
 	}
 	now := r.opts.Now()
 	r.mu.Unlock()
