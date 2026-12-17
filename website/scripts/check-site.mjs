@@ -31,7 +31,7 @@ const walk = (dir) => {
 };
 walk(dist);
 
-const errors = [...checkLinks({ pages, files, base: BASE }), ...checkNavigation(pages, BASE), ...checkDemo(pages.get("renderer/index.html"))];
+const errors = [...checkLinks({ pages, files, base: BASE }), ...checkNavigation(pages, BASE, release), ...checkDemo(pages.get("renderer/index.html"))];
 
 if (process.env.CHECK_OFFLINE === "1") {
   console.warn("CHECK_OFFLINE=1: 公開中の最新版との照合を飛ばします");

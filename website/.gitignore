@@ -1,7 +1,6 @@
 node_modules/
 dist/
 .astro/
-# ビルドのたびに作る生成物 (scripts/import-guide.mjs・scripts/copy-demo.mjs)。手で直さない
-/src/content/docs/guide/
+# ビルドのたびに作る生成物 (scripts/prepare-release.mjs・scripts/copy-demo.mjs)。手で直さない
 /src/generated/
 /public/renderer/

@@ -1,10 +1,12 @@
 ---
-import { BASE, release, RELEASE_URL, guideURL } from "../lib/site";
+import { BASE, REPO_URL, release, RELEASE_URL, guideURL } from "../lib/site";
 import SiteHeader from "../components/SiteHeader.astro";
 import Hero from "../components/home/Hero.astro";
 import Pricing from "../components/home/Pricing.astro";
 import Architecture from "../components/home/Architecture.astro";
 import Runners from "../components/home/Runners.astro";
+import Demo from "../components/Demo.astro";
+import Install from "../components/home/Install.astro";
 import "../styles/home.css";
 ---
 
@@ -20,22 +22,13 @@ import "../styles/home.css";
     />
     <link rel="icon" href={BASE + "favicon.svg"} type="image/svg+xml" />
     <link rel="canonical" href={new URL(BASE, Astro.site)} />
-    <script is:inline>
-      // ガイドで明示的に選んだテーマを引き継ぐ。自動なら CSS で端末の設定に従う。
-      try {
-        const theme = localStorage.getItem("starlight-theme");
-        if (theme === "light" || theme === "dark") document.documentElement.style.colorScheme = theme;
-      } catch {
-        // ストレージを利用できない場合も自動にする。
-      }
-    </script>
   </head>
   <body>
     <a class="skip" href="#main">
       本文へ移動
     </a>
     <SiteHeader />
-    <main id="main" data-pagefind-body>
+    <main id="main">
       <Hero />
       <div class="tech">
         <section class="why-intro">
@@ -105,6 +98,7 @@ import "../styles/home.css";
         </section>
 
         <Architecture />
+        <Demo />
         <Runners />
         <section class="ops">
           <div class="eyebrow">運用</div>
@@ -119,32 +113,14 @@ import "../styles/home.css";
                 で動かない可能性のある処理を報告します。ランナーの Mac で <code>--this-mac</code>{" "}
                 を加えると、必要なコマンドがジョブの PATH にあるかも調べられます。
               </p>
-            </details>
-            <details open>
-              <summary>
-                ビルドの様子を、ぽちの動きで見る <code>job hooks</code>
-              </summary>
-              <p>
-                エージェントは job hooks で開始と終了を受け取り、Mac 全体の
-                CPU・メモリ使用率と合わせて表示アプリに配信します。対象リポジトリに GitHub App
-                をインストールすると、GitHub API からジョブ名や結果も取得できます。
-              </p>
-              <p>
-                表示は任意です。Mac
-                の全画面や、設定を有効にした同じネットワークの端末で見られます。キャラクターや背景も設定リポジトリの{" "}
-                <code>display/</code> で変更できます。
-              </p>
-              <a href={BASE + "demo/"}>
-                実際の表示画面をデモで見る <span>→</span>
-              </a>
+              <a href={guideURL("doctor")}>移行前のチェック方法 ↗</a>
             </details>
             <details>
               <summary>
                 前のジョブのファイルを片付ける <code>HOME / TMPDIR</code>
               </summary>
               <p>
-                ランナーごとにホームと一時ディレクトリを分け、ジョブの前後に、チェックアウト先も含めて初期化します。ツールのキャッシュ{" "}
-                <code>_work/_tool</code> はランナーごとに最長 7 日、最大 5 GiB まで再利用できます。
+                ランナーごとにホームと一時ディレクトリを分け、ジョブの前後に、チェックアウト先も含めて初期化します。ツールのキャッシュはランナーごとに再利用できます。
               </p>
             </details>
             <details>
@@ -155,29 +131,15 @@ import "../styles/home.css";
                 <code>pochi stats --since 7d</code> で直近 7
                 日間の処理件数、実行時間の分布、ランナーの稼働率を集計します。並列数を増やした前後の期間を指定して、処理件数の伸びとジョブごとの所要時間を比べられます。
               </p>
-              <a href={guideURL("stats")}>
-                集計の読み方を確認する <span>→</span>
-              </a>
+              <a href={guideURL("stats")}>集計の読み方を確認する ↗</a>
             </details>
           </div>
         </section>
-        <section class="bottom">
-          <div>
-            <h2>最初のジョブを流そう。</h2>
-            <p>
-              Apple シリコン搭載の Mac（M1 以降、macOS 13 以上）と、
-              <wbr />
-              Mac の sudo 権限、GitHub Organization の管理者権限が必要です。
-            </p>
-          </div>
-          <a class="primary" href={BASE + "start/"}>
-            導入ガイドへ <span>→</span>
-          </a>
-        </section>
+        <Install />
       </div>
     </main>
     <footer>
-      <span>ガイドの対象バージョン</span>
+      <a href={REPO_URL}>GitHub ↗</a>
       <a href={RELEASE_URL}>pochi {release.tag} ↗</a>
     </footer>
   </body>

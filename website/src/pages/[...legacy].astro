@@ -1,0 +1,49 @@
+---
+import { BASE, GUIDES_URL, guideURL, hasGuide, release } from "../lib/site";
+
+export function getStaticPaths() {
+  // 過去に公開したページは、ガイドが改名・統合された後も一覧へ案内する。
+  const previous = [
+    "display-app",
+    "doctor",
+    "install",
+    "lan-view",
+    "maintenance",
+    "stats",
+    "update",
+    "using-runners",
+  ];
+  const targets = new Map([
+    ["demo", BASE + "#demo"],
+    ["start", BASE + "#install"],
+    ["guide", GUIDES_URL],
+  ]);
+  for (const name of new Set([...previous, ...release.guides])) {
+    targets.set("guide/" + name, hasGuide(name) ? guideURL(name) : GUIDES_URL);
+  }
+  return Array.from(targets, ([legacy, target]) => ({ params: { legacy }, props: { target } }));
+}
+
+const { target } = Astro.props;
+const canonical = new URL(target, Astro.site);
+---
+
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <title>pochi | ページを移動しました</title>
+    <link rel="canonical" href={canonical} />
+    <script is:inline define:vars={{ target, runners: guideURL("using-runners") }}>
+      const jobs = location.hash === "#" + encodeURIComponent("ジョブを流す人");
+      if (target.endsWith("#install") && jobs) location.replace(runners);
+      else location.replace(target.endsWith(".md") ? target + location.hash : target);
+    </script>
+    <noscript>
+      <meta http-equiv="refresh" content={`0;url=${target}`} />
+    </noscript>
+  </head>
+  <body>
+    <a href={target}>移動先を開く</a>
+  </body>
+</html>

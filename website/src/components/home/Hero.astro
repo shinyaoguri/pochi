@@ -1,5 +1,5 @@
 ---
-import { BASE } from "../../lib/site";
+import { guideURL } from "../../lib/site";
 import Shiba from "./Shiba.astro";
 import atlas from "../../../../renderer/builtin/characters/shiba/shiba.json";
 
@@ -81,7 +81,7 @@ const working = states.find((state) => state.id === "working")!;
     </p>
   </div>
   <div class="hero-art">
-    <button type="button" class="motion" hidden aria-label="アニメーションを一時停止" aria-pressed="false">
+    <button type="button" class="motion" hidden aria-label="イラストの動きを一時停止" aria-pressed="false">
       <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
         <path d="M4 2h3v12H4zm5 0h3v12H9z" />
         <path d="M4 2l10 6L4 14z" />
@@ -96,10 +96,10 @@ const working = states.find((state) => state.id === "working")!;
     </div>
   </div>
   <div class="actions">
-    <a class="primary" href={BASE + "start/"}>
+    <a class="primary" href="#install">
       Mac に導入する <span>→</span>
     </a>
-    <a href={BASE + "start/#ジョブを流す人"}>
+    <a href={guideURL("using-runners")}>
       ジョブを流す <span>↗</span>
     </a>
   </div>
@@ -139,8 +139,7 @@ const working = states.find((state) => state.id === "working")!;
   const dark = matchMedia("(prefers-color-scheme: dark)");
   function paint() {
     const mobile = getComputedStyle(scene).getPropertyValue("--phone").trim() === "1";
-    const theme = document.documentElement.style.colorScheme;
-    paintLandscape(scene, mobile, theme ? theme === "dark" : dark.matches);
+    paintLandscape(scene, mobile, dark.matches);
   }
   new ResizeObserver(paint).observe(scene);
   dark.addEventListener("change", paint);
@@ -158,7 +157,7 @@ const working = states.find((state) => state.id === "working")!;
     const { frame, length, duration, speech: line, note: description } = button.dataset;
     speech.textContent = line!;
     note.textContent = description!;
-    for (const dog of document.querySelectorAll<HTMLElement>(".shiba")) {
+    for (const dog of document.querySelectorAll<HTMLElement>(".hero-art .shiba, .flow .shiba")) {
       dog.style.setProperty("--first", frame!);
       dog.style.setProperty("--steps", length!);
       dog.style.setProperty("--period", Number(length) * Number(duration) + "ms");

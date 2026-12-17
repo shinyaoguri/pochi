@@ -3,7 +3,7 @@
 macOS で動く GitHub Actions のセルフホストランナーを、簡単に構築・運用するための支援ツールです (開発中)。
 ランナーの構成とキャラクターを Mac ごとの設定リポジトリで管理し、ジョブの状態とマシンの負荷を、キャラクターが働く様子として全画面に表示します。
 
-**[公式サイト](https://shinyaoguri.github.io/pochi/)** で、ブラウザで動くデモと、公開中の最新版の導入手順を見られます。
+**[公式サイト](https://shinyaoguri.github.io/pochi/)** で、[表示アプリを試し](https://shinyaoguri.github.io/pochi/#demo)、[公開版のインストール手順](https://shinyaoguri.github.io/pochi/#install)を確認できます。
 
 ## 全体像
 
@@ -79,7 +79,7 @@ pochi 本体の修正は、次の順に進みます。
 
 - `cmd/pochi/`・`internal/` — 監視側 (CLI とエージェント) の Go のソースとテスト
 - `app/` — 表示アプリの殻 (Swift)
-- `website/` — 公式サイト (公開中の最新版のガイドを取り込み、renderer をデモとして載せる)
+- `website/` — 公式サイト (デモとインストール手順を載せ、詳しいガイドは GitHub の公開タグへ案内する)
 - `renderer/` — 標準 renderer (描画)
 - `templates/config/` — 設定リポジトリの雛形 (pochi-config-template の中身の正本)
 - `docs/guide/` — 使い方 (導入・更新・取り除き・ランナーを使い始める・表示アプリ・別の端末からの閲覧・設定の抜けの検査)
