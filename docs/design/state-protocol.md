@@ -17,6 +17,8 @@ v1 として確定しています。実装は `internal/protocol` (型)・`inter
 | `GET /v1/display/...` | 設定リポジトリの `display/` 配下のファイル (エージェントは中身を解釈せずに配る。書式は [character-pack.md](character-pack.md)) |
 | `GET /v1/agent/activity?runner=<名前>` | ランナーがジョブを実行中かのエージェントの判定 (下記)。renderer は使わない |
 | `GET /v1/agent/stats?from=<時刻>&to=<時刻>` | ジョブの処理件数・実行時間・稼働率の期間ごとの集計 (`pochi stats` と標準 renderer の `stats` レイヤーが使う。[ADR-0052](../decisions/0052-job-stats.md))。この Mac の中の待ち受けだけで答え、別の端末向けの待ち受けでは `404`。形は `internal/jobstats` の `Summary` が正本 |
+| `GET /v1/peers/events` | この Mac と、閲覧のトークンを共有する仲間の Mac の状態を 1 本で送る SSE (表示アプリが仲間を並べるのに読む)。形は[別の端末からの閲覧](#別の端末からの閲覧)の表と同じで、**仲間の `snapshot` は[要約](#この-mac-の中に出す仲間の要約)したもの**。仲間がいなければこの Mac だけ ([ADR-0065](../decisions/0065-display-app-peers.md)) |
+| `GET /peers/<マシン ID>/v1/display/<パス>` | 仲間の `display/` の中継。別の端末向けの待ち受けのものと同じ |
 
 renderer は表示側が同梱するので、エージェントは配りません ([ADR-0012](../decisions/0012-split-monitor-and-display.md)。別の端末に見せるときだけは配ります)。
 読み取り専用で、受け付けるメソッドは `GET`・`HEAD` (と CORS の preflight の `OPTIONS`) だけです。
@@ -83,6 +85,19 @@ renderer は表示側が同梱するので、エージェントは配りませ�
 
 上の 3 つは、この Mac の中への配信の話です。この待ち受けには認証が無いので、`--listen` にこの Mac の外から届くアドレスを渡すと、起動を断ります。
 
+### この Mac の中に出す仲間の要約
+
+この Mac の中の待ち受けには認証が無く、この Mac にログインできる人・表示専用ユーザー・ジョブ (`_pochirunner`) も読めます。
+そこで仲間の `snapshot` は、次の項目だけを残した要約にして出します ([ADR-0065](../decisions/0065-display-app-peers.md))。この Mac の `snapshot` は `/v1/events` と同じものです。
+
+| 残す | 落とす (要約での値) |
+|---|---|
+| `machine`・`state`・`runners[].name`・`runners[].status`・`host`・`sync`・`runnerList` | `runners[].job` (`null`)・`runners[].scope` (`""`)・`recent` (`[]`)・`doctor` (`null`)・`agent` (`null`) |
+
+- 要約も `snapshot` として正しい形です (`job` が `null` の `busy` と、空の `recent`)。renderer はジョブのカードと、ジョブの名前を差し込む台詞を出しません
+- 残す項目は許すものを並べた形で決めます。仲間が新しい版で項目を足しても、要約に足すまでは出ません。`state` は、この版の知らない値もそのまま通します
+- [#29](https://github.com/shinyaoguri/pochi/issues/29) のキャラクター同士の連携 (`ctx.peers`) も、表示アプリではこの要約を元にします
+
 ### 別の端末からの閲覧
 
 既定では見せません。`sudo pochi lan on` で見せることにすると ([手順](../guide/lan-view.md)・[ADR-0033](../decisions/0033-lan-view.md))、
@@ -94,7 +109,7 @@ renderer は表示側が同梱するので、エージェントは配りませ�
 | `POST /login` | 要らない | `{"token": "<トークン>"}` (`Content-Type: application/json`) を受け取り、合っていれば `204` と Cookie を返す。違えば `401` |
 | `GET /v1/...` | Cookie | 上の表と同じ |
 | `GET /v1/peers` | Cookie | 仲間 (閲覧のトークンを共有する pochi) の名簿。`{"peers": [{"id": "<マシン ID>", "url": "http://<アドレス>:<ポート>/", "connected": true}]}`。`connected` は、この Mac がいまその仲間を読めているか。仲間の名簿を持たない (マシン ID が分からない) ときは `404` ([ADR-0064](../decisions/0064-lan-peers.md)) |
-| `GET /v1/peers/events` | Cookie | 一覧のページが読む SSE。`event: peers` で並べるマシン (`{"machines": [{"id": "<マシン ID>", "self": true}]}`。この Mac を含めてマシン ID の順) を、`event: peer` で 1 台の状態 (`{"id", "self", "connected", "snapshot"}`。`snapshot` は `/v1/events` と同じ形で、1 度も読めていなければ `null`) を送る。最初に全部、以降は変わったものだけ。名簿を持たなければこの Mac だけ。ブラウザの 32 本で数える |
+| `GET /v1/peers/events` | Cookie | 一覧のページが読む SSE (仲間の `snapshot` は要約しない)。`event: peers` で並べるマシン (`{"machines": [{"id": "<マシン ID>", "self": true}]}`。この Mac を含めてマシン ID の順) を、`event: peer` で 1 台の状態 (`{"id", "self", "connected", "snapshot"}`。`snapshot` は `/v1/events` と同じ形で、1 度も読めていなければ `null`) を送る。最初に全部、以降は変わったものだけ。名簿を持たなければこの Mac だけ。ブラウザの 32 本で数える |
 | `GET /peers/<マシン ID>/v1/display/<パス>` | Cookie | 名簿の仲間の `display/` の中継 (条件付き GET のヘッダーだけを渡す)。名簿に無い仲間は `404`、仲間が答えなければ `502`。ヘッダーは `/v1/display/` と同じ |
 | `GET /`・そのほか | Cookie | 標準 renderer。`/` (と `?agent=` の無い `/index.html`) は一覧のページ `/peers.html` へ送る。認証が無ければ、`/` と `/peers.html` は `/login` へ送る |
 

@@ -66,6 +66,7 @@ type lanView struct {
 // openLAN は、別の端末から見せるための待ち受けを開く。トークンを読めなければ、待ち受けずに誤りを返す。
 // opts には、この Mac の中だけの待ち受けと同じ状態と display/ の出どころを渡す。
 // selfID があれば、仲間の名簿 (peersFile に残す) も作る。名簿を作れなくても、待ち受けは開く。
+// 名簿は、この Mac の中の待ち受け (表示アプリが読む) にも渡す (docs/decisions/0065)。
 func openLAN(deps agentDeps, address, tokenFile, peersFile, selfID string, opts server.Options, logger *log.Logger) (*lanView, error) {
 	if _, err := lantoken.Load(tokenFile); err != nil {
 		return nil, err
@@ -98,7 +99,7 @@ func openLAN(deps agentDeps, address, tokenFile, peersFile, selfID string, opts 
 			logger.Printf("仲間の名簿を作れません。この Mac だけを見せます: %v", err)
 		} else {
 			view.peers = m
-			opts.LAN.Peers = m
+			opts.Peers = m
 		}
 	}
 	if view.srv, err = server.New(opts); err != nil {
@@ -106,6 +107,11 @@ func openLAN(deps agentDeps, address, tokenFile, peersFile, selfID string, opts 
 		return nil, err
 	}
 	return view, nil
+}
+
+// close は、動かす前の待ち受けを閉じる (エージェントが起動の途中で止まるとき)。
+func (v *lanView) close() {
+	v.ln.Close()
 }
 
 // serve は、待ち受けと仲間の名簿を ctx が終わるまで動かす。止まっても、この Mac の中への配信とランナーの管理は続ける。

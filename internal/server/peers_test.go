@@ -7,13 +7,16 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/shinyaoguri/pochi/internal/jobhook"
 	"github.com/shinyaoguri/pochi/internal/protocol"
+	"github.com/shinyaoguri/pochi/internal/protocol/schematest"
 )
 
 // fakePeers は名簿の代わり。名乗りを受け取った順に announced へ、display/ を求められた順に opened へ流す。
@@ -151,17 +154,13 @@ func (p *fakePeers) nothingAnnounced(t *testing.T, what string) {
 	}
 }
 
-func withPeers(p Peers) func(*LANOptions) {
-	return func(o *LANOptions) { o.Peers = p }
-}
-
 // 名簿は、Cookie を持つ相手にだけ、別の端末向けの待ち受けで配る。
 func TestLANPeerList(t *testing.T) {
 	entries := []protocol.PeerEntry{
 		{ID: "mac-mini-2", URL: "http://192.0.2.12:27625/", Connected: true},
 		{ID: "mac-mini-3", URL: "http://192.0.2.13:27625/"},
 	}
-	f := startLAN(t, Options{}, withPeers(newFakePeers(entries...)))
+	f := startLAN(t, Options{Peers: newFakePeers(entries...)})
 	if resp, body := f.get(protocol.PeersPath, nil); resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("Cookie なし = %d %q", resp.StatusCode, body)
 	}
@@ -177,16 +176,16 @@ func TestLANPeerList(t *testing.T) {
 	}
 
 	// 仲間がいなくても null にしない
-	empty := startLAN(t, Options{}, withPeers(newFakePeers()))
+	empty := startLAN(t, Options{Peers: newFakePeers()})
 	if _, body := empty.get(protocol.PeersPath, map[string]string{"Cookie": empty.cookie()}); body != `{"peers":[]}`+"\n" {
 		t.Errorf("空の名簿 = %q", body)
 	}
-	// 名簿を持たない待ち受けと、この Mac の中の待ち受けは答えない
+	// 名簿を持たない待ち受けは答えない。この Mac の中の待ち受けは、名簿 (仲間の URL) を持っていても配らない
 	none := startLAN(t, Options{})
 	if resp, _ := none.get(protocol.PeersPath, map[string]string{"Cookie": none.cookie()}); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("名簿の無い待ち受け = %d", resp.StatusCode)
 	}
-	if resp, _ := start(t, Options{}).get(protocol.PeersPath, nil); resp.StatusCode != http.StatusNotFound {
+	if resp, _ := start(t, Options{Peers: newFakePeers(entries...)}).get(protocol.PeersPath, nil); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("この Mac の中の待ち受け = %d", resp.StatusCode)
 	}
 }
@@ -194,7 +193,7 @@ func TestLANPeerList(t *testing.T) {
 // 仲間を名乗る SSE は、ブラウザとは別の枠で数え、名簿へ知らせる。
 func TestLANPeerStreamsUseTheirOwnPool(t *testing.T) {
 	peers := newFakePeers()
-	f := startLAN(t, Options{MaxEventClients: 1}, withPeers(peers))
+	f := startLAN(t, Options{MaxEventClients: 1, Peers: peers})
 	cookie := f.cookie()
 	browser := map[string]string{"Cookie": cookie}
 	f.events(browser).snapshot()
@@ -222,18 +221,19 @@ func TestLANPeerStreamsUseTheirOwnPool(t *testing.T) {
 	}
 	peers.nothingAnnounced(t, "枠を超えた接続")
 
-	// この Mac の中の待ち受けでは、名乗っても枠は分けない
-	local := start(t, Options{MaxEventClients: 1})
+	// この Mac の中の待ち受けでは、名簿を持っていても、名乗りを知らせず、枠も分けない
+	local := start(t, Options{MaxEventClients: 1, Peers: peers})
 	local.events(peer("mac-mini-2")).snapshot()
 	if resp, _ := local.get(eventsPath, peer("mac-mini-3")); resp.StatusCode != http.StatusServiceUnavailable {
 		t.Errorf("この Mac の中の 2 本目 = %d", resp.StatusCode)
 	}
+	peers.nothingAnnounced(t, "この Mac の中の待ち受け")
 }
 
 // 名乗りの形が正しくないとき・入っていないとき・HEAD では、名簿へ知らせない。
 func TestLANAnnounceNeedsValidRequest(t *testing.T) {
 	peers := newFakePeers()
-	f := startLAN(t, Options{}, withPeers(peers))
+	f := startLAN(t, Options{Peers: peers})
 	cookie := f.cookie()
 	for _, port := range []string{"", "0", "abc", "70000", "-1"} {
 		f.events(map[string]string{"Cookie": cookie, protocol.PeerIDHeader: "mac-mini-2", protocol.PeerPortHeader: port}).snapshot()
@@ -255,7 +255,7 @@ func TestLANAnnounceNeedsValidRequest(t *testing.T) {
 func TestLANPeerEvents(t *testing.T) {
 	peers := newFakePeers()
 	peers.setStates(peerState("mac-mini-1", true, `{"machine":{"id":"mac-mini-1"}}`), peerState("mac-mini-3", false, ""))
-	f := startLAN(t, Options{}, withPeers(peers))
+	f := startLAN(t, Options{Peers: peers})
 	f.model.SetMachine("mac-mini-2", "ぽち 2 号")
 	s := f.eventsAt(protocol.PeerEventsPath, map[string]string{"Cookie": f.cookie()})
 	if s.resp.Header.Get("Content-Type") != "text/event-stream" || s.resp.Header.Get("Cache-Control") != "no-store" {
@@ -316,7 +316,7 @@ func TestLANPeerEvents(t *testing.T) {
 	}
 }
 
-// 名簿を持たないときも、一覧のページにはこの Mac だけを送る。この Mac の中の待ち受けには無い。
+// 名簿を持たないときも、一覧のページにはこの Mac だけを送る。
 func TestLANPeerEventsWithoutRoster(t *testing.T) {
 	f := startLAN(t, Options{})
 	f.model.SetMachine("mac-mini-2", "")
@@ -327,16 +327,13 @@ func TestLANPeerEventsWithoutRoster(t *testing.T) {
 	if got := s.peerState(); got.ID != "mac-mini-2" || !got.Self {
 		t.Errorf("この Mac の状態 = %+v", got)
 	}
-	if resp, _ := start(t, Options{}).get(protocol.PeerEventsPath, nil); resp.StatusCode != http.StatusNotFound {
-		t.Errorf("この Mac の中の待ち受け = %d", resp.StatusCode)
-	}
 }
 
 // 一覧のページの SSE はブラウザのものなので、ブラウザの枠で数える。トークンを作り直したら切る。
 func TestLANPeerEventsAreBrowserStreams(t *testing.T) {
 	ticks := make(chan time.Time)
-	f := startLAN(t, Options{MaxEventClients: 1, NewTicker: func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} }},
-		withPeers(newFakePeers()))
+	f := startLAN(t, Options{MaxEventClients: 1, NewTicker: func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} },
+		Peers: newFakePeers()})
 	cookie := map[string]string{"Cookie": f.cookie()}
 	s := f.eventsAt(protocol.PeerEventsPath, cookie)
 	s.peerMachines()
@@ -364,7 +361,7 @@ func TestLANPeerDisplay(t *testing.T) {
 	peers.files["mac-mini-2/chunked.png"] = fakeFile{status: http.StatusOK, body: "x", length: -1}
 	peers.files["mac-mini-2/broken.json"] = fakeFile{status: http.StatusInternalServerError, body: "boom"}
 	peers.files["mac-mini-2/moved.json"] = fakeFile{status: http.StatusFound, header: map[string]string{"Location": "http://192.0.2.99/"}}
-	f := startLAN(t, Options{}, withPeers(peers))
+	f := startLAN(t, Options{Peers: peers})
 	cookie := f.cookie()
 	get := func(path string, extra ...string) (*http.Response, string) {
 		t.Helper()
@@ -447,12 +444,170 @@ func TestLANPeerDisplay(t *testing.T) {
 		t.Errorf("つながらない仲間 = %d", resp.StatusCode)
 	}
 
-	// 名簿を持たない待ち受けと、この Mac の中の待ち受けには無い
+	// 名簿を持たない待ち受けには無い (この Mac の中の待ち受けも同じ)
 	none := startLAN(t, Options{})
 	if resp, _ := none.get("/peers/mac-mini-2/v1/display/display.json", map[string]string{"Cookie": none.cookie()}); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("名簿の無い待ち受け = %d", resp.StatusCode)
 	}
 	if resp, _ := start(t, Options{}).get("/peers/mac-mini-2/v1/display/display.json", nil); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("この Mac の中の待ち受け = %d", resp.StatusCode)
+	}
+}
+
+// fullPeerSnapshot は、仲間が配る snapshot の例。実行中と最近終わったジョブ・ランナーの登録先・検査の警告・エージェントの版と、
+// この版の知らない項目 (future) を持つ。
+const fullPeerSnapshot = `{"type":"snapshot","v":1,"machine":{"id":"mac-mini-3","displayName":"ぽち 3 号"},"state":"working",` +
+	`"runners":[{"name":"mac-mini-3-a","scope":"org:mylab","status":"busy","job":{"repo":"mylab/secret-paper","workflow":"build",` +
+	`"job":"latex","actor":"alice","event":"push","ref":"main","startedAt":"2026-12-02T12:00:00Z",` +
+	`"url":"https://github.com/mylab/secret-paper/actions/runs/1/job/2"}},` +
+	`{"name":"mac-mini-3-b","scope":"org:mylab","status":"idle","job":null}],` +
+	`"recent":[{"repo":"mylab/secret-thesis","workflow":"test","actor":"bob","event":"pull_request","ref":"feature/x",` +
+	`"conclusion":"failure","finishedAt":"2026-12-02T11:59:00Z","concludedAt":"2026-12-02T11:59:05Z"}],` +
+	`"host":{"cpu":0.5,"mem":0.25,"thermal":"nominal","swap":{"usedBytes":1024,"inBytesPerSec":0,"outBytesPerSec":0}},` +
+	`"sync":{"status":"ok","revision":"abc123","checkedAt":"2026-12-02T12:00:00Z"},` +
+	`"doctor":{"warnings":["filevault-off"]},` +
+	`"agent":{"version":"0.9.0","startedAt":"2026-12-02T10:00:00Z","update":null},` +
+	`"runnerList":{"checkedAt":"2026-12-02T12:00:00Z"},"future":"secret-future"}`
+
+// summarizedPeerSnapshot は、fullPeerSnapshot の要約。
+const summarizedPeerSnapshot = `{"type":"snapshot","v":1,"machine":{"id":"mac-mini-3","displayName":"ぽち 3 号"},"state":"working",` +
+	`"runners":[{"name":"mac-mini-3-a","scope":"","status":"busy","job":null},{"name":"mac-mini-3-b","scope":"","status":"idle","job":null}],` +
+	`"recent":[],"host":{"cpu":0.5,"mem":0.25,"thermal":"nominal","swap":{"usedBytes":1024,"inBytesPerSec":0,"outBytesPerSec":0}},` +
+	`"sync":{"status":"ok","revision":"abc123","checkedAt":"2026-12-02T12:00:00Z"},"doctor":null,"agent":null,` +
+	`"runnerList":{"checkedAt":"2026-12-02T12:00:00Z"}}`
+
+// leakedWords は、要約に残ってはいけない語 (ジョブ・登録先・検査の警告・エージェントの版・知らない項目)。
+var leakedWords = []string{"secret", "alice", "bob", "latex", "feature/x", "github.com", "org:mylab", "filevault", "0.9.0", "future"}
+
+// sameJSON は、a と b が同じ JSON の値かを返す (キーの順と空白は見ない)。
+func sameJSON(t *testing.T, a, b []byte) bool {
+	t.Helper()
+	var x, y any
+	if err := json.Unmarshal(a, &x); err != nil {
+		t.Fatalf("%s: %v", a, err)
+	}
+	if err := json.Unmarshal(b, &y); err != nil {
+		t.Fatalf("%s: %v", b, err)
+	}
+	return reflect.DeepEqual(x, y)
+}
+
+// 要約は、許した項目だけを残す。落とした形も snapshot として正しい。読めないものは null にする。
+func TestSummarizePeer(t *testing.T) {
+	got := summarizePeer(json.RawMessage(fullPeerSnapshot))
+	if !sameJSON(t, got, []byte(summarizedPeerSnapshot)) {
+		t.Errorf("要約 = %s", got)
+	}
+	for _, word := range leakedWords {
+		if strings.Contains(string(got), word) {
+			t.Errorf("要約に %q が残った: %s", word, got)
+		}
+	}
+	if problems := schematest.LoadSnapshot(t).ValidateStrict(got); len(problems) > 0 {
+		t.Errorf("要約がスキーマに合わない: %s\n  %s", got, strings.Join(problems, "\n  "))
+	}
+	// ランナーの無い仲間も、配列を null にしない
+	if got := summarizePeer(json.RawMessage(`{"type":"snapshot","v":1,"machine":{"id":"mac-mini-3","displayName":""},"state":"idle"}`)); !strings.Contains(string(got), `"runners":[]`) {
+		t.Errorf("ランナーの無い仲間 = %s", got)
+	}
+	// この版の知らない状態も通す (読めない仲間にしない)
+	if got := summarizePeer(json.RawMessage(strings.Replace(fullPeerSnapshot, `"state":"working"`, `"state":"dancing"`, 1))); !strings.Contains(string(got), `"state":"dancing"`) {
+		t.Errorf("知らない状態の仲間 = %s", got)
+	}
+	for _, raw := range []string{"", "null", "{", `"text"`, "[]", "1"} {
+		if got := summarizePeer(json.RawMessage(raw)); got != nil {
+			t.Errorf("summarizePeer(%q) = %s、want nil", raw, got)
+		}
+	}
+}
+
+// この Mac の中の待ち受け (表示アプリが読む) も、この Mac と仲間の状態を 1 本の SSE で送る。
+// 仲間は要約し、この Mac は /v1/events と同じものを送る。CORS とオリジンの検査は、ほかのパスと同じ。
+func TestLocalPeerEvents(t *testing.T) {
+	peers := newFakePeers()
+	peers.setStates(peerState("mac-mini-3", true, fullPeerSnapshot), peerState("mac-mini-4", false, ""))
+	r := start(t, Options{Peers: peers, AllowedOrigins: []string{"pochi://app"}})
+	r.model.SetMachine("mac-mini-2", "ぽち 2 号")
+	r.model.ApplyHookEvents([]jobhook.Event{started("mac-mini-2-a", 1, t0)})
+
+	if resp, _ := r.get(protocol.PeerEventsPath, map[string]string{"Origin": "https://evil.example"}); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("許していないオリジン = %d", resp.StatusCode)
+	}
+	s := r.eventsAt(protocol.PeerEventsPath, map[string]string{"Origin": "pochi://app"})
+	if s.resp.Header.Get("Access-Control-Allow-Origin") != "pochi://app" || s.resp.Header.Get("Content-Type") != "text/event-stream" {
+		t.Errorf("ヘッダー = %v", s.resp.Header)
+	}
+	want := []protocol.PeerMachine{{ID: "mac-mini-2", Self: true}, {ID: "mac-mini-3"}, {ID: "mac-mini-4"}}
+	if got := s.peerMachines(); !slices.Equal(got, want) {
+		t.Fatalf("並べるマシン = %+v", got)
+	}
+	// この Mac は、いま /v1/events で配っているものと同じ (ジョブの中身も載る)
+	if got := s.peerState(); got.ID != "mac-mini-2" || !got.Self || !strings.Contains(string(got.Snapshot), "mylab/paper") {
+		t.Errorf("この Mac の状態 = %+v %s", got, got.Snapshot)
+	}
+	got := s.peerState()
+	if got.ID != "mac-mini-3" || got.Self || !got.Connected || !sameJSON(t, got.Snapshot, []byte(summarizedPeerSnapshot)) {
+		t.Errorf("仲間の状態 = %+v %s", got, got.Snapshot)
+	}
+	if got := s.peerState(); got.ID != "mac-mini-4" || got.Connected || string(got.Snapshot) != "null" {
+		t.Errorf("読めていない仲間の状態 = %+v %s", got, got.Snapshot)
+	}
+
+	// 要約に残らない項目だけが変わっても送らない。要約が変われば送る
+	peers.setStates(peerState("mac-mini-3", true, strings.Replace(fullPeerSnapshot, "alice", "carol", 1)), peerState("mac-mini-4", false, ""))
+	r.model.SetHost(&protocol.Host{CPU: 0.5, Mem: 0.5, Thermal: protocol.ThermalNominal})
+	if got := s.peerState(); got.ID != "mac-mini-2" {
+		t.Errorf("要約の変わらない仲間を送った: %+v %s", got, got.Snapshot)
+	}
+	peers.setStates(peerState("mac-mini-3", false, strings.Replace(fullPeerSnapshot, `"state":"working"`, `"state":"failure"`, 1)), peerState("mac-mini-4", false, ""))
+	got = s.peerState()
+	if got.ID != "mac-mini-3" || got.Connected || !strings.Contains(string(got.Snapshot), `"state":"failure"`) || strings.Contains(string(got.Snapshot), "secret") {
+		t.Errorf("変わった仲間 = %+v %s", got, got.Snapshot)
+	}
+
+	// 名簿を持たなければ、この Mac だけを送る
+	alone := start(t, Options{})
+	alone.model.SetMachine("mac-mini-2", "")
+	a := alone.eventsAt(protocol.PeerEventsPath, nil)
+	if got := a.peerMachines(); !slices.Equal(got, []protocol.PeerMachine{{ID: "mac-mini-2", Self: true}}) {
+		t.Errorf("名簿の無いときに並べるマシン = %+v", got)
+	}
+}
+
+// この Mac の中の待ち受けも、名簿の仲間の display/ を中継する。CORS とオリジンの検査は、この Mac の display/ と同じ。
+func TestLocalPeerDisplay(t *testing.T) {
+	peers := newFakePeers(protocol.PeerEntry{ID: "mac-mini-3", URL: "http://192.0.2.13:27625/", Connected: true})
+	peers.files["mac-mini-3/display.json"] = fakeFile{status: http.StatusOK, body: `{"version":1}`, header: map[string]string{"Content-Type": "application/json"}}
+	r := start(t, Options{Peers: peers, AllowedOrigins: []string{"pochi://app"}})
+	opened := func() string {
+		t.Helper()
+		select {
+		case got := <-peers.opened:
+			return got
+		default:
+			return ""
+		}
+	}
+
+	resp, body := r.get("/peers/mac-mini-3/v1/display/display.json", map[string]string{"Origin": "pochi://app"})
+	h := resp.Header
+	if resp.StatusCode != http.StatusOK || body != `{"version":1}` || h.Get("Access-Control-Allow-Origin") != "pochi://app" ||
+		h.Get("Content-Security-Policy") != "sandbox; default-src 'none'" || h.Get("Cache-Control") != "no-cache" || h.Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("中継 = %d %q %v", resp.StatusCode, body, h)
+	}
+	if got := opened(); got != "mac-mini-3 display.json GET  " {
+		t.Errorf("仲間への要求 = %q", got)
+	}
+	if resp, _ := r.get("/peers/mac-mini-9/v1/display/display.json", nil); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("名簿に無い仲間 = %d", resp.StatusCode)
+	}
+	if resp, _ := r.get("/peers/mac-mini-3/v1/display/display.json", map[string]string{"Origin": "https://evil.example"}); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("許していないオリジン = %d", resp.StatusCode)
+	}
+	if resp := r.request(http.MethodPost, "/peers/mac-mini-3/v1/display/display.json", nil); resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("POST = %d", resp.StatusCode)
+	}
+	if got := opened(); got != "" {
+		t.Errorf("断った要求で仲間に問い合わせた: %q", got)
 	}
 }
