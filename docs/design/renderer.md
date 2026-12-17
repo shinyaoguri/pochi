@@ -16,6 +16,7 @@ renderer 全体の契約 (使ってよいのは状態プロトコルと `display
 ```
 renderer/
 ├── index.html          入口
+├── peers.html          一覧のページ (別の端末向けの待ち受けの入口。この Mac と仲間を 1 台ずつ index.html の iframe に並べる)
 ├── runtime/            ホスト (依存ゼロ)
 ├── plugins/
 │   ├── registry.js     読み込んでよいプラグインの登録表
@@ -32,9 +33,22 @@ renderer/
 
 | クエリ | 意味 |
 |---|---|
-| `?agent=<URL>` | 状態とファイルを読むエージェント。省略すると `http://127.0.0.1:27624`。別の端末に見せるときは、エージェントが `?agent=/` (同じオリジン) を付けて開かせる |
+| `?agent=<URL>` | 状態とファイルを読むエージェント。省略すると `http://127.0.0.1:27624`。別の端末に見せるときは、一覧のページが `?agent=/` (同じオリジン) か、仲間なら `?agent=/peers/<マシン ID>/` (display/ の中継) を付けて開く |
+| `?source=parent` | 状態を `/v1/events` からでなく、同じオリジンの親のページ (一覧のページ) から `postMessage` で受け取る (`runtime/source-parent.js`)。display/ は `?agent=` の下から読む。集計は読まない |
 | `?mock=<名前>` | エージェントにつながず、`dev/scenarios/<名前>.json` の筋書きを流す (開発用) |
 | `?display=<名前>` | `?mock` と一緒に使う。`dev/displays/<名前>/` を `display/` として読む (開発用。無ければ同梱の標準素材) |
+
+### 一覧のページ
+
+別の端末向けの待ち受けの `/` は、`peers.html` へ送ります ([ADR-0064](../decisions/0064-lan-peers.md))。この Mac と、閲覧のトークンを共有する仲間の Mac を、
+マシン ID の順に 1 台ずつ `index.html?source=parent` の iframe に並べます (中身は `runtime/peers-page.js`)。
+
+- SSE は一覧のページが 1 本だけ読みます (`/v1/peers/events`)。1 台ずつの状態を、その iframe へ `postMessage` で渡します。
+  iframe は読み込んだら親へ `pochi:ready` を送り、親はそれを受けてから最新の状態 (`pochi:state`) を送ります。どちらも同じオリジンのものだけを受け取ります
+- 列数は、1 台分の枠に収まる 16:9 の大きさが最も大きくなるものを選びます。同じなら枠が正方形に近いほう
+- 2 台以上なら、左上に名前 (`displayName`) の札を付け、読めない仲間には「つながりません」を添えます。1 台なら札を付けず、今までの 1 台分の画面と同じに見えます
+- 一覧のページの SSE が 401 で切れたら `/login` へ移ります
+- 公式サイトのデモには写しません (`website/scripts/copy-demo.mjs`)
 
 ## ホストがすること
 

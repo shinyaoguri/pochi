@@ -12,7 +12,7 @@ import (
 
 // テスト (renderer/test)・モックの筋書き (renderer/dev)・package.json は、別の端末から見るのに要らないので入れない。
 //
-//go:embed renderer/index.html renderer/main.js renderer/style.css renderer/runtime renderer/plugins renderer/builtin
+//go:embed renderer/index.html renderer/main.js renderer/style.css renderer/peers.html renderer/peers.js renderer/peers.css renderer/runtime renderer/plugins renderer/builtin
 var rendererFiles embed.FS
 
 // Renderer は、標準 renderer の静的ファイルを返す。根に index.html がある。

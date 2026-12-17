@@ -15,7 +15,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -60,11 +59,15 @@ const (
 var loginFiles embed.FS
 
 // 自分のオリジンの外からは何も読み込ませず、よそのページの中にも入れさせない。
+// renderer は、一覧のページ (peers.html) が同じオリジンの iframe に並べるので、同じオリジンの中にだけは入れる (docs/decisions/0064)。
 const (
 	loginCSP    = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 	rendererCSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self'; font-src 'self'; " +
-		"worker-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		"worker-src 'self' blob:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 )
+
+// peersPage は、別の端末向けの待ち受けの入口になる一覧のページ (renderer/peers.html)。この Mac と仲間の全員を並べる。
+const peersPage = "peers.html"
 
 // LANOptions は、別の端末から見せるための待ち受けの設定。
 type LANOptions struct {
@@ -212,11 +215,13 @@ func (s *Server) serveLAN(w http.ResponseWriter, r *http.Request) {
 	}
 
 	root := name == "" || name == "index.html"
+	// page は、人が開く入口。認証が無ければトークンを渡すページへ送り、開くたびに Cookie を延ばす
+	page := root || name == peersPage
 	token := l.Token()
 	cookie, issued, ok := l.authenticated(r, token)
 	if !ok {
 		h.Set("Cache-Control", "no-store")
-		if root {
+		if page {
 			// フラグメントはブラウザが引き継ぐので、ルートに付けたトークンも届く
 			http.Redirect(w, r, LANPagePath, http.StatusSeeOther)
 			return
@@ -225,25 +230,34 @@ func (s *Server) serveLAN(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 確かめたのと同じトークンで作る。読み直すと、その間に作り直されていたときに、締め出すはずの相手へ新しい Cookie を渡してしまう
-	if (root || r.URL.Path == eventsPath) && l.Now().Sub(issued) > cookieRenewAfter {
+	if (page || r.URL.Path == eventsPath || r.URL.Path == protocol.PeerEventsPath) && l.Now().Sub(issued) > cookieRenewAfter {
 		l.setCookie(w, token)
 	}
 	h.Set("Content-Security-Policy", rendererCSP)
-	if r.URL.Path == protocol.PeersPath {
+	// 開いたままの SSE は、トークンを作り直したら切る。期限は、つなぐときにだけ見る
+	alive := func() bool { return signed(cookie, l.Token()) }
+	switch {
+	case r.URL.Path == protocol.PeersPath:
 		l.servePeers(w, r, s)
 		return
+	case r.URL.Path == protocol.PeerEventsPath:
+		s.servePeerEvents(w, r, alive)
+		return
+	case strings.HasPrefix(r.URL.Path, protocol.PeerDisplayPrefix):
+		s.servePeerDisplay(w, r, strings.TrimPrefix(r.URL.Path, protocol.PeerDisplayPrefix))
+		return
 	}
-	// 開いたままの SSE は、トークンを作り直したら切る。期限は、つなぐときにだけ見る
-	if s.serveProtocol(w, r, func() bool { return signed(cookie, l.Token()) }) {
+	if s.serveProtocol(w, r, alive) {
 		return
 	}
 	if root {
 		name = "index.html"
-		// 標準 renderer の既定の読み先は、見ている端末の中の 127.0.0.1 なので、このサーバーを読むように渡す
-		if q := r.URL.Query(); !q.Has(agentParam) {
-			q.Set(agentParam, "/")
+		// ?agent= の無い入口は、この Mac と仲間を並べる一覧のページへ送る。一覧のページは、1 台ずつ
+		// ?agent= (読み先) と ?source=parent (状態は親から受け取る) を付けた renderer を並べる。
+		// ?agent= を付けて開けば、今までどおり 1 台分の renderer がこのサーバーを読む
+		if !r.URL.Query().Has(agentParam) {
 			h.Set("Cache-Control", "no-store")
-			http.Redirect(w, r, (&url.URL{Path: "/", RawQuery: q.Encode()}).String(), http.StatusSeeOther)
+			http.Redirect(w, r, "/"+peersPage, http.StatusSeeOther)
 			return
 		}
 	}

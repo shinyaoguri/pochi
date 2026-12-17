@@ -94,7 +94,9 @@ renderer は表示側が同梱するので、エージェントは配りませ�
 | `POST /login` | 要らない | `{"token": "<トークン>"}` (`Content-Type: application/json`) を受け取り、合っていれば `204` と Cookie を返す。違えば `401` |
 | `GET /v1/...` | Cookie | 上の表と同じ |
 | `GET /v1/peers` | Cookie | 仲間 (閲覧のトークンを共有する pochi) の名簿。`{"peers": [{"id": "<マシン ID>", "url": "http://<アドレス>:<ポート>/", "connected": true}]}`。`connected` は、この Mac がいまその仲間を読めているか。仲間の名簿を持たない (マシン ID が分からない) ときは `404` ([ADR-0064](../decisions/0064-lan-peers.md)) |
-| `GET /`・そのほか | Cookie | 標準 renderer。認証が無ければ、`/` は `/login` へ送る |
+| `GET /v1/peers/events` | Cookie | 一覧のページが読む SSE。`event: peers` で並べるマシン (`{"machines": [{"id": "<マシン ID>", "self": true}]}`。この Mac を含めてマシン ID の順) を、`event: peer` で 1 台の状態 (`{"id", "self", "connected", "snapshot"}`。`snapshot` は `/v1/events` と同じ形で、1 度も読めていなければ `null`) を送る。最初に全部、以降は変わったものだけ。名簿を持たなければこの Mac だけ。ブラウザの 32 本で数える |
+| `GET /peers/<マシン ID>/v1/display/<パス>` | Cookie | 名簿の仲間の `display/` の中継 (条件付き GET のヘッダーだけを渡す)。名簿に無い仲間は `404`、仲間が答えなければ `502`。ヘッダーは `/v1/display/` と同じ |
+| `GET /`・そのほか | Cookie | 標準 renderer。`/` (と `?agent=` の無い `/index.html`) は一覧のページ `/peers.html` へ送る。認証が無ければ、`/` と `/peers.html` は `/login` へ送る |
 
 - 認証が無い・切れた・トークンが作り直されたときは `401` を返す。`EventSource` は再接続をやめるので、renderer は `/v1/state` を確かめ、`401` なら `/login` へ移る。
   開いたままの SSE は、トークンが作り直されると、次に送るとき (長くて 15 秒後) に切れる

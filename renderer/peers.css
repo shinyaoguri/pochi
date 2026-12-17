@@ -1,0 +1,63 @@
+/* 一覧のページ (peers.html)。この Mac と仲間を 1 台ずつ iframe に並べる (docs/decisions/0064) */
+:root {
+  color-scheme: dark;
+  --bg: #0e1116;
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", system-ui, sans-serif;
+}
+
+#peers {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.tile {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.tile iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+/* 名前の札は 2 台以上のときだけ (1 台なら、今までの 1 台分の画面と同じに見せる) */
+.name {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  max-width: calc(100% - 16px);
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #f5f1ea;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.tile[data-connected="false"] .name {
+  color: #f0b4a8;
+}
+
+#peers[data-count="0"] .name,
+#peers[data-count="1"] .name {
+  display: none;
+}

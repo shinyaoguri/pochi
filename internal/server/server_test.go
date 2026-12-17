@@ -147,13 +147,19 @@ type stream struct {
 
 func (r *running) events(headers map[string]string) *stream {
 	r.t.Helper()
+	return r.eventsAt(eventsPath, headers)
+}
+
+// eventsAt は path の SSE につなぐ。
+func (r *running) eventsAt(path string, headers map[string]string) *stream {
+	r.t.Helper()
 	conn, err := net.Dial("tcp", r.addr)
 	if err != nil {
 		r.t.Fatal(err)
 	}
 	r.t.Cleanup(func() { conn.Close() })
 	var b strings.Builder
-	fmt.Fprintf(&b, "GET %s HTTP/1.1\r\nHost: %s\r\nAccept: text/event-stream\r\n", eventsPath, r.addr)
+	fmt.Fprintf(&b, "GET %s HTTP/1.1\r\nHost: %s\r\nAccept: text/event-stream\r\n", path, r.addr)
 	for k, v := range headers {
 		fmt.Fprintf(&b, "%s: %s\r\n", k, v)
 	}
@@ -166,7 +172,7 @@ func (r *running) events(headers map[string]string) *stream {
 		r.t.Fatal(err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		r.t.Fatalf("GET %s = %d", eventsPath, resp.StatusCode)
+		r.t.Fatalf("GET %s = %d", path, resp.StatusCode)
 	}
 	return &stream{t: r.t, r: r, conn: conn, br: bufio.NewReader(resp.Body), resp: resp}
 }
