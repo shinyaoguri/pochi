@@ -9,6 +9,8 @@ public struct RendererBundle: Sendable {
     /// エージェント (cmd/pochi/agent.go の displayAppOrigin) が既定で許可するオリジンと一致させる。
     public static let origin = "\(scheme)://\(host)"
     public static let indexURL = URL(string: "\(origin)/index.html")!
+    /// 一覧のページ。表示アプリは、この Mac を大きく、仲間の Mac を帯に並べるのに使う (docs/decisions/0065)。
+    public static let peersURL = URL(string: "\(origin)/peers.html")!
 
     public struct File: Equatable, Sendable {
         public let data: Data

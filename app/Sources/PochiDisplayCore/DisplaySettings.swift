@@ -35,7 +35,7 @@ public struct DisplaySettings {
 
     // 以下は画面を作らない。`defaults write` か起動引数で渡す (docs/guide/display-app.md)。
 
-    /// 状態を読むエージェントの URL。nil なら renderer の既定 (http://127.0.0.1:27624)。
+    /// 状態を読むエージェントの URL。nil なら既定 (`RendererURL.defaultAgent`。http://127.0.0.1:27624)。
     public var agentURL: String? { text(Key.agentURL) }
     /// 同梱のものの代わりに読み込む renderer の URL (docs/decisions/0008)。
     public var rendererURL: String? { text(Key.rendererURL) }
