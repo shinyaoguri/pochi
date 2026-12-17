@@ -24,6 +24,7 @@ CGO_ENABLED=0 go vet ./...
 shellcheck scripts/*.sh internal/jobhook/*.sh
 actionlint
 actionlint templates/config/.github/workflows/*.yml
+actionlint templates/update-probe/probe.yml
 node scripts/check-action-pins.mjs --remote
 PR_TITLE="feat: 例" ./scripts/check-pr-title.sh
 node --test 'renderer/test/*.test.js'
