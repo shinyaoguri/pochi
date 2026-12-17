@@ -236,7 +236,7 @@ cd website && npm ci && npm test && npm run build && npm run check
   `go test` には `-count=1` を付ける。Go のジョブを足したら同じ段を置く (`scripts/test/ci-go-cache.test.mjs` が確かめる)
 - `.github/workflows/release.yml` — 人が起こすリリース (既定は `dry_run`)。版の正本は git のタグで、リリースはリポジトリのファイルを変えない。
   タグを手で打たない。**人に頼まれずに起こさない**。`CHANGELOG.md` には書き足さない (変更履歴はリリースノート)
-- `.github/workflows/freshness.yml` — 週次のリンク切れ検知、`templates/config/` と template リポジトリのずれの検知 (`scripts/check-template-drift.sh`)、公式の macOS ランナーの道具の増減の検知 (`scripts/runner-image-tools.mjs`)。
+- `.github/workflows/freshness.yml` — 週次のリンク切れ検知、`templates/config/` と template リポジトリのずれの検知 (`scripts/check-template-drift.sh`。template が SHA-1 形式であることも見る)、公式の macOS ランナーの道具の増減の検知 (`scripts/runner-image-tools.mjs`)。
   検知結果は label:freshness の Issue に起票される。`templates/config/` を変えたら template リポジトリへ写す。
   検査のジョブ (`check`) は読み取り権限だけで動き、本文まで組み立てて (`scripts/freshness-report.sh`。テストは `scripts/test/`) artifact で渡す。
   `issues: write` を持つのは書き込みのジョブ (`report`) だけで、checkout せず、受け取った本文を実行しない。検査の失敗・結果の欠けは「差分なし」にせず、別のタイトルで報告する (#275)

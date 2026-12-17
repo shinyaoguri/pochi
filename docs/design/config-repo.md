@@ -36,6 +36,8 @@ Actions の変数 `POCHI_VALIDATE_RUNS_ON` (`runs-on` に渡すラベルの JSON
 template リポジトリの中身の正本は、このリポジトリの [`templates/config/`](../../templates/config/) です
 ([ADR-0019](../decisions/0019-yaml-subset-and-config-template.md))。
 `templates/config/` を直したら、マージのあとで template リポジトリ ([`shinyaoguri/pochi-config-template`](https://github.com/shinyaoguri/pochi-config-template)) へ同じ中身を写します (当面は手で。template から作ったリポジトリには、写したあとの変更は届きません)。
+template リポジトリは **SHA-1 形式** で保ちます。SHA-256 形式だと、GitHub が template から中身を複製できず、空のリポジトリだけが残ります
+([ADR-0038](../decisions/0038-init-prepares-config-repo-with-admin-gh.md) の追記)。中身のずれと形式は、週次の freshness が確かめます。
 
 ## `pochi.yaml`
 

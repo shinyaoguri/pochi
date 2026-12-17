@@ -2,7 +2,7 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,12 +13,12 @@ const work = mkdtempSync(join(tmpdir(), "pochi-template-drift-"));
 after(() => rmSync(work, { recursive: true, force: true }));
 
 let n = 0;
-// 雛形を写したクローンを作る。.git はクローンにしか無いものの代わり。
-function cloneOfTemplates() {
+// 雛形を写した Git のクローンを、ハッシュの形式を指定して作る。
+function cloneOfTemplates(format = "sha1") {
   const dir = join(work, `clone-${n++}`);
   cpSync(templates, dir, { recursive: true });
-  mkdirSync(join(dir, ".git"));
-  writeFileSync(join(dir, ".git", "HEAD"), "ref: refs/heads/main\n");
+  const r = spawnSync("git", ["init", "-q", `--object-format=${format}`, dir], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
   return dir;
 }
 
@@ -58,4 +58,19 @@ test("ディレクトリが無ければ、ずれとは別の終了コードで�
   const r = run(join(work, "no-such-dir"), templates);
   assert.equal(r.status, 2);
   assert.match(r.stderr, /ディレクトリが無い/);
+});
+
+test("SHA-256 形式のクローンは、中身が同じでもずれとして示す (GitHub が template から複製できない。#295)", () => {
+  const r = run(cloneOfTemplates("sha256"), templates);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /sha256/);
+  assert.doesNotMatch(r.stdout, /OK/);
+});
+
+test("ハッシュの形式を読めなければ、ずれとは別の終了コードで止まる", () => {
+  const dir = cloneOfTemplates();
+  rmSync(join(dir, ".git", "HEAD"));
+  const r = run(dir, templates);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /形式を読めない/);
 });
