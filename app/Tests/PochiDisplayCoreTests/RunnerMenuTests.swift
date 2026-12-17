@@ -27,7 +27,9 @@ import Testing
     @Test func menuKeepsNamesAndShowsWhichRunnerNeedsAttention() {
         let menu = RunnerMenu.decode(snapshot(["busy", "idle", "offline", "future"]))
         #expect(menu.summary == "ランナー 4 台  ·  実行中 1  待機中 1  未接続 1  未確認 1")
-        #expect(menu.rows == ["mac-0　実行中", "mac-1　待機中", "mac-2　未接続", "mac-3　未確認"])
+        #expect(menu.rows.map(\.title) == ["mac-0　実行中", "mac-1　待機中", "mac-2　未接続", "mac-3　未確認"])
+        #expect(menu.details.map(\.icon) == [.busy, .idle, .offline, .unknown])
+        #expect(menu.rows.map(\.status.icon) == [.busy, .idle, .offline, .unknown])
         #expect(RunnerMenu.decode(snapshot([])).summary == "ランナー 0 台")
     }
 
