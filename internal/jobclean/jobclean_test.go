@@ -356,3 +356,38 @@ func TestValidate(t *testing.T) {
 		})
 	}
 }
+
+// ジョブの実行中に pochi が入れ替わると、開始の片付けと終了の片付けを別の版が行う (docs/decisions/0061)。
+// 片付けは自分の印を残さず、前の呼び出しが残したものを当てにしないので、終了の片付けの結果は、開始を誰が片付けたかに依らない。
+func TestResetDoesNotDependOnPreviousCall(t *testing.T) {
+	// 開始の片付けは、ジョブの作業ディレクトリの枠と、作業領域の初期の形のほかに何も作らない (自分の印を残さない)
+	started := newFixture(t)
+	started.dirty()
+	started.target.Workspace = filepath.Join(started.target.Work, "paper", "paper")
+	if err := Reset(started.target); err != nil {
+		t.Fatal(err)
+	}
+	assertTree(t, started.target.Root, cleanArea)
+	want := append([]string{"paper/", "paper/paper/"}, managedWork...)
+	sort.Strings(want)
+	assertTree(t, started.target.Work, want)
+
+	// そのあとジョブが散らかしてから終わる。終了の片付けは、開始の片付けを経ていない木を片付けたのと同じ結果になる
+	started.dirty()
+	completed := started.target
+	completed.Workspace = ""
+	if err := Reset(completed); err != nil {
+		t.Fatal(err)
+	}
+	only := newFixture(t)
+	only.dirty()
+	if err := Reset(only.target); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []func(Target) string{func(t Target) string { return t.Root }, func(t Target) string { return t.Work }} {
+		if got, want := tree(t, dir(completed)), tree(t, dir(only.target)); !slices.Equal(got, want) {
+			t.Errorf("開始の片付けを経た木と経ていない木で、終了の片付けの結果が違う:\n got  %q\n want %q", got, want)
+		}
+	}
+	started.assertOutsideIntact()
+}

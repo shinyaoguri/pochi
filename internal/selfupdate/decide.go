@@ -57,7 +57,7 @@ type Input struct {
 	Mode    Mode
 	// Pinned は ModePinned の版。Latest は ModeLatest で調べた最新の版 (まだ分からなければ空)。
 	Pinned, Latest string
-	// Busy は、ジョブを実行中のランナーがあるか。
+	// Busy は、ジョブを実行中のランナーがあるか。ジョブの実行中には入れない版 (更新ジョブが busy で見送った版) でだけ、要求を止める。
 	Busy bool
 	// Result は更新ジョブの最後の結果、Request は最後の要求。無ければ nil。
 	Result  *Result
@@ -145,8 +145,10 @@ func Decide(in Input) Decision {
 			}
 		}
 	}
-	if in.Busy {
-		d.Status, d.Why = StatusWaiting, "ジョブを実行中のランナーが空くのを待っている"
+	// ジョブの実行中に入れてよい版かは、取り出してみないと分からない (docs/decisions/0061)。busy でも要求し、更新ジョブが見分ける。
+	// 同じ版をジョブの実行中だからと見送った結果があれば、入れてよい版ではないので、今までどおりランナーが空くのを待つ
+	if in.Busy && res != nil && res.Outcome == Deferred && res.Reason == ReasonBusy {
+		d.Status, d.Why = StatusWaiting, "ジョブの実行中には入れない版なので、ジョブを実行中のランナーが空くのを待っている"
 		return d
 	}
 	d.Status, d.Request, d.Why = StatusApplying, true, "要求する"

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/shinyaoguri/pochi/internal/jobclean"
+	"github.com/shinyaoguri/pochi/internal/jobhook"
 	"github.com/shinyaoguri/pochi/internal/service"
 )
 
@@ -268,5 +269,44 @@ func TestJobCleanResetsArea(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(l.RunnersDir, "mac-mini-1", "_work", "paper", "paper")); err != nil {
 		t.Errorf("いまのジョブの作業ディレクトリを消した: %v", err)
+	}
+}
+
+// hook の呼び出しの形 1 (jobhook.Contract) の約束を固定する (docs/decisions/0061)。
+// 置いてある hook は、本体の更新では書き直されず、新しい版の pochi を同じ形で呼び続ける。ここを変えるテストの直し方をした版は、
+// ジョブの実行中に入れられなくなる (jobhook.AcceptedContracts から 1 を外すことになる)。
+func TestJobCleanContract(t *testing.T) {
+	if jobCleanCommand != "job-clean" || !slices.Contains(jobhook.AcceptedContracts, 1) {
+		t.Fatalf("呼び出しの形 1 を受け付けていない (コマンド %q, 形 %v)", jobCleanCommand, jobhook.AcceptedContracts)
+	}
+	for _, tc := range []struct {
+		args []string
+		fail bool
+		code int
+	}{
+		{[]string{"started"}, false, 0},
+		{[]string{"completed"}, false, 0},
+		{[]string{"started"}, true, 1},
+		{[]string{"completed"}, true, 1},
+		{nil, false, 2},
+		{[]string{"done"}, false, 2},
+		{[]string{"started", "x"}, false, 2},
+		{[]string{"--help"}, false, 2},
+	} {
+		f := newJobCleanFixture(t)
+		var read []string
+		getenv := f.deps.getenv
+		f.deps.getenv = func(key string) string { read = append(read, key); return getenv(key) }
+		if tc.fail {
+			f.deps.reset = func(jobclean.Target) (jobclean.Stats, error) { return jobclean.Stats{}, errors.New("消せない") }
+		}
+		code, out := f.run(tc.args...)
+		if code != tc.code {
+			t.Errorf("%q (片付けの失敗 %v): exit %d、約束は %d\n%s", tc.args, tc.fail, code, tc.code, out)
+		}
+		slices.Sort(read)
+		if read = slices.Compact(read); len(read) > 0 && !slices.Equal(read, []string{"GITHUB_WORKSPACE", "RUNNER_NAME"}) {
+			t.Errorf("%q: 約束にない環境変数を読んだ: %q", tc.args, read)
+		}
 	}
 }

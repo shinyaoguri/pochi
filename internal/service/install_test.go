@@ -8,13 +8,21 @@ import (
 	"testing"
 )
 
+// placeLines は、src を dst (BinPath) へ置く操作の行。隣の一時ファイルに権限まで付けて書き、名前を付け替える (docs/decisions/0061)。
+func placeLines(src, dst string) []string {
+	return []string{
+		Quote([]string{"/usr/bin/install", "-o", "root", "-g", "wheel", "-m", "755", src, dst + ".new"}),
+		Quote([]string{"/bin/mv", "-f", dst + ".new", dst}),
+	}
+}
+
 func TestPlanInstallBinary(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "pochi")
 	if err := os.WriteFile(src, []byte("新しい pochi"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	installLine := func(dst string) string {
-		return Quote([]string{"/usr/bin/install", "-S", "-o", "root", "-g", "wheel", "-m", "755", src, dst})
+	installLines := func(dst string) []string {
+		return placeLines(src, dst)
 	}
 
 	t.Run("置き場が無ければ作ってから置く", func(t *testing.T) {
@@ -24,10 +32,9 @@ func TestPlanInstallBinary(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := []string{
+		want := append([]string{
 			Quote([]string{"/usr/bin/install", "-d", "-o", "root", "-g", "wheel", "-m", "755", filepath.Dir(m.Layout.BinPath)}),
-			installLine(m.Layout.BinPath),
-		}
+		}, installLines(m.Layout.BinPath)...)
 		if got := stepLines(steps); !reflect.DeepEqual(got, want) {
 			t.Errorf("操作が違う:\n got %q\nwant %q", got, want)
 		}
@@ -40,7 +47,7 @@ func TestPlanInstallBinary(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, want := stepLines(steps), []string{installLine(m.Layout.BinPath)}; !reflect.DeepEqual(got, want) {
+		if got, want := stepLines(steps), installLines(m.Layout.BinPath); !reflect.DeepEqual(got, want) {
 			t.Errorf("操作が違う:\n got %q\nwant %q", got, want)
 		}
 	})
@@ -56,7 +63,7 @@ func TestPlanInstallBinary(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(steps) != 1 {
+		if len(steps) != 2 {
 			t.Errorf("操作 = %q、置き直すはず", stepLines(steps))
 		}
 	})
@@ -186,7 +193,7 @@ func TestPlanRestorePrevious(t *testing.T) {
 		t.Fatal(err)
 	}
 	steps, err := m.PlanRestorePrevious()
-	want := []string{Quote([]string{"/usr/bin/install", "-S", "-o", "root", "-g", "wheel", "-m", "755", m.Layout.PreviousBinPath(), m.Layout.BinPath})}
+	want := placeLines(m.Layout.PreviousBinPath(), m.Layout.BinPath)
 	if err != nil || !reflect.DeepEqual(stepLines(steps), want) {
 		t.Errorf("操作 = %q, %v, want %q", stepLines(steps), err, want)
 	}

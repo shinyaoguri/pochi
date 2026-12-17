@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/shinyaoguri/pochi/internal/dist"
+	"github.com/shinyaoguri/pochi/internal/jobhook"
 	"github.com/shinyaoguri/pochi/internal/protocol"
 	"github.com/shinyaoguri/pochi/internal/selfupdate"
 	"github.com/shinyaoguri/pochi/internal/service"
@@ -64,12 +65,16 @@ type updateFixture struct {
 	leaveMarker bool
 	busy        []string
 	busyErr     error
-	binVersion  string
-	marker      bool
-	calls       []string
-	kicked      int
-	kickErr     error
-	locked      bool
+	busyAsked   int
+	// compatOut と compatErr は、取り出した版の update compat の結果 (docs/decisions/0061)。既定は何も名乗らない版
+	compatOut  string
+	compatErr  error
+	binVersion string
+	marker     bool
+	calls      []string
+	kicked     int
+	kickErr    error
+	locked     bool
 	// refreshErr は、置いた版の display-user refresh の結果。
 	refreshErr error
 }
@@ -87,7 +92,8 @@ func newUpdateFixture(t *testing.T) *updateFixture {
 		goos: "darwin", euid: 0, layout: layout, version: updateCurrent,
 		now:         func() time.Time { clock = clock.Add(time.Second); return clock },
 		releases:    f.rel,
-		busyRunners: func(context.Context) ([]string, error) { return f.busy, f.busyErr },
+		compat:      selfCompat(),
+		busyRunners: func(context.Context) ([]string, error) { f.busyAsked++; return f.busy, f.busyErr },
 		mkdirTemp:   func() (string, error) { return t.TempDir(), nil },
 		removeAll:   func(string) error { return nil },
 		output: func(_ context.Context, argv []string) (string, error) {
@@ -106,6 +112,8 @@ func newUpdateFixture(t *testing.T) *updateFixture {
 				return "pochi " + v + "\n", nil
 			case argv[1] == "update" && f.noUpdate:
 				return "", errors.New("exit status 2")
+			case argv[1] == "update" && argv[2] == "compat":
+				return f.compatOut, f.compatErr
 			}
 			return "", nil
 		},
@@ -192,7 +200,7 @@ func TestUpdateRunApplies(t *testing.T) {
 	if code != exitOK || res.Outcome != selfupdate.Applied || res.Target != "0.3.1" || res.From != updateCurrent || res.Attempts != 0 || res.FinishedAt.IsZero() {
 		t.Fatalf("code %d, 結果 %+v\n%s", code, res, out)
 	}
-	want := []string{"--version", "update --help", "install --dry-run", "install", "--version", "display-user refresh"}
+	want := []string{"--version", "update --help", "install --dry-run", "update compat", "install", "--version", "display-user refresh"}
 	if !slices.Equal(f.calls, want) {
 		t.Errorf("手順 = %q (期待は %q)", f.calls, want)
 	}
@@ -287,6 +295,93 @@ func TestUpdateRunDefers(t *testing.T) {
 			t.Errorf("重なった更新ジョブが動いた: %s", out.String())
 		}
 	})
+}
+
+// ジョブの実行中に入れてよい版 (update compat で、いまの版の受け付ける形を全部名乗る) は、ランナーが空くのを待たずに置く (docs/decisions/0061)。
+func TestUpdateRunDuringJobs(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		busy    []string
+		busyErr error
+	}{
+		{"ジョブ中", []string{"mac-1-1", "mac-1-2"}, nil},
+		{"状態を読めない", nil, errors.New("connection refused")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newUpdateFixture(t)
+			f.request("0.3.1")
+			f.installTo = "0.3.1"
+			f.busy, f.busyErr = tc.busy, tc.busyErr
+			f.compatOut = selfCompat().String() + "\n"
+			code, res, out := f.run()
+			if code != exitOK || res.Outcome != selfupdate.Applied || !f.installed() {
+				t.Fatalf("code %d, 結果 %+v\n%s", code, res, out)
+			}
+			if f.busyAsked != 0 {
+				t.Errorf("入れてよい版なのに、ランナーが空いているかを確かめた (%d 回)", f.busyAsked)
+			}
+			if !strings.Contains(out, "ジョブの実行中でも止めずに入れられる版") {
+				t.Errorf("ログに残していない:\n%s", out)
+			}
+		})
+	}
+}
+
+// ジョブの実行中に入れてよいと名乗らない版は、今までどおり、ジョブを実行中のランナーがあれば見送る (docs/decisions/0061)。
+func TestUpdateRunWaitsForVersionsUnsafeDuringJobs(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		compatOut string
+		compatErr error
+		detail    string
+	}{
+		{"update compat を持たない版", "", errors.New("exit status 2"), "名乗らない版"},
+		{"名乗りを読めない", "pochi update compat\n", nil, "読めない版"},
+		{"hook の呼び出しの形が合わない", `{"jobClean":[2]}`, nil, "形が合わない版"},
+		{"何も受け付けない", `{"jobClean":[]}`, nil, "形が合わない版"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newUpdateFixture(t)
+			f.request("0.3.1")
+			f.installTo = "0.3.1"
+			f.busy = []string{"mac-1-1"}
+			f.compatOut, f.compatErr = tc.compatOut, tc.compatErr
+			code, res, out := f.run()
+			if code != exitOK || res.Outcome != selfupdate.Deferred || res.Reason != selfupdate.ReasonBusy || f.installed() {
+				t.Fatalf("code %d, 結果 %+v, 手順 %q\n%s", code, res, f.calls, out)
+			}
+			if !strings.Contains(res.Detail, tc.detail) || !strings.Contains(res.Detail, "mac-1-1") {
+				t.Errorf("理由 = %q", res.Detail)
+			}
+		})
+	}
+	t.Run("空いていれば置く", func(t *testing.T) {
+		f := newUpdateFixture(t)
+		f.request("0.3.1")
+		f.installTo = "0.3.1"
+		f.compatErr = errors.New("exit status 2")
+		if code, res, out := f.run(); code != exitOK || res.Outcome != selfupdate.Applied || f.busyAsked != 1 {
+			t.Fatalf("code %d, 結果 %+v, 確かめた回数 %d\n%s", code, res, f.busyAsked, out)
+		}
+	})
+}
+
+// update compat は、この版の job-clean が受け付ける形を、取り出した版に聞く側 (ParseCompat) が読める 1 行で出す。
+func TestUpdateCompat(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if code := updateMain(context.Background(), newUpdateDeps(), []string{"compat"}, &out, &errOut); code != exitOK {
+		t.Fatalf("code %d: %s", code, errOut.String())
+	}
+	c, err := selfupdate.ParseCompat(out.String())
+	if err != nil || !c.SafeDuringJobs(selfCompat()) || !slices.Contains(c.JobClean, jobhook.Contract) {
+		t.Errorf("出力 %q を読み直すと %+v, %v", out.String(), c, err)
+	}
+	if strings.Count(out.String(), "\n") != 1 {
+		t.Errorf("1 行でない: %q", out.String())
+	}
+	if code := updateMain(context.Background(), newUpdateDeps(), []string{"compat", "x"}, &out, &errOut); code != exitUsage {
+		t.Errorf("余分な引数で code %d", code)
+	}
 }
 
 // 検証の失敗: 取得・照合・署名・版・update の有無・手動の移行のどれかで止まったら、何も置かない。

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -163,5 +164,43 @@ func TestHookWithoutCleanerBinary(t *testing.T) {
 				t.Errorf("受け口: %q (%v)", data, err)
 			}
 		})
+	}
+}
+
+// ジョブの途中で pochi 本体が入れ替わっても、hook は書き直さずに、終了の hook が新しい版を同じ形で呼ぶ (docs/decisions/0061)。
+// hook は pochi のパスだけを持ち、実体を覚えない。置き換えは一時ファイルからの名前の付け替え (install -S と同じ)。
+func TestHookCallsCleanerReplacedDuringJob(t *testing.T) {
+	for _, shell := range shells(t) {
+		t.Run(shell[0], func(t *testing.T) {
+			f := newCleanFixture(t, true)
+			if out, code := f.run(t, shell, f.scripts.Started, nil); code != 0 || out != "" {
+				t.Fatalf("開始 hook: exit %d・出力 %q", code, out)
+			}
+			next := f.cleaner + ".tmp"
+			newer := strings.Replace(fakeCleaner, `printf '%s %s`, `printf 'new %s %s`, 1)
+			if err := os.WriteFile(next, []byte(newer), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(next, f.cleaner); err != nil {
+				t.Fatal(err)
+			}
+			if out, code := f.run(t, shell, f.scripts.Completed, nil); code != 0 || out != "" {
+				t.Fatalf("終了 hook: exit %d・出力 %q", code, out)
+			}
+			if got, want := f.calls(t), "job-clean started lines=1\nnew job-clean completed lines=2\n"; got != want {
+				t.Errorf("片付けの呼び出し:\n got  %q\n want %q", got, want)
+			}
+		})
+	}
+}
+
+// hook が使う呼び出しの形は、この版の job-clean が受け付ける (docs/decisions/0061)。
+func TestAcceptedContractsIncludeHookContract(t *testing.T) {
+	if !slices.Contains(AcceptedContracts, Contract) {
+		t.Fatalf("hook の呼び出しの形 %d を受け付けていない: %v", Contract, AcceptedContracts)
+	}
+	// 形 1 の呼び出しの行。変えるなら Contract を上げる
+	if !strings.Contains(hookBody, `"$POCHI_JOBHOOK_CLEANER" job-clean "$POCHI_JOBHOOK_KIND" </dev/null 2>&1`) {
+		t.Error("hook.sh の job-clean の呼び出しの形が、Contract 1 と違う")
 	}
 }

@@ -10,6 +10,9 @@
 
 公開した配布物とタグを変えられなくすること (Immutable releases) を [0058](0058-immutable-releases.md) で足した。署名と、その確かめ方は変わらない
 
+ジョブの実行中に入れてよいと名乗る版 (`pochi update compat`) は、ランナーが空くのを待たずに入れることを [0061](0061-update-during-jobs.md) で決めた。
+下の「busy でない」「busy を確かめ直す」は、入れてよいと名乗らない版に限る
+
 ## 文脈
 
 pochi 本体 (CLI とエージェント) を新しい版にするには、各 Mac で管理者が `sudo pochi setup` を打つ ([0039](0039-setup-as-single-entry.md))。
@@ -98,6 +101,7 @@ _pochi ALL = (root) NOPASSWD: /usr/local/bin/pochi ^update start v[0-9]+\.[0-9]+
    **`update` を持たない版へは移らない**: 移ると、その Mac は自動更新で戻れなくなる (自動更新を持つ最初の版より古い版を固定したとき)
 5. 取り出した版の `pochi install --dry-run` を動かす。止まれば (旧構成など、`install` では済まない移行が要る) 何も置かずに「手動の移行が要る」で終える
 6. エージェントの状態 (`/v1/state`) を読み直し、`busy` のランナーがあるか、状態を読めなければ、何も置かずに「見送り」で終える
+   (ジョブの実行中に入れてよいと名乗る版は確かめない。[0061](0061-update-during-jobs.md))
 7. 取り出した版の `pochi install` を動かす。置く・エージェントを起こし直す・起動を確かめる・だめなら `pochi.previous` へ戻す、は #124 の仕組みのまま ([0028](0028-distribution-and-uninstall.md) の「更新の確かめと戻し」)
 8. `install` が成功し、`/usr/local/bin/pochi` が求めた版を名乗れば「適用済み」。`install` が失敗し、元の版に戻っていれば「戻した」。
    更新中の印 (`install-pending`) が残っていれば「人手が要る」(戻すのも失敗した。エージェントが止まっていることがある)
@@ -140,7 +144,7 @@ _pochi ALL = (root) NOPASSWD: /usr/local/bin/pochi ^update start v[0-9]+\.[0-9]+
   - 適用する版が無い・いまの版と同じ
   - `latest` で、最新がいまの版より古い (下げない)
   - 手元でビルドした版 (`0.0.0` など。[0039](0039-setup-as-single-entry.md) と同じく、取りに行かない)
-  - ランナーのどれかが `busy`
+  - ランナーのどれかが `busy` で、同じ `target` が `busy` で見送られている ([0061](0061-update-during-jobs.md)。見送られていなければ要求し、更新ジョブが見分ける)
   - 結果のファイルで、同じ `target` が「しない」の失敗になっている
   - 同じ `target` の `unavailable`・`not-found` の待ち時間の中 (30 分から倍にして 6 時間まで)
   - 要求してから 5 分以内 (更新ジョブがまだ結果を書いていない)。`running` のまま 1 時間たったものは、止まったと見なして `unavailable` と同じに扱う

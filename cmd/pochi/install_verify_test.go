@@ -56,7 +56,7 @@ func TestInstallVerifiesUpdatedAgent(t *testing.T) {
 	}
 	got := f.cmd.mutations()
 	keep := slices.IndexFunc(got, func(c string) bool { return c == installLine(f.layout.BinPath, f.layout.PreviousBinPath()) })
-	place := slices.IndexFunc(got, func(c string) bool { return c == installLine(f.src, f.layout.BinPath) })
+	place := slices.IndexFunc(got, func(c string) bool { return c == placeLines(f.src, f.layout.BinPath)[0] })
 	if keep < 0 || place < 0 || keep > place {
 		t.Errorf("置き換える前の版を、置く前に残していない (残す %d、置く %d): %q", keep, place, got)
 	}
@@ -100,7 +100,7 @@ func TestInstallRollsBackWhenAgentDoesNotRespond(t *testing.T) {
 		t.Errorf("期限 (%s) より前に諦めた: %s", agentVerifyTimeout, waited)
 	}
 	got := f.cmd.mutations()
-	if !hasCall(got, installLine(f.layout.PreviousBinPath(), f.layout.BinPath)) {
+	if restore := placeLines(f.layout.PreviousBinPath(), f.layout.BinPath); !hasCall(got, restore[0]) || !hasCall(got, restore[1]) {
 		t.Errorf("直前の版に戻していない: %q", got)
 	}
 	if want := [][]string{{f.layout.BinPath, "service", "install", "agent"}}; !slices.EqualFunc(f.ran, want, slices.Equal) {
