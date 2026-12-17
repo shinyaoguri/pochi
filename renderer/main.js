@@ -5,6 +5,7 @@ import { buildView } from "./runtime/view.js";
 import { loadConfig, httpFetchJSON, describeFallbacks } from "./runtime/display.js";
 import { createDisplayLoader } from "./runtime/display-loader.js";
 import { connectSSE } from "./runtime/source-sse.js";
+import { createStatsReader } from "./runtime/source-stats.js";
 import { playScenario } from "./runtime/source-mock.js";
 import { registry } from "./plugins/registry.js";
 
@@ -58,15 +59,21 @@ function onSnapshot(s) {
   loader.want(s.sync?.revision ?? null);
 }
 
+let readStats = null;
 if (mock) {
   if (!/^[a-z0-9-]+$/.test(mock)) throw new Error("mock の名前が正しくありません");
   const scenario = await httpFetchJSON(new URL(`dev/scenarios/${mock}.json`, import.meta.url).href);
   if (!scenario) throw new Error(`筋書き ${mock} がありません`);
+  readStats = (_, enabled) => enabled ? scenario.stats ?? null : null;
   playScenario(scenario, { onSnapshot, onConnected: (c) => (connected = c) });
 } else {
   // エージェントが配ったページ (別の端末から見ているとき) なら、トークンが無効になったら入れ直す画面へ移る。
   // 表示アプリと開発サーバーはオリジンが違うので、ここは通らない (docs/decisions/0033)
   const onDenied = agent.origin === location.origin ? () => location.replace(new URL("login", agent)) : null;
+  // LAN の閲覧には集計を配らない。ローカルの表示アプリからだけ読む。
+  if (!onDenied && ["127.0.0.1", "localhost", "[::1]"].includes(agent.hostname)) {
+    readStats = createStatsReader(agent);
+  }
   connectSSE(agent, { onSnapshot, onConnected: (c) => (connected = c), onDenied });
 }
 if (loader.wanted === undefined) await loader.want(null);
@@ -77,6 +84,7 @@ function frame(t) {
   const dt = Math.min(0.25, (t - lastFrame) / 1000);
   lastFrame = t;
   const view = buildView(snapshot, { connected, now: Date.now() });
+  view.stats = readStats?.(view.now, view.connected && host.layers.some((l) => l.spec.use === "stats" && !l.failed)) ?? null;
   host.update(view, dt);
   if (debug) debug.textContent = `${view.state}  jobs=${view.jobs}  cpu=${view.host?.cpu ?? "-"}  rev=${loader.loaded}${fallbackNote ? `  fallback: ${fallbackNote}` : ""}`;
   requestAnimationFrame(frame);

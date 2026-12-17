@@ -124,6 +124,7 @@ export default {
 | `particles` | 汗・湯気などの粒 (`with.kind`・`with.offset`・`with.rate`)。`with.when` は自分で判定する | Canvas 2D |
 | `cards` | 吹き出し ([ジョブの見せ方](character-pack.md#ジョブの見せ方)) | DOM (文字列は `textContent` で描く) |
 | `usage` | Mac 全体の CPU 使用率・メモリ使用量と直近 60 秒の推移を右下に表示。スワップ (使っている間) とジョブの作業先の空き・その増減も文字で添える ([ADR-0048](../decisions/0048-host-usage.md)・[ADR-0051](../decisions/0051-swap-and-work-volume.md)) | DOM と SVG |
+| `stats` | この Mac の今日・今週の完了件数、結果の内訳、実行時間の中央値と稼働率を左下に表示。設定の警告があればその上に置く ([ADR-0052](../decisions/0052-job-stats.md)) | DOM |
 | `doctor` | 設定の抜け (`pochi doctor` の警告) を件数で知らせる、左下の小さな印 ([ADR-0032](../decisions/0032-doctor.md#結果は警告の-id-だけを状態プロトコルに載せる)) | DOM と Canvas 2D (ドット絵の札) |
 | `lottie` | Lottie のアニメーションで描くキャラクター ([Lottie](#lottie)・[ADR-0049](../decisions/0049-lottie-plugin.md))。既定のレイヤーには入らない | SVG (同梱の lottie-web の light 版) |
 
@@ -157,7 +158,9 @@ export default {
 
 ## view model
 
-プラグインが受け取る `view` です。状態プロトコルの snapshot から作り、どのプラグインで描いても同じ規則になるようにします。
+プラグインが受け取る `view` です。状態プロトコルの snapshot から作り、期間の集計だけは別に読みます。
+`stats` レイヤーがあれば、`main.js` が `runtime/source-stats.js` から今日と今週の集計をまとめて渡します。
+`?mock=stats` では筋書きの `stats` を使い、エージェントには接続しません。
 
 ```js
 {
@@ -167,6 +170,7 @@ export default {
   host: { cpu: 0.82, mem: 0.61, memTotalBytes: 17179869184, thermal: "nominal" } | null,   // null のときは負荷を描かない
                                  // swap・work (ADR-0051) は snapshot にあればそのまま入る。無ければ未確認
   jobs: 1,                       // 実行中のジョブの数 (ランナーの busy の数)
+  stats: { today: Summary, week: Summary } | null, // /v1/agent/stats の応答 2 期間分。取得できなければ null
   runners: { total: 2, offline: 1, unknown: 0, checkedAt: 1764678880000 | null } | null,   // 枠の数と、使えない枠の数
   cards: [                       // 吹き出し。最大 3 枚
     { key: "mac-mini-1-1", phase: "running", repo: "mylab/paper", workflow: "build", job: "latex",

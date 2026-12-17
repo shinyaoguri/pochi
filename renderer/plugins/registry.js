@@ -7,6 +7,7 @@ export const registry = {
   particles: () => import("./particles/index.js"),
   cards: () => import("./cards/index.js"),
   usage: () => import("./usage/index.js"),
+  stats: () => import("./stats/index.js"),
   doctor: () => import("./doctor/index.js"),
   lottie: () => import("./lottie/index.js"),
 };

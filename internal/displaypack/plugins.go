@@ -35,6 +35,7 @@ var plugins = map[string]plugin{
 	"particles": {keys: []string{"kind", "offset", "rate"}, check: (*checker).particlesWith},
 	"cards":     {},
 	"usage":     {},
+	"stats":     {},
 	"doctor":    {},
 	"lottie":    {keys: []string{"animations", "scale", "anchor"}, closed: true, check: (*checker).lottieWith},
 }
