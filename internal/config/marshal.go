@@ -28,6 +28,9 @@ func (c *Config) Marshal() ([]byte, error) {
 	if c.Update.Version != "" {
 		fmt.Fprintf(&b, "update:\n  version: %s\n", yamlString(c.Update.Version))
 	}
+	if c.Admission.Mode != "" {
+		fmt.Fprintf(&b, "admission:\n  mode: %s\n  min_count: %d\n", yamlString(c.Admission.Mode), c.Admission.MinCount)
+	}
 	if len(c.Runners) == 0 {
 		// キーごと省くことは許していない (空の列は「pochi が作ったランナーをすべて外す」の意味)
 		b.WriteString("runners: []\n")

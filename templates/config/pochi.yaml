@@ -25,6 +25,12 @@ github:
 # update:
 #   version: latest              # 最新の版に追従する。v0.3.1 のように書くとその版に固定、manual で手動
 
+# 負荷に応じた受付枠の試算 (省略すると無効)。実際の受付は変わらない。
+# 対応する版へ更新し、ランナーを 1 枠以上設定してから使う。
+# admission:
+#   mode: observe
+#   min_count: 1                # 通常の下限 (省略すると 1)。上限は count の合計
+
 # この Mac に置くランナー。置かないあいだは空の列 (runners: []) にしておく。
 runners: []
 # runners:

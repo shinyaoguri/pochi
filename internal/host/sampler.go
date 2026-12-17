@@ -37,6 +37,7 @@ type Sampler struct {
 	workPaths []string
 	readWork  func(paths []string) (WorkSpace, error)
 	onPart    func(PartReport)
+	onSample  func(time.Time, *protocol.Host)
 
 	mu       sync.Mutex
 	latest   *protocol.Host
@@ -125,6 +126,12 @@ func WithOnPart(onPart func(PartReport)) Option {
 	return func(s *Sampler) { s.onPart = onPart }
 }
 
+// WithOnSample は、表示用に保持した前回値を含めず、その周期の負荷を Run のゴルーチンで渡す。
+// 本体が読めなければ nil、一部が読めなければその項目だけ nil。
+func WithOnSample(f func(time.Time, *protocol.Host)) Option {
+	return func(s *Sampler) { s.onSample = f }
+}
+
 // NewSampler は Sampler を作る。Run を呼ぶまでは何も取らない。
 func NewSampler(opts ...Option) *Sampler {
 	s := &Sampler{
@@ -191,6 +198,21 @@ func (s *Sampler) sample() error {
 	at := s.now()
 
 	reports := s.update(cur, thermal, err, at, readWork, work, workErr)
+	if s.onSample != nil {
+		var h *protocol.Host
+		if err == nil {
+			h = s.Latest()
+			if h != nil {
+				if cur.SwapErr != nil {
+					h.Swap = nil
+				}
+				if workErr != nil {
+					h.Work = nil
+				}
+			}
+		}
+		s.onSample(at, h)
+	}
 	if s.onPart != nil {
 		for _, r := range reports {
 			s.onPart(r)

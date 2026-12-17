@@ -70,6 +70,8 @@ runners:
 | `sync.interval` | | 文字列 | 設定を取りに行く間隔。`60s`・`5m`・`1h30m` の形で、10 秒以上 24 時間以下。省略すると `60s` |
 | `github.app_id` | ○ | 整数 | このマシンの GitHub App の ID (正の整数) |
 | `update.version` | | 文字列 | pochi 本体 (CLI とエージェント) の版 ([ADR-0045](../decisions/0045-managed-update.md))。`manual`・`latest`・`v<版>` (例: `v0.3.1`。`v` を付けた 3 桁) のどれか。`update` を省くと `manual` と同じ |
+| `admission.mode` | | 文字列 | `admission` を書くときは必須。`observe` で [受付枠の試算](../guide/admission.md) をログに残す。`"off"` (引用符が必要) または項目全体を省略すると試算しない。実際の受付は変えない |
+| `admission.min_count` | | 整数 | 通常の試算の下限。既定 1。1 以上で、ランナーがあれば `count` の合計以下。`observe` には 1 枠以上必要。緊急時の試算は 0 枠 |
 | `runners` | ○ | 列 | このマシンに置くランナー。置かないなら `[]` |
 | `runners[].scope` | ○ | 文字列 | 登録先。`org:<org>` だけ |
 | `runners[].group` | | 文字列 | runner group。64 文字まで。省略すると `Default` |

@@ -362,3 +362,52 @@ func TestParseUpdate(t *testing.T) {
 		t.Error("中身の無い update が通る")
 	}
 }
+
+func TestAdmission(t *testing.T) {
+	for _, tt := range []struct {
+		mode string
+		min  int
+	}{{"observe", 1}, {"observe", 3}, {"\"off\"", 1}} {
+		input := full + "admission:\n  mode: " + tt.mode + "\n"
+		if tt.min != 1 {
+			input += "  min_count: 3\n"
+		}
+		c, ps := Parse([]byte(input))
+		if ps != nil {
+			t.Fatal(ps)
+		}
+		b, err := c.Marshal()
+		if err != nil || !strings.Contains(string(b), "mode: "+tt.mode+"\n") {
+			t.Fatalf("Marshal: %s %v", b, err)
+		}
+		if c.Admission.MinCount != tt.min || c.Admission.Mode != strings.Trim(tt.mode, `"`) {
+			t.Fatalf("min_count: %s", b)
+		}
+		if again, ps := Parse(b); ps != nil || again.Admission != c.Admission {
+			t.Fatalf("再読込: %s %v", b, ps)
+		}
+	}
+	for _, tt := range []struct{ base, body, key string }{
+		{full, "mode: auto", "mode"}, {full, "min_count: 1", "mode"},
+		{full, "mode: observe\n  min_count: 0", "min_count"},
+		{full, "mode: observe\n  min_count: 4", "min_count"},
+		{full, "mode: observe\n  min_count: '1'", "min_count"},
+		{minimal, "mode: observe", "min_count"},
+		{full, "mode: observe\n  min: 1", "min"},
+	} {
+		_, ps := Parse([]byte(tt.base + "admission:\n  " + tt.body + "\n"))
+		if len(ps) != 1 || ps[0].Field != "admission."+tt.key {
+			t.Errorf("%s: %v", tt.body, ps)
+		}
+	}
+}
+
+func TestSlotCount(t *testing.T) {
+	cfg := &Config{Runners: []Runner{{Count: 2}, {Count: 3}}}
+	if got := cfg.SlotCount(); got != 5 {
+		t.Errorf("SlotCount = %d", got)
+	}
+	if got := (&Config{}).SlotCount(); got != 0 {
+		t.Errorf("SlotCount (空) = %d", got)
+	}
+}
