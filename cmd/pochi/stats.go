@@ -19,7 +19,7 @@ import (
 	"github.com/shinyaoguri/pochi/internal/server"
 )
 
-const statsUsage = `pochi stats — ジョブの処理件数・実行時間・ランナーの稼働率・負荷を期間ごとに見る
+const statsUsage = `pochi stats — ジョブの処理件数・実行時間・ランナーの稼働率・負荷を期間ごとに見る (枠数の推奨を添える)
 
 この Mac のエージェントが記録したものを集計して表示する (sudo は要らない。手順と数字の読み方は docs/guide/stats.md)。
 期間の端は 10 分の区切りへ広げる。記録は 92 日 (多ければ 16 MiB) まで残る。
@@ -288,7 +288,161 @@ func renderStats(w io.Writer, s jobstats.Summary, loc *time.Location) {
 		p("  - %s", statsNote(note, s, clock))
 	}
 	p("  - 割り当てを待った時間 (キュー) は記録していません。GitHub で確かめる手順は docs/guide/stats.md にあります")
+
+	renderAdvice(p, s, clock)
 	w.Write(b.Bytes())
+}
+
+// renderAdvice は枠数の推奨 (jobstats.Advice。docs/decisions/0062) を文にする。推奨を見せるだけで、枠数は変えない。
+func renderAdvice(p func(string, ...any), s jobstats.Summary, clock func(time.Time) string) {
+	a := s.Advice
+	p("")
+	p("推奨 (参考)")
+	if a.Verdict == "" {
+		p("  エージェントが推奨を返しません (推奨を知らない古い版です)")
+		return
+	}
+	verdicts := map[string]string{
+		jobstats.VerdictIncrease: "増枠 — 1 枠増やすと、処理が進む見込みがあります",
+		jobstats.VerdictKeep:     "維持 — いまの枠数のままにします",
+		jobstats.VerdictDecrease: "減枠 — 1 枠減らすことを勧めます",
+		jobstats.VerdictHold:     "保留 — 判断の材料が足りません",
+	}
+	verdict, ok := verdicts[a.Verdict]
+	if !ok {
+		verdict = a.Verdict
+	}
+	p("  判断: %s", verdict)
+	current := "不明"
+	if a.CurrentSlots != nil {
+		current = strconv.Itoa(*a.CurrentSlots)
+	}
+	switch {
+	case a.SuggestedSlots == nil:
+		p("  枠数: %s (推奨は出しません)", current)
+	case a.CurrentSlots != nil && *a.SuggestedSlots == *a.CurrentSlots:
+		p("  枠数: %s (このまま)", current)
+	default:
+		p("  枠数: %s → %d", current, *a.SuggestedSlots)
+	}
+	end := s.To
+	if s.GeneratedAt.Before(end) {
+		end = s.GeneratedAt
+	}
+	p("  もとにした期間: %s 〜 %s (状態を計測できた %s・負荷を計測できた %s・終わったジョブ %d 件)", clock(s.From), clock(end),
+		formatSeconds(a.Basis.RunnerMeasured), formatSeconds(a.Basis.LoadMeasured), a.Basis.CompletedJobs)
+	if a.Basis.AllBusyShare != nil && a.CurrentSlots != nil {
+		p("  全部の枠 (%d) が同時に busy だった時間: %s (状態を計測できた時間の %s)", *a.CurrentSlots, formatSeconds(a.Basis.AllBusy), formatPercent(*a.Basis.AllBusyShare))
+	}
+	p("  理由:")
+	short := false
+	for _, r := range a.Reasons {
+		p("    - %s", adviceReason(r, a))
+		switch r {
+		case jobstats.ReasonShortObservation, jobstats.ReasonShortLoad, jobstats.ReasonFewJobs, jobstats.ReasonShortAllBusyLoad:
+			short = true
+		}
+	}
+	if short {
+		if s.To.Sub(s.From) < 7*24*time.Hour {
+			p("  期間が短いと判断できません。7 日ほどの期間で確かめてください (pochi stats --since 7d)")
+		} else {
+			p("  記録が貯まってから、もう一度確かめてください")
+		}
+	}
+	p("  pochi は枠数を自動では変えません。変えるときは、設定リポジトリの pochi.yaml の runners[].count を直します (ランナーは登録し直されます)。")
+	p("  戻すときは count を元の値に戻します。変えたあとは、変えた時刻からの期間 (--from) で比べ直してください")
+}
+
+// adviceReason は推奨の理由 (jobstats.Reason*) を文にする。しきい値は jobstats の値から書く。
+func adviceReason(reason string, a jobstats.Advice) string {
+	b := a.Basis
+	full := b.AllBusyLoad
+	if full == nil {
+		full = &jobstats.LoadByBusy{}
+	}
+	pct := func(v float64) string { return strconv.FormatFloat(math.Round(v*1000)/10, 'f', -1, 64) + "%" }
+	hours := func(d time.Duration) string { return formatSeconds(d.Seconds()) }
+	perHour := func(v *float64) string {
+		if v == nil {
+			return "未確認"
+		}
+		return formatBytes(*v)
+	}
+	workMin := "未確認"
+	if b.WorkAvailMin != nil {
+		workMin = formatBytes(float64(*b.WorkAvailMin))
+	}
+	share := "—"
+	if b.AllBusyShare != nil {
+		share = formatPercent(*b.AllBusyShare)
+	}
+	high := pct(jobstats.HighLoad)
+	switch reason {
+	case jobstats.ReasonSlotsUnknown:
+		return "期間の枠数の記録がありません (設定の同期をしていない動かし方か、記録より前)"
+	case jobstats.ReasonNoSlots:
+		return "期間の枠数が 0 です"
+	case jobstats.ReasonConfigChanged:
+		return "期間の途中で構成が変わり、前と後の数字が混ざっています。変えたあとの期間を --from で選んでください"
+	case jobstats.ReasonShortObservation:
+		return fmt.Sprintf("ランナーの状態を計測できたのが %s で、%s に足りません", formatSeconds(b.RunnerMeasured), hours(jobstats.AdviceMinObserved))
+	case jobstats.ReasonNoLoad:
+		return "負荷を計測できていません (負荷を取れなかった・負荷を記録しない版だった)"
+	case jobstats.ReasonShortLoad:
+		return fmt.Sprintf("負荷を計測できたのが %s で、%s に足りません", formatSeconds(b.LoadMeasured), hours(jobstats.AdviceMinLoad))
+	case jobstats.ReasonFewJobs:
+		return fmt.Sprintf("終わったジョブが %d 件で、%d 件に足りません", b.CompletedJobs, jobstats.AdviceMinJobs)
+	case jobstats.ReasonShortAllBusyLoad:
+		return fmt.Sprintf("全部の枠が busy だった間に負荷を計測できたのが %s で、%s に足りません", formatSeconds(full.Measured), hours(jobstats.AdviceMinAllBusyLoad))
+	case jobstats.ReasonSwapPressure:
+		return fmt.Sprintf("全部の枠が busy だった間、スワップへの書き出しが 1 時間あたり %s です (%s 以上。メモリが足りていません)",
+			perHour(full.SwapOutPerHour), formatBytes(jobstats.AdvicePressureSwapOut))
+	case jobstats.ReasonThermalPressure:
+		return fmt.Sprintf("全部の枠が busy だった間、熱状態が serious 以上だった時間が %s です (%s 以上。macOS が性能を絞っています)",
+			percentOrDash(full.ThermalSerious), pct(jobstats.AdvicePressureThermal))
+	case jobstats.ReasonMemoryPressure:
+		return fmt.Sprintf("全部の枠が busy だった間、メモリの使用率が %s 以上だった時間が %s で (%s 以上)、スワップへの書き出しもあります",
+			high, percentOrDash(full.MemHigh), pct(jobstats.AdvicePressureMemHigh))
+	case jobstats.ReasonDiskPressure:
+		return fmt.Sprintf("作業先の空きが最小 %s まで減りました (%s 未満)", workMin, formatBytes(jobstats.AdvicePressureWork))
+	case jobstats.ReasonAtMinimum:
+		return "枠は 1 つなので、これより減らせません。ジョブの中身 (並列度・キャッシュ) か、この Mac に割り当てるジョブを見直してください"
+	case jobstats.ReasonNotSaturated:
+		return fmt.Sprintf("全部の枠が同時に busy だった時間は %s で、%s に届きません。増やしても処理は進みにくく、空きがあることは減らす理由にもしません",
+			share, pct(jobstats.AdviceSaturatedShare))
+	case jobstats.ReasonSaturated:
+		return fmt.Sprintf("全部の枠が同時に busy だった時間は %s です (%s 以上)", share, pct(jobstats.AdviceSaturatedShare))
+	case jobstats.ReasonHeadroom:
+		return fmt.Sprintf("その間も CPU 平均 %s・%s 以上 %s、スワップへの書き出し 1 時間あたり %s、熱状態 fair 以上 %s、メモリ %s 以上 %s で余力があり、作業先の空きも最小 %s あります",
+			percentOrDash(full.CPUMean), high, percentOrDash(full.CPUHigh), perHour(full.SwapOutPerHour), percentOrDash(full.ThermalElevated),
+			high, percentOrDash(full.MemHigh), workMin)
+	case jobstats.ReasonCPUBusy:
+		return fmt.Sprintf("全部の枠が busy だった間、CPU の平均が %s・%s 以上だった時間が %s です (平均 %s 未満・%s 未満でないと増やしません)",
+			percentOrDash(full.CPUMean), high, percentOrDash(full.CPUHigh), pct(jobstats.AdviceCPUMean), pct(jobstats.AdviceCPUHigh))
+	case jobstats.ReasonSwapActive:
+		return fmt.Sprintf("全部の枠が busy だった間、スワップへの書き出しが 1 時間あたり %s です (%s 未満でないと増やしません)",
+			perHour(full.SwapOutPerHour), formatBytes(jobstats.AdviceSwapOut))
+	case jobstats.ReasonSwapUnmeasured:
+		return fmt.Sprintf("全部の枠が busy だった間にスワップを計測できたのが %s で、%s に足りません。計測できていないものは余力とみなしません",
+			formatSeconds(full.SwapMeasured), hours(jobstats.AdvicePressureMin))
+	case jobstats.ReasonThermalElevated:
+		return fmt.Sprintf("全部の枠が busy だった間、熱状態が fair 以上だった時間が %s です (%s 未満でないと増やしません)",
+			percentOrDash(full.ThermalElevated), pct(jobstats.AdviceThermalElevated))
+	case jobstats.ReasonMemoryHigh:
+		return fmt.Sprintf("全部の枠が busy だった間、メモリの使用率が %s 以上だった時間が %s です (%s 未満でないと増やしません)",
+			high, percentOrDash(full.MemHigh), pct(jobstats.AdviceMemHigh))
+	case jobstats.ReasonWorkUnmeasured:
+		return "作業先の空きを計測できていません。計測できていないものは余力とみなしません"
+	case jobstats.ReasonWorkLow:
+		return fmt.Sprintf("作業先の空きが最小 %s です (%s 以上でないと増やしません)", workMin, formatBytes(jobstats.AdviceWork))
+	case jobstats.ReasonQueueUnobserved:
+		return "割り当てを待った時間 (キュー) は記録していません。枠がいっぱいだったことは、待ちがあったかもしれないことを示すだけです。" +
+			"増やす前に、GitHub の Actions Performance Metrics で待ち時間を確かめてください"
+	case jobstats.ReasonReregisters:
+		return "count を変えると、ランナーが登録し直されます (増やせば新しいランナーが登録され、減らせば 1 つが登録を解除されて消えます)"
+	}
+	return reason
 }
 
 // renderLoad は負荷の積算を文にする。値の無いもの (分母が 0・未確認) は「—」「未確認」と書き、0 と書かない。

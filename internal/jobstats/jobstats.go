@@ -8,6 +8,7 @@
 // hook と API の結果を突き合わせるのには、リポジトリ・run・試行から作った短いハッシュ (JobHash) を使う。
 //
 // マシンの負荷 (Load) も、ランナーの状態と同じ 10 分ごと・同時に busy だった数ごとに積算する (docs/decisions/0052 の追記 #247)。
+// 集計からは、枠数の推奨 (Advise) も出す (docs/decisions/0062)。見せるだけで、枠数は変えない。
 //
 // 入力は、このパッケージの型 (Hook・APIResult・RunnerState・Load) で受け取る。ほかの部品 (jobhook・jobinfo・state) の値を写すのは
 // エージェントの配線の役目 (docs/decisions/0026)。
