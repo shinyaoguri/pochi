@@ -298,6 +298,9 @@ sudo pochi uninstall
 `/var/pochi` (ランナー・秘密鍵・設定の写し)・`/Library/Logs/pochi`・`_pochirunner` と `_pochi` のユーザー・`/usr/local/bin/pochi` (と更新の前に残した `pochi.previous`) を消します。
 行う操作を表示して `[y/N]` で確かめます (`--dry-run` で表示だけ)。
 
+- ランナーの LaunchDaemon を外すと、実行中のジョブは途中で止まります。そのため、確かめる前に、ジョブを実行中のランナーがあるかをエージェントに問い合わせ、
+  あれば何も変えずに止まります。ジョブが流れ続ける Mac では、先に `sudo pochi maintenance on` ([休止](maintenance.md)) で受付を止め、完走を確かめてから取り除きます
+- エージェントが動いていないなどで確かめられないときも止まります。承知のうえで進むなら `--skip-job-check` を付けます (実行中のジョブは止まります)
 - GitHub に届かないなどで登録を解除できないときは、何も消さずに止まります。登録を残して進むなら `--keep-registrations` を付け、
   残った登録は organization の Settings > Actions > Runners から消します
 - GitHub App と設定リポジトリは消しません。最後に消し方 (URL) を表示します

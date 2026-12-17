@@ -31,6 +31,11 @@ type installFixture struct {
 	now    time.Time
 	ran    [][]string
 	ranErr error
+	// activity は、エージェントに問い合わせるたびに先頭から 1 つずつ返す判定 (最後のものを使い続ける)。空なら、全部 idle と答える。
+	// activityErr があれば問い合わせに失敗する。asked は、問い合わせた名前 (回ごと)。
+	activity    []map[string]string
+	activityErr error
+	asked       [][]string
 }
 
 func newInstallFixture(t *testing.T) *installFixture {
@@ -84,6 +89,29 @@ func newInstallFixture(t *testing.T) *installFixture {
 		},
 		stdin:         strings.NewReader(""),
 		legacyRunners: func() (bool, error) { return false, nil },
+		runnerActivity: func(_ context.Context, names []string) (map[string]string, error) {
+			f.asked = append(f.asked, slices.Clone(names))
+			if f.activityErr != nil {
+				return nil, f.activityErr
+			}
+			if len(f.activity) == 0 {
+				got := map[string]string{}
+				for _, name := range names {
+					got[name] = "idle"
+				}
+				return got, nil
+			}
+			got := f.activity[0]
+			if len(f.activity) > 1 {
+				f.activity = f.activity[1:]
+			}
+			return got, nil
+		},
+		after: func(time.Duration) <-chan time.Time {
+			c := make(chan time.Time, 1)
+			c <- time.Time{}
+			return c
+		},
 	}
 	f.now = time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
 	f.deps.verify = verifyDeps{
@@ -618,6 +646,131 @@ func TestUninstallNothingInstalled(t *testing.T) {
 	code, stdout, stderr := f.uninstall()
 	if code != exitOK || !strings.Contains(stdout, "入っていません") {
 		t.Errorf("終了コード = %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+	}
+}
+
+// #294 の再現: ジョブを実行中のランナーがあれば、確かめの前に、何も変えずに止まる。--yes でも同じ。
+func TestUninstallStopsWhenRunnerBusy(t *testing.T) {
+	for _, args := range [][]string{nil, {"--yes"}} {
+		f := newInstallFixture(t)
+		f.initialized(t)
+		f.deps.stdin = strings.NewReader("y\n")
+		f.activity = []map[string]string{{"mac-mini-1-1": "busy"}}
+		code, stdout, stderr := f.uninstall(args...)
+		if code != exitError {
+			t.Fatalf("%q: 終了コード = %d\nstdout: %s\nstderr: %s", args, code, stdout, stderr)
+		}
+		if got := f.cmd.mutations(); len(got) != 0 || len(f.ranAs) != 0 {
+			t.Errorf("%q: ジョブの実行中に実行した: %q %q", args, got, f.ranAs)
+		}
+		if strings.Contains(stdout, "[y/N]") {
+			t.Errorf("%q: 止めるのに確かめた: %s", args, stdout)
+		}
+		check(t, "stderr", stderr, "mac-mini-1-1")
+		check(t, "stderr", stderr, "ジョブを実行中")
+		check(t, "stderr", stderr, "sudo pochi maintenance on")
+		// busy は待たない (分からないときだけ問い合わせ直す)
+		if len(f.asked) != 1 {
+			t.Errorf("%q: 問い合わせた回数 = %d", args, len(f.asked))
+		}
+	}
+}
+
+// 問い合わせるのは、LaunchDaemon が入っているランナーだけ (作りかけの mac-mini-1-2 は動いていない)。
+// LaunchDaemon の入ったランナーが無ければ、エージェントに問い合わせない (エージェントが止まっていても取り除ける)。
+func TestUninstallAsksOnlyLoadedRunners(t *testing.T) {
+	f := newInstallFixture(t)
+	f.initialized(t)
+	if code, stdout, stderr := f.uninstall("--yes"); code != exitOK {
+		t.Fatalf("終了コード = %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+	}
+	if len(f.asked) != 1 || !slices.Equal(f.asked[0], []string{"mac-mini-1-1"}) {
+		t.Errorf("問い合わせた名前 = %q", f.asked)
+	}
+
+	f = newInstallFixture(t)
+	f.initialized(t)
+	if err := os.Remove(f.layout.PlistPath(runnerLabel1)); err != nil {
+		t.Fatal(err)
+	}
+	f.activityErr = errors.New("connection refused")
+	if code, stdout, stderr := f.uninstall("--yes"); code != exitOK {
+		t.Fatalf("ランナーの LaunchDaemon が無い: 終了コード = %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+	}
+	if len(f.asked) != 0 {
+		t.Errorf("ランナーの LaunchDaemon が無いのに問い合わせた: %q", f.asked)
+	}
+}
+
+// エージェントに問い合わせられなければ、分からないので止まり、--skip-job-check を案内する。付ければ問い合わせずに進む。
+func TestUninstallStopsWhenActivityUnknown(t *testing.T) {
+	f := newInstallFixture(t)
+	f.initialized(t)
+	f.activityErr = errors.New("connection refused")
+	code, stdout, stderr := f.uninstall("--yes")
+	if code != exitError {
+		t.Fatalf("終了コード = %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+	}
+	if got := f.cmd.mutations(); len(got) != 0 || len(f.ranAs) != 0 {
+		t.Errorf("確かめられないのに実行した: %q %q", got, f.ranAs)
+	}
+	check(t, "stderr", stderr, "connection refused")
+	check(t, "stderr", stderr, "--skip-job-check")
+
+	f = newInstallFixture(t)
+	f.initialized(t)
+	f.activityErr = errors.New("connection refused")
+	if code, stdout, stderr := f.uninstall("--yes", "--skip-job-check"); code != exitOK {
+		t.Fatalf("--skip-job-check: 終了コード = %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+	}
+	if len(f.asked) != 0 {
+		t.Errorf("--skip-job-check なのに問い合わせた: %q", f.asked)
+	}
+	if !hasCall(f.cmd.mutations(), "launchctl bootout system/"+runnerLabel1) {
+		t.Errorf("--skip-job-check で取り除いていない: %q", f.cmd.mutations())
+	}
+}
+
+// エージェントが「分からない」と答えるうちは問い合わせ直し (起こし直した直後。#248)、idle になれば進む。
+// 最後まで分からなければ止まる。
+func TestUninstallRetriesUnknownActivity(t *testing.T) {
+	f := newInstallFixture(t)
+	f.initialized(t)
+	f.activity = []map[string]string{{"mac-mini-1-1": "unknown"}, {}, {"mac-mini-1-1": "idle"}}
+	if code, stdout, stderr := f.uninstall("--yes"); code != exitOK {
+		t.Fatalf("終了コード = %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+	}
+	if len(f.asked) != 3 {
+		t.Errorf("問い合わせた回数 = %d, want 3", len(f.asked))
+	}
+
+	f = newInstallFixture(t)
+	f.initialized(t)
+	f.activity = []map[string]string{{"mac-mini-1-1": "unknown"}}
+	code, stdout, stderr := f.uninstall("--yes")
+	if code != exitError {
+		t.Fatalf("分からないまま: 終了コード = %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+	}
+	if got := f.cmd.mutations(); len(got) != 0 {
+		t.Errorf("分からないまま実行した: %q", got)
+	}
+	if len(f.asked) != activityRetries+1 {
+		t.Errorf("問い合わせた回数 = %d, want %d", len(f.asked), activityRetries+1)
+	}
+	check(t, "stderr", stderr, "mac-mini-1-1")
+	check(t, "stderr", stderr, "--skip-job-check")
+}
+
+// --dry-run は表示するだけで、エージェントにも問い合わせない。
+func TestUninstallDryRunDoesNotAsk(t *testing.T) {
+	f := newInstallFixture(t)
+	f.initialized(t)
+	f.activity = []map[string]string{{"mac-mini-1-1": "busy"}}
+	if code, stdout, stderr := f.uninstall("--dry-run"); code != exitOK {
+		t.Fatalf("終了コード = %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+	}
+	if len(f.asked) != 0 {
+		t.Errorf("--dry-run で問い合わせた: %q", f.asked)
 	}
 }
 
