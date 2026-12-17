@@ -1,0 +1,17 @@
+:root {
+  --paper: light-dark(#fffbef, #1f2231);
+  --panel: light-dark(#fffef9, #232735);
+  --ink: light-dark(#322820, #fff4d6);
+  --sub: light-dark(#5b5044, #dad4c9);
+  --line: light-dark(#e7e1d2, #444755);
+  --orange: light-dark(#bf490e, #ffab5d);
+  --tint: light-dark(#fff1d8, #403234);
+  --pad: min(5.25vw, 4.095rem);
+  --site-font: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic", sans-serif;
+}
+
+@media (max-width: 740px) {
+  :root {
+    --pad: 5.5vw;
+  }
+}

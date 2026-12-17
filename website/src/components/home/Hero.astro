@@ -139,7 +139,8 @@ const working = states.find((state) => state.id === "working")!;
   const dark = matchMedia("(prefers-color-scheme: dark)");
   function paint() {
     const mobile = getComputedStyle(scene).getPropertyValue("--phone").trim() === "1";
-    paintLandscape(scene, mobile, dark.matches);
+    const theme = document.documentElement.style.colorScheme;
+    paintLandscape(scene, mobile, theme ? theme === "dark" : dark.matches);
   }
   new ResizeObserver(paint).observe(scene);
   dark.addEventListener("change", paint);

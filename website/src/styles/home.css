@@ -1,7 +1,7 @@
 /* トップ専用。ガイドの Starlight には読み込まない。 */
 html {
   color-scheme: light dark;
-  background: light-dark(#fffbef, #1f2231);
+  background: var(--paper);
   container-type: inline-size;
   max-width: 78rem;
   margin-inline: auto;
@@ -38,42 +38,23 @@ footer a {
   color: var(--orange);
 }
 body {
-  --paper: light-dark(#fffbef, #1f2231);
-  --panel: light-dark(#fffef9, #232735);
-  --ink: light-dark(#322820, #fff4d6);
-  --sub: light-dark(#5b5044, #dad4c9);
-  --line: light-dark(#e7e1d2, #444755);
-  --orange: light-dark(#bf490e, #ffab5d);
-  --tint: light-dark(#fff1d8, #403234);
-  --pad: 5.25cqw;
   --phone: 0;
   background: var(--paper);
   color: var(--ink);
   margin: 0;
-  font:
-    400 clamp(13px, 1.48cqw, 18px)/1.75 -apple-system,
-    BlinkMacSystemFont,
-    "Hiragino Sans",
-    "Yu Gothic",
-    sans-serif;
+  font: 400 clamp(13px, 1.48cqw, 18px)/1.75 var(--site-font);
 }
 * {
   box-sizing: border-box;
 }
-:is(header, h1, h2, p, nav, a, button) {
+:is(h1, h2, p, a, button) {
   color: inherit;
   font: inherit;
   margin: 0;
 }
-:is(nav, a, header, .actions, .hero-label, .hero-bar, .hero-options) {
+:is(a, .actions, .hero-label, .hero-bar, .hero-options) {
   display: flex;
   align-items: center;
-}
-header {
-  min-height: clamp(60px, 7.3cqw, 85px);
-  padding: 0 var(--pad);
-  justify-content: space-between;
-  border-bottom: 1px solid var(--line);
 }
 a {
   min-height: 44px;
@@ -83,23 +64,6 @@ a {
 a:hover {
   text-decoration: underline;
   text-underline-offset: 0.3em;
-}
-a.logo {
-  font:
-    800 clamp(26px, 3.1cqw, 38px)/1 ui-rounded,
-    "Avenir Next",
-    sans-serif;
-  letter-spacing: -0.025em;
-}
-.logo svg {
-  width: 0.96em;
-  transform: rotate(-13deg);
-  color: var(--orange);
-}
-nav {
-  gap: 3.4cqw;
-  font-weight: 650;
-  font-size: clamp(12px, 1.42cqw, 16px);
 }
 .hero {
   display: grid;
@@ -279,11 +243,7 @@ p.hero-note {
 }
 @container (max-width:740px) {
   body {
-    --pad: 5.5cqw;
     --phone: 1;
-  }
-  nav {
-    gap: 4cqw;
   }
   .hero {
     display: flex;

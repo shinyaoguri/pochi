@@ -1,55 +1,328 @@
 ---
-// 標準 renderer をモックで動かすデモ。renderer は public/renderer/ に写したもの (scripts/copy-demo.mjs) で、
-// 筋書きは renderer/dev/scenarios/ にある。ボタンは iframe を名前で指すリンクなので、JS が無くても切り替わる。
-// 閲覧者の Mac のエージェントや GitHub API へはつながない (デモの入口の CSP が同じオリジンにしか通信させない)。
+// 標準 renderer のモックを使う。リンク先を名前付き iframe にし、JS が無くても切り替えられるようにする。
 import { BASE } from "../lib/site";
+import Shiba from "./home/Shiba.astro";
 
-interface Props {
-  id: string;
-  scenario?: string;
-  controls?: boolean;
-}
-const { id, scenario = "demo", controls = false } = Astro.props;
-const src = (name: string) => `${BASE}renderer/index.html?mock=${name}`;
-// 名前は renderer/test/scenarios.test.js の SITE_DEMO と一致させる
-const states = [
-  { name: "demo", label: "ひととおり" },
-  { name: "idle", label: "待機" },
-  { name: "working", label: "実行中" },
-  { name: "busy", label: "高負荷" },
-  { name: "success", label: "成功" },
-  { name: "failure", label: "失敗" },
+const src = (name: string) => BASE + "renderer/index.html?mock=" + name;
+// 名前は renderer/test/scenarios.test.js の SITE_DEMO と一致させる。
+const scenes = [
+  {
+    name: "demo",
+    label: "ひととおり",
+    hint: "順番に再生",
+    icon: "M4 4l9 6-9 6zM16 4v12",
+    note: "待機からジョブの開始・高負荷・成功・失敗、接続が切れたときまでを順に再生します。",
+  },
+  {
+    name: "idle",
+    label: "待機",
+    hint: "次のジョブを待つ",
+    icon: "M5 9h6l-6 7h6M11 3h6l-6 7h6",
+    note: "ランナーは空いています。次のジョブが届くまで、ぽちはひと休み。",
+  },
+  {
+    name: "working",
+    label: "実行中",
+    hint: "ビルドが始まる",
+    icon: "M5 3l11 7-11 7z",
+    note: "ぽちが作業を始めると、リポジトリや実行中のジョブがカードに表示されます。",
+  },
+  {
+    name: "busy",
+    label: "高負荷",
+    hint: "Mac が大忙し",
+    icon: "M12 2L3 12h6l-1 6 9-10h-6z",
+    note: "CPU の負荷が上がるとぽちの動きも速くなり、メモリの使用率が高くなると汗をかきます。",
+  },
+  {
+    name: "success",
+    label: "成功",
+    hint: "テストが通る",
+    icon: "M3 10l5 5 9-10",
+    note: "テストが終わると、ぽちが跳びはねて喜びます。しばらく結果を見せてから待機に戻ります。",
+  },
+  {
+    name: "failure",
+    label: "失敗",
+    hint: "エラーが起きる",
+    icon: "M4 4l12 12M4 16L16 4",
+    note: "ジョブが失敗すると、ぽちがしょんぼり。GitHub Actions でジョブのログを確認しましょう。",
+  },
 ];
-const frame = `pochi-demo-${id}`;
+const initial = scenes.find((s) => s.name === "working")!;
 ---
-<div class="pochi-demo not-content" data-demo={frame}>
-  <div class="pochi-demo__frame">
+
+<div class="demo not-content">
+  <div class="screen">
     <iframe
-      name={frame}
-      src={src(scenario)}
-      title="pochi のデモ (サンプルの状態で動いています)"
-      loading="lazy"
+      name="pochi-demo"
+      src={src(initial.name)}
+      title="表示アプリのデモ（サンプルデータ）"
       referrerpolicy="no-referrer"
     ></iframe>
+    <div class="poster" hidden>
+      <Shiba />
+    </div>
+    <button type="button" hidden>
+      停止
+    </button>
   </div>
-  {controls && (
-    <nav class="pochi-demo__controls" aria-label="デモの状態">
-      {states.map((s) => (
-        <a href={src(s.name)} target={frame} aria-current={s.name === scenario ? "true" : undefined}>{s.label}</a>
-      ))}
-    </nav>
-  )}
+  <nav aria-label="デモの場面">
+    <strong>場面を選ぶ</strong>
+    {scenes.map((s) => (
+      <a
+        href={src(s.name)}
+        target="pochi-demo"
+        aria-current={s === initial ? "true" : undefined}
+        data-label={s.label}
+        data-note={s.note}
+      >
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+          <path d={s.icon} />
+        </svg>
+        <span>
+          {s.label}
+          <small>{s.hint}</small>
+        </span>
+      </a>
+    ))}
+  </nav>
+  <p class="caption" aria-live="polite" aria-atomic="true" hidden>
+    <strong>{initial.label}</strong>
+    <span>{initial.note}</span>
+  </p>
+</div>
+<div class="follow not-content">
+  <div>
+    <strong>自分の Mac にも、ぽちを。</strong>
+    <p>デモはサンプルデータで動きます。GitHub API やお使いの Mac のエージェントには接続しません。</p>
+  </div>
+  <a href={BASE + "start/"}>
+    ガイドを読む <span>→</span>
+  </a>
 </div>
 
 <script>
-  // 押したボタンを選んだ状態として見せる (切り替え自体はリンクの target で行う)
-  for (const root of document.querySelectorAll<HTMLElement>("[data-demo]")) {
-    const links = root.querySelectorAll<HTMLAnchorElement>(".pochi-demo__controls a");
-    for (const a of links) {
-      a.addEventListener("click", () => {
-        for (const b of links) b.removeAttribute("aria-current");
-        a.setAttribute("aria-current", "true");
-      });
+  const demo = document.querySelector<HTMLElement>(".demo")!;
+  const links = Array.from(demo.querySelectorAll<HTMLAnchorElement>("nav a"));
+  const frame = demo.querySelector("iframe")!;
+  const poster = demo.querySelector<HTMLElement>(".poster")!;
+  const play = demo.querySelector("button")!;
+  const caption = demo.querySelector<HTMLElement>(".caption")!;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  let selected = links.find((link) => link.hasAttribute("aria-current"))!;
+
+  // iframe を外して描画とタイマーの両方を止める。再生時は選択中の筋書きの先頭から。
+  function show(playing: boolean) {
+    poster.hidden = playing;
+    play.textContent = playing ? "停止" : "最初から再生";
+    if (!playing) frame.remove();
+    else if (!frame.isConnected) {
+      frame.src = selected.href;
+      poster.before(frame);
     }
   }
+  for (const link of links) {
+    link.addEventListener("click", (event) => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      selected.removeAttribute("aria-current");
+      selected = link;
+      selected.setAttribute("aria-current", "true");
+      caption.querySelector("strong")!.textContent = selected.dataset.label!;
+      caption.querySelector("span")!.textContent = selected.dataset.note!;
+      // 場面ごとの履歴で「戻る」が iframe だけを切り替え、説明とずれるのを防ぐ。
+      event.preventDefault();
+      if (frame.contentWindow) frame.contentWindow.location.replace(selected.href);
+      else show(true);
+    });
+  }
+  play.addEventListener("click", () => show(!frame.isConnected));
+  reduced.addEventListener("change", () => {
+    if (reduced.matches) show(false);
+  });
+  show(!reduced.matches);
+  play.hidden = caption.hidden = false;
 </script>
+
+<style>
+  .demo {
+    margin-block: clamp(1.25rem, 3vw, 2.25rem);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(11rem, 23vw, 17rem);
+    gap: 1rem 3vw;
+    align-items: start;
+  }
+  .screen {
+    position: relative;
+    border: 4px solid light-dark(#463b36, #525668);
+    border-radius: 1rem;
+    background: var(--tint);
+    overflow: hidden;
+  }
+  iframe,
+  .poster {
+    border: none;
+    width: 100%;
+    aspect-ratio: 16/9;
+  }
+  iframe {
+    display: block;
+  }
+  .poster:not([hidden]) {
+    display: grid;
+    place-items: center;
+    grid-template-columns: 28%;
+  }
+  button {
+    position: absolute;
+    right: 0.65rem;
+    top: 0.65rem;
+    background: var(--panel);
+    color: var(--ink);
+    font-size: 0.875rem;
+    font-weight: 650;
+    padding: 0.5rem 0.85rem;
+    min-height: 44px;
+    border: 1px solid var(--line);
+    border-radius: 2rem;
+    cursor: pointer;
+  }
+  nav {
+    grid-column: 2;
+    grid-row: 1/3;
+    display: grid;
+    gap: 0.2rem;
+  }
+  nav strong {
+    color: var(--sub);
+    font-size: 0.875rem;
+    margin-bottom: 0.3rem;
+  }
+  nav a {
+    display: flex;
+    align-items: center;
+    gap: 1em;
+    min-height: 44px;
+    padding: 0.5em 0.85em;
+    border-radius: 0.7rem;
+    border: 1px solid transparent;
+    font-size: clamp(0.875rem, 1.45vw, 1.05rem);
+    line-height: 1.5;
+    color: var(--ink);
+    font-weight: 700;
+    text-decoration: none;
+  }
+  small {
+    display: block;
+    font-weight: 500;
+    font-size: 0.86em;
+    color: var(--sub);
+  }
+  svg {
+    stroke: currentColor;
+    stroke-width: 2;
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex: none;
+  }
+  nav a:hover,
+  button:hover {
+    border-color: var(--orange);
+  }
+  nav a[aria-current] {
+    background: var(--tint);
+    color: var(--orange);
+    border-color: currentColor;
+  }
+  .caption:not([hidden]) {
+    display: flex;
+    align-items: baseline;
+    gap: 0.85em;
+    font-size: 0.95em;
+    color: var(--sub);
+    min-height: 3.6em;
+    align-self: start;
+  }
+  .caption strong {
+    color: var(--orange);
+    flex: none;
+  }
+  .follow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding-block: 1.75rem;
+    border-top: 1px solid var(--line);
+    color: var(--ink);
+  }
+  .follow p {
+    font-size: 0.875rem;
+    color: var(--sub);
+    margin-top: 0.35em;
+  }
+  .follow a {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 1.2em;
+    padding: 0.7em 1.35em;
+    font-weight: 700;
+    border-radius: 2rem;
+    background: var(--orange);
+    color: var(--paper);
+    text-decoration: none;
+    flex: none;
+  }
+  .follow a:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.3em;
+  }
+  @media (max-width: 48rem) {
+    .demo {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.85rem;
+    }
+    nav {
+      grid-column: auto;
+      grid-row: auto;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 0.4rem;
+    }
+    nav strong,
+    small {
+      display: none;
+    }
+    nav a {
+      padding: 0.5em 0;
+      font-size: clamp(0.75rem, 3.4vw, 1rem);
+      justify-content: center;
+      border-color: var(--line);
+      background: var(--panel);
+      gap: 0.3em;
+    }
+    nav a[aria-current] {
+      border-color: var(--orange);
+      background: var(--tint);
+    }
+    .follow {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .caption:not([hidden]) {
+      gap: 0.55em;
+      font-size: 0.9rem;
+    }
+    button {
+      font-size: 0.75rem;
+      top: 0.3rem;
+      right: 0.3rem;
+    }
+  }
+  @media (max-width: 22rem) {
+    nav svg {
+      display: none;
+    }
+  }
+</style>

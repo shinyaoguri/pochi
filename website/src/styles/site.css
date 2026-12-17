@@ -1,47 +1,334 @@
-/* pochi の公式サイトの見た目の調整 (Starlight の上に重ねる) */
-
-.pochi-demo {
-  margin-block: 1.5rem;
+/* ガイドとデモの本文は Starlight の見出し、検索、コード表示を使う。 */
+:root {
+  --sl-font: var(--site-font);
+  --sl-color-bg: var(--paper);
+  --sl-color-white: var(--ink);
+  --sl-color-black: var(--panel);
+  --sl-color-gray-1: var(--ink);
+  --sl-color-gray-2: var(--sub);
+  --sl-color-gray-5: var(--line);
+  --sl-color-gray-6: var(--tint);
+  --sl-color-text: var(--ink);
+  --sl-color-text-accent: var(--orange);
+  --sl-color-bg-inline-code: var(--tint);
+  --sl-color-accent: var(--orange);
+  --sl-color-accent-high: var(--orange);
+  --sl-color-accent-low: var(--tint);
+  --sl-color-hairline: var(--line);
+  --sl-color-hairline-light: var(--line);
+  --sl-nav-height: 0rem;
+  --sl-mobile-toc-height: 0rem;
+  --sl-line-height: 1.85;
+  --sl-content-width: 100%;
+  --sl-content-pad-x: 0;
+  --sl-main-pad: 0;
+  --sl-text-h1: clamp(1.6rem, 3.2vw, 2.25rem);
+  --sl-text-h2: clamp(1.25rem, 2.2vw, 1.65rem);
+  --sl-text-h3: 1.2rem;
 }
-
-.pochi-demo__frame {
-  aspect-ratio: 16 / 9;
-  width: 100%;
-  border-radius: 0.75rem;
-  overflow: hidden;
-  border: 1px solid var(--sl-color-gray-5);
-  background: #000;
+.site-frame {
+  max-width: 78rem;
+  margin-inline: auto;
+  padding: clamp(1.5rem, 3.6vw, 3rem) var(--pad) 3.5rem;
 }
-
-.pochi-demo__frame iframe {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border: 0;
+.site-content {
+  min-width: 0;
 }
-
-.pochi-demo__controls {
+.section-label {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-top: 0.75rem;
+  align-items: center;
+  gap: 0.65em;
+  color: var(--orange);
+  font-size: 0.9rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
 }
-
-.pochi-demo__controls a {
-  padding: 0.4rem 0.9rem;
-  border: 1px solid var(--sl-color-gray-4);
-  border-radius: 999px;
-  color: var(--sl-color-white);
+.section-label a {
+  color: inherit;
   text-decoration: none;
-  font-size: var(--sl-text-sm);
+  flex: none;
+}
+.section-label a:hover {
+  text-decoration: underline;
+}
+.content-panel {
+  padding: 0;
+}
+.content-panel + .content-panel {
+  border: none;
+}
+h1#_top {
+  font-weight: 800;
+  line-height: 1.4;
+  margin: 0.3em 0;
+  letter-spacing: -0.025em;
+}
+.site-frame:not(.with-guide) h1 {
+  font-size: clamp(1.7rem, 4vw, 2.75rem);
+}
+.sl-markdown-content {
+  font-size: clamp(0.96rem, 1.55vw, 1.0625rem);
+  overflow-wrap: anywhere;
+}
+.sl-markdown-content :not(pre) > code {
+  color: var(--orange);
+  border-radius: 0.3em;
+}
+.sl-markdown-content a {
+  text-underline-offset: 0.18em;
+}
+.sl-markdown-content .starlight-aside--note {
+  background: var(--tint);
+  border: none;
+  border-radius: 0.85rem;
+  font-size: 0.9em;
+}
+.starlight-aside--note .starlight-aside__title {
+  color: var(--orange);
+}
+.guide-sidebar {
+  color: var(--ink);
+  font-size: 0.93rem;
+  line-height: 1.55;
+  min-width: 0;
+}
+.guide-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+.guide-meta strong {
+  font-size: 1.1rem;
+}
+.guide-meta a {
+  color: var(--sub);
+  font-size: 0.875rem;
+  text-decoration: none;
+}
+.guide-sidebar a:hover {
+  color: var(--orange);
+}
+.guide-sidebar button[data-open-modal] {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  min-height: 44px;
+  border-radius: 0.65rem;
+  color: var(--sub);
+}
+.guide-menu {
+  margin-block: 0.95rem;
+}
+.guide-menu ul.top-level > li + li {
+  margin-top: 0.15em;
+}
+.guide-menu a.large {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  color: var(--ink);
+  border-radius: 0.55rem;
+  font-size: inherit;
+  line-height: 1.55;
+  font-weight: 500;
+  padding: 0.65em 0.8em;
+  min-height: 44px;
+}
+.guide-menu a.large:hover {
+  background: var(--panel);
+  color: var(--orange);
+}
+.guide-menu a.large[aria-current] {
+  background: var(--tint);
+  color: var(--orange);
+  font-weight: 700;
+}
+.guide-menu a[aria-current]::before {
+  content: "";
+  width: 0.44em;
+  height: 0.44em;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+.guide-sidebar summary {
+  cursor: pointer;
+  font-weight: 650;
+  padding: 0.75rem 0.5rem;
+  min-height: 44px;
+}
+.page-menu {
+  margin-bottom: 1rem;
+  border-block: 1px solid var(--line);
+}
+.page-menu h2 {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.page-menu a {
+  text-decoration: none;
+  color: var(--sub);
+  font-size: 0.9rem;
+}
+.page-menu a[aria-current] {
+  font-weight: 700;
+  color: var(--orange);
+}
+@media (min-width: 50rem) {
+  .with-guide {
+    display: grid;
+    grid-template-columns: clamp(13.5rem, 23vw, 17rem) minmax(0, 1fr);
+    gap: min(4.4vw, 3.75rem);
+    align-items: start;
+  }
+  .guide-sidebar {
+    position: sticky;
+    top: 1rem;
+    max-height: calc(100dvh - 2rem);
+    overflow: auto;
+    padding-right: 0.5rem;
+    scrollbar-width: thin;
+  }
+  .guide-menu > summary {
+    display: none;
+  }
+}
+@media (max-width: 49.999rem) {
+  .with-guide {
+    padding-top: 1rem;
+  }
+  .guide-sidebar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 44px;
+    align-items: start;
+    gap: 0.5rem;
+    margin-bottom: 1.2rem;
+  }
+  .guide-meta {
+    display: none;
+  }
+  .guide-menu .mobile-preferences {
+    padding-inline-end: 0.5rem;
+  }
+  .guide-sidebar site-search {
+    display: block;
+    grid-column: 2;
+    grid-row: 1;
+    z-index: 1;
+  }
+  .guide-sidebar button[data-open-modal] {
+    width: 44px;
+    justify-content: center;
+  }
+  .guide-menu {
+    grid-column: 1/-1;
+    grid-row: 1;
+    margin: 0;
+  }
+  .guide-menu > summary {
+    border: 1px solid var(--line);
+    border-radius: 0.65rem;
+    background: var(--panel);
+    margin-right: 3.25rem;
+    padding: 0.6rem 0.85rem;
+  }
+  .page-menu {
+    grid-column: 1/-1;
+    margin: 0;
+    border-top: none;
+  }
+  .page-menu a {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+  }
 }
 
-.pochi-demo__controls a:hover {
-  border-color: var(--sl-color-accent);
+.pochi-tip {
+  display: grid;
+  grid-template-columns: 4rem 1fr;
+  align-items: center;
+  background: var(--tint);
+  border-radius: 0.8rem;
+  gap: 1rem;
+  padding: 0.65rem 1.2rem;
+  margin-block: 1.4rem;
+  font-size: 0.95em;
 }
-
-.pochi-demo__controls a[aria-current="true"] {
-  background: var(--sl-color-accent);
-  border-color: var(--sl-color-accent);
-  color: var(--sl-color-black);
+.pochi-tip p {
+  margin: 0;
+}
+.setup-steps {
+  counter-reset: step;
+  margin-top: 1rem;
+}
+.setup-steps a {
+  color: var(--orange);
+  text-underline-offset: 0.18em;
+}
+.setup-steps details {
+  counter-increment: step;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  padding: 0;
+}
+.setup-steps summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 0.85em;
+  cursor: pointer;
+  min-height: 44px;
+  font-weight: 700;
+  padding: 0.85em 0;
+  color: var(--ink);
+}
+.setup-steps summary::-webkit-details-marker {
+  display: none;
+}
+.setup-steps summary::before {
+  content: counter(step);
+  display: grid;
+  place-items: center;
+  flex: none;
+  font-size: 0.9em;
+  width: 2.1em;
+  height: 2.1em;
+  border-radius: 50%;
+  color: var(--orange);
+  background: var(--tint);
+}
+.setup-steps [open] summary::before {
+  background: var(--orange);
+  color: var(--paper);
+}
+.setup-steps summary::after {
+  content: "";
+  border: solid var(--sub);
+  border-width: 0 2px 2px 0;
+  width: 8px;
+  height: 8px;
+  margin: 0 0.5em 0 auto;
+  flex: none;
+  transform: rotate(45deg);
+}
+.setup-steps [open] summary::after {
+  transform: rotate(225deg);
+}
+.setup-steps details p {
+  margin: 0 0 1em 2.75em;
+}
+@media (max-width: 38rem) {
+  .setup-steps details p {
+    margin-left: 0;
+  }
+  .pochi-tip {
+    grid-template-columns: 3.25rem 1fr;
+    gap: 0.65rem;
+    padding: 0.8rem;
+  }
 }

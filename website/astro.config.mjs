@@ -14,11 +14,14 @@ export default defineConfig({
       locales: { root: { label: "日本語", lang: "ja" } },
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/shinyaoguri/pochi" }],
       customCss: ["./src/styles/site.css"],
+      components: {
+        Header: "./src/components/SiteHeader.astro",
+        PageFrame: "./src/components/GuideFrame.astro",
+        TwoColumnContent: "./src/components/SiteContent.astro",
+      },
       sidebar: [
-        { label: "概要", link: "/" },
-        { label: "デモ", slug: "demo" },
         { label: "はじめる", slug: "start" },
-        { label: "ガイド", items: [{ autogenerate: { directory: "guide" } }] },
+        { autogenerate: { directory: "guide" } },
       ],
       pagination: false,
     }),

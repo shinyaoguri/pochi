@@ -9,7 +9,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkDemo, checkLinks, checkRelease } from "./lib/check.mjs";
+import { checkDemo, checkLinks, checkNavigation, checkRelease } from "./lib/check.mjs";
 import { REPO } from "./lib/guide.mjs";
 
 const BASE = "/pochi/"; // astro.config.mjs の base
@@ -31,7 +31,7 @@ const walk = (dir) => {
 };
 walk(dist);
 
-const errors = [...checkLinks({ pages, files, base: BASE }), ...checkDemo(pages.get("renderer/index.html"))];
+const errors = [...checkLinks({ pages, files, base: BASE }), ...checkNavigation(pages, BASE), ...checkDemo(pages.get("renderer/index.html"))];
 
 if (process.env.CHECK_OFFLINE === "1") {
   console.warn("CHECK_OFFLINE=1: 公開中の最新版との照合を飛ばします");
