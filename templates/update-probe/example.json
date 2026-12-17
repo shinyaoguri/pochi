@@ -1,0 +1,70 @@
+{
+  "machine": "m1",
+  "runner": "r1",
+  "before": {
+    "openedAt": 1000,
+    "deadline": 1300,
+    "observedAt": 1120,
+    "expected": "0.4.0",
+    "machine": "m1",
+    "ready": true,
+    "sync": {
+      "status": "ok",
+      "checkedAt": 1110
+    },
+    "mark": {
+      "id": "11",
+      "attempt": 1,
+      "runner": "r1",
+      "version": "0.4.0",
+      "hooks": "both",
+      "result": "marked",
+      "startedAt": 1020,
+      "finishedAt": 1030
+    },
+    "check": {
+      "id": "12",
+      "attempt": 1,
+      "runner": "r1",
+      "version": "0.4.0",
+      "hooks": "both",
+      "markId": "11",
+      "result": "clean",
+      "startedAt": 1050,
+      "finishedAt": 1060
+    }
+  },
+  "after": {
+    "openedAt": 2000,
+    "deadline": 2300,
+    "observedAt": 2120,
+    "expected": "0.5.0",
+    "machine": "m1",
+    "ready": true,
+    "sync": {
+      "status": "ok",
+      "checkedAt": 2110
+    },
+    "mark": {
+      "id": "13",
+      "attempt": 1,
+      "runner": "r1",
+      "version": "0.5.0",
+      "hooks": "both",
+      "result": "marked",
+      "startedAt": 2020,
+      "finishedAt": 2030
+    },
+    "check": {
+      "id": "14",
+      "attempt": 1,
+      "runner": "r1",
+      "version": "0.5.0",
+      "hooks": "both",
+      "markId": "13",
+      "result": "clean",
+      "startedAt": 2050,
+      "finishedAt": 2060
+    }
+  }
+}

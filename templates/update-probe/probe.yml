@@ -1,0 +1,46 @@
+name: pochi update probe
+on:
+  workflow_dispatch:
+    inputs:
+      mark_run:
+        description: 1 回目は空、2 回目は印を作った run の ID
+        required: false
+        type: string
+
+permissions: {}
+concurrency:
+  group: pochi-update-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    if: >-
+      github.event.repository.private &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      vars.POCHI_PROBE_LABEL != '' && vars.POCHI_PROBE_RUNNER != ''
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.POCHI_PROBE_LABEL }}"]
+    # 空のディレクトリを 1 つ作るか調べるだけ。キューの待ち時間は管理側で別に測る。
+    timeout-minutes: 2
+    steps:
+      - name: 検査用の印を置く・片付けを確かめる
+        shell: bash
+        env:
+          EXPECT_RUNNER: ${{ vars.POCHI_PROBE_RUNNER }}
+          MARK_RUN: ${{ inputs.mark_run }}
+        run: |
+          set -eu
+          [[ -n "$EXPECT_RUNNER" && "$RUNNER_NAME" == "$EXPECT_RUNNER" ]] || exit 2
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ]] || exit 2
+          [[ -d "$HOME" && -r "$HOME" && -x "$HOME" ]] || exit 2
+          if [[ -z "$MARK_RUN" ]]; then
+            /bin/mkdir -m 700 "$HOME/.pochi-probe-$GITHUB_RUN_ID" 2>/dev/null || exit 2
+            echo marked
+          else
+            [[ "$MARK_RUN" =~ ^[1-9][0-9]*$ && "$MARK_RUN" != "$GITHUB_RUN_ID" ]] || exit 2
+            mark="$HOME/.pochi-probe-$MARK_RUN"
+            if [[ -e "$mark" || -L "$mark" ]]; then
+              echo residue
+              exit 1
+            fi
+            echo clean
+          fi

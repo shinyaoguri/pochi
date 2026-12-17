@@ -51,6 +51,7 @@ CGO_ENABLED=0 go vet ./...
 shellcheck scripts/*.sh internal/jobhook/*.sh
 actionlint
 actionlint templates/config/.github/workflows/*.yml
+actionlint templates/update-probe/probe.yml
 node scripts/check-action-pins.mjs --remote
 PR_TITLE="feat: 例" ./scripts/check-pr-title.sh
 node --test 'renderer/test/*.test.js'
@@ -179,6 +180,7 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `internal/configrepo/` — `pochi init` が管理者本人の gh の認証で、設定リポジトリを作り・`pochi.yaml` を書き・App のインストール先に足す部分
   ([0038](docs/decisions/0038-init-prepares-config-repo-with-admin-gh.md))。エージェントからは使わない。トークンの取得 (`SUDO_USER` として `gh auth token`) は `cmd/pochi/init_admin.go`、
   init の 2 の段への組み込みは `cmd/pochi/init_configrepo.go`。template の仮の値 (`id: my-mac`・`app_id: 1`) を変えたら、`templateMachineID`・`templateAppID` も直す
+- [`templates/update-probe/`](templates/update-probe/README.md) — 先行機の更新前後にジョブの受付・片付けと hook を確かめる手動検査の雛形と、管理側の判定処理 (#330)。実機の指定や配信は行わない。
 - `templates/config/` — 設定リポジトリの雛形 (template リポジトリ `pochi-config-template` の中身の正本)。
   中のワークフローはこのリポジトリの CI としては動かない。`go test` が、雛形が `pochi validate` を通ることを確かめる
 - `internal/ghapp/` — GitHub App を manifest フローで作る (`pochi app create`。[0016](docs/decisions/0016-app-manifest-flow.md))。秘密鍵は `KeySaver` に渡すだけで、保管は持たない

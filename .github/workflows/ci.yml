@@ -39,6 +39,7 @@ jobs:
           "$RUNNER_TEMP/actionlint/actionlint" -color
           # 設定リポジトリの雛形のワークフロー (.github/workflows の外なので、パスを指定する)
           "$RUNNER_TEMP/actionlint/actionlint" -color templates/config/.github/workflows/*.yml
+          "$RUNNER_TEMP/actionlint/actionlint" -color templates/update-probe/probe.yml
       - name: Action の固定と、版のタグとの一致 (docs/decisions/0054)
         run: node scripts/check-action-pins.mjs --remote
       - name: シェルスクリプトの静的検査 (shellcheck)
