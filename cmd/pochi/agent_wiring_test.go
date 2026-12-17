@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -383,6 +384,21 @@ func (g *fakeAgentGitHub) unregister(name string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.runners = slices.DeleteFunc(g.runners, func(r map[string]any) bool { return r["name"] == name })
+}
+
+// setBusy は、一覧に載っている name のランナーの busy を変える。本物の GitHub も、ジョブを割り当てている間は busy にする。
+func (g *fakeAgentGitHub) setBusy(t *testing.T, name string, busy bool) {
+	t.Helper()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	i := slices.IndexFunc(g.runners, func(r map[string]any) bool { return r["name"] == name })
+	if i < 0 {
+		t.Fatalf("一覧に %s が無い", name)
+	}
+	// 読み手 (一覧の口) が前の値を持っていてもよいように、写してから変える
+	r := maps.Clone(g.runners[i])
+	r["busy"] = busy
+	g.runners[i] = r
 }
 
 // fakeMachineRunners は reconcile.Runners の代わり。メモリの中にランナーを持ち、呼ばれた操作を覚える。
@@ -883,7 +899,10 @@ func TestAgentWiredCompletesJobsFromAPI(t *testing.T) {
 	f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
 	a := f.start()
 	s := a.events()
-	s.until("同期して構成が揃う", synced(commitSHA("a"), 1))
+	// 登録したランナーは GitHub の一覧に載る。一覧を読む時機は通信の速さで変わるので、空きを確かめるまで待ってから始める (#307)
+	s.until("同期して構成が揃い、一覧で空きを確かめる", func(snap protocol.Snapshot) bool {
+		return synced(commitSHA("a"), 1)(snap) && snap.Runners[0].Status == protocol.RunnerIdle
+	})
 
 	const jobURL = "https://github.example/mylab/paper/actions/runs/1/job/11"
 	started := f.clock.Now()
@@ -892,6 +911,7 @@ func TestAgentWiredCompletesJobsFromAPI(t *testing.T) {
 		"started_at": started.UTC().Format(time.RFC3339), "completed_at": nil, "runner_name": "mac-mini-1-1",
 	}
 	f.gh.set(func() { f.gh.jobs["mylab/paper/1/1"] = []map[string]any{job} })
+	f.gh.setBusy(t, "mac-mini-1-1", true)
 	a.appendHook("mac-mini-1-1", hookLine("started", "mac-mini-1-1", 1, started))
 
 	running := s.until("ジョブ名が載る", func(snap protocol.Snapshot) bool {
@@ -909,6 +929,7 @@ func TestAgentWiredCompletesJobsFromAPI(t *testing.T) {
 	}
 	done["status"], done["conclusion"], done["completed_at"] = "completed", "success", completed.UTC().Format(time.RFC3339)
 	f.gh.set(func() { f.gh.jobs["mylab/paper/1/1"] = []map[string]any{done} })
+	f.gh.setBusy(t, "mac-mini-1-1", false)
 	a.appendHook("mac-mini-1-1", hookLine("completed", "mac-mini-1-1", 1, completed))
 
 	success := s.until("結果が載る", func(snap protocol.Snapshot) bool {
@@ -920,8 +941,8 @@ func TestAgentWiredCompletesJobsFromAPI(t *testing.T) {
 	if success.State != protocol.Success {
 		t.Errorf("結果が分かった直後は success のはず: %q", success.State)
 	}
-	// 終わったので busy ではない。一覧には載っていないので、接続は確かめていない
-	if success.Runners[0].Status != protocol.RunnerUnknown {
+	// 終わったので busy ではない。一覧で空きを確かめてある
+	if success.Runners[0].Status != protocol.RunnerIdle {
 		t.Errorf("runners = %+v", success.Runners)
 	}
 	a.stopped()
