@@ -120,6 +120,8 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `internal/state/` — 入力 (hook・補完・ランナーの online/busy・負荷・同期・検査の警告) から snapshot を組み立てる状態モデル。
   マシン全体の `state` の決め方と、時間で決まる部分 (一瞬の状態・結果を待つ長さ) を持つ。HTTP も GitHub も知らない
 - `internal/server/` — `/v1/state`・`/v1/events` (SSE)・`/v1/display/...` の配信。`Host` と `Origin` の検査、`display/` の境界を持つ。
+  仲間の状態の SSE (`/v1/peers/events`) と `display/` の中継は、この Mac の中の待ち受け (表示アプリが読む) にもあり、そちらでは仲間の snapshot を要約する
+  (`summarizePeer`。許す項目を並べる形。項目を足すときは [0065](docs/decisions/0065-display-app-peers.md) の表と漏れてはいけない語のテストを一緒に直す)。
   `/v1/agent/activity` は、`pochi setup` がランナーを入れ直す前に読む、設定の同期と同じ判定 (`Options.Activity`。#248)。この Mac の中の待ち受けだけで答える。
   別の端末に見せるための待ち受けは、`LANOptions` を渡した別の `Server` (`lan.go`。[0033](docs/decisions/0033-lan-view.md)): トークンと Cookie・renderer の静的ファイル・
   トークンを渡すページ (`login/`)・仲間の名簿 (`/v1/peers`。`LANOptions.Peers`)・一覧のページの SSE (`/v1/peers/events`) と仲間の `display/` の中継 (`/peers/<ID>/v1/display/`) (`peers.go`)。仲間からの SSE (名乗り付き) はブラウザとは別の枠で数える。認証の無い `--listen` の側には、この Mac の外から届く道を作らない

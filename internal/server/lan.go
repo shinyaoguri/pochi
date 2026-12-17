@@ -80,8 +80,6 @@ type LANOptions struct {
 	Renderer fs.FS
 	// Now は時計。nil なら time.Now。
 	Now func() time.Time
-	// Peers は仲間の名簿 (docs/decisions/0064)。nil なら名簿を配らず (/v1/peers は 404)、仲間の名乗りを知らせない。
-	Peers Peers
 }
 
 // lan は、別の端末から見せるための待ち受けが持つもの。
@@ -236,15 +234,8 @@ func (s *Server) serveLAN(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Security-Policy", rendererCSP)
 	// 開いたままの SSE は、トークンを作り直したら切る。期限は、つなぐときにだけ見る
 	alive := func() bool { return signed(cookie, l.Token()) }
-	switch {
-	case r.URL.Path == protocol.PeersPath:
-		l.servePeers(w, r, s)
-		return
-	case r.URL.Path == protocol.PeerEventsPath:
-		s.servePeerEvents(w, r, alive)
-		return
-	case strings.HasPrefix(r.URL.Path, protocol.PeerDisplayPrefix):
-		s.servePeerDisplay(w, r, strings.TrimPrefix(r.URL.Path, protocol.PeerDisplayPrefix))
+	if r.URL.Path == protocol.PeersPath {
+		s.servePeers(w, r)
 		return
 	}
 	if s.serveProtocol(w, r, alive) {

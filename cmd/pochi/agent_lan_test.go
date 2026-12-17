@@ -258,3 +258,55 @@ func TestLocalNamesAreCached(t *testing.T) {
 		}
 	}
 }
+
+// 別の端末向けの待ち受けは、この Mac の中の待ち受けより先に開く (仲間の名簿を渡すため。docs/decisions/0065)。
+// そのあとで起動をやめるときは、開いた待ち受けも閉じる。
+func TestAgentClosesLANWhenLocalFails(t *testing.T) {
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	for _, tc := range []struct {
+		name string
+		args []string
+		code int
+	}{
+		{"この Mac の中のポートがふさがっている", []string{"--listen", busy.Addr().String()}, exitError},
+		{"誤ったオリジン", []string{"--listen", "127.0.0.1:0", "--allow-origin", "*"}, exitUsage},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newWiredFixture(t)
+			f.machine.LANPort = 27700
+			if err := machine.Save(f.layout.MachineFile, f.machine); err != nil {
+				t.Fatal(err)
+			}
+			if err := lantoken.Save(lanTokenPath(f.layout), lantoken.New()); err != nil {
+				t.Fatal(err)
+			}
+			var lanAddr string
+			f.listenLAN = func(string) (net.Listener, error) {
+				ln, err := net.Listen("tcp", "127.0.0.1:0")
+				if err == nil {
+					lanAddr = ln.Addr().String()
+				}
+				return ln, err
+			}
+			stderr := &lockedBuffer{}
+			args := append([]string{"--hook-inbox", filepath.Join(f.layout.DataDir, "hooks", "inbox")}, tc.args...)
+			if code := agentMain(context.Background(), f.deps(), args, io.Discard, stderr); code != tc.code {
+				t.Fatalf("終了コード = %d、want %d\n%s", code, tc.code, stderr.String())
+			}
+			if lanAddr == "" {
+				t.Fatalf("別の端末向けの待ち受けを開かなかった\n%s", stderr.String())
+			}
+			if conn, err := net.Dial("tcp", lanAddr); err == nil {
+				conn.Close()
+				t.Errorf("別の端末向けの待ち受け %s が開いたまま", lanAddr)
+			}
+			if strings.Contains(stderr.String(), "受け付けます") {
+				t.Errorf("始めなかった閲覧を受け付けると記録した:\n%s", stderr.String())
+			}
+		})
+	}
+}

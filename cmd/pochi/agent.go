@@ -267,22 +267,9 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 	options.Stats = stats.handler()
 	options.AllowedOrigins = append([]string{displayAppOrigin}, origins...)
 	options.AllowedHosts = hosts
-	srv, err := server.New(options)
-	if err != nil {
-		fmt.Fprintf(stderr, "pochi agent: %v\n", err)
-		return exitUsage
-	}
-	if err := jobhook.EnsureInbox(*inbox, inboxGroup(deps.layout, *inbox)); err != nil {
-		fmt.Fprintf(stderr, "pochi agent: %v\n", err)
-		return exitError
-	}
-	ln, err := net.ListenTCP("tcp", listenAddr)
-	if err != nil {
-		fmt.Fprintf(stderr, "pochi agent: %s で待ち受けられません: %v\n", *listen, err)
-		return exitError
-	}
 
-	// 別の端末から見せるための待ち受け。トークンが無ければ、決して開かない
+	// 別の端末から見せるための待ち受け。トークンが無ければ、決して開かない。
+	// 仲間の名簿はここで作り、この Mac の中の待ち受け (表示アプリが読む) にも渡すので、先に開く (docs/decisions/0065)
 	lanAddress, tokenFile, peersFile := *lanListen, *lanTokenFile, *lanPeersFile
 	if lanAddress == "" && lanPort != 0 {
 		// アドレスを選ばずに待ち受ける (DHCP で変わる)。何が書かれていても、誰に見せるかはトークンで決まる
@@ -293,9 +280,10 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 		lan, err = openLAN(deps, lanAddress, tokenFile, peersFile, selfID, lanOptions, logger)
 		switch {
 		case err == nil:
-			logger.Printf("別の端末からの閲覧を %s で受け付けます (リンクは sudo pochi lan link)", lan.ln.Addr())
+			if lan.peers != nil {
+				options.Peers = lan.peers
+			}
 		case *lanListen != "":
-			ln.Close()
 			fmt.Fprintf(stderr, "pochi agent: 別の端末からの閲覧を始められません: %v\n", err)
 			return exitError
 		default:
@@ -303,6 +291,32 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 			// 公開だけをやめて動き続ける (docs/decisions/0033)
 			logger.Printf("別の端末からの閲覧を始められません。この Mac の中にだけ配ります (sudo pochi lan on をやり直してください): %v", err)
 		}
+	}
+	// ここから先で止まるときは、開いた別の端末向けの待ち受けも閉じる
+	closeLAN := func() {
+		if lan != nil {
+			lan.close()
+		}
+	}
+	srv, err := server.New(options)
+	if err != nil {
+		closeLAN()
+		fmt.Fprintf(stderr, "pochi agent: %v\n", err)
+		return exitUsage
+	}
+	if err := jobhook.EnsureInbox(*inbox, inboxGroup(deps.layout, *inbox)); err != nil {
+		closeLAN()
+		fmt.Fprintf(stderr, "pochi agent: %v\n", err)
+		return exitError
+	}
+	ln, err := net.ListenTCP("tcp", listenAddr)
+	if err != nil {
+		closeLAN()
+		fmt.Fprintf(stderr, "pochi agent: %s で待ち受けられません: %v\n", *listen, err)
+		return exitError
+	}
+	if lan != nil {
+		logger.Printf("別の端末からの閲覧を %s で受け付けます (リンクは sudo pochi lan link)", lan.ln.Addr())
 	}
 	fmt.Fprintf(stdout, "pochi agent: http://%s で待ち受けています\n", ln.Addr())
 

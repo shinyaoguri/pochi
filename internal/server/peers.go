@@ -15,7 +15,10 @@ import (
 	"github.com/shinyaoguri/pochi/internal/protocol"
 )
 
-// 仲間 (閲覧のトークンを共有する、同じネットワークの pochi。docs/decisions/0064)。別の端末向けの待ち受けだけが答える。
+// 仲間 (閲覧のトークンを共有する、同じネットワークの pochi。docs/decisions/0064)。
+//
+// 名簿 (/v1/peers) と名乗りは、別の端末向けの待ち受けだけが扱う。仲間の状態の SSE (/v1/peers/events) と display/ の中継は、
+// この Mac の中の待ち受け (表示アプリが読む) にもあり、そちらでは仲間の snapshot を要約して出す (summarizePeer。docs/decisions/0065)。
 
 // MaxPeerEventClients は、仲間を名乗る SSE の接続の数の上限。ブラウザ向けの上限 (DefaultMaxEventClients) とは別に数え、
 // ブラウザの接続が仲間に押し出されないようにする。仲間は 15 台までなので、つなぎ直しの重なりに 1 本を足してある。
@@ -67,7 +70,7 @@ func (s *Server) eventPool(r *http.Request) *eventPool {
 
 // announce は、仲間を名乗る接続を名簿へ知らせる。名乗りの形が正しくなければ知らせない (確かめは名簿の側)。
 func (s *Server) announce(r *http.Request) {
-	if s.lan == nil || s.lan.Peers == nil {
+	if s.lan == nil || s.peers == nil {
 		return
 	}
 	id := r.Header.Get(protocol.PeerIDHeader)
@@ -79,16 +82,16 @@ func (s *Server) announce(r *http.Request) {
 	if err != nil {
 		return
 	}
-	s.lan.Peers.Announce(id, netip.AddrPortFrom(remote.Addr(), uint16(port)))
+	s.peers.Announce(id, netip.AddrPortFrom(remote.Addr(), uint16(port)))
 }
 
-// servePeers は名簿を返す。名簿を持たない (Peers が無い) ときは 404。
-func (l *lan) servePeers(w http.ResponseWriter, r *http.Request, s *Server) {
-	if l.Peers == nil {
+// servePeers は名簿を返す。別の端末向けの待ち受けだけが呼ぶ。名簿を持たない (Peers が無い) ときは 404。
+func (s *Server) servePeers(w http.ResponseWriter, r *http.Request) {
+	if s.peers == nil {
 		http.NotFound(w, r)
 		return
 	}
-	list := protocol.PeerList{Peers: l.Peers.List()}
+	list := protocol.PeerList{Peers: s.peers.List()}
 	if list.Peers == nil {
 		list.Peers = []protocol.PeerEntry{}
 	}
@@ -112,7 +115,7 @@ func (l *lan) servePeers(w http.ResponseWriter, r *http.Request, s *Server) {
 // servePeerEvents は、一覧のページ (renderer/peers.html) に、この Mac と仲間の全員の状態を 1 本の SSE で送る。
 //
 // 最初に並べるマシンの一覧 (protocol.EventPeers) と 1 台ずつの状態 (protocol.EventPeer) を送り、以降は変わったものだけを送る。
-// ブラウザが読むものなので、ブラウザの枠で数える。名簿を持たない (Peers が無い) ときは、この Mac だけを送る。
+// ブラウザ (と表示アプリ) が読むものなので、ブラウザの枠で数える。名簿を持たない (Peers が無い) ときは、この Mac だけを送る。
 func (s *Server) servePeerEvents(w http.ResponseWriter, r *http.Request, alive func() bool) {
 	if !s.events.acquire() {
 		http.Error(w, "too many event streams", http.StatusServiceUnavailable)
@@ -131,7 +134,7 @@ func (s *Server) servePeerEvents(w http.ResponseWriter, r *http.Request, alive f
 	changed, cancel := s.source.Subscribe()
 	defer cancel()
 	var peersChanged <-chan struct{}
-	if peers := s.lan.Peers; peers != nil {
+	if peers := s.peers; peers != nil {
 		c, cancelPeers := peers.Subscribe()
 		defer cancelPeers()
 		peersChanged = c
@@ -203,6 +206,7 @@ func (s *Server) servePeerEvents(w http.ResponseWriter, r *http.Request, alive f
 }
 
 // peerStates は、この Mac と名簿の仲間の状態を、マシン ID の順に返す。
+// この Mac の中の待ち受けでは、仲間の snapshot を要約する (この Mac の snapshot は /v1/events で配っているものと同じ)。
 func (s *Server) peerStates() []protocol.PeerState {
 	self := s.source.Snapshot()
 	data, err := json.Marshal(self)
@@ -211,13 +215,16 @@ func (s *Server) peerStates() []protocol.PeerState {
 		data = nil
 	}
 	states := []protocol.PeerState{{ID: self.Machine.ID, Self: true, Connected: true, Snapshot: data}}
-	if s.lan.Peers != nil {
-		for _, st := range s.lan.Peers.States() {
+	if s.peers != nil {
+		for _, st := range s.peers.States() {
 			// 名簿は自分を載せないが、同じ ID を名乗る相手がいても、この Mac を 2 つ並べない
 			if st.ID == self.Machine.ID {
 				continue
 			}
 			st.Self = false
+			if s.lan == nil {
+				st.Snapshot = summarizePeer(st.Snapshot)
+			}
 			states = append(states, st)
 		}
 	}
@@ -230,7 +237,7 @@ func (s *Server) peerStates() []protocol.PeerState {
 // 一覧のページの中の renderer は、仲間の display/ をここから読む (同じオリジンなので、Cookie も CSP もこのサーバーのもの)。
 // 名簿に無い仲間・形の正しくないパスは 404、仲間が答えないときは 502。この Mac の serveDisplay と同じく、中身は解釈しない。
 func (s *Server) servePeerDisplay(w http.ResponseWriter, r *http.Request, rest string) {
-	peers := s.lan.Peers
+	peers := s.peers
 	id, name, ok := strings.Cut(rest, "/")
 	if ok {
 		name, ok = strings.CutPrefix(name, "v1/display/")
@@ -295,4 +302,36 @@ func (s *Server) servePeerDisplay(w http.ResponseWriter, r *http.Request, rest s
 	s.setWriteDeadline(w, displayWriteTimeout)
 	// 途中で切れるのは、見ている端末がページを閉じたときがほとんどなので記録しない (serveDisplay と同じ)
 	_, _ = io.Copy(w, io.LimitReader(resp.Body, resp.ContentLength))
+}
+
+// summarizePeer は、この Mac の中の待ち受け (認証が無く、この Mac にログインできる人とジョブも読める) に出す、仲間の snapshot の要約を返す
+// (docs/decisions/0065)。Go の型に読み込んでから、許す項目だけを写す。仲間が新しい版で項目を足しても、ここに足すまでは出ない。
+//
+// 残すのは、マシンの名前・全体の状態・ランナーの名前と状態・負荷・同期・ランナーの一覧を読んだ時刻。ジョブ (リポジトリ・ワークフロー・
+// 起こした人・ref・URL)・最近終わったジョブ・ランナーの登録先・検査の警告・エージェントの版は落とす。落とした形も snapshot として正しい
+// (job が null の busy と、空の recent)。読めない snapshot と、まだ読めていない仲間は nil (JSON では null)。
+func summarizePeer(raw json.RawMessage) json.RawMessage {
+	var full *struct {
+		protocol.Snapshot
+		// 全体の状態は、この版の知らない値も通す (新しい版の仲間を、読めない扱いにしない。renderer は知らない状態を idle として描く)。
+		// 浅いほうのフィールドが勝つので、protocol.MachineState の検査は通らない
+		State string `json:"state"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &full) != nil || full == nil {
+		return nil
+	}
+	sum := protocol.NewSnapshot()
+	sum.Machine = full.Machine
+	sum.State = protocol.MachineState(full.State)
+	for _, r := range full.Runners {
+		sum.Runners = append(sum.Runners, protocol.Runner{Name: r.Name, Status: r.Status})
+	}
+	sum.Host = full.Host
+	sum.Sync = full.Sync
+	sum.RunnerList = full.RunnerList
+	data, err := json.Marshal(sum)
+	if err != nil {
+		return nil
+	}
+	return data
 }

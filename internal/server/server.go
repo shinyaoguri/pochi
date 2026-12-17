@@ -3,6 +3,8 @@
 //   - GET /v1/state — 現在の snapshot
 //   - GET /v1/events — Server-Sent Events。接続直後と、変わるたびに snapshot
 //   - GET /v1/display/... — 設定リポジトリの display/ のファイル (中身は解釈しない)
+//   - GET /v1/peers/events — この Mac と仲間の状態を 1 本で送る SSE (一覧のページと表示アプリが読む。peers.go)
+//   - GET /peers/<マシン ID>/v1/display/... — 仲間の display/ の中継 (peers.go)
 //
 // 読み取り専用で、操作の入口は無い。誰に読ませるかは次の 3 つで絞る (docs/decisions/0023)。
 //
@@ -97,6 +99,9 @@ type Options struct {
 	// Stats は、期間 [from, to) のジョブと稼働の集計を返す (JSON にして返す。docs/decisions/0052)。
 	// `pochi stats` と標準 renderer が読む。リクエストのたびに呼ぶ。nil なら StatsPath は 404。LAN の待ち受けでは使わない。
 	Stats func(from, to time.Time) (any, error)
+	// Peers は仲間の名簿 (docs/decisions/0064)。nil なら、仲間の口 (/v1/peers/events・/peers/...) はこの Mac だけを見せる。
+	// この Mac の中の待ち受けでは、仲間の snapshot を要約して出す (docs/decisions/0065)。名簿 (/v1/peers) と名乗りは、別の端末向けの待ち受けだけ。
+	Peers Peers
 	// LAN を渡すと、別の端末から見せるための待ち受けになる。AllowedOrigins・AllowedHosts は使わない。
 	LAN *LANOptions
 
@@ -122,7 +127,8 @@ type Server struct {
 	writeTimeout time.Duration
 	newTicker    func(time.Duration) (<-chan time.Time, func())
 	logf         func(string, ...any)
-	lan          *lan // nil なら、この Mac の中だけに配る
+	peers        Peers // nil なら仲間を持たない
+	lan          *lan  // nil なら、この Mac の中だけに配る
 
 	// events は SSE の接続の枠 (仲間を名乗る接続は、別の端末向けの待ち受けでは lan.peerEvents で数える)。
 	events eventPool
@@ -144,6 +150,7 @@ func New(opts Options) (*Server, error) {
 		writeTimeout: opts.WriteTimeout,
 		newTicker:    opts.NewTicker,
 		logf:         opts.Logf,
+		peers:        opts.Peers,
 	}
 	s.events.limit = int64(opts.MaxEventClients)
 	for _, raw := range opts.AllowedOrigins {
@@ -330,8 +337,8 @@ func (s *Server) serveActivity(w http.ResponseWriter, r *http.Request) {
 	w.Write(append(data, '\n'))
 }
 
-// serveProtocol は状態プロトコルのパスに答える。そのどれでもなければ、何もせずに false を返す。
-// alive は serveEvents に渡す。
+// serveProtocol は状態プロトコルのパス (仲間の口を含む) に答える。そのどれでもなければ、何もせずに false を返す。
+// alive は SSE に渡す。
 func (s *Server) serveProtocol(w http.ResponseWriter, r *http.Request, alive func() bool) bool {
 	switch {
 	case r.URL.Path == statePath:
@@ -340,6 +347,10 @@ func (s *Server) serveProtocol(w http.ResponseWriter, r *http.Request, alive fun
 		s.serveEvents(w, r, alive)
 	case strings.HasPrefix(r.URL.Path, displayPrefix):
 		s.serveDisplay(w, r, strings.TrimPrefix(r.URL.Path, displayPrefix))
+	case r.URL.Path == protocol.PeerEventsPath:
+		s.servePeerEvents(w, r, alive)
+	case strings.HasPrefix(r.URL.Path, protocol.PeerDisplayPrefix):
+		s.servePeerDisplay(w, r, strings.TrimPrefix(r.URL.Path, protocol.PeerDisplayPrefix))
 	default:
 		return false
 	}

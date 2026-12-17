@@ -256,3 +256,119 @@ func TestOpenLANPeersNeedMachineID(t *testing.T) {
 		}
 	}
 }
+
+// streamedPeer は、/v1/peers/events で届いた 1 台分 (data の行そのものも持つ)。
+type streamedPeer struct {
+	raw   string
+	state protocol.PeerState
+}
+
+// waitStreamedPeer は、url の /v1/peers/events を header を付けて読み、id の仲間の状態が ok を満たすまで待つ。
+func waitStreamedPeer(t *testing.T, p *peerAgent, url string, header http.Header, id string, ok func(streamedPeer) bool) streamedPeer {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header = header
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("%s の GET %s = %d %v", p.id, url, resp.StatusCode, resp.Header)
+	}
+	br := bufio.NewReader(resp.Body)
+	event := ""
+	var last streamedPeer
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			t.Fatalf("%s の %s で %s が揃わない (最後 %s): %v\nログ:\n%s", p.id, url, id, last.raw, err, p.agent.stderr.String())
+		}
+		line = strings.TrimSuffix(line, "\n")
+		switch {
+		case strings.HasPrefix(line, "event: "):
+			event = strings.TrimPrefix(line, "event: ")
+		case strings.HasPrefix(line, "data: ") && event == protocol.EventPeer:
+			got := streamedPeer{raw: strings.TrimPrefix(line, "data: ")}
+			if err := json.Unmarshal([]byte(got.raw), &got.state); err != nil {
+				t.Fatal(err)
+			}
+			if got.state.ID != id {
+				continue
+			}
+			if last = got; ok(got) {
+				return got
+			}
+		}
+	}
+}
+
+// 表示アプリが読む、この Mac の中の待ち受けにも仲間が並ぶ。仲間の snapshot は要約し、ジョブの中身を出さない (docs/decisions/0065)。
+// 別の端末向けの一覧 (トークンあり) には今までどおり載る。仲間の display/ も中継し、名簿 (仲間の URL) は配らない。
+func TestAgentShowsPeersToDisplayApp(t *testing.T) {
+	token := lantoken.New()
+	a := startPeerAgent(t, "mac-mini-1", token)
+	b := startPeerAgent(t, "mac-mini-2", token, a)
+	waitRoster(t, a, "mac-mini-2 true")
+	waitRoster(t, b, "mac-mini-1 true")
+
+	b.agent.appendHook("mac-mini-2-1", hookLine("started", "mac-mini-2-1", 1, b.f.clock.Now()))
+	busy := func(st streamedPeer) bool {
+		var snap struct {
+			Runners []struct {
+				Status string `json:"status"`
+			} `json:"runners"`
+		}
+		return st.state.Connected && json.Unmarshal(st.state.Snapshot, &snap) == nil && len(snap.Runners) == 1 && snap.Runners[0].Status == "busy"
+	}
+	local := waitStreamedPeer(t, a, a.agent.url+protocol.PeerEventsPath, http.Header{"Origin": {displayAppOrigin}}, "mac-mini-2", busy)
+	for _, word := range []string{"mylab/paper", "alice", "feat/login", "latex", "org:"} {
+		if strings.Contains(local.raw, word) {
+			t.Errorf("この Mac の中の一覧に、仲間の %q が出ている: %s", word, local.raw)
+		}
+	}
+	if !strings.Contains(local.raw, `"job":null`) || !strings.Contains(local.raw, `"recent":[]`) || !strings.Contains(local.raw, `"agent":null`) {
+		t.Errorf("要約の形 = %s", local.raw)
+	}
+	lan := waitStreamedPeer(t, a, a.client.base+protocol.PeerEventsPath, http.Header{"Cookie": {a.client.cookie.String()}}, "mac-mini-2", busy)
+	if !strings.Contains(lan.raw, "mylab/paper") {
+		t.Errorf("別の端末向けの一覧に、仲間のジョブが出ない: %s", lan.raw)
+	}
+
+	// B の この Mac の中の待ち受けは、A の display/ を中継する。名簿 (仲間の URL) は配らない
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if resp, _ := a.client.do(http.MethodGet, "/v1/display/display.json", ""); resp.StatusCode == http.StatusOK {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("A が display/ を配らない\nログ:\n%s", a.agent.stderr.String())
+		}
+	}
+	req, err := http.NewRequest(http.MethodGet, b.agent.url+"/peers/mac-mini-1/v1/display/display.json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Origin", displayAppOrigin)
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || string(body) != wiredDisplayJSON || resp.Header.Get("Access-Control-Allow-Origin") != displayAppOrigin {
+		t.Errorf("B が この Mac の中で中継した A の display.json = %d %q %v", resp.StatusCode, body, resp.Header)
+	}
+	resp, err = http.Get(b.agent.url + protocol.PeersPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("この Mac の中の GET %s = %d", protocol.PeersPath, resp.StatusCode)
+	}
+}
