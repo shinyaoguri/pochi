@@ -1,0 +1,53 @@
+---
+import { BASE } from "../../lib/site";
+import atlas from "../../../../renderer/builtin/characters/shiba/shiba.json";
+const dir = BASE + "renderer/builtin/characters/shiba/";
+const work = atlas.meta.frameTags.find((tag) => tag.name === "work")!;
+---
+
+<div class="shiba" aria-hidden="true" style={`--frames: ${atlas.frames.length}; --first: ${work.from}`}>
+  <img class="dog" src={dir + "shiba.png"} alt="" />
+  <span>
+    <img src={dir + "sweat.png"} alt="" />
+  </span>
+</div>
+
+<style>
+  /* 同梱の横一列のスプライトシートから、選んだ動きの範囲だけを送る。 */
+  .shiba {
+    position: relative;
+    overflow: hidden;
+    image-rendering: pixelated;
+  }
+  img {
+    display: block;
+    max-width: none;
+    width: calc(100% * var(--frames));
+    transform: translateX(calc(-100% * var(--first) / var(--frames)));
+  }
+  span {
+    position: absolute;
+    display: none;
+    left: 58%;
+    top: 18%;
+    width: 16.67%;
+    overflow: hidden;
+    --frames: 4;
+    --first: 0;
+    --steps: 4;
+    --period: 500ms;
+  }
+  .shiba:global(.busy) span {
+    display: block;
+  }
+  @keyframes play {
+    to {
+      transform: translateX(calc(-100% * (var(--first) + var(--steps)) / var(--frames)));
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :global(body:not(.paused)) .shiba:global(.animated) img {
+      animation: play var(--period) steps(var(--steps)) infinite;
+    }
+  }
+</style>

@@ -1,0 +1,218 @@
+---
+import { BASE } from "../../lib/site";
+import Shiba from "./Shiba.astro";
+import atlas from "../../../../renderer/builtin/characters/shiba/shiba.json";
+
+const states = [
+  {
+    id: "idle",
+    tag: "wag",
+    name: "待機",
+    speech: "次は何を作るワン？",
+    note: "ジョブが届くまで、ぽちはひと休み。",
+    duration: 180,
+    icon: "M5 9h6l-6 7h6M11 3h6l-6 7h6",
+  },
+  {
+    id: "working",
+    tag: "work",
+    name: "実行中",
+    speech: "ビルド中だワン！",
+    note: "CPU の負荷が上がると、ぽちの動きも速くなります。",
+    duration: 145,
+    icon: "M5 3l11 7-11 7z",
+  },
+  {
+    id: "busy",
+    tag: "work",
+    name: "高負荷",
+    speech: "大忙しだワン！",
+    note: "メモリの使用率が高くなると、ぽちも汗だくに。",
+    duration: 75,
+    icon: "M12 2L3 12h6l-1 6 9-10h-6z",
+  },
+  {
+    id: "success",
+    tag: "happy",
+    name: "成功",
+    speech: "できたワン！",
+    note: "ジョブが成功すると、ぽちが跳びはねて喜びます。",
+    duration: 125,
+    icon: "M3 10l5 5 9-10",
+  },
+  {
+    id: "failure",
+    tag: "sad",
+    name: "失敗",
+    speech: "失敗しちゃったワン…",
+    note: "ぽちがしょんぼりしたら、ジョブのログを確認。",
+    duration: 460,
+    icon: "M4 4l12 12M4 16L16 4",
+  },
+].map((state) => {
+  const frames = atlas.meta.frameTags.find((t) => t.name === state.tag);
+  if (!frames) throw new Error("柴犬の動きがありません: " + state.tag);
+  return { ...state, from: frames.from, length: frames.to - frames.from + 1 };
+});
+const working = states.find((state) => state.id === "working")!;
+---
+
+<div class="hero">
+  <div class="hero-copy">
+    <div class="hero-label">
+      <svg width="19" height="19" viewBox="0 0 20 20" aria-hidden="true">
+        <path d="M4 7v5q0 4 4 4h3M7 4h4" fill="none" stroke="currentColor" stroke-width="1.6" />
+        <circle cx="4" cy="4" r="3" stroke="currentColor" fill="none" stroke-width="1.6" />
+        <rect x="11" y="1" width="8" height="6" rx="1" fill="currentColor" />
+        <rect x="11" y="13" width="8" height="6" rx="1" fill="currentColor" />
+      </svg>
+      Apple シリコン搭載 Mac 向け
+    </div>
+    <h1>
+      GitHub Actions を<br />
+      <em>手元の Mac</em> で。
+    </h1>
+    <p>
+      コードを変えるたびに、ビルドやテストを自動で。
+      <wbr />
+      pochi はチームの Mac を実行先に設定し、
+      <wbr />
+      ランナーの登録から後片付けまで引き受けます。
+    </p>
+  </div>
+  <div class="hero-art">
+    <button type="button" class="motion" hidden aria-label="アニメーションを一時停止" aria-pressed="false">
+      <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
+        <path d="M4 2h3v12H4zm5 0h3v12H9z" />
+        <path d="M4 2l10 6L4 14z" />
+      </svg>
+    </button>
+    <canvas aria-hidden="true" width="336" height="154"></canvas>
+    <div class="actor">
+      <Shiba />
+    </div>
+    <div class="hero-say" aria-hidden="true">
+      <b>{working.speech}</b>
+    </div>
+  </div>
+  <div class="actions">
+    <a class="primary" href={BASE + "start/"}>
+      Mac に導入する <span>→</span>
+    </a>
+    <a href={BASE + "start/#ジョブを流す人"}>
+      ジョブを流す <span>↗</span>
+    </a>
+  </div>
+  <div class="hero-interact">
+    <div class="hero-bar" hidden>
+      <span class="hero-demo">DEMO</span>
+      <div role="group" aria-label="ぽちの様子を切り替える" class="hero-options">
+        {states.map((state) => (
+          <button
+            type="button"
+            value={state.id}
+            aria-pressed={state === working}
+            data-speech={state.speech}
+            data-note={state.note}
+            data-frame={state.from}
+            data-length={state.length}
+            data-duration={state.duration}
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d={state.icon} />
+            </svg>
+            {state.name}
+          </button>
+        ))}
+      </div>
+    </div>
+    <p class="hero-note" aria-live="polite">
+      {working.note}
+    </p>
+  </div>
+</div>
+<script>
+  import { choices } from "../../lib/choices";
+  import { paintLandscape } from "../../lib/landscape";
+
+  const scene = document.querySelector<HTMLCanvasElement>(".hero-art canvas")!;
+  const dark = matchMedia("(prefers-color-scheme: dark)");
+  function paint() {
+    const mobile = getComputedStyle(scene).getPropertyValue("--phone").trim() === "1";
+    paintLandscape(scene, mobile, dark.matches);
+  }
+  new ResizeObserver(paint).observe(scene);
+  dark.addEventListener("change", paint);
+
+  const motion = document.querySelector<HTMLButtonElement>(".motion")!;
+  motion.hidden = false;
+  motion.addEventListener("click", () => {
+    const paused = document.body.classList.toggle("paused");
+    motion.setAttribute("aria-pressed", String(paused));
+  });
+
+  const speech = document.querySelector(".hero-say b")!;
+  const note = document.querySelector(".hero-note")!;
+  function showState(button: HTMLButtonElement) {
+    const { frame, length, duration, speech: line, note: description } = button.dataset;
+    speech.textContent = line!;
+    note.textContent = description!;
+    for (const dog of document.querySelectorAll<HTMLElement>(".shiba")) {
+      dog.style.setProperty("--first", frame!);
+      dog.style.setProperty("--steps", length!);
+      dog.style.setProperty("--period", Number(length) * Number(duration) + "ms");
+      dog.classList.add("animated");
+      dog.classList.toggle("busy", button.value === "busy");
+    }
+  }
+  showState(document.querySelector<HTMLButtonElement>(".hero-options button[aria-pressed=true]")!);
+  choices(document.querySelector<HTMLElement>(".hero-bar")!, showState);
+</script>
+<style>
+  .motion {
+    display: grid;
+    place-items: center;
+    position: absolute;
+    z-index: 1;
+    right: 1rem;
+    bottom: 1rem;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    border: 1px solid var(--line);
+    background: var(--panel);
+  }
+  .motion[aria-pressed="true"] path:first-child,
+  .motion[aria-pressed="false"] path:last-child {
+    display: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .motion {
+      display: none;
+    }
+  }
+
+  .actor {
+    width: 28.57%;
+    position: absolute;
+    left: 73.5%;
+    bottom: 13%;
+    transform: translateX(-50%);
+  }
+  .actor:before {
+    content: "";
+    position: absolute;
+    bottom: -1%;
+    left: 8%;
+    width: 83%;
+    height: 6%;
+    background: #20322133;
+    border-radius: 50%;
+  }
+  @container (max-width:740px) {
+    .actor {
+      left: 49%;
+      width: min(50cqw, 240px);
+    }
+  }
+</style>

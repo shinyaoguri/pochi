@@ -15,7 +15,7 @@ export default defineConfig({
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/shinyaoguri/pochi" }],
       customCss: ["./src/styles/site.css"],
       sidebar: [
-        { label: "概要", slug: "index" },
+        { label: "概要", link: "/" },
         { label: "デモ", slug: "demo" },
         { label: "はじめる", slug: "start" },
         { label: "ガイド", items: [{ autogenerate: { directory: "guide" } }] },

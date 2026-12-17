@@ -1,0 +1,311 @@
+---
+import Shiba from "./Shiba.astro";
+---
+
+<section class="start">
+  <div class="eyebrow">仕組み</div>
+  <h2>
+    GitHub で設定。Mac で実行。
+    <wbr />
+    ぽちが様子をお知らせ。
+  </h2>
+  <figure class="flow" aria-label="GitHub から Mac へ設定とジョブが届き、Mac の状態をぽちが表示する仕組み">
+    <div class="station">
+      <svg class="object" viewBox="0 0 174 126" aria-hidden="true">
+        <g stroke="var(--edge)" stroke-width="1.6" stroke-linejoin="round">
+          <rect x="13" y="19" width="143" height="90" rx="7" fill="var(--shade)" />
+          <rect x="17" y="15" width="143" height="90" rx="7" fill="var(--plate)" />
+          <path d="M17 33h143" fill="none" />
+          <g stroke="none" fill="var(--edge)">
+            <circle cx="27" cy="24" r="2" />
+            <circle cx="34" cy="24" r="2" />
+            <circle cx="41" cy="24" r="2" />
+          </g>
+          <path d="M36 48v38m0-15q18 0 18-13v-5" fill="none" stroke="var(--orange)" stroke-width="2.5" />
+          <g fill="var(--plate)" stroke="var(--orange)" stroke-width="2.4">
+            <circle cx="36" cy="48" r="4" />
+            <circle cx="36" cy="86" r="4" />
+            <circle cx="54" cy="52" r="4" />
+          </g>
+          <path d="M73 44h65l8 8v11H73z" fill="var(--wash)" />
+          <path d="M82 51h17m-17 5h34" stroke="var(--orange)" stroke-linecap="round" stroke-width="2" />
+          <path d="M87 83h47" fill="none" />
+          <g fill="var(--plate)">
+            <circle cx="82" cy="83" r="8" />
+            <circle cx="110" cy="83" r="8" />
+            <circle cx="138" cy="83" r="8" />
+          </g>
+          <path d="M79 83l2 2 4-5m22 3 2 2 4-5" stroke="var(--sea)" fill="none" stroke-width="2.2" />
+          <path d="M136 79v8l6-4Z" stroke="none" fill="var(--sea)" />
+        </g>
+      </svg>
+      <div class="station-copy">
+        <h3>GitHub</h3>
+        <span>設定リポジトリで構成を管理</span>
+        <span>Actions でジョブを割り当て</span>
+      </div>
+    </div>
+    <div class="pass" aria-label="GitHub から Mac へ">
+      <div>
+        設定
+        <svg aria-hidden="true">
+          <line x1="0" x2="99%" y1="6" y2="6" />
+          <path d="M2 1l6 5-6 5" />
+        </svg>
+      </div>
+      <div>
+        ジョブ
+        <svg aria-hidden="true">
+          <line x1="0" x2="99%" y1="6" y2="6" />
+          <path d="M2 1l6 5-6 5" />
+        </svg>
+      </div>
+    </div>
+    <div class="station">
+      <svg class="object" viewBox="0 0 174 126" aria-hidden="true">
+        <g stroke="var(--edge)" stroke-width="1.6" stroke-linejoin="round">
+          <rect x="35" y="95" width="104" height="11" rx="5" fill="var(--edge)" />
+          <path d="M16 64h142v26q0 11-12 11H28q-12 0-12-11z" fill="var(--shade)" />
+          <path d="M34 30q3-6 12-6h82q9 0 12 6l17 31q5 11-10 11H27q-15 0-10-11Z" fill="var(--plate)" />
+          <path d="M33 86h10m10 0h10" stroke-width="4.5" stroke-linecap="round" />
+          <circle cx="139" cy="86" r="3" fill="var(--sea)" stroke="none" />
+          <g
+            transform="translate(87 47) scale(1 .73) rotate(-8) translate(-10 -9)"
+            fill="var(--orange)"
+            stroke="none"
+          >
+            <path d="M5 0h4v5H5zm6 0h4v5h-4zM0 5h4v5H0zm16 0h4v5h-4zM7 7h6v2h2v2h2v5h-2v1h-3v-1H8v1H5v-1H3v-5h2V9h2z" />
+          </g>
+        </g>
+      </svg>
+      <div class="station-copy">
+        <h3>手元の Mac</h3>
+        <span>エージェントが設定を同期</span>
+        <span>ランナーがジョブを実行</span>
+      </div>
+    </div>
+    <div class="pass" aria-label="Mac から表示アプリへ">
+      <div>
+        実行状況
+        <svg aria-hidden="true">
+          <line x1="0" x2="99%" y1="6" y2="6" />
+          <path d="M2 1l6 5-6 5" />
+        </svg>
+      </div>
+      <div>
+        負荷
+        <svg aria-hidden="true">
+          <line x1="0" x2="99%" y1="6" y2="6" />
+          <path d="M2 1l6 5-6 5" />
+        </svg>
+      </div>
+    </div>
+    <div class="station">
+      <div class="object screen">
+        <svg viewBox="0 0 174 126" aria-hidden="true">
+          <g stroke="var(--edge)" stroke-width="1.6" stroke-linejoin="round">
+            <path d="M75 86h24l4 22 13 4v3H58v-3l13-4z" fill="var(--shade)" />
+            <rect x="13" y="11" width="148" height="87" rx="6" fill="var(--plate)" />
+            <rect x="19" y="17" width="136" height="75" rx="2" stroke="none" fill="var(--screen)" />
+            <path d="M19 80h136v12H19z" fill="var(--grass)" stroke="none" />
+            <path
+              d="M25 36h7v-4h5v-4h9v4h4v4h6v3H25zm95 10h6v-5h9v3h5v3h6v3h-26z"
+              fill="var(--cloud)"
+              stroke="none"
+            />
+            <path d="M112 71h6l4-7 4 12 4-10 5 5h9" fill="none" stroke="var(--sea)" stroke-width="2" />
+          </g>
+        </svg>
+        <div class="mini-dog">
+          <Shiba />
+        </div>
+      </div>
+      <div class="station-copy">
+        <h3>
+          ぽち<span>表示アプリ・任意</span>
+        </h3>
+        <span>同じ Mac で結果や負荷を表示</span>
+        <span>設定すれば別の端末でも閲覧</span>
+      </div>
+    </div>
+  </figure>
+  <p>
+    初回に <code>pochi setup</code> で GitHub Organization にランナーを登録します。Mac では、
+    <strong>pochi エージェント</strong> と <strong>GitHub 公式の actions/runner</strong> を macOS の launchd
+    が自動で起動します。表示アプリを閉じてもジョブは動き続けます。
+  </p>
+</section>
+
+<style>
+  .flow {
+    --edge: light-dark(#52463d, #d3ccc3);
+    --shade: light-dark(#d6d0c3, #444657);
+    --plate: light-dark(#fffef9, #333647);
+    --wash: light-dark(#fbe7cc, #42352a);
+    --sea: light-dark(#237973, #7bd6c5);
+    --screen: light-dark(#bde5ee, #364967);
+    --cloud: light-dark(#fffcf4, #7181a6);
+    --grass: light-dark(#acc570, #608766);
+    display: grid;
+    grid-template-columns: 1fr 12% 1fr 12% 1fr;
+    align-items: start;
+    text-align: center;
+    margin: 2.5cqw 0 2cqw;
+    padding: 2.3cqw 2cqw 3cqw;
+    background-color: var(--paper);
+    background-image: radial-gradient(
+      color-mix(in srgb, var(--edge) 12%, transparent) 0.8px,
+      transparent 1px
+    );
+    background-size: 17px 17px;
+    border: 1px solid var(--line);
+    border-radius: 15px;
+  }
+  .flow .object {
+    display: block;
+    width: 16cqw;
+    height: 11.59cqw;
+    margin: 0 auto;
+  }
+  .flow .screen {
+    position: relative;
+  }
+  .screen svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .mini-dog {
+    position: absolute;
+    width: 30%;
+    height: auto;
+    left: 33%;
+    bottom: 32%;
+    image-rendering: pixelated;
+  }
+  .station-copy {
+    font-size: clamp(12px, 1.32cqw, 16px);
+    line-height: 1.75;
+    color: var(--sub);
+    margin-top: 1.05cqw;
+  }
+  .station-copy > span {
+    display: block;
+    letter-spacing: -0.025em;
+  }
+  .station-copy h3 {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5em;
+    color: var(--ink);
+    font-size: clamp(16px, 1.94cqw, 23px);
+    margin: 0 0 0.34em;
+    font-weight: 720;
+  }
+  .station-copy h3 span {
+    color: var(--sub);
+    font-size: 0.64em;
+    font-weight: 550;
+  }
+  .pass {
+    height: 11.59cqw;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1.05cqw;
+    position: relative;
+  }
+  .pass > div {
+    color: var(--orange);
+    font-size: clamp(12px, 1.35cqw, 16px);
+    font-weight: 680;
+    line-height: 1.25;
+  }
+  .pass > div + div {
+    color: var(--sea);
+  }
+  .pass svg {
+    display: block;
+    height: 12px;
+    width: 100%;
+    overflow: hidden;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linejoin: round;
+    fill: none;
+  }
+  .pass svg line + path {
+    transform-box: view-box;
+    transform: translateX(calc(100% - 9px));
+  }
+  @container (max-width:860px) {
+    .station-copy > span {
+      font-size: 11.5px;
+    }
+  }
+  @container (max-width:740px) {
+    .flow {
+      display: flex;
+      flex-direction: column;
+      text-align: left;
+      margin: 20px 0;
+      padding: 21px 3.5cqw;
+      --picture: min(29cqw, 140px);
+    }
+    .station {
+      display: grid;
+      grid-template-columns: var(--picture) 1fr;
+      align-items: center;
+      width: 100%;
+      gap: 3cqw;
+    }
+    .flow .object {
+      width: var(--picture);
+      height: auto;
+      aspect-ratio: 174/126;
+    }
+    .station-copy {
+      margin-top: 0;
+      line-height: 1.65;
+    }
+    .station-copy > span {
+      font-size: clamp(12px, 3.1cqw, 15px);
+      letter-spacing: -0.03em;
+      text-wrap: pretty;
+    }
+    .station-copy h3 {
+      justify-content: flex-start;
+      font-size: clamp(16px, 4.3cqw, 21px);
+      line-height: 1.4;
+      flex-wrap: wrap;
+    }
+    .station-copy h3 span {
+      font-size: 0.7em;
+    }
+    .pass {
+      height: 50px;
+      padding-left: calc(var(--picture) + 3cqw);
+      flex-direction: row;
+      align-items: center;
+      gap: 0.72em;
+    }
+    .pass > div {
+      font-size: clamp(12px, 3.2cqw, 14px);
+    }
+    .pass > div + div {
+      padding-left: 0.72em;
+      border-left: 1px solid var(--line);
+    }
+    .pass svg {
+      position: absolute;
+      width: 34px;
+      top: 19px;
+      left: calc(var(--picture) / 2 - 26px);
+      transform: rotate(90deg);
+    }
+    .pass > div + div svg {
+      left: calc(var(--picture) / 2 - 8px);
+    }
+  }
+</style>
