@@ -159,6 +159,8 @@ cd website && npm ci && npm test && npm run build && npm run check
   負荷 (snapshot の `host`) も 10 分ごと・同時に busy だった数ごとに積算する (`load` の行。0052 の追記 #247)。測れていない負荷・スワップ・作業先の空きを 0 にしない。
   入力はこのパッケージの型で受け、ほかの部品を import しない。記録にリポジトリ名・起こした人・ref・ジョブ名・URL を入れない (テストが確かめる)。
   集計の決め方や数字 (10 分・5 秒・92 日・8 MiB・標本の下限・負荷のしきい値 0.9) を変えるときは ADR と `docs/guide/stats.md` と一緒に直す。
+  集計には枠数の推奨 (`advice`。純粋な関数 `Advise`・`advise.go`) も入る。見せるだけで、枠数は変えない (自動調整は無く、足すなら別の ADR)。
+  推奨の決め方・しきい値 (`Advice*` の定数)・理由の id (`Reason*`。変えない約束) を変えるときは [0062](docs/decisions/0062-slot-advice.md) の表と `docs/guide/stats.md` と一緒に直す。
   配線は `cmd/pochi/agent_stats.go` で、`agentDeps.statsDir` のゼロ値は「記録しない」(テストがこの Mac の `/var/pochi` に書かないように)。
   この Mac の中の待ち受けの `/v1/agent/stats` で答え (`server.Options.Stats`。別の端末向けの待ち受けでは 404)、`pochi stats` (`cmd/pochi/stats.go`) が読む
 - `internal/config/` — `pochi.yaml` のパーサー (YAML の部分集合)・スキーマの検証・秘密情報の検査

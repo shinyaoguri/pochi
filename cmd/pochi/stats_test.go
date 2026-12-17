@@ -23,7 +23,7 @@ func up(v uint64) *uint64   { return &v }
 func sampleSummary() jobstats.Summary {
 	from := time.Date(2026, 12, 15, 9, 50, 0, 0, time.UTC)
 	records := from.Add(-48 * time.Hour)
-	return jobstats.Summary{
+	s := jobstats.Summary{
 		From: from, To: time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC), GeneratedAt: statsNow, RecordsFrom: &records,
 		Jobs: jobstats.Jobs{Completed: 42, PerHour: fp(1.75), Success: 38, Failure: 3, Cancelled: 1, Retried: 2, StartedBefore: 1, RunningAtEnd: 1, EndUnknown: 1},
 		Duration: jobstats.Distribution{N: 42, FromAPI: 40, FromHook: 2,
@@ -57,6 +57,8 @@ func sampleSummary() jobstats.Summary {
 		},
 		Notes: []string{jobstats.NotePartialMeasurement, jobstats.NoteEndUnknown, jobstats.NoteConfigChanged, jobstats.NotePartialLoad},
 	}
+	s.Advice = jobstats.Advise(s)
+	return s
 }
 
 // fakeStatsAgent は集計を返すエージェントの代わり。受けた問い合わせを覚える。
@@ -133,6 +135,15 @@ func TestStatsText(t *testing.T) {
   - 期間の途中で構成が変わりました。比べるときは、変化の前と後で期間を分けてください (--from・--to)
   - ランナーの状態を計測できた間のうち 10 分 0 秒 は、負荷を計測できていません (負荷を取れなかった・負荷を記録しない版だった)。負荷の数字は計測できた間だけのものです
   - 割り当てを待った時間 (キュー) は記録していません。GitHub で確かめる手順は docs/guide/stats.md にあります
+
+推奨 (参考)
+  判断: 保留 — 判断の材料が足りません
+  枠数: 3 (推奨は出しません)
+  もとにした期間: 2026-12-15 09:50 〜 2026-12-16 09:53 (状態を計測できた 23 時間 53 分・負荷を計測できた 23 時間 43 分・終わったジョブ 42 件)
+  理由:
+    - 期間の途中で構成が変わり、前と後の数字が混ざっています。変えたあとの期間を --from で選んでください
+  pochi は枠数を自動では変えません。変えるときは、設定リポジトリの pochi.yaml の runners[].count を直します (ランナーは登録し直されます)。
+  戻すときは count を元の値に戻します。変えたあとは、変えた時刻からの期間 (--from) で比べ直してください
 `
 	if out != want {
 		t.Errorf("出力:\n%s\nwant:\n%s", out, want)
@@ -283,5 +294,117 @@ func TestFormatBytes(t *testing.T) {
 		if got := formatBytes(v); got != want {
 			t.Errorf("formatBytes(%v) = %q, want %q", v, got, want)
 		}
+	}
+}
+
+// adviceSummary は、2 枠で 24 時間ずっと計測でき、全部の枠が busy だった時間が半分の集計。change で負荷を変える。
+func adviceSummary(change func(s *jobstats.Summary)) jobstats.Summary {
+	from := time.Date(2026, 12, 15, 9, 50, 0, 0, time.UTC)
+	s := jobstats.Summary{
+		From: from, To: from.Add(24 * time.Hour), GeneratedAt: from.Add(24 * time.Hour),
+		Jobs:    jobstats.Jobs{Completed: 120},
+		Runners: jobstats.Usage{Span: 86400, Measured: 86400, Concurrency: []float64{21600, 21600, 43200}},
+		Load: jobstats.LoadSummary{Measured: 86400, WorkMeasured: 86400, WorkAvailMin: up(80 << 30),
+			ByBusy: []jobstats.LoadByBusy{{Busy: 2, Measured: 43200, SwapMeasured: 43200, LoadFigures: jobstats.LoadFigures{
+				CPUMean: fp(0.45), CPUHigh: fp(0.03), MemMean: fp(0.6), MemMax: fp(0.8), MemHigh: fp(0.02),
+				SwapOut: fp(0), SwapOutPerHour: fp(0), ThermalElevated: fp(0.01), ThermalSerious: fp(0)}}}},
+		Config: jobstats.Config{AtStart: &jobstats.ConfigState{At: from.Add(-time.Hour), Revision: "abc", Slots: 2}, Changes: []jobstats.ConfigState{}},
+		Notes:  []string{},
+	}
+	change(&s)
+	s.Advice = jobstats.Advise(s)
+	return s
+}
+
+// TestStatsAdviceText は、推奨の判断ごとの文を確かめる。どの判断でも、自動では変えないことと、変え方・戻し方を書く。
+func TestStatsAdviceText(t *testing.T) {
+	tests := []struct {
+		name    string
+		summary jobstats.Summary
+		since   string
+		want    []string
+		absent  []string
+	}{
+		{"増枠", adviceSummary(func(*jobstats.Summary) {}), "", []string{
+			"  判断: 増枠 — 1 枠増やすと、処理が進む見込みがあります\n  枠数: 2 → 3\n",
+			"  全部の枠 (2) が同時に busy だった時間: 12 時間 0 分 (状態を計測できた時間の 50.0%)",
+			"    - 全部の枠が同時に busy だった時間は 50.0% です (50% 以上)",
+			"    - その間も CPU 平均 45.0%・90% 以上 3.0%、スワップへの書き出し 1 時間あたり 0 B、熱状態 fair 以上 1.0%、メモリ 90% 以上 2.0% で余力があり、作業先の空きも最小 80.0 GiB あります",
+			"GitHub の Actions Performance Metrics で待ち時間を確かめてください",
+			"    - count を変えると、ランナーが登録し直されます",
+		}, []string{"--since 7d"}},
+		{"減枠", adviceSummary(func(s *jobstats.Summary) { s.Load.ByBusy[0].SwapOutPerHour = fp(3 << 30) }), "", []string{
+			"  判断: 減枠 — 1 枠減らすことを勧めます\n  枠数: 2 → 1\n",
+			"    - 全部の枠が busy だった間、スワップへの書き出しが 1 時間あたり 3.0 GiB です (1.0 GiB 以上。メモリが足りていません)",
+		}, []string{"Actions Performance Metrics"}},
+		{"枠が 1 つで逼迫", adviceSummary(func(s *jobstats.Summary) {
+			s.Config.AtStart.Slots = 1
+			s.Runners.Concurrency = []float64{43200, 43200}
+			s.Load.ByBusy[0].Busy = 1
+			s.Load.WorkAvailMin = up(5 << 30)
+		}), "", []string{
+			"  判断: 維持 — いまの枠数のままにします\n  枠数: 1 (このまま)\n",
+			"    - 作業先の空きが最小 5.0 GiB まで減りました (10.0 GiB 未満)",
+			"    - 枠は 1 つなので、これより減らせません",
+		}, nil},
+		{"維持 (枠がいっぱいでない)", adviceSummary(func(s *jobstats.Summary) { s.Runners.Concurrency = []float64{60000, 20000, 6400} }), "", []string{
+			"  判断: 維持 — いまの枠数のままにします\n  枠数: 2 (このまま)\n",
+			"    - 全部の枠が同時に busy だった時間は 7.4% で、50% に届きません。増やしても処理は進みにくく、空きがあることは減らす理由にもしません",
+		}, nil},
+		{"維持 (余力を確かめられない)", adviceSummary(func(s *jobstats.Summary) {
+			s.Load.ByBusy[0].CPUMean = fp(0.75)
+			s.Load.ByBusy[0].SwapMeasured, s.Load.ByBusy[0].SwapOut, s.Load.ByBusy[0].SwapOutPerHour = 0, nil, nil
+			s.Load.WorkAvailMin = nil
+		}), "", []string{
+			"    - 全部の枠が busy だった間、CPU の平均が 75.0%・90% 以上だった時間が 3.0% です (平均 60% 未満・10% 未満でないと増やしません)",
+			"    - 全部の枠が busy だった間にスワップを計測できたのが 0 秒 で、30 分 0 秒 に足りません。計測できていないものは余力とみなしません",
+			"    - 作業先の空きを計測できていません。計測できていないものは余力とみなしません",
+		}, nil},
+		{"保留 (始めたばかり)", adviceSummary(func(s *jobstats.Summary) {
+			s.To = s.From.Add(3 * time.Hour)
+			s.Jobs.Completed, s.Runners.Measured, s.Load.Measured = 4, 3*3600, 2*3600
+			s.Runners.Concurrency = []float64{3600, 3600, 3600}
+		}), "3h", []string{
+			"  判断: 保留 — 判断の材料が足りません\n  枠数: 2 (推奨は出しません)\n",
+			"    - ランナーの状態を計測できたのが 3 時間 0 分 で、6 時間 0 分 に足りません",
+			"    - 負荷を計測できたのが 2 時間 0 分 で、6 時間 0 分 に足りません",
+			"    - 終わったジョブが 4 件で、20 件に足りません",
+			"  全部の枠 (2) が同時に busy だった時間: 1 時間 0 分 (状態を計測できた時間の 33.3%)",
+			"  期間が短いと判断できません。7 日ほどの期間で確かめてください (pochi stats --since 7d)",
+		}, nil},
+		{"保留 (枠数が分からない)", adviceSummary(func(s *jobstats.Summary) { s.Config.AtStart = nil }), "", []string{
+			"  枠数: 不明 (推奨は出しません)",
+			"    - 期間の枠数の記録がありません",
+		}, []string{"全部の枠 (", "--since 7d"}},
+		{"エージェントが推奨を返さない (古い版)", jobstats.Summary{Notes: []string{}}, "", []string{
+			"推奨 (参考)\n  エージェントが推奨を返しません (推奨を知らない古い版です)\n",
+		}, []string{"枠数:"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			agent := newFakeStatsAgent(t, http.StatusOK, tt.summary)
+			args := []string{}
+			if tt.since != "" {
+				args = append(args, "--since", tt.since)
+			}
+			code, out, errOut := runStatsWith(t, agent.srv.URL, args...)
+			if code != exitOK {
+				t.Fatalf("code = %d: %s", code, errOut)
+			}
+			advice := out[strings.Index(out, "推奨 (参考)"):]
+			for _, want := range tt.want {
+				if !strings.Contains(advice, want) {
+					t.Errorf("推奨に %q が無い:\n%s", want, advice)
+				}
+			}
+			for _, absent := range tt.absent {
+				if strings.Contains(advice, absent) {
+					t.Errorf("推奨に %q がある:\n%s", absent, advice)
+				}
+			}
+			if tt.summary.Advice.Verdict != "" && !strings.Contains(advice, "pochi は枠数を自動では変えません。変えるときは、設定リポジトリの pochi.yaml の runners[].count を直します") {
+				t.Errorf("自動では変えないことを書いていない:\n%s", advice)
+			}
+		})
 	}
 }

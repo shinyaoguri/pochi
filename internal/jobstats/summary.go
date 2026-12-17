@@ -22,6 +22,8 @@ type Summary struct {
 	Runners  Usage        `json:"runners"`
 	Load     LoadSummary  `json:"load"`
 	Config   Config       `json:"config"`
+	// Advice は枠数の推奨 (Advise。docs/decisions/0062)。見せるだけで、枠数は変えない。
+	Advice Advice `json:"advice"`
 	// Notes は、数字を読むときの注意 (Note* の値)。
 	Notes []string `json:"notes"`
 }
@@ -233,6 +235,7 @@ func summarize(recs []record, from, to, now time.Time, retention time.Duration) 
 	s.Load = sumLoad(kept, from, to, span)
 	s.Config = configIn(recs, from, to)
 	s.Notes = notes(s)
+	s.Advice = Advise(s)
 	return s
 }
 
