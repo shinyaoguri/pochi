@@ -1,0 +1,186 @@
+---
+import { BASE, release, REPO_URL, RELEASE_URL, guideURL } from "../lib/site";
+import Hero from "../components/home/Hero.astro";
+import Pricing from "../components/home/Pricing.astro";
+import Architecture from "../components/home/Architecture.astro";
+import Runners from "../components/home/Runners.astro";
+import "../styles/home.css";
+---
+
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>pochi | GitHub Actions を手元の Mac で</title>
+    <meta
+      name="description"
+      content="Apple シリコンの Mac で GitHub Actions を実行。pochi がセルフホストランナーの登録・自動起動・ジョブの後片付けを引き受け、実行状況を柴犬の動きで知らせます。"
+    />
+    <link rel="icon" href={BASE + "favicon.svg"} type="image/svg+xml" />
+    <link rel="canonical" href={new URL(BASE, Astro.site)} />
+  </head>
+  <body>
+    <a class="skip" href="#main">
+      本文へ移動
+    </a>
+    <header>
+      <a class="logo" href={BASE}>
+        <svg viewBox="0 0 20 18" fill="currentColor" aria-hidden="true">
+          <path d="M5 0h4v5H5zm6 0h4v5h-4zM0 5h4v5H0zm16 0h4v5h-4zM7 7h6v2h2v2h2v5h-2v1h-3v-1H8v1H5v-1H3v-5h2V9h2z" />
+        </svg>
+        pochi
+      </a>
+      <nav>
+        <a href={BASE + "demo/"}>デモ</a>
+        <a href={BASE + "start/"}>ガイド</a>
+        <a href={REPO_URL}>GitHub ↗</a>
+      </nav>
+    </header>
+    <main id="main" data-pagefind-body>
+      <Hero />
+      <div class="tech">
+        <section class="why-intro">
+          <div class="eyebrow">GitHub Actions とは</div>
+          <h2>
+            プルリクエストを出すたびに、
+            <wbr />
+            テストを自動で。
+          </h2>
+          <p>
+            GitHub Actions
+            は、コードの変更などをきっかけに、あらかじめ決めた作業を自動で実行する仕組みです。たとえば、プルリクエストを開いたらアプリをビルドし、テスト結果を
+            GitHub 上で確認できます。
+          </p>
+          <p>
+            この一連の手順を<strong>ワークフロー</strong>、個々の作業を<strong>ジョブ</strong>
+            、ジョブを実行するコンピューターを<strong>ランナー</strong>と呼びます。まずは GitHub
+            が用意するランナーで始められます。
+          </p>
+        </section>
+        <Pricing />
+        <section class="why-split">
+          <div class="eyebrow">pochi を使う理由</div>
+          <h2>
+            何度も実行するテストを、
+            <wbr />
+            チームの Mac に。
+          </h2>
+          <p>
+            たとえば、コードの書式チェックは GitHub の Linux ランナーに残し、macOS のテストだけを手元の Mac
+            で動かせます。結果はこれまでどおり、同じプルリクエストで確認できます。
+          </p>
+          <div class="why-jobs" aria-label="実行先を分けたワークフローの例">
+            <div class="why-pr">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="5" cy="5" r="2.5" />
+                <circle cx="5" cy="19" r="2.5" />
+                <circle cx="19" cy="19" r="2.5" />
+                <path d="M5 8v8m14 0v-6q0-5-5-5h-3m3-3-3 3 3 3" />
+              </svg>
+              <div>
+                <b>プルリクエスト</b>
+                <span>チェックの例</span>
+              </div>
+            </div>
+            <div class="why-branches">
+              <div>
+                <span>書式チェック</span>
+                <span>GitHub の Linux</span>
+              </div>
+              <div>
+                <span>macOS テスト</span>
+                <strong>手元の Mac</strong>
+              </div>
+            </div>
+          </div>
+          <p>
+            自分で用意したマシンを使う仕組みは、GitHub Actions 標準の<strong>セルフホストランナー</strong>
+            です。手元の Mac で動かした分は、GitHub の実行料金がかからず、無料枠も減りません。Mac
+            本体や電気代、保守はチームの負担です。
+          </p>
+          <p>
+            <strong>pochi が減らすのは、Mac をランナーとして運用する手間です。</strong>
+            ランナーの登録と自動起動をまとめて設定し、ジョブごとに作業ファイルを片付けます。並列数の変更は
+            GitHub でレビューでき、動いているかどうかは、ぽちの様子でわかります。
+          </p>
+        </section>
+
+        <Architecture />
+        <Runners />
+        <section class="ops">
+          <div class="eyebrow">運用</div>
+          <h2>ジョブの前後も、ぽちの仕事。</h2>
+          <div class="rows">
+            <details>
+              <summary>
+                移行前に、動かない処理を探す <code>pochi doctor</code>
+              </summary>
+              <p>
+                <code>pochi doctor --workflows</code> は、ワークフローを実行せずに読み、macOS や ARM64
+                で動かない可能性のある処理を報告します。ランナーの Mac で <code>--this-mac</code>{" "}
+                を加えると、必要なコマンドがジョブの PATH にあるかも調べられます。
+              </p>
+            </details>
+            <details open>
+              <summary>
+                ビルドの様子を、ぽちの動きで見る <code>job hooks</code>
+              </summary>
+              <p>
+                エージェントは job hooks で開始と終了を受け取り、Mac 全体の
+                CPU・メモリ使用率と合わせて表示アプリに配信します。対象リポジトリに GitHub App
+                をインストールすると、GitHub API からジョブ名や結果も取得できます。
+              </p>
+              <p>
+                表示は任意です。Mac
+                の全画面や、設定を有効にした同じネットワークの端末で見られます。キャラクターや背景も設定リポジトリの{" "}
+                <code>display/</code> で変更できます。
+              </p>
+              <a href={BASE + "demo/"}>
+                実際の表示画面をデモで見る <span>→</span>
+              </a>
+            </details>
+            <details>
+              <summary>
+                前のジョブのファイルを片付ける <code>HOME / TMPDIR</code>
+              </summary>
+              <p>
+                ランナーごとにホームと一時ディレクトリを分け、ジョブの前後に、チェックアウト先も含めて初期化します。ツールのキャッシュ{" "}
+                <code>_work/_tool</code> はランナーごとに最長 7 日、最大 5 GiB まで再利用できます。
+              </p>
+            </details>
+            <details>
+              <summary>
+                並列数を変えた効果を確かめる <code>pochi stats</code>
+              </summary>
+              <p>
+                <code>pochi stats --since 7d</code> で直近 7
+                日間の処理件数、実行時間の分布、ランナーの稼働率を集計します。並列数を増やした前後の期間を指定して、処理件数の伸びとジョブごとの所要時間を比べられます。
+              </p>
+              <a href={guideURL("stats")}>
+                集計の読み方を確認する <span>→</span>
+              </a>
+            </details>
+          </div>
+        </section>
+        <section class="bottom">
+          <div>
+            <h2>最初のジョブを流そう。</h2>
+            <p>
+              Apple シリコン搭載の Mac（M1 以降、macOS 13 以上）と、
+              <wbr />
+              Mac の sudo 権限、GitHub Organization の管理者権限が必要です。
+            </p>
+          </div>
+          <a class="primary" href={BASE + "start/"}>
+            導入ガイドへ <span>→</span>
+          </a>
+        </section>
+      </div>
+    </main>
+    <footer>
+      <span>ガイドの対象バージョン</span>
+      <a href={RELEASE_URL}>pochi {release.tag} ↗</a>
+    </footer>
+  </body>
+</html>

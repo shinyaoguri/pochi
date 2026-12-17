@@ -1,0 +1,152 @@
+---
+import { guideURL, hasGuide } from "../../lib/site";
+import { runnerExample } from "../../lib/home";
+const initial = 2;
+const build = runnerExample(initial);
+---
+
+<section class="pair">
+  <div class="text">
+    <div class="eyebrow">01　管理する人</div>
+    <h2>
+      1 台の Mac で、
+      <br />
+      いくつ同時に動かす？
+    </h2>
+    <p>
+      ランナー 1 つにつき、同時に実行できるジョブは 1 つ。たとえば、テストとビルドを並行して動かすなら、Mac
+      ごとの設定リポジトリで <code>count</code> を 1 から 2 に。PR を <code>main</code> にマージすると、同じ
+      Mac にランナーがもう 1 つ加わります。
+    </p>
+    <p>
+      エージェントは Mac ごとの GitHub App で認証し、既定で 60
+      秒ごとに変更を確認します。設定の取得や検証に失敗したときは、前回の有効な設定で動き続けます。
+    </p>
+  </div>
+  <div class="example">
+    <div class="code">
+      <div class="title">
+        pochi.yaml <small>設定リポジトリ・抜粋</small>
+      </div>
+      <pre><span>runners</span>:
+  - <span>scope</span>: org:my-org
+    <span>group</span>: trusted
+    <span>labels</span>: [<b>team-mac</b>]
+<mark>    <span>count</span>: <b class="num">{initial}</b></mark></pre>
+    </div>
+    <div class="demo">
+      <div class="choose" hidden>
+        登録枠を試す
+        <div role="group" aria-label="ランナーの数の例">
+          {[1, 2].map((n) => (
+            <button type="button" aria-pressed={n === initial} value={n}>
+              {n} 枠
+            </button>
+          ))}
+        </div>
+      </div>
+      <div class="jobs" aria-live="polite">
+        <div>
+          <span>test</span>
+          <strong>実行中</strong>
+          <span>mac-mini-1</span>
+        </div>
+        <div class="build">
+          <span>build</span>
+          <strong>{build.status}</strong>
+          <span>{build.runner}</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+<section class="next">
+  <div class="version">
+    {hasGuide("admission") ? (
+      <a href={guideURL("admission")}>受付枠の試算ガイド →</a>
+    ) : (
+      <>
+        開発版 <span>未リリース</span>
+      </>
+    )}
+  </div>
+  <h2>枠を増やすか、負荷を見て判断。</h2>
+  <div class="compare">
+    <div>
+      <h3>普段の枠数を決める</h3>
+      <p>
+        <code>pochi stats</code>{" "}
+        は、全枠が埋まっていた時間とその間の負荷を集計。増枠・維持・減枠・保留のいずれかを、理由とともに示します。
+      </p>
+      <div class="line">
+        <span>推奨の例</span>余力あり <strong>2 枠 → 3 枠を提案</strong>
+      </div>
+    </div>
+    <div>
+      <h3>混み合う時間帯を調べる</h3>
+      <p>
+        <code>observe</code>{" "}
+        モードでは、スワップへの書き出しや発熱が続いたとき、新しいジョブの受付を何枠に絞るとよいかを試算し、理由をログに残します。
+      </p>
+      <div class="line">
+        <span>試算の例</span>負荷が継続 <strong>2 枠 → 仮に 1 枠</strong>
+      </div>
+    </div>
+  </div>
+  <p class="caveat">
+    <strong>どちらも実際の枠数やジョブの受付は変えません。</strong>変更は管理者が設定リポジトリで行います。
+  </p>
+</section>
+<section class="pair work">
+  <div class="text">
+    <div class="eyebrow">02　ジョブを流す人</div>
+    <h2>
+      いつものワークフローで、
+      <br />
+      実行先を指定。
+    </h2>
+    <p>
+      ジョブの <code>runs-on</code> に、設定例のラベル <code>team-mac</code> を加えます。GitHub Actions
+      が、指定したラベルをすべて持つ空きランナーにジョブを割り当てます。
+    </p>
+    <a href={guideURL("using-runners")}>
+      ジョブの流し方を読む <span>→</span>
+    </a>
+  </div>
+  <div class="code">
+    <div class="title">
+      .github/workflows/ci.yml <small>抜粋</small>
+    </div>
+    <pre><span>jobs</span>:
+  <span>test</span>:
+    <span>runs-on</span>: [self-hosted, <b>team-mac</b>]
+    <span>steps</span>:
+      - <span>run</span>: uname -m</pre>
+  </div>
+</section>
+<aside class="trust">
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M12 2 3 6v5c0 5 4 9 9 11 5-2 9-6 9-11V6zM8 12l3 3 5-6" />
+  </svg>
+  <div>
+    <h3>どのリポジトリから使えるかは、runner group で制限</h3>
+    <p>
+      例の <code>trusted</code> は、管理者が GitHub で用意するグループです。ジョブは sudo
+      権限のない専用ユーザーで動きますが、同じ Mac
+      上ではユーザーを共有します。グループが違ってもジョブ同士は隔離されないため、互いに信頼できるリポジトリだけに利用を許可してください。
+    </p>
+  </div>
+</aside>
+
+<script>
+  import { choices } from "../../lib/choices";
+  import { runnerExample } from "../../lib/home";
+  const demo = document.querySelector<HTMLElement>(".example")!;
+  choices(demo.querySelector<HTMLElement>(".choose")!, (button) => {
+    const build = runnerExample(Number(button.value));
+    demo.querySelector(".num")!.textContent = button.value;
+    demo.querySelector(".build")!.classList.toggle("wait", button.value === "1");
+    demo.querySelector(".build strong")!.textContent = build.status;
+    demo.querySelector(".build span:last-child")!.textContent = build.runner;
+  });
+</script>

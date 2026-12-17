@@ -1,0 +1,77 @@
+---
+import { estimate, includedUSD, minutesPerJob, maxRuns, rateUSD } from "../../lib/home";
+const initial = maxRuns + 1;
+const example = estimate(initial);
+---
+
+<section class="why-bill">
+  <div>
+    <div class="eyebrow">実行先の選び方</div>
+    <h2>無料枠で足りる？</h2>
+    <p>
+      公開リポジトリでは、GitHub
+      の標準ランナーを無料で使えます。非公開でもプランごとに毎月の無料枠があります。枠内で収まるなら、マシンの管理を
+      GitHub に任せるのが手軽です。
+    </p>
+    <p>
+      一方、macOS のテストをチームで毎日繰り返すと、無料枠を使い切ることも。たとえば GitHub Free
+      の組織では、月 {includedUSD} 米ドル分をすべて標準 macOS ランナーに使うと、
+      <strong>
+        {minutesPerJob} 分のジョブを月 {maxRuns} 回
+      </strong>
+      まで実行できます。
+    </p>
+  </div>
+  <div class="why-math" aria-label="GitHub Free の組織で macOS を使う場合の試算">
+    <div class="why-caption">非公開リポジトリでの試算</div>
+    <h3>{minutesPerJob} 分の macOS ジョブを月に何回？</h3>
+    <div class="why-choices" hidden role="group" aria-label="1 か月の実行回数">
+      {[10, maxRuns, initial, 50].map((n) => (
+        <button type="button" value={n} aria-pressed={n === initial}>
+          {n} 回
+        </button>
+      ))}
+    </div>
+    <div class="why-result" aria-live="polite" aria-atomic="true">
+      <div>
+        <span class="why-formula">
+          <span>{example.minutes}</span> 分 × ${rateUSD}
+        </span>
+        <b class="why-total">${example.total}</b>
+      </div>
+      <div>
+        <span>月の無料枠</span>
+        <b>${includedUSD.toFixed(2)}</b>
+      </div>
+      <div>
+        <strong class="why-label">無料枠を超える分</strong>
+        <strong class="why-extra">${example.extra}</strong>
+      </div>
+    </div>
+    <p>
+      ほかの利用がない場合の概算（米ドル）。ストレージ料金は別です（2026 年 12
+      月時点）。支払い方法が未登録の場合、無料枠を使い切ると実行が止まります。
+    </p>
+    <div class="why-links">
+      <a href="https://docs.github.com/en/billing/concepts/product-billing/github-actions">
+        GitHub の無料枠 ↗
+      </a>
+      <a href="https://docs.github.com/en/billing/reference/actions-runner-pricing">ランナー単価 ↗</a>
+    </div>
+  </div>
+</section>
+
+<script>
+  import { choices } from "../../lib/choices";
+  import { estimate } from "../../lib/home";
+
+  const calculator = document.querySelector<HTMLElement>(".why-math")!;
+  choices(calculator.querySelector<HTMLElement>(".why-choices")!, (button) => {
+    const { minutes, total, extra } = estimate(Number(button.value));
+    calculator.querySelector(".why-formula span")!.textContent = String(minutes);
+    calculator.querySelector(".why-total")!.textContent = "$" + total;
+    calculator.querySelector(".why-label")!.textContent =
+      extra === "0.00" ? "無料枠内に収まります" : "無料枠を超える分";
+    calculator.querySelector(".why-extra")!.textContent = "$" + extra;
+  });
+</script>
