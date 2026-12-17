@@ -175,6 +175,26 @@ func TestWaitBranch(t *testing.T) {
 	}
 }
 
+func TestEmpty(t *testing.T) {
+	const route = "GET /repos/mylab/r/branches?per_page=1"
+	f, c := newFake(t)
+	f.on(route, reply{200, `[]`})
+	if empty, err := c.Empty(context.Background(), "mylab", "r"); err != nil || !empty {
+		t.Errorf("ブランチが 1 つも無い: %v, %v, want true", empty, err)
+	}
+	f.on(route, reply{200, `[{"name":"dev"}]`})
+	if empty, err := c.Empty(context.Background(), "mylab", "r"); err != nil || empty {
+		t.Errorf("ブランチがある: %v, %v, want false", empty, err)
+	}
+	// 読めないことを「空」と見なさない
+	for _, rep := range []reply{{404, `{"message":"Not Found"}`}, {500, `{}`}, {200, `null`}, {200, `{`}} {
+		f.on(route, rep)
+		if empty, err := c.Empty(context.Background(), "mylab", "r"); err == nil || empty {
+			t.Errorf("%d %s: %v, %v, want 誤り", rep.status, rep.body, empty, err)
+		}
+	}
+}
+
 func TestFile(t *testing.T) {
 	f, c := newFake(t)
 	content := base64.StdEncoding.EncodeToString([]byte("version: 1\nid: my-mac\n"))

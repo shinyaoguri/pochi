@@ -132,6 +132,21 @@ func (c *Client) WaitBranch(ctx context.Context, owner, name, branch string) err
 	}
 }
 
+// Empty は、owner/name が空 (ブランチが 1 つも無い) かを返す。template の複製に失敗すると、GitHub はリポジトリだけを空で残す (#295)。
+// 確かめられなければ誤りを返す (読めないことを「空」と見なさない)。
+func (c *Client) Empty(ctx context.Context, owner, name string) (bool, error) {
+	var out []struct {
+		Name string `json:"name"`
+	}
+	if _, err := c.call(ctx, "ブランチの一覧を読む", http.MethodGet, repoPath(owner, name)+"/branches?per_page=1", nil, &out, http.StatusOK); err != nil {
+		return false, err
+	}
+	if out == nil {
+		return false, fmt.Errorf("configrepo: %s/%s のブランチの一覧が列でない", owner, name)
+	}
+	return len(out) == 0, nil
+}
+
 // File は owner/name の branch にある path を返す。ファイルが無ければ ErrNotFound、ブランチが無ければ ErrNoBranch。
 func (c *Client) File(ctx context.Context, owner, name, branch, path string) (File, error) {
 	var out struct {
@@ -166,6 +181,7 @@ func (c *Client) File(ctx context.Context, owner, name, branch, path string) (Fi
 }
 
 // PutFile は owner/name の branch に path を書く。sha が空なら新しく置き、あれば (そのファイルを) 書き換える。
+// 空のリポジトリにも書ける (branch ができ、最初のコミットになる)。
 func (c *Client) PutFile(ctx context.Context, owner, name, branch, path string, content []byte, sha, message string) error {
 	body := map[string]any{
 		"message": message,
