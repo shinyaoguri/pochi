@@ -52,7 +52,7 @@ GitHub
 │       ├── ジョブ状態の収集 (job hooks + API)
 │       ├── ホストの負荷の収集
 │       └── 状態と display/ の配信 (HTTP + SSE・localhost。別の端末に見せるときは、トークン必須の待ち受けを足す)
-├── actions/runner × N       … LaunchDaemon (_pochi ユーザー)。job hooks でエージェントへ通知
+├── actions/runner × N       … LaunchDaemon (_pochirunner ユーザー。ジョブもこのユーザーで動く)。job hooks でエージェントへ通知
 └── pochi 表示アプリ          … 表示側。メニューバー常駐 + 全画面表示 (同梱の renderer を読み込むだけの殻)
 ```
 
@@ -66,9 +66,9 @@ GitHub
 CLI とエージェントは 1 つのバイナリで、配るもの・版を合わせるものを 1 つに保ちます。
 監視側の言語は [ADR-0013](../decisions/0013-monitor-in-go.md)、表示アプリの殻は [ADR-0029](../decisions/0029-display-app-shell.md) で決めました。
 
-ランナーとエージェントは `pochi service` で `_pochi` ユーザーの LaunchDaemon として登録します。ユーザーの作り方、データ・秘密情報・ログの置き場、
-管理者権限が要る操作の見せ方は [ADR-0017](../decisions/0017-launchdaemon-service-layout.md) にあります。
-ランナーの取得・登録・削除は `pochi runner` が `_pochi` の権限で行います。配布物の確かめ方、名前の決め方、
+エージェントは `_pochi`、ランナー (とジョブ) は `_pochirunner` のユーザーの LaunchDaemon として、`pochi service` で登録します。ユーザーの作り方、データ・秘密情報・ログの置き場、
+管理者権限が要る操作の見せ方は [ADR-0017](../decisions/0017-launchdaemon-service-layout.md) と、ユーザーを分けた [ADR-0036](../decisions/0036-separate-runner-user.md) にあります。
+ランナーの取得・登録・削除は `pochi runner` が行います。トークンは `_pochi` が取り、ランナーのディレクトリは `_pochirunner` として触ります。配布物の確かめ方、名前の決め方、
 pochi が作ったランナーを見分ける印は [ADR-0020](../decisions/0020-runner-install-and-registration.md) にあります。
 ジョブが当てにしてよい道具 (標準環境) は、GitHub 公式の macOS ランナーと比べて [runner-environment.md](runner-environment.md) で定義しています ([ADR-0041](../decisions/0041-runner-standard-environment.md))。
 `pochi doctor` は、FileVault・共有サービス・置き場の権限などの抜けを調べます。警告だけで、何も変えません ([ADR-0032](../decisions/0032-doctor.md))。
