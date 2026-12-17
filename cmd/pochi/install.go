@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/shinyaoguri/pochi/internal/host"
 	"github.com/shinyaoguri/pochi/internal/machine"
@@ -50,6 +51,11 @@ type installDeps struct {
 	fromSetup bool
 	// insideUpdateJob は、pochi 本体の更新ジョブの子として動いているか (serviceDeps の同名のもの)。
 	insideUpdateJob bool
+	// runnerActivity は、names のランナーがジョブを実行中かのエージェントの判定 ("busy"・"idle"・"unknown") を返す
+	// (initDeps の同名のもの)。uninstall が、ランナーの LaunchDaemon を外す前にだけ呼ぶ (#294)
+	runnerActivity func(ctx context.Context, names []string) (map[string]string, error)
+	// after は d だけ待つためのチャネルを返す。
+	after func(d time.Duration) <-chan time.Time
 }
 
 func newInstallDeps() installDeps {
@@ -70,6 +76,8 @@ func newInstallDeps() installDeps {
 		stdin:           os.Stdin,
 		verify:          newVerifyDeps(),
 		insideUpdateJob: insideUpdateJob(),
+		runnerActivity:  agentRunnerActivity,
+		after:           time.After,
 	}
 }
 
@@ -326,7 +334,7 @@ func isBootstrap(step service.Step) bool {
 const uninstallUsage = `pochi uninstall — pochi init と pochi install の逆を行い、この Mac から pochi を取り除く
 
 使い方:
-  sudo pochi uninstall [--dry-run] [--yes] [--keep-registrations]
+  sudo pochi uninstall [--dry-run] [--yes] [--keep-registrations] [--skip-job-check]
 
 次の順に行う:
   1. エージェントの LaunchDaemon を外す (これ以降、ランナーを増やさない)
@@ -339,8 +347,12 @@ const uninstallUsage = `pochi uninstall — pochi init と pochi install の逆�
 GitHub App と設定リポジトリ、表示専用ユーザー pochi-display のアカウントは消さない (消し方を最後に表示する)。消したものは戻せないので、
 行う操作を表示してから確かめる。--yes を付けると確かめずに進む。--dry-run は表示するだけで何も変えない。
 
+ランナーの LaunchDaemon を外すとジョブが途中で止まるので、確かめる前に、ジョブを実行中のランナーがあるかをエージェントに問い合わせる。
+実行中のものがあるか、確かめられなければ、何も変えずに止まる。先に sudo pochi maintenance on で受付を止め、完走を待ってから取り除ける。
+
 フラグ:
   --keep-registrations    3 を行わない (GitHub に届かない・秘密鍵が無いとき)。登録は organization の設定から消す
+  --skip-job-check        ジョブを実行中かを問い合わせずに進む (エージェントが動かないとき)。実行中のジョブは途中で止まる
 `
 
 func uninstallMain(ctx context.Context, deps installDeps, args []string, stdout, stderr io.Writer) int {
@@ -350,6 +362,7 @@ func uninstallMain(ctx context.Context, deps installDeps, args []string, stdout,
 	dryRun := flags.Bool("dry-run", false, "")
 	yes := flags.Bool("yes", false, "")
 	keepRegistrations := flags.Bool("keep-registrations", false, "")
+	skipJobCheck := flags.Bool("skip-job-check", false, "")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, uninstallUsage)
@@ -453,6 +466,15 @@ func uninstallMain(ctx context.Context, deps installDeps, args []string, stdout,
 		fmt.Fprintln(stderr, "\npochi uninstall: 管理者権限が要るので何も実行していません。上の操作でよければ sudo を付けて実行し直してください")
 		return exitError
 	}
+	// ランナーの LaunchDaemon を外すと、実行中のジョブが途中で止まる。確かめる前に、動いているランナーを調べる (#294)
+	if !*skipJobCheck {
+		if names := loadedRunners(instances, labels); len(names) > 0 {
+			if holds := pollRunnerActivity(ctx, deps.runnerActivity, deps.after, names, stdout); !holds.empty() {
+				reportUninstallHolds(stderr, holds)
+				return exitError
+			}
+		}
+	}
 	if !*yes {
 		fmt.Fprint(stdout, "\n消したものは戻せません。続けますか? [y/N] ")
 		answer, _ := bufio.NewReader(deps.stdin).ReadString('\n')
@@ -503,4 +525,37 @@ pochi uninstall: ランナーの登録を解除できませんでした (%v)。�
 		printKeptDisplayUser(stdout)
 	}
 	return exitOK
+}
+
+// loadedRunners は、置き場のランナーのうち、LaunchDaemon が入っているもの (= ジョブを受けているかもしれないもの) の名前を返す。
+// labels は、置かれている pochi のサービスのラベル (service.Manager.Labels)。
+func loadedRunners(instances []runner.Instance, labels []string) []string {
+	var names []string
+	for _, inst := range instances {
+		if label, err := service.RunnerLabel(inst.Name); err == nil && slices.Contains(labels, label) {
+			names = append(names, inst.Name)
+		}
+	}
+	return names
+}
+
+// reportUninstallHolds は、uninstall を止めた理由 (ジョブを実行中か、確かめられなかったランナー) と、次にすることを出す。
+func reportUninstallHolds(w io.Writer, holds runnerHolds) {
+	fmt.Fprintln(w)
+	if len(holds.busy) > 0 {
+		fmt.Fprintf(w, `pochi uninstall: 次のランナーがジョブを実行中なので、何も変えずに止めました (%s)。
+取り除くとランナーが止まり、実行中のジョブが途中で失敗します。ジョブが終わってから同じコマンドをやり直すか、
+先に sudo pochi maintenance on で受付を止め、ジョブの完走を確かめてから取り除いてください。
+`, strings.Join(holds.busy, ", "))
+	}
+	if len(holds.unknown) > 0 {
+		reason := "エージェントが GitHub のランナーの一覧をまだ確かめられておらず"
+		if holds.cause != nil {
+			reason = fmt.Sprintf("エージェントに問い合わせられず (%v)", holds.cause)
+		}
+		fmt.Fprintf(w, `pochi uninstall: %s、次のランナーがジョブを実行中かを確かめられないので、何も変えずに止めました (%s)。
+エージェントが動いているかは pochi service status で確かめられます。
+エージェントが動かないなど、確かめられないまま取り除くなら --skip-job-check を付けてください (実行中のジョブは途中で止まります)。
+`, reason, strings.Join(holds.unknown, ", "))
+	}
 }

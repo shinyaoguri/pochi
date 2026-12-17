@@ -71,6 +71,10 @@ sudoers を置くのは、pochi のバイナリと、根までのすべてのデ
 4. `/var/pochi` (ランナー・秘密鍵・設定の写し)・`/Library/Logs/pochi`・`_pochi` ユーザーとグループ・`/usr/local/bin/pochi` と `pochi.previous` を消す
 
 - 消したものは戻せないので、行う操作をすべて表示してから `[y/N]` で確かめる。`--yes` で確かめずに進む。`--dry-run` は表示だけ
+- **ジョブを実行中のランナーがあれば、確かめる前に、何も変えずに止まる** (#294)。LaunchDaemon の入ったランナーについて、`pochi init` がランナーを入れ直す前と同じ判定
+  (設定の同期がランナーを外すときの判定をエージェントに問い合わせる。#248) を使い、分からないだけなら最長 30 秒問い合わせ直す。
+  busy か、確かめられなければ止めて、`pochi maintenance on` ([0060](0060-maintenance-drain.md)) を案内する。
+  エージェントが動かない環境を取り除くために、問い合わせずに進む `--skip-job-check` を持つ。LaunchDaemon の入ったランナーが無ければ問い合わせない
 - **3 が失敗したら、4 を行わずに止める。** 秘密鍵とランナーのディレクトリが残るので、直して同じコマンドをやり直せる。
   GitHub に届かない・鍵が無いなど、解除をあきらめるときは `--keep-registrations` で 3 を飛ばし、最後に残った登録と消し方を表示する
 - 登録済みのランナーがあるのに `machine.json` が無ければ (App の ID が分からない)、何もせずに止めて `--keep-registrations` を案内する
@@ -97,6 +101,7 @@ sudoers を置くのは、pochi のバイナリと、根までのすべてのデ
 - 実機で `install -S` が、動いているエージェントのバイナリを置き換えても、エージェントが落ちずに `kickstart -k` で新しいバイナリへ移ること
 - `/usr/local/bin` が無い Apple シリコンの Mac で、作った置き場が `CheckSudoersBinary` を通ること (`/usr/local` は root の所有のはず)
 - `dscl . -delete` で `_pochi` を消したあと、同じ UID・GID を次の `pochi init` が使い直せること
+- 実機で、ジョブの実行中の `pochi uninstall` が何も変えずに止まり、エージェントが止まっているときは `--skip-job-check` で進めること (#294)
 - 実機で、更新した版が起動できないときに 60 秒で戻り、戻した版のエージェントが応答すること (`pochi service install agent` を root で実行し直しても sudoers の検査を通ること)
 
 ## 影響

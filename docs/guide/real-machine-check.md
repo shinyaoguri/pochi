@@ -552,6 +552,10 @@ sudo pochi uninstall --dry-run
 sudo pochi uninstall
 ```
 
+- [ ] ジョブの実行中に `sudo pochi uninstall --yes` を打つと、そのランナーの名前と `maintenance on` の案内を出して、何も変えずに終了コード 1 で終わる。
+  ジョブは success で終わり、エージェントとランナーの pid が変わらない (#294) `[0028]`
+- [ ] エージェントを止めた状態 (`sudo launchctl bootout system/io.github.shinyaoguri.pochi.agent`) で打つと、確かめられないとして止まり、`--skip-job-check` を案内する。
+  付けると先へ進む (#294) `[0028]`
 - [ ] 表示された操作のとおりに、LaunchDaemon・登録・sudoers・`/var/pochi`・ログ・`_pochirunner`・`_pochi`・`/usr/local/bin/pochi` が無くなる。
   登録の解除 (`_pochirunner` への切り替え) は、sudoers を外す前に終わる `[0036]`
 - [ ] organization の一覧から、このマシンのランナーが消える。GitHub の側で既に消えている登録への `config.sh remove` が成功で終わる

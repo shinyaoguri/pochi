@@ -877,29 +877,33 @@ func (c *initCmd) holdBusyRunners(ctx context.Context, plan *servicePlan) runner
 	if len(names) == 0 {
 		return runnerHolds{}
 	}
-	var holds runnerHolds
+	return dropHeld(plan, pollRunnerActivity(ctx, c.deps.runnerActivity, c.deps.after, names, c.stdout))
+}
+
+// pollRunnerActivity は、names のランナーがジョブを実行中かをエージェントに問い合わせ、idle と判定されなかったものを理由ごとに返す。
+// 分からない (unknown) だけのときは activityRetryInterval ごとに最長 activityRetries 回問い合わせ直し、待つことを progress に 1 度出す
+// (起こし直した直後のエージェントのため。#248)。busy が idle になるのは待たない。init の 6 の段と uninstall (#294) が使う。
+func pollRunnerActivity(ctx context.Context, ask func(context.Context, []string) (map[string]string, error),
+	after func(time.Duration) <-chan time.Time, names []string, progress io.Writer) runnerHolds {
 	for attempt := 0; ; attempt++ {
-		holds = c.askActivity(ctx, names)
+		holds := askActivity(ctx, ask, names)
 		if holds.cause != nil || len(holds.busy) > 0 || len(holds.unknown) == 0 || attempt == activityRetries {
-			break
+			return holds
 		}
 		if attempt == 0 {
-			fmt.Fprintf(c.stdout, "エージェントが、ランナーがジョブを実行中かを確かめるのを待っています (最長 %d 秒)\n", int((activityRetryInterval * activityRetries).Seconds()))
+			fmt.Fprintf(progress, "エージェントが、ランナーがジョブを実行中かを確かめるのを待っています (最長 %d 秒)\n", int((activityRetryInterval * activityRetries).Seconds()))
 		}
 		select {
 		case <-ctx.Done():
-			holds.cause = ctx.Err()
-			holds.unknown = names
-			return dropHeld(plan, holds)
-		case <-c.deps.after(activityRetryInterval):
+			return runnerHolds{unknown: slices.Clone(names), cause: ctx.Err()}
+		case <-after(activityRetryInterval):
 		}
 	}
-	return dropHeld(plan, holds)
 }
 
 // askActivity は、names の判定をエージェントに 1 回問い合わせ、idle でないものを理由ごとに分ける。
-func (c *initCmd) askActivity(ctx context.Context, names []string) runnerHolds {
-	got, err := c.deps.runnerActivity(ctx, names)
+func askActivity(ctx context.Context, ask func(context.Context, []string) (map[string]string, error), names []string) runnerHolds {
+	got, err := ask(ctx, names)
 	if err != nil {
 		return runnerHolds{unknown: slices.Clone(names), cause: err}
 	}
