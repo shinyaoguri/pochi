@@ -104,7 +104,7 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `internal/selfupdate/` — 更新の要求と結果のファイルの形と、理由ごとのやり直しの可否 (`Reason.Retryable`)。書くのは root、読むのはエージェントと人。
   エージェントが要求するかを決める `Decide` (純粋な関数。待ち時間の数字を変えるときは ADR-0045 と `docs/guide/update.md` の表と一緒に直す) も持つ。
   busy でも要求し、同じ版が busy で見送られていれば空くのを待つ ([0061](docs/decisions/0061-update-during-jobs.md))
-- `cmd/pochi/agent_update.go` — エージェントの側の更新 ([0045](docs/decisions/0045-managed-update.md))。1 分ごとに設定 (last-known-good)・ランナーの busy・結果のファイル・GitHub の最新 (latest のときだけ 6 時間ごと) を集めて `Decide` に渡し、
+- `cmd/pochi/agent_update.go` — エージェントの側の更新 ([0045](docs/decisions/0045-managed-update.md))。1 分ごとに設定 (last-known-good)・ランナーの busy・結果のファイル・GitHub の最新 (latest のときだけ、通常 6 時間ごとと再要求の直前) を集めて `Decide` に渡し、
   要求は `sudo -n <bin> update start v<版>` の 1 コマンドだけ。snapshot の `agent.update` へ写す。`agentDeps.selfUpdate` のゼロ値は「扱わない」(テストがこの Mac の pochi を更新しないように)
 - `cmd/pochi/install.go` — `pochi install` (自分を `service.Layout.BinPath` へ置く) と `pochi uninstall` (`pochi init` の逆) ([0028](docs/decisions/0028-distribution-and-uninstall.md))
 - `cmd/pochi/maintenance.go` — `pochi maintenance on|off|status` ([0060](docs/decisions/0060-maintenance-drain.md))。root で動き、GitHub と記録に触る段は同じコマンドを `_pochi` として起こし直す。
