@@ -11,6 +11,7 @@ import (
 	"github.com/shinyaoguri/pochi/internal/jobhook"
 	"github.com/shinyaoguri/pochi/internal/jobinfo"
 	"github.com/shinyaoguri/pochi/internal/jobstats"
+	"github.com/shinyaoguri/pochi/internal/protocol"
 	"github.com/shinyaoguri/pochi/internal/service"
 	"github.com/shinyaoguri/pochi/internal/state"
 )
@@ -20,7 +21,7 @@ func defaultStatsDir(l service.Layout) string {
 	return filepath.Join(l.HomeDir, "stats")
 }
 
-// agentStats は、hook・API の補完・状態モデル・設定の同期の値を、ジョブと稼働の記録 (internal/jobstats) へ写す (docs/decisions/0052)。
+// agentStats は、hook・API の補完・状態モデル (ランナーの状態と負荷)・設定の同期の値を、ジョブと稼働の記録 (internal/jobstats) へ写す (docs/decisions/0052)。
 // 部品は jobstats を知らず、jobstats も部品を知らない。値を写すのはここだけ (docs/decisions/0026)。
 type agentStats struct {
 	rec      *jobstats.Recorder
@@ -90,14 +91,14 @@ func (s *agentStats) run(ctx context.Context, model *state.Model, wire *atomic.P
 	}
 }
 
-// sample は、いまの値を 1 回写す。w は配線 (無ければ nil で、hook とランナーの状態だけを写す)。
+// sample は、いまの値を 1 回写す。w は配線 (無ければ nil で、hook とランナーの状態と負荷だけを写す)。
 func (s *agentStats) sample(model *state.Model, w *wiring) {
 	snap := model.Snapshot()
 	runners := make([]jobstats.RunnerState, 0, len(snap.Runners))
 	for _, r := range snap.Runners {
 		runners = append(runners, jobstats.RunnerState{Name: r.Name, Status: string(r.Status)})
 	}
-	s.rec.Observe(s.clock.now(), runners)
+	s.rec.Observe(s.clock.now(), runners, hostLoad(snap.Host))
 	if w == nil {
 		return
 	}
@@ -105,6 +106,22 @@ func (s *agentStats) sample(model *state.Model, w *wiring) {
 	if a := w.adopt(); a.cfg != nil {
 		s.rec.Config(a.sha, slotCount(a.cfg))
 	}
+}
+
+// hostLoad は、snapshot の負荷を記録の形にする。負荷が無ければ nil (測れていない)。
+// swap・work が無いときは「未確認」のまま渡す (0 や余裕があるとはみなさない。docs/decisions/0051)。
+func hostLoad(h *protocol.Host) *jobstats.Load {
+	if h == nil {
+		return nil
+	}
+	l := &jobstats.Load{CPU: h.CPU, Mem: h.Mem, Thermal: string(h.Thermal)}
+	if h.Swap != nil {
+		l.SwapMeasured, l.SwapUsedBytes, l.SwapOutBytesPerSec = true, h.Swap.UsedBytes, h.Swap.OutBytesPerSec
+	}
+	if h.Work != nil {
+		l.WorkMeasured, l.WorkAvailBytes = true, h.Work.AvailBytes
+	}
+	return l
 }
 
 // apiResults は、API の補完のうち、終わったもの (結果が出た・諦めた) を記録の形にする。

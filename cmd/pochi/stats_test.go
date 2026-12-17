@@ -17,6 +17,7 @@ import (
 var statsNow = time.Date(2026, 12, 16, 9, 53, 0, 0, time.UTC)
 
 func fp(v float64) *float64 { return &v }
+func up(v uint64) *uint64   { return &v }
 
 // sampleSummary は、24 時間の集計の例 (2 枠で、途中で 3 枠に増やした)。
 func sampleSummary() jobstats.Summary {
@@ -35,12 +36,26 @@ func sampleSummary() jobstats.Summary {
 				{Name: "mac-mini-1-2", Idle: 68400, Busy: 17580, Unknown: 60, Utilization: fp(0.2045)},
 			},
 		},
+		Load: jobstats.LoadSummary{
+			Measured: 85380, Unmeasured: 1200,
+			LoadFigures: jobstats.LoadFigures{CPUMean: fp(0.352), CPUHigh: fp(0.021), MemMean: fp(0.61), MemMax: fp(0.883), MemHigh: fp(0),
+				SwapOut: fp(1.5 * (1 << 30)), SwapOutPerHour: fp(64 * (1 << 20)), ThermalElevated: fp(0.01), ThermalSerious: fp(0)},
+			SwapMeasured: 85380, SwapUsedMax: up(2 << 30), WorkMeasured: 85380, WorkAvailMin: up(120 << 30),
+			ByBusy: []jobstats.LoadByBusy{
+				{Busy: 0, Measured: 51300, SwapMeasured: 51300, LoadFigures: jobstats.LoadFigures{CPUMean: fp(0.12), CPUHigh: fp(0), MemMean: fp(0.5), MemMax: fp(0.55), MemHigh: fp(0),
+					SwapOut: fp(0), SwapOutPerHour: fp(0), ThermalElevated: fp(0), ThermalSerious: fp(0)}},
+				{Busy: 1, Measured: 25620, SwapMeasured: 25620, LoadFigures: jobstats.LoadFigures{CPUMean: fp(0.55), CPUHigh: fp(0.01), MemMean: fp(0.7), MemMax: fp(0.8), MemHigh: fp(0),
+					SwapOut: fp(0), SwapOutPerHour: fp(0), ThermalElevated: fp(0.005), ThermalSerious: fp(0)}},
+				{Busy: 2, Measured: 8460, LoadFigures: jobstats.LoadFigures{CPUMean: fp(0.93), CPUHigh: fp(0.18), MemMean: fp(0.8), MemMax: fp(0.883), MemHigh: fp(0),
+					ThermalElevated: fp(0.05), ThermalSerious: fp(0)}},
+			},
+		},
 		Config: jobstats.Config{
 			AtStart: &jobstats.ConfigState{At: from.Add(-time.Hour), Revision: strings.Repeat("a", 40), Slots: 2},
 			Changes: []jobstats.ConfigState{{At: time.Date(2026, 12, 15, 18, 20, 0, 0, time.UTC), Revision: strings.Repeat("b", 40), Slots: 3}},
 			Mixed:   true,
 		},
-		Notes: []string{jobstats.NotePartialMeasurement, jobstats.NoteEndUnknown, jobstats.NoteConfigChanged},
+		Notes: []string{jobstats.NotePartialMeasurement, jobstats.NoteEndUnknown, jobstats.NoteConfigChanged, jobstats.NotePartialLoad},
 	}
 }
 
@@ -97,6 +112,17 @@ func TestStatsText(t *testing.T) {
     mac-mini-1-1  稼働率 40.0%  busy 9 時間 33 分・idle 14 時間 20 分・offline 0 秒・不明 0 秒
     mac-mini-1-2  稼働率 20.5%  busy 4 時間 53 分・idle 19 時間 0 分・offline 0 秒・不明 1 分 0 秒
 
+負荷 (計測できた 23 時間 43 分 / 1 日 0 時間)
+  CPU: 平均 35.2%・90% 以上だった時間 2.1%
+  メモリ: 平均 61.0%・最大 88.3%・90% 以上だった時間 0.0%
+  スワップ: 書き出し 1.5 GiB (1 時間あたり 64.0 MiB)・使用の最大 2.0 GiB (計測できた 23 時間 43 分)
+  熱状態: fair 以上だった時間 1.0% (serious 以上 0.0%)
+  作業先の空き: 最小 120.0 GiB (計測できた 23 時間 43 分)
+  同時に busy だった数ごと (負荷を計測できた時間・CPU・メモリ・1 時間あたりのスワップの書き出し・熱状態 fair 以上):
+    0 台  14 時間 15 分  CPU 平均 12.0%・90% 以上 0.0%  メモリ 最大 55.0%・90% 以上 0.0%  書き出し 0 B/時  fair 以上 0.0%
+    1 台  7 時間 7 分  CPU 平均 55.0%・90% 以上 1.0%  メモリ 最大 80.0%・90% 以上 0.0%  書き出し 0 B/時  fair 以上 0.5%
+    2 台  2 時間 21 分  CPU 平均 93.0%・90% 以上 18.0%  メモリ 最大 88.3%・90% 以上 0.0%  書き出し 未確認  fair 以上 5.0%
+
 構成 (設定のリビジョンと枠数 = runners[].count の合計)
   期間の始まり: 枠 2 (リビジョン aaaaaaa)
   2026-12-15 18:20 から 枠 3 (リビジョン bbbbbbb)
@@ -105,6 +131,7 @@ func TestStatsText(t *testing.T) {
   - 期間のうち 10 分 0 秒 は計測できていません (エージェントの停止・スリープ・記録より前)。稼働率は計測できた間だけのものです
   - 終わった時刻が分からないジョブは、終わったジョブの件数と実行時間に入れていません
   - 期間の途中で構成が変わりました。比べるときは、変化の前と後で期間を分けてください (--from・--to)
+  - ランナーの状態を計測できた間のうち 10 分 0 秒 は、負荷を計測できていません (負荷を取れなかった・負荷を記録しない版だった)。負荷の数字は計測できた間だけのものです
   - 割り当てを待った時間 (キュー) は記録していません。GitHub で確かめる手順は docs/guide/stats.md にあります
 `
 	if out != want {
@@ -136,6 +163,7 @@ func TestStatsTextWithoutValues(t *testing.T) {
 		"記録がありません (設定の同期をしていない動かし方か、記録より前)",
 		"この期間はランナーの状態を計測できていません",
 		"実行時間の標本が 20 件未満です",
+		"負荷 (計測できた 0 秒 / 1 時間 0 分)\n  計測できていません",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("出力に %q が無い:\n%s", want, out)
@@ -244,6 +272,16 @@ func TestFormatSeconds(t *testing.T) {
 	} {
 		if got := formatSeconds(secs); got != want {
 			t.Errorf("formatSeconds(%v) = %q, want %q", secs, got, want)
+		}
+	}
+}
+
+func TestFormatBytes(t *testing.T) {
+	for v, want := range map[float64]string{
+		0: "0 B", 1023: "1023 B", 1024: "1.0 KiB", 1536 << 10: "1.5 MiB", 64 << 20: "64.0 MiB", 120 << 30: "120.0 GiB", 3 << 40: "3.0 TiB",
+	} {
+		if got := formatBytes(v); got != want {
+			t.Errorf("formatBytes(%v) = %q, want %q", v, got, want)
 		}
 	}
 }

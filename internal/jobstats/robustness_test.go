@@ -23,7 +23,7 @@ func TestObserveIgnoresMonotonicClock(t *testing.T) {
 		busy := []RunnerState{{Name: "mac-1", Status: StatusBusy}}
 		for i := range 61 {
 			now = start.Add(time.Duration(i) * time.Second)
-			rec.Observe(now, busy)
+			rec.Observe(now, busy, nil)
 		}
 		s, err := rec.Summarize(start.Add(-time.Hour), start.Add(time.Hour))
 		if err != nil {
