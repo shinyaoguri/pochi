@@ -57,11 +57,17 @@ export function under(agent, path) {
 // frameURL は、1 台分の renderer の URL (一覧のページからの相対)。この Mac は自分の /v1/display/ を、
 // 仲間は中継 (<agent>peers/<ID>/v1/display/) を読む。状態は親から受け取る (?source=parent)。
 // direct なら、この Mac の renderer は今までの 1 台分と同じく、自分でエージェントを読む (集計も出る。focus のとき)。
-export function frameURL(machine, agent = "/", { direct = false } = {}) {
+// fps を渡すと、その枠の描く回数を毎秒 fps 回までに落とす (?fps=。focus のときの仲間の帯)。
+export function frameURL(machine, agent = "/", { direct = false, fps = 0 } = {}) {
   const base = machine.self ? under(agent, "") : under(agent, `peers/${encodeURIComponent(machine.id)}/`);
   const query = direct ? { agent: base } : { source: "parent", agent: base };
+  if (fps > 0) query.fps = String(fps);
   return `index.html?${new URLSearchParams(query)}`;
 }
+
+// BAND_FPS は、focus のときの仲間の帯の枠が描く回数 (毎秒)。帯の枠は小さく、台数分の renderer が
+// ランナーの Mac で常時動くので落とす。標準のスプライトの既定 (8fps) より細かい (docs/decisions/0065)
+export const BAND_FPS = 10;
 
 // label は、名前の札の文字。
 export function label(state) {
@@ -122,7 +128,7 @@ export function createPeersPage({ root, document, origin, agent = "/", focus = f
         el.className = "tile";
         const frame = document.createElement("iframe");
         frame.title = m.id;
-        frame.src = frameURL(m, agent);
+        frame.src = frameURL(m, agent, { fps: focus ? BAND_FPS : 0 });
         const name = document.createElement("div");
         name.className = "name";
         name.textContent = m.id;
