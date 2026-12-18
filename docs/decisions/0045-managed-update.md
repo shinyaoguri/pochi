@@ -217,9 +217,13 @@ update:
 
 署名については [v0.3.0 の公開後](https://github.com/shinyaoguri/pochi/issues/138#issuecomment-7700016139) に、配布した `SHA256SUMS.sig` を埋め込みと同じ公開鍵で検証できた。
 
+[v0.5.0 の通信断試験](https://github.com/shinyaoguri/pochi/issues/66#issuecomment-7843691602) では、管理者が通信を切る前と後に `sudo pochi update start v9.9.9` で更新を要求した。
+[通信できたとき](https://github.com/shinyaoguri/pochi/issues/66#issuecomment-7843386307) は HTTP 404 で `not-found`、名前解決に失敗したときは `unavailable` となり、どちらも v0.5.0 を保った。
+通信復旧後、エージェントは `latest` の対象を v0.5.0 と確認して `idle` になった。手動で要求した版の失敗は最後の結果として残った。
+
 ## まだ確かめていないこと
 
-- 通信断のときに `unavailable` で現在の版を保つこと。最新の版が現在の版より古いときに `latest` で版を下げないこと
+- 最新の版が現在の版より古いときに `latest` で版を下げないこと
 - 試験用の鍵で署名した起動できない版から `rolled-back` で戻り、その版を再要求せず `held` になること。
   [0028](0028-distribution-and-uninstall.md) で確かめたのは手元ビルドを直接置いた場合
 
