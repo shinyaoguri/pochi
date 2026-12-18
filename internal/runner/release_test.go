@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -250,8 +251,9 @@ func (s *slowServer) rel() Release {
 	}
 }
 
-// fetchWithin は fetch を走らせ、limit のうちに戻らなければ失敗にする (止まった取得でテストがハングしないように)。
-func fetchWithin(t *testing.T, ctx context.Context, m *Manager, rel Release, limit time.Duration) (string, error) {
+// startFetch は fetch を別の goroutine で走らせ、結果を待つ関数を返す。
+// 待つ関数は、limit のうちに戻らなければ失敗にする (止まった取得でテストがハングしないように)。
+func startFetch(t *testing.T, ctx context.Context, m *Manager, rel Release) func(limit time.Duration) (string, error) {
 	t.Helper()
 	type result struct {
 		path string
@@ -262,12 +264,15 @@ func fetchWithin(t *testing.T, ctx context.Context, m *Manager, rel Release, lim
 		path, err := m.fetch(ctx, rel)
 		done <- result{path, err}
 	}()
-	select {
-	case r := <-done:
-		return r.path, r.err
-	case <-time.After(limit):
-		t.Fatalf("fetch が %s のうちに戻らない", limit)
-		return "", nil
+	return func(limit time.Duration) (string, error) {
+		t.Helper()
+		select {
+		case r := <-done:
+			return r.path, r.err
+		case <-time.After(limit):
+			t.Fatalf("fetch が %s のうちに戻らない", limit)
+			return "", nil
+		}
 	}
 }
 
@@ -282,21 +287,109 @@ func mustEmptyCache(t *testing.T, m *Manager) {
 	}
 }
 
+// fakeClock は、取得の無通信の期限 (Manager.afterFunc) をテストが進める時計。
+// 実時間で期限を測ると、テストのプロセスが期限より長く止まったときに、送る側より先に期限が動いて落ちる (#336)。
+type fakeClock struct {
+	mu     sync.Mutex
+	now    time.Duration
+	timers []*fakeTimer
+	armed  int // 期限を置いた (作った・延ばした) 回数
+	fired  int // 期限が来て f を呼んだ回数
+}
+
+type fakeTimer struct {
+	c      *fakeClock
+	when   time.Duration
+	f      func()
+	active bool
+}
+
+// use は、m の無通信の期限をこの時計で測らせる。
+func (c *fakeClock) use(m *Manager) {
+	m.afterFunc = func(d time.Duration, f func()) idleTimer {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		tm := &fakeTimer{c: c, when: c.now + d, f: f, active: true}
+		c.timers = append(c.timers, tm)
+		c.armed++
+		return tm
+	}
+}
+
+func (tm *fakeTimer) Reset(d time.Duration) bool {
+	tm.c.mu.Lock()
+	defer tm.c.mu.Unlock()
+	was := tm.active
+	tm.when, tm.active = tm.c.now+d, true
+	tm.c.armed++
+	return was
+}
+
+func (tm *fakeTimer) Stop() bool {
+	tm.c.mu.Lock()
+	defer tm.c.mu.Unlock()
+	was := tm.active
+	tm.active = false
+	return was
+}
+
+// advance は時計を d だけ進め、期限の来たものの f を呼ぶ。
+func (c *fakeClock) advance(d time.Duration) {
+	c.mu.Lock()
+	c.now += d
+	var due []func()
+	for _, tm := range c.timers {
+		if tm.active && tm.when <= c.now {
+			tm.active = false
+			c.fired++
+			due = append(due, tm.f)
+		}
+	}
+	c.mu.Unlock()
+	for _, f := range due {
+		f()
+	}
+}
+
+func (c *fakeClock) counts() (armed, fired int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.armed, c.fired
+}
+
+// waitArmed は、期限を置いた回数が n を超えるまで待つ。超えなければ、why を添えて失敗にする。
+func (c *fakeClock) waitArmed(t *testing.T, n int, why string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if armed, _ := c.counts(); armed > n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("期限が置かれない (%s)", why)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 // 転送が途中で止まったら、DownloadIdleTimeout で打ち切り、不完全な配布物を残さない (#147)。
+// 時計はテストが進めるので、期限のちょうど手前では打ち切らないことも確かめられる。
 func TestFetchAbortsStalledDownload(t *testing.T) {
 	tests := []struct {
 		name    string
 		handler func(s *slowServer, w http.ResponseWriter, r *http.Request)
+		armed   int    // 時計を進める前に待つ、期限を置く回数 (作る 1 回と、本文を受け取って延ばす回数)
+		why     string // 待っても置かれないときの説明
 	}{
 		{"本文の途中で止まる", func(s *slowServer, w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Length", strconv.Itoa(len(s.data)))
 			w.Write(s.data[:len(s.data)/2])
 			w.(http.Flusher).Flush()
 			s.wait(r, time.Hour)
-		}},
+		}, 2, "本文を受け取っても期限が延びない"},
 		{"応答ヘッダーが来ない", func(s *slowServer, w http.ResponseWriter, r *http.Request) {
 			s.wait(r, time.Hour)
-		}},
+		}, 1, "取得を始めていない"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -304,8 +397,18 @@ func TestFetchAbortsStalledDownload(t *testing.T) {
 			s := newSlowServer(t, tt.handler)
 			m.HTTPClient = s.srv.Client()
 			m.DownloadIdleTimeout = 50 * time.Millisecond
+			var clock fakeClock
+			clock.use(m)
 
-			_, err := fetchWithin(t, context.Background(), m, s.rel(), 5*time.Second)
+			wait := startFetch(t, context.Background(), m, s.rel())
+			clock.waitArmed(t, tt.armed-1, tt.why)
+			clock.advance(m.DownloadIdleTimeout - time.Millisecond)
+			if _, fired := clock.counts(); fired != 0 {
+				t.Fatal("期限の前に打ち切った")
+			}
+			clock.advance(time.Millisecond)
+
+			_, err := wait(5 * time.Second)
 			if !errors.Is(err, ErrDownloadStalled) {
 				t.Fatalf("fetch のエラーが ErrDownloadStalled でない: %v", err)
 			}
@@ -319,6 +422,23 @@ func TestFetchAbortsStalledDownload(t *testing.T) {
 	}
 }
 
+// 時計を差し替えなければ、実時間で打ち切る (startIdleTimer の既定の配線)。
+// 止まった転送は待つほど打ち切りに近づくだけなので、テストのプロセスが止まっても結果は変わらない。
+func TestFetchAbortsStalledDownloadRealClock(t *testing.T) {
+	m, _, _ := newTestManager(t)
+	s := newSlowServer(t, func(s *slowServer, w http.ResponseWriter, r *http.Request) {
+		s.wait(r, time.Hour)
+	})
+	m.HTTPClient = s.srv.Client()
+	m.DownloadIdleTimeout = 50 * time.Millisecond
+
+	_, err := startFetch(t, context.Background(), m, s.rel())(5 * time.Second)
+	if !errors.Is(err, ErrDownloadStalled) {
+		t.Fatalf("fetch のエラーが ErrDownloadStalled でない: %v", err)
+	}
+	mustEmptyCache(t, m)
+}
+
 // 止まった取得も、呼んだ側の ctx を取り消せば戻る。誤りは打ち切りと見分けられる。
 func TestFetchStalledDownloadCancelled(t *testing.T) {
 	m, _, _ := newTestManager(t)
@@ -329,11 +449,17 @@ func TestFetchStalledDownloadCancelled(t *testing.T) {
 		s.wait(r, time.Hour)
 	})
 	m.HTTPClient = s.srv.Client()
-	m.DownloadIdleTimeout = time.Hour
+	m.DownloadIdleTimeout = 50 * time.Millisecond
+	var clock fakeClock // 進めないので、期限では打ち切らない
+	clock.use(m)
 	ctx, cancel := context.WithCancel(context.Background())
-	time.AfterFunc(50*time.Millisecond, cancel)
+	defer cancel()
 
-	_, err := fetchWithin(t, ctx, m, s.rel(), 5*time.Second)
+	wait := startFetch(t, ctx, m, s.rel())
+	clock.waitArmed(t, 1, "本文を受け取っていない")
+	cancel()
+
+	_, err := wait(5 * time.Second)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("fetch のエラーが context.Canceled でない: %v", err)
 	}
@@ -344,14 +470,20 @@ func TestFetchStalledDownloadCancelled(t *testing.T) {
 }
 
 // 少しずつでも届いていれば、全体で DownloadIdleTimeout を超えても打ち切らない (遅い回線)。
+// 本文を受け取るたびに期限が延びることを、時計を期限の手前まで進めては次を送る形で確かめる。
 func TestFetchSlowDownloadSucceeds(t *testing.T) {
 	m, _, _ := newTestManager(t)
 	const chunks = 10
+	next := make(chan struct{})
 	s := newSlowServer(t, func(s *slowServer, w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", strconv.Itoa(len(s.data)))
 		step := (len(s.data) + chunks - 1) / chunks
 		for i := 0; i < len(s.data); i += step {
-			if !s.wait(r, 40*time.Millisecond) {
+			select {
+			case <-next:
+			case <-s.release:
+				return
+			case <-r.Context().Done():
 				return
 			}
 			w.Write(s.data[i:min(i+step, len(s.data))])
@@ -359,11 +491,26 @@ func TestFetchSlowDownloadSucceeds(t *testing.T) {
 		}
 	})
 	m.HTTPClient = s.srv.Client()
-	m.DownloadIdleTimeout = 200 * time.Millisecond // 全体 (40ms × 10) より短く、1 回の間隔より長い
+	m.DownloadIdleTimeout = 200 * time.Millisecond
+	var clock fakeClock
+	clock.use(m)
+	gap := m.DownloadIdleTimeout * 3 / 4 // 1 回の間隔は期限より短く、全体 (gap × chunks) は期限より長い
 
-	path, err := fetchWithin(t, context.Background(), m, s.rel(), 10*time.Second)
+	wait := startFetch(t, context.Background(), m, s.rel())
+	clock.waitArmed(t, 0, "取得を始めていない")
+	for i := range chunks {
+		clock.advance(gap)
+		armed, _ := clock.counts()
+		next <- struct{}{}
+		clock.waitArmed(t, armed, "本文を受け取っても期限が延びない。"+strconv.Itoa(i+1)+" 回目")
+	}
+
+	path, err := wait(10 * time.Second)
 	if err != nil {
 		t.Fatalf("fetch: %v", err)
+	}
+	if _, fired := clock.counts(); fired != 0 {
+		t.Errorf("期限が %d 回来た", fired)
 	}
 	if got, _ := os.ReadFile(path); !bytes.Equal(got, s.data) {
 		t.Error("保存した中身が配布物と違う")
