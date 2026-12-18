@@ -244,6 +244,7 @@ cd website && npm ci && npm test && npm run build && npm run check
   配布物の名前を変えるときは、README と `docs/guide/` の手順と一緒に直す (`scripts/test/release-assets.test.mjs` が確かめる)。
   `setup.sh` は pochi の無い Mac で最初に打つ取得用スクリプトの雛形 (POSIX sh。[0039](docs/decisions/0039-setup-as-single-entry.md))で、
   `build-release.sh` が版を埋め込んで配布物に入れる。テストは `scripts/test/setup-sh.test.mjs`
+  `peers-load.sh` は、127.0.0.1 にエージェントを並べて、仲間が多いときの表示アプリの負荷を手元で測る仕掛け (#80。CI では使わない。使い方は `docs/design/renderer.md` の「開発のしかた」)
   `coverage-diff.mjs` は CI の `go-coverage` が使う、Go のカバレッジの比較 (2 組の profile から増減の表を作る。依存なし。テストは `scripts/test/coverage-diff.test.mjs`)
   `app-affected.mjs` は CI の `app-changes`・`app-required` が使う、表示アプリの検査を走らせるかとゲートの判定 ([0053](docs/decisions/0053-app-check-required-via-gate.md))。
   対象の一覧 (`APP_INPUTS`) は、`build-app.sh` が同梱するものと Swift のテストが読むファイルを含む (テストが両方のソースと突き合わせる)。Swift のテストに読むファイルを足したら一覧にも足す
