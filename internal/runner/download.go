@@ -79,7 +79,7 @@ func (m *Manager) download(ctx context.Context, rel Release, w io.Writer) error 
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	stalled := fmt.Errorf("%w: %s のあいだ何も届かないので打ち切った (%s)", ErrDownloadStalled, idle, rel.URL)
-	timer := time.AfterFunc(idle, func() { cancel(stalled) })
+	timer := m.startIdleTimer(idle, func() { cancel(stalled) })
 	defer timer.Stop()
 	// 打ち切ったときは、http の誤り (context canceled) ではなく、打ち切った理由を返す
 	fail := func(err error) error {
@@ -118,10 +118,24 @@ func (m *Manager) download(ctx context.Context, rel Release, w io.Writer) error 
 	return nil
 }
 
+// idleTimer は、無通信の期限。*time.Timer (time.AfterFunc が返すもの) が満たす。
+type idleTimer interface {
+	Reset(d time.Duration) bool
+	Stop() bool
+}
+
+// startIdleTimer は、d のあとに f を呼ぶ期限を置く。時計は Manager.afterFunc (nil なら実時間)。
+func (m *Manager) startIdleTimer(d time.Duration, f func()) idleTimer {
+	if m.afterFunc != nil {
+		return m.afterFunc(d, f)
+	}
+	return time.AfterFunc(d, f)
+}
+
 // idleReader は、r から何か読めるたびに timer を idle だけ先へ延ばす。
 type idleReader struct {
 	r     io.Reader
-	timer *time.Timer
+	timer idleTimer
 	idle  time.Duration
 }
 

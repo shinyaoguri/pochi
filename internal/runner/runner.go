@@ -60,6 +60,9 @@ type Manager struct {
 	// DownloadIdleTimeout は、配布物の取得で何も届かないまま待つ長さ。これを超えたら打ち切る。
 	// 応答ヘッダーを待つ間にも掛かり、本文が届くたびに延びる。ゼロなら DefaultDownloadIdleTimeout。
 	DownloadIdleTimeout time.Duration
+	// afterFunc は、DownloadIdleTimeout の期限を置く時計。nil なら time.AfterFunc (実時間)。
+	// テストが偽の時計に差し替え、実時間の待ちに頼らずに期限の延長と打ち切りを確かめる (#336)。
+	afterFunc func(d time.Duration, f func()) idleTimer
 	// APIBaseURL は GitHub API のベース URL。空なら ghauth.DefaultBaseURL。
 	APIBaseURL string
 	// WebURL は GitHub の Web のベース URL。空なら DefaultWebURL。
