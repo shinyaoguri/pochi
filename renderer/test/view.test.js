@@ -1,13 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildView, fillLine, formatElapsed } from "../runtime/view.js";
+import { buildView, fillLine, formatElapsed, versionLabel } from "../runtime/view.js";
 
 const NOW = Date.parse("2026-12-02T12:35:38Z");
 const example = JSON.parse(readFileSync(new URL("../../schema/v1/examples/working.json", import.meta.url)));
 
 const job = (repo, startedAt) => ({ repo, workflow: "ci", job: null, actor: "a", event: "push", ref: "main", startedAt, url: null });
 const busy = (name, j) => ({ name, scope: "org:x", status: "busy", job: j });
+
+test("稼働中の版を表示し、版が届かないときは何も出さない", () => {
+  assert.equal(versionLabel({ agent: { version: "1.2.3", update: { target: "1.2.4" } } }), "pochi v1.2.3");
+  for (const snapshot of [null, {}, { agent: null }, { agent: { version: "" } }, { agent: { version: 3 } }]) {
+    assert.equal(versionLabel(snapshot), "");
+  }
+});
 
 test("つながっていないときは offline で、ジョブも負荷も出さない", () => {
   const v = buildView(example, { connected: false, now: NOW });

@@ -1,9 +1,10 @@
 // 1 台なら従来のページ、仲間がいれば共通の仕事部屋。SSE は切り替えの前後で同じものを使う。
 import { createPeersPage } from "./peers-page.js";
 import { createWorkroom } from "./workroom.js";
+import { versionLabel } from "./view.js";
 
 export function createPeersDisplay(options) {
-  const { root, classic, focus } = options;
+  const { root, classic, focus, version } = options;
   let shared = false;
   let page = createPeersPage(options);
   let frameId;
@@ -13,6 +14,13 @@ export function createPeersDisplay(options) {
   }
   let size = [0, 0];
   const states = new Map();
+  let selfId;
+
+  function showVersion() {
+    // 表示アプリの単独表示と従来の帯では、自分の枠が直接エージェントを読む。
+    const self = states.get(selfId);
+    version.textContent = (shared || !focus) && self?.connected ? versionLabel(self.snapshot) : "";
+  }
 
   function setMachines(machines) {
     const next = !classic && machines.length > 1;
@@ -29,22 +37,26 @@ export function createPeersDisplay(options) {
       if (shared && globalThis.requestAnimationFrame) frameId = requestAnimationFrame(frame);
     }
     page.setMachines(machines);
+    selfId = machines.find(m => m.self)?.id;
     // 名簿が変わっても、差分の無い peer イベントは再送されない。
     const ids = new Set(machines.map(m => m.id));
     for (const [id, state] of states) {
       if (!ids.has(id)) states.delete(id);
       else if (changed) page.setState(state);
     }
+    showVersion();
   }
 
   return {
     setMachines,
     setState(state) {
       states.set(state.id, state);
+      if (state.id === selfId) showVersion();
       page.setState(state);
     },
     disconnectAll() {
       states.clear();
+      showVersion();
       // 表示アプリは仲間の SSE が読めない間も /v1/events で自分を表示する。
       if (shared && focus) setMachines([]);
       else page.disconnectAll();

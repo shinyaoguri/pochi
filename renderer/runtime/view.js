@@ -114,6 +114,11 @@ function str(v) {
   return typeof v === "string" ? v : "";
 }
 
+export function versionLabel(snapshot) {
+  const version = str(snapshot?.agent?.version).trim();
+  return version ? `pochi v${version}` : "";
+}
+
 // formatElapsed は経過秒を "m:ss" (1 時間を超えたら "h:mm:ss") にする。
 export function formatElapsed(sec) {
   if (sec === null || sec === undefined) return "";
