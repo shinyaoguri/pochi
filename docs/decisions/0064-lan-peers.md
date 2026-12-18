@@ -2,6 +2,8 @@
 
 ## 状態と着手時の計画
 
+追記 (2026-12-18)。複数台の既定の並べ方は [0069](0069-shared-workroom.md) で変更した。従来の並べ方は `?layout=classic` で選べる。
+
 採用 (2026-12-17)。[#80](https://github.com/shinyaoguri/pochi/issues/80) の 1 の段。
 [0011](0011-independent-machines.md) の「ほかの Mac とは何も共有しない」を、別の端末からの閲覧に限って改める
 (閲覧のトークンと仲間の名簿を共有する。設定リポジトリ・GitHub App・秘密鍵は今までどおり共有しない)。

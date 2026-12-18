@@ -9,11 +9,12 @@ import { computeStage } from "./stage.js";
 
 export class Host {
   // root: レイヤーを並べる要素。registry: { id: () => import(...) }。doc: document (テストでは偽物)
-  constructor({ root, registry, doc = globalThis.document, log = console }) {
+  constructor({ root, registry, doc = globalThis.document, log = console, peers = () => [] }) {
     this.root = root;
     this.registry = registry;
     this.doc = doc;
     this.log = log;
+    this.peers = peers;
     this.layers = [];
     this.generation = 0;
     this.viewport = { width: 0, height: 0 };
@@ -56,7 +57,9 @@ export class Host {
     }
     const scene = config.scenes.get(spec.with.scene ?? config.display.scene) ?? null;
     const character = config.characters.get(spec.with.character ?? config.display.character) ?? null;
+    const peers = this.peers;
     const ctx = {
+      get peers() { return peers(); },
       params: spec.with,
       scene,
       character,

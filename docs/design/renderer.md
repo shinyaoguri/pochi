@@ -16,7 +16,7 @@ renderer 全体の契約 (使ってよいのは状態プロトコルと `display
 ```
 renderer/
 ├── index.html          入口
-├── peers.html          一覧のページ (別の端末向けの待ち受けと表示アプリの入口。この Mac と仲間を 1 台ずつ index.html の iframe に並べる)
+├── peers.html          一覧のページ (別の端末向けの待ち受けと表示アプリの入口。複数台なら共通の仕事部屋を描く)
 ├── runtime/            ホスト (依存ゼロ)
 ├── plugins/
 │   ├── registry.js     読み込んでよいプラグインの登録表
@@ -36,19 +36,27 @@ renderer/
 | `?agent=<URL>` | 状態とファイルを読むエージェント。省略すると `http://127.0.0.1:27624`。一覧のページは、自分の枠に一覧のページの `?agent=` をそのまま、仲間の枠にはその下の `peers/<マシン ID>/` (display/ の中継) を付けて開く |
 | `?source=parent` | 状態を `/v1/events` からでなく、同じオリジンの親のページ (一覧のページ) から `postMessage` で受け取る (`runtime/source-parent.js`)。display/ は `?agent=` の下から読む。集計は読まない |
 | `?mock=<名前>` | エージェントにつながず、`dev/scenarios/<名前>.json` の筋書きを流す (開発用) |
-| `?fps=<1〜59>` | 描く回数を毎秒その回数までに落とす (`runtime/pacer.js`)。アニメーションの速さは変わらない。無い・範囲外なら毎フレーム描く。表示アプリの一覧のページが、仲間の帯の枠に `10` を付ける |
+| `?fps=<1〜59>` | 描く回数を毎秒その回数までに落とす (`runtime/pacer.js`)。アニメーションの速さは変わらない。無い・範囲外なら毎フレーム描く。従来表示の仲間の帯の枠に `10` を付ける |
 | `?display=<名前>` | `?mock` と一緒に使う。`dev/displays/<名前>/` を `display/` として読む (開発用。無ければ同梱の標準素材) |
 
 ### 一覧のページ
 
-別の端末向けの待ち受けの `/` は、`peers.html` へ送ります ([ADR-0064](../decisions/0064-lan-peers.md))。この Mac と、閲覧のトークンを共有する仲間の Mac を、
-マシン ID の順に 1 台ずつ `index.html?source=parent` の iframe に並べます (中身は `runtime/peers-page.js`)。
-表示アプリも、同梱の `peers.html` を入口にします ([ADR-0065](../decisions/0065-display-app-peers.md))。
+別の端末向けの待ち受けの `/` は `peers.html` へ送ります。表示アプリも同梱の同じページを開きます。
+1 台なら従来の単独表示、2〜16 台なら [共通の仕事部屋](../decisions/0069-shared-workroom.md) です。
 
 | クエリ | 意味 |
 |---|---|
 | `?agent=<URL>` | `/v1/peers/events` と `/v1/state` を読むエージェント。省略すると `/` (同じオリジン)。表示アプリは `agentURL` の設定 (既定 `http://127.0.0.1:27624/`) を渡す |
-| `?focus=self` | 自分を大きく、仲間を帯に並べる (下の「自分を大きく」)。表示アプリが付ける。無ければ全員を同じ大きさで並べる |
+| `?focus=self` | 表示アプリが付ける。自分の席に星を付け、自分の情報欄を出す。一覧の SSE が切れたら自分の単独表示に戻る |
+| `?layout=classic` | 従来の格子を使う。`?focus=self&layout=classic` なら従来の帯 |
+
+`runtime/peers-display.js` が名簿に合わせて表示を切り替え、直近の状態を引き継ぎます。
+`runtime/workroom.js` は床に全員の席を置き、各 Mac の `display/` (仲間は中継) のキャラクターを同じ時計で動かします。
+キャラクターは席ごとに 72×68 の舞台に置き、足元を (36, 63) に合わせます。大きな素材は枠からはみ出した部分が隠れます。
+名札と机のモニターは busy の数で変わります。各席の状態は `/v1/peers/events` から受け取ります。
+公式サイトのデモには一覧のページを写しません。
+
+#### 従来の格子と帯 (`?layout=classic`)
 
 - SSE は一覧のページが 1 本だけ読みます (`/v1/peers/events`)。1 台ずつの状態を、その iframe へ `postMessage` で渡します。
   iframe は読み込んだら親へ `pochi:ready` を送り、親はそれを受けてから最新の状態 (`pochi:state`) を送ります。どちらも同じオリジンのものだけを受け取ります
@@ -56,7 +64,7 @@ renderer/
 - 2 台以上なら、左上に名前 (`displayName`) の札を付け、読めない仲間には「つながりません」を添えます。1 台なら札を付けず、今までの 1 台分の画面と同じに見えます
 - 一覧のページの SSE が 401 で切れたら `/login` へ移ります。`?agent=` が別のオリジンのとき (表示アプリ) は移らず、つなぎ直します
 
-#### 自分を大きく (`?focus=self`)
+##### 自分を大きく (`?focus=self&layout=classic`)
 
 - 画面の 3/4 に自分、残りの 1/4 の帯に仲間をマシン ID の順に並べます。帯は下か右で、自分の枠の縦横比が 16:9 に近くなるほうです (同じなら下)。
   帯の中の列数は、上と同じ決め方を帯の大きさで使います (`focusLayout`)。仲間がいなければ、自分を全面に出します
@@ -66,7 +74,6 @@ renderer/
   仲間の枠は、ジョブの中身が無いのでカードを出しません (キャラクター・ジョブの数・負荷は出ます)
 - 仲間の枠は `?fps=10` で開き、描く回数を毎秒 10 回までに落とします (`BAND_FPS`)。帯の枠は小さく、台数分の renderer がランナーの Mac で常時動くためです。
   自分の枠と、別の端末向けの一覧のページ (`focus` なし) は毎フレーム描きます。測った負荷は [ADR-0065](../decisions/0065-display-app-peers.md#仲間が多いときの負荷)
-- 公式サイトのデモには写しません (`website/scripts/copy-demo.mjs`)
 
 ## ホストがすること
 
@@ -112,6 +119,7 @@ export default {
 |---|---|
 | `ctx.params` | `display.json` でこのレイヤーの `with` に書いたデータ (JSON)。検査はプラグインが行う |
 | `ctx.scene`・`ctx.character` | このレイヤーが使うシーンパック・キャラクターパック (読み込み済みの JSON と、その中の画像の URL を返す `url(path)`) |
+| `ctx.peers` | 仕事部屋では自分を含む全席の配列。更新のたびに読み直す。各席は `{id, name, connected, state, jobs, host}`。`host` は CPU・メモリ・熱状態 (`cpu, mem, thermal`) または `null`。仕事部屋以外では空配列 |
 | `ctx.stage` | 画面の座標 (`width`・`height`) と、実際の画面への拡大 (`scale`・`offsetX`・`offsetY`・`rendering`)。全レイヤーで共通 |
 | `ctx.stageBox()` | stage の座標で描ける要素を作って返す。画面への拡大と位置は、画面の大きさが変わってもホストが合わせ続ける |
 | `ctx.when(cond, view)` | 共通の表示条件 ([`when`](character-pack.md#表示条件-when)) を判定する |
@@ -258,8 +266,8 @@ export default {
   ```
 
 - 仲間が多いときの一覧のページ (表示アプリの既定の入口) は、`./scripts/peers-load.sh [仲間の台数] [idle|busy] [builtin|lottie]` で、
-  127.0.0.1 にエージェントを並べて試せる (既定は仲間 16 台。閲覧のトークンと名簿は一時ディレクトリに作り、Ctrl-C で全台を止めて消す)。
-  表示アプリは表示されたポートを `-agentURL` に渡して起こす。測った負荷と条件は [ADR-0065](../decisions/0065-display-app-peers.md)
+  127.0.0.1 にエージェントを並べて試せる (自分を含む 16 台の確認には仲間 15 台を指定。閲覧のトークンと名簿は一時ディレクトリに作り、Ctrl-C で全台を止めて消す)。
+  表示アプリは表示されたポートを `-agentURL` に渡して起こす。従来の帯で測った負荷と条件は [ADR-0065](../decisions/0065-display-app-peers.md)
 - 表示アプリに載せて見るなら、`./scripts/build-app.sh` で同梱し直して `open app/build/pochi.app --args -mock demo` ([表示アプリ](../guide/display-app.md))。
   開発サーバーの renderer を殻に読み込ませるなら `--args -rendererURL 'http://localhost:5173/?mock=demo'`
 - パックの書式と、参照するファイルがそろっているかは `pochi validate ../pochi-config` で確かめられる。

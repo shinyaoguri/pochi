@@ -1,17 +1,4 @@
-/* 一覧のページ (peers.html)。この Mac と仲間を 1 台ずつ iframe に並べる (docs/decisions/0064) */
-:root {
-  color-scheme: dark;
-  --bg: #0e1116;
-}
-
-html, body {
-  margin: 0;
-  height: 100%;
-  overflow: hidden;
-  background: var(--bg);
-  font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", system-ui, sans-serif;
-}
-
+/* 単独表示と従来の格子・帯 (ADR-0064・0065) */
 #peers {
   position: fixed;
   inset: 0;
@@ -82,4 +69,186 @@ html, body {
   max-width: calc(100% - 8px);
   padding: 1px 6px;
   font-size: 11px;
+}
+
+/* 仕事部屋。壁と床は部屋に 1 枚ずつ。席の座標は床の広さから決める。 */
+.workroom {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: 22% 1fr;
+  grid-template-columns: minmax(0, 1fr);
+  background: #242332;
+  color: #fff5db;
+  isolation: isolate;
+}
+
+.workroom:has(.details) { grid-template-columns: minmax(0, 1fr) 44vmin; }
+.wall {
+  --window: url("builtin/scenes/room/window-day.png");
+  background:
+    url("builtin/scenes/room/shelf.png") left 2% bottom / auto 82% no-repeat,
+    url("builtin/scenes/room/plant.png") right 2% bottom / auto 55% no-repeat,
+    var(--window) 21% 43% / auto 65% no-repeat,
+    var(--window) 79% 43% / auto 65% no-repeat,
+    repeating-linear-gradient(90deg, #f2cea1 0 3vmin, #eac398 3vmin 3.25vmin);
+  image-rendering: pixelated;
+  display: grid;
+  place-items: center;
+  border-bottom: 1vmin solid #805245;
+  box-shadow: inset 0 0.8vmin #995f46, inset 0 -1.3vmin #af7451;
+}
+.wall[data-light="night"] {
+  --window: url("builtin/scenes/room/window-night.png");
+  background-color: #69607d;
+  background-blend-mode: normal, normal, normal, normal, multiply;
+}
+.summary {
+  font-size: min(3.5vmin, 2.7vw);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: #214440;
+  padding: 0.5em 1em;
+  border: 0.18em solid #f3bc79;
+  outline: 0.1em solid #643f36;
+  box-shadow: 0 0.35em #59362954, inset 0 0.14em #152e2b;
+}
+.floor {
+  position: relative;
+  margin: 0 1.5vmin 1.5vmin;
+  min-height: 0;
+}
+.floor::before {
+  content: "";
+  position: absolute;
+  inset: 0 -1.5vmin -1.5vmin;
+  background:
+    linear-gradient(#64312744, transparent 8%),
+    repeating-linear-gradient(0deg, #8a5036 0 0.24vmin, #e3a16b 0.24vmin 0.5vmin, transparent 0.5vmin 4.5vmin),
+    linear-gradient(0deg, transparent 50%, #cc895b 50%) 0 0 / 100% 9vmin,
+    repeating-linear-gradient(90deg, #b1754e 0 0.25vmin, transparent 0.25vmin 26vmin),
+    #d59361;
+  box-shadow: inset 0 -1vmin #744431;
+}
+
+.seat { position: absolute; text-align: center; }
+.desk {
+  position: absolute;
+  bottom: 2em;
+  left: 50%;
+  width: 120px;
+  height: 68px;
+  transform-origin: bottom center;
+  image-rendering: pixelated;
+  background:
+    url("builtin/scenes/room/mug.png") 101px 21px / 9px 9px no-repeat,
+    url("builtin/scenes/room/desk.png") 54px 30px / 62px 33px no-repeat,
+    url("builtin/scenes/room/rug.png") 3px 53px / 66px 14px no-repeat;
+}
+.actor { position: absolute; inset: 0 auto 0 0; width: 72px; }
+.screen {
+  position: absolute;
+  left: 68px;
+  top: 4px;
+  width: 30px;
+  height: 26px;
+  background: url("builtin/scenes/room/monitor-off.png");
+}
+.seat[data-busy="true"] .screen {
+  background-image: url("builtin/scenes/room/monitor-on.png");
+  animation: typing 1.33s steps(4) infinite;
+}
+@keyframes typing { to { background-position: -120px 0; } }
+.seat[data-connected="false"] .desk { filter: saturate(0.28) brightness(0.78); }
+.tag {
+  position: absolute;
+  bottom: 0.25em;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 94%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  padding: 0.15em 0.55em;
+  line-height: 1.25;
+  white-space: nowrap;
+  color: #fff3dc;
+  background: #51362d;
+  border-radius: 0.3em;
+  box-shadow: 0 0.12em #40251d66;
+}
+.tag .who { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.tag .jobs { color: #eed0b8; font-size: 0.85em; font-variant-numeric: tabular-nums; }
+.seat[data-busy="true"] .tag { background: #15514c; }
+.seat[data-busy="true"] .jobs { color: #95ffcb; }
+.seat[data-local="true"] .tag { outline: 0.12em solid #ffe08b; }
+.seat[data-connected="false"] .jobs { color: #ffbbac; }
+
+/* 自分用の情報は仕事部屋の横。既存のプラグインを通常の文書の流れで並べる。 */
+.details {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  display: flex;
+  flex-direction: column;
+  gap: 1vmin;
+  padding: 1.5vmin;
+  min-height: 0;
+  overflow: hidden;
+  background: #151d2b;
+}
+.details::before {
+  content: "この Mac";
+  font-size: 2vmin;
+  font-weight: 600;
+}
+.details .layer { position: static; zoom: 0.79; }
+.details .layer:empty { display: none; }
+.details .cards, .details .usage, .details .stats, .details .doctor-mark {
+  position: static;
+  transform: none;
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 1.7vmin;
+}
+.details .cards { gap: 0.6vmin; }
+.details .cards .line, .details .cards .note {
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.details .cards .card { padding-block: 0.6vmin; }
+.details .usage-row svg { width: 16vmin; }
+
+@media (max-aspect-ratio: 1/1) {
+  .workroom:has(.details) {
+    grid-template-columns: 1fr;
+    grid-template-rows: 14% 1fr 55vmin;
+  }
+  .details {
+    grid-column: 1;
+    grid-row: 3;
+    flex-wrap: wrap;
+    align-content: space-around;
+  }
+  .details .layer { width: 68vmin; zoom: 0.66; }
+  .details::before { width: 45vmin; }
+  .details .layer[data-use="cards"] { order: 1; }
+  .details .layer[data-use="doctor"] { order: 2; }
+  .details .layer[data-use="usage"] { order: 3; }
+  .details .layer[data-use="stats"] { order: 4; }
+  .details .usage-row strong, .details .stats .totals strong { font-size: 2vmin; }
+  .details .usage header span, .details .usage-row small, .details .usage-row > span { font-size: 1.45vmin; }
+}
+@media (max-aspect-ratio: 6/5) {
+  .wall {
+    background:
+      var(--window) 6% 43% / min(22vw, 15vh) auto no-repeat,
+      var(--window) 94% 43% / min(22vw, 15vh) auto no-repeat,
+      repeating-linear-gradient(90deg, #f2cea1 0 3vmin, #eac398 3vmin 3.25vmin);
+  }
+  .wall[data-light="night"] { background-blend-mode: normal, normal, multiply; }
+  .summary { font-size: 3vmin; }
 }

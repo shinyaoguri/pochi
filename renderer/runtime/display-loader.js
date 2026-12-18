@@ -25,6 +25,7 @@ export function createDisplayLoader({
   let wanted; // 読みたいリビジョン (undefined はまだ何も頼まれていない)
   let loaded; // 読めて適用したリビジョン
   let rejected; // 検査で不正と分かり、読み直さないリビジョン
+  let stopped = false;
   let running = false;
   let timer = null;
   let delay = baseDelayMs;
@@ -40,7 +41,7 @@ export function createDisplayLoader({
   async function run() {
     running = true;
     try {
-      while (!settled(wanted)) {
+      while (!stopped && !settled(wanted)) {
         const rev = wanted;
         let config;
         let error = null;
@@ -50,7 +51,7 @@ export function createDisplayLoader({
           error = err;
         }
         // 読み込み中に新しいリビジョンが届いていたら、この結果は捨てて読み直す
-        if (rev !== wanted) continue;
+        if (stopped || rev !== wanted) continue;
         if (error === null) {
           try {
             await apply(config, rev);
@@ -61,9 +62,10 @@ export function createDisplayLoader({
             error = err;
           }
         }
+        if (stopped) return;
         if (error instanceof ConfigError) rejected = rev;
         await onError(error, rev);
-        if (rev !== wanted) continue;
+        if (stopped || rev !== wanted) continue;
         if (!(error instanceof ConfigError)) {
           timer = setTimer(retry, delay);
           delay = Math.min(delay * 2, maxDelayMs);
@@ -87,7 +89,12 @@ export function createDisplayLoader({
     get loaded() {
       return loaded;
     },
+    stop() {
+      stopped = true;
+      cancelRetry();
+    },
     want(rev) {
+      if (stopped) return;
       // 同じリビジョンは、読み込み中・再試行の待ち・済みのどれでも何もしない (snapshot ごとに取りにいかない)
       if (rev === wanted) return undefined;
       wanted = rev;
