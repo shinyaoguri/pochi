@@ -5,7 +5,7 @@
 採用 (2026-12-12)。[0028](0028-distribution-and-uninstall.md) が「別に決める」としたリリースの仕組みと、[0029](0029-display-app-shell.md) が #65 に預けた
 `.app` の署名と公証の扱いを決める。[0019](0019-yaml-subset-and-config-template.md) の「版を固定したバイナリの取得に替える」は取りやめる。経緯は #65・#36
 
-**GitHub の上ではまだ 1 度も動かしていない** (「まだ確かめていないこと」)
+GitHub Actions での実行結果は「GitHub で確かめたこと」にまとめた。
 
 `SHA256SUMS` に ed25519 の署名 (`SHA256SUMS.sig`) を付けることを [0045](0045-managed-update.md) で足した (コードの署名は ad-hoc のまま)
 
@@ -109,14 +109,18 @@ PR タイトルは CI の `pr-policy` が形を検査しているので、その
 - **CPU ごとに別の配布物**: 不採用。手順が `uname -m` で分かれる。まとめても tar.gz で 10 MB に届かない
 - **artifact attestation (ビルドの出所の証明)**: 見送り。Release の差し替えにも気付けるが、確かめる側に `gh` が要る。使い手が増えたら足す
 
+## GitHub で確かめたこと
+
+- [v0.3.0 の試行](https://github.com/shinyaoguri/pochi/issues/138#issuecomment-7699899836) で `setup.sh` を含む配布物を検査し、
+  [公開後](https://github.com/shinyaoguri/pochi/issues/138#issuecomment-7700016139) にも配布物を取り直して署名とチェックサムを照合した
+- v0.5.0 の [試行](https://github.com/shinyaoguri/pochi/actions/runs/50007128648) と [公開](https://github.com/shinyaoguri/pochi/actions/runs/50007593182) で、
+  `macos-26` のビルドと検査が通った。公開時は `GITHUB_TOKEN` で下書きを作り、`gh api` で配布物を載せて取り直し、下書きの id を指定して公開し、タグが付いた
+
 ## まだ確かめていないこと
 
-- `GITHUB_TOKEN` で下書きの公開とタグの作成が通ること。公式の文書では、対象のコミットのワークフローが既定のブランチと違うと断られる。
-  main の先端から出すので当たらないはずだが、ビルドの間に `.github/workflows/` を変える PR が main に入ると断られうる (下書きを消して終わるので、起こし直す)
-- `macos-26` のイメージ (Xcode の版が手元と違う) で、`scripts/build-release.sh` と `scripts/verify-release.sh` が通ること
 - 下限にした古い macOS (13〜) で動くこと (Intel の実機は [0037](0037-apple-silicon-only.md) で対象から外した)。テストを回しているのは `macos-26` (arm64) だけ
 - タグを打ったあとの `go install …@latest` が、タグの版を名乗ること
-- `gh api` で、uploads の URL (`upload_url`) に `--input` で配布物を載せること、`Accept: application/octet-stream` で取り直せること、下書きを id で公開・削除できること (テストは偽の GitHub で、実物では動かしていない)
+- 公開前に止まったとき、`gh api` でその実行が作った下書きだけを id で削除できること
 
 ## 影響
 
