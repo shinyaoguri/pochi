@@ -136,12 +136,15 @@ curl -fsSL -o pochi-setup.sh https://github.com/shinyaoguri/pochi/releases/lates
   新たに登録したランナー 2 台が期限内に online になった。再実行では設定のコミットが増えず、エージェントとランナーの起動時刻も変わらなかった
 - [v0.3.0 から v0.4.0 への更新](https://github.com/shinyaoguri/pochi/issues/66#issuecomment-7796029343) で、最新版への引き継ぎ、同じ版の再実行、
   古い版への変更に `--allow-downgrade` が要ることを確かめた。ジョブ中は更新を見送った。どちらも [0061](0061-update-during-jobs.md) より前の版
+- [v0.5.0 の通信断試験](https://github.com/shinyaoguri/pochi/issues/66#issuecomment-7843691602) で、`sudo pochi setup --dry-run` は
+  最新版の照会で名前解決に失敗し、現在の版を指定して取得を飛ばす方法を表示して終了 1 で止まった。
+  [休止中](0060-maintenance-drain.md) の通常実行は版の照会より前に止まるため、計画の表示で確かめた
 
 ## まだ確かめていないこと
 
 - 新しい Mac で取得用スクリプトの 1 行から、端末での sudo 認証、設定リポジトリの自動作成、ランナーの online まで通ること。
   再実行で App・リポジトリ・ランナーが増えず、エージェントが起こし直されないこと。v0.3.0 では設定リポジトリを手で補った ([0038](0038-init-prepares-config-repo-with-admin-gh.md))
-- 導入済みの Mac で、通信断のときに最新版の取得で何も変えずに止まり、`--version` に現在の版を指定すると取得を飛ばすこと
+- 休止していない導入済みの Mac で、通信断のときに通常の setup が最新版の照会で何も変えずに止まり、`--version` に現在の版を指定すると取得を飛ばすこと
 
 ## 影響
 
