@@ -4,7 +4,7 @@
 
 採用 (2026-12-14)。[0025](0025-init-and-machine-settings.md) の「設定リポジトリは人が作り、`pochi init` は確かめて待つ」と、
 検討した案 (c)「管理者の `gh` や PAT を借りて作る: 不採用」を改める。経緯は #125 (#8 の調査から分けた)。
-**実機ではまだ確かめていない** (「まだ確かめていないこと」)
+管理者の認証と既存の設定リポジトリへの書き込みは #66 で確かめた。
 
 ## 文脈
 
@@ -95,12 +95,19 @@ v0.3.0 の実機確認で、template から作った設定リポジトリが空�
 - 空で残っても、App の作成より前では止めない。空のリポジトリも App のインストール先に選べ、App ID が決まれば書けるため
 - このとき README と検査の CI は入れず、雛形の場所を表示する。ワークフローのファイルを書くには、管理者のトークンに `workflow` の権限が別に要るため
 
+## 実機で確かめたこと
+
+- [作り直し](https://github.com/shinyaoguri/pochi/issues/66#issuecomment-7696858136) で、root から管理者の UID に下げて起こした gh が、ログインキーチェーンのトークンを読めた。
+  既存の `pochi.yaml` の App ID が古いときは上書きせず、修正を待った
+- [v0.3.0 での導入](https://github.com/shinyaoguri/pochi/issues/66#issuecomment-7796029343) では、空のリポジトリに人が雛形を push したあと、setup が仮の値を書き換えた。
+  [SHA-1 形式の template からの複製](https://github.com/shinyaoguri/pochi/issues/295#issuecomment-7791987187) は API 単体で確かめた
+
 ## まだ確かめていないこと
 
 実機では、次をまだ確かめていない。手順は [real-machine-check.md](../guide/real-machine-check.md) の「2. 初期設定」にある。
 
-- root から管理者の uid に下げて起こした gh が、管理者のログインキーチェーンにあるトークンを読めること (sudo は監査セッションを引き継ぐので読める見込み)
-- template から作った直後のリポジトリに、`pochi.yaml` を書けること。gh のトークン (OAuth App のトークン) で `PUT /user/installations/{id}/repositories/{id}` が通ること
+- setup が template から設定リポジトリを作り、手で補わずに `pochi.yaml` を書けること。空で残った場合も再実行で直ること (#295)
+- App の対象を選んだリポジトリだけに絞ったとき、gh のトークンで `PUT /user/installations/{id}/repositories/{id}` が通ること
 
 ## 影響
 

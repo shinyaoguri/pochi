@@ -8,7 +8,7 @@
 置くと初期設定の間に「標準環境を揃える」段を足し、段は 4 つになった ([0044](0044-runner-environment-provisioning.md))。
 取得する配布物の署名の確認は [0045](0045-managed-update.md) で足した。
 取得の前 (0 の段) の busy の確認は、取り出した版を確かめたあとへ移し、ジョブの実行中に入れてよいと名乗らない版に限った ([0061](0061-update-during-jobs.md))。
-**実機ではまだ確かめていない** (「まだ確かめていないこと」)
+実機での作り直し・再実行・更新は #66 で確かめた。新規導入の残りは #126・#138 で追う。
 
 ## 文脈
 
@@ -128,12 +128,20 @@ curl -fsSL -o pochi-setup.sh https://github.com/shinyaoguri/pochi/releases/lates
 - **Homebrew の tap で配る**: 不採用。Homebrew の置き場の pochi では sudoers を置けない ([0028](0028-distribution-and-uninstall.md))。
   取得用に使うとしても、`setup.sh` と同じことを Homebrew への依存つきで行うだけになる
 
+## 実機で確かめたこと
+
+- [手元ビルドでの修復](https://github.com/shinyaoguri/pochi/issues/66#issuecomment-7696105781) で、止めたエージェントに対して確認だけを行うと終了コード 1 になった。
+  続けて setup を実行するとエージェントだけが復帰し、4/4 が通った
+- [既存の設定リポジトリを使った作り直し](https://github.com/shinyaoguri/pochi/issues/66#issuecomment-7696858136) で、App ID を人が直したあと、
+  新たに登録したランナー 2 台が期限内に online になった。再実行では設定のコミットが増えず、エージェントとランナーの起動時刻も変わらなかった
+- [v0.3.0 から v0.4.0 への更新](https://github.com/shinyaoguri/pochi/issues/66#issuecomment-7796029343) で、最新版への引き継ぎ、同じ版の再実行、
+  古い版への変更に `--allow-downgrade` が要ることを確かめた。ジョブ中は更新を見送った。どちらも [0061](0061-update-during-jobs.md) より前の版
+
 ## まだ確かめていないこと
 
-- 新しい Mac で `sudo ./pochi setup --org <org>` を最後まで通し、2 回目の実行で何も変わらない (App・リポジトリ・ランナーが増えず、エージェントが起こし直されない) こと
-- 登録したばかりのランナーが、既定の期限 (5 分) の中で GitHub に `online` と出ること
-- pochi の無い新しい Mac で、取得用スクリプトの 1 行 (`curl … && sh pochi-setup.sh --org <org>`) から最後まで通ること (`sudo` のパスワードを端末から聞けることを含む)
-- 実際のリリースからの更新 (setup を持つ版が 2 つ以上リリースされてから): 最新への引き継ぎ・同じ版の再実行・古い版への確認・ジョブ中の停止・ネットワークの無いとき
+- 新しい Mac で取得用スクリプトの 1 行から、端末での sudo 認証、設定リポジトリの自動作成、ランナーの online まで通ること。
+  再実行で App・リポジトリ・ランナーが増えず、エージェントが起こし直されないこと。v0.3.0 では設定リポジトリを手で補った ([0038](0038-init-prepares-config-repo-with-admin-gh.md))
+- 導入済みの Mac で、通信断のときに最新版の取得で何も変えずに止まり、`--version` に現在の版を指定すると取得を飛ばすこと
 
 ## 影響
 

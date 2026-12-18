@@ -4,7 +4,8 @@
 
 採用 (2026-12-14)。経緯は #132。[0041](0041-runner-standard-environment.md) の「標準で提供」を、管理者の手作業から `pochi setup` の段に移す。
 揃える段 (`internal/envsetup`) は #132 の 1 本目 (#171)、ジョブのユーザーでの確認 (`internal/envprobe`) は 2 本目で入れた。
-**実機ではまだ確かめていない** (「まだ確かめていないこと」)
+[標準の道具が揃っている Mac での更新](https://github.com/shinyaoguri/pochi/issues/66#issuecomment-7696105781) では、2/4 で追加の導入は無く、
+4/4 でランナー 2 台とも `_pochirunner` としての確認が通った。道具が足りないときの確認は残る。
 
 ## 文脈
 

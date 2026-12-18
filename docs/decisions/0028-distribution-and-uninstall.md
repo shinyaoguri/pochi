@@ -97,13 +97,22 @@ sudoers を置くのは、pochi のバイナリと、根までのすべてのデ
 - **アンインストールで GitHub App も消す**: 不採用。App の削除には、マシンに置いた鍵の権限 (Contents・Actions の read、Self-hosted runners の write) を超える
   organization の管理者の操作が要る
 
+## 実機で確かめたこと
+
+2026-12-14 に Apple シリコンの Mac で手元のビルド (`4c6ebee`) を使った。
+
+- [更新](https://github.com/shinyaoguri/pochi/issues/66#issuecomment-7696105781) で、エージェントが新しい版で応答し、`pochi.previous` に v0.2.1 が残った。
+  起動直後に終了する版を置くと、約 60 秒後に直前の版に戻り、エージェントが応答した。`install-pending` は残らなかった
+- [取り除き](https://github.com/shinyaoguri/pochi/issues/66#issuecomment-7696321514) では、ランナー 2 台の登録を解除してから sudoers を外した。
+  LaunchDaemon・置き場・ログ・専用ユーザーとグループ・バイナリの削除も確かめた
+- [作り直し](https://github.com/shinyaoguri/pochi/issues/66#issuecomment-7696858136) で、`_pochi` と `_pochirunner` はそれぞれ元の UID・GID を使い直し、
+  `/usr/local/bin/pochi` は `root:wheel` の 755 になった。親の `/usr/local/bin` は既にあった
+
 ## まだ確かめていないこと
 
-- 実機で `install -S` が、動いているエージェントのバイナリを置き換えても、エージェントが落ちずに `kickstart -k` で新しいバイナリへ移ること
+- [0061](0061-update-during-jobs.md) の `mv` による置き換えの最中も、ジョブの開始 hook が失敗しないこと
 - `/usr/local/bin` が無い Apple シリコンの Mac で、作った置き場が `CheckSudoersBinary` を通ること (`/usr/local` は root の所有のはず)
-- `dscl . -delete` で `_pochi` を消したあと、同じ UID・GID を次の `pochi init` が使い直せること
 - 実機で、ジョブの実行中の `pochi uninstall` が何も変えずに止まり、エージェントが止まっているときは `--skip-job-check` で進めること (#294)
-- 実機で、更新した版が起動できないときに 60 秒で戻り、戻した版のエージェントが応答すること (`pochi service install agent` を root で実行し直しても sudoers の検査を通ること)
 
 ## 影響
 
