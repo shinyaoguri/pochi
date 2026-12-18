@@ -73,7 +73,7 @@ type updateDeps struct {
 	// 取り出した版の手がかりが、これを全部含むときだけ、ジョブの実行中でも置く。
 	compat selfupdate.Compat
 	// agentUpdate は、エージェントの状態の配信 (/v1/state) の agent.update を読む (pochi update status)。
-	// エージェントが更新を扱っていなければ nil で、誤りも nil。
+	// 起動直後などで更新情報が無ければ nil で、誤りも nil。
 	agentUpdate func(ctx context.Context) (*protocol.Update, error)
 }
 
@@ -441,7 +441,7 @@ func updateStatus(ctx context.Context, deps updateDeps, stdout, stderr io.Writer
 	case agentErr != nil:
 		fmt.Fprintf(stdout, "エージェント: 状態を読めません (動いていないかもしれません): %v\n", agentErr)
 	case u == nil:
-		fmt.Fprintln(stdout, "エージェント: 更新を扱っていません (pochi init が済んでいないか、自動更新を持たない版)")
+		fmt.Fprintln(stdout, "エージェント: 更新情報がありません。起動直後なら、少し待ってからもう一度確認してください")
 	default:
 		fmt.Fprintf(stdout, "エージェント: %s。%s\n", updateModeText(u), updateStatusText(u.Status))
 	}
@@ -483,15 +483,14 @@ func updateStatus(ctx context.Context, deps updateDeps, stdout, stderr io.Writer
 		fmt.Fprintln(stdout, superseded)
 	case res.Outcome == selfupdate.Failed && !res.Reason.Retryable():
 		fmt.Fprintf(stdout, "この版はもう自動では試しません。設定で別の版を選ぶか、この Mac で sudo pochi setup を実行してください。ログ: %s\n", l.LogPath(service.UpdateLabel()))
-	default:
+	// 手動で要求した版の失敗も残るので、結果だけでは再要求するか分からない (#349)。
+	case u != nil && u.Target != nil && *u.Target == res.Target && u.Status == protocol.UpdateWaiting:
 		fmt.Fprintln(stdout, "時間をおいて、エージェントがもう一度要求します")
 	}
 	return exitOK
 }
 
-// supersededText は、エージェントのいまの見立て u から、結果の版 target をもう要求しないと分かるとき、
-// そのことを人が読む形にする (#297)。分からなければ (見立てが無い・最新の版をまだ調べていない・同じ版) 空を返し、
-// 結果だけで案内させる。
+// supersededText は、手動設定か、結果の版がいまの対象と違うときに、その版をもう要求しないことを案内する (#297)。
 func supersededText(u *protocol.Update, target string) string {
 	switch {
 	case u == nil:
@@ -499,7 +498,7 @@ func supersededText(u *protocol.Update, target string) string {
 	case u.Mode == protocol.UpdateManual:
 		return "設定で自動の更新をやめたので、この結果の版はもう要求しません"
 	case u.Target != nil && *u.Target != target:
-		return "設定で選んだ版が変わったので、この結果の版はもう要求しません (いまの対象は v" + *u.Target + ")"
+		return "いまの対象は v" + *u.Target + " なので、この結果の版はもう要求しません"
 	}
 	return ""
 }
