@@ -2,6 +2,8 @@
 
 ## 状態と着手時の計画
 
+追記 (2026-12-18)。複数台の既定の並べ方は [0069](0069-shared-workroom.md) で変更した。従来の並べ方は `?layout=classic` で選べる。
+
 採用 (2026-12-17)。[#80](https://github.com/shinyaoguri/pochi/issues/80) の 2 の段。[0064](0064-lan-peers.md) で決めなかった
 「表示アプリ (各 Mac の常時表示) に仲間を出すか・どう出すか」と、[#29](https://github.com/shinyaoguri/pochi/issues/29) の `ctx.peers` との関係を決める。
 

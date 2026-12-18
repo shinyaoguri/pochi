@@ -2,8 +2,8 @@ import Foundation
 
 /// 設定から、WebView に読み込む URL を組み立てる。
 ///
-/// 既定は同梱の一覧のページ (`peers.html?focus=self&agent=<エージェント>`) で、この Mac を大きく、仲間の Mac を帯に並べる
-/// (docs/decisions/0065)。モックのときと、別の renderer を指定したときは、今までどおり 1 台分の renderer を開く。
+/// 既定は同梱の一覧のページ (`peers.html?focus=self&agent=<エージェント>`) で、この Mac と仲間を同じ仕事部屋に描く
+/// (docs/decisions/0069)。モックのときと、別の renderer を指定したときは、今までどおり 1 台分の renderer を開く。
 public enum RendererURL {
     /// 既定のエージェント (この Mac の中の待ち受け。cmd/pochi/agent.go の defaultListen)。
     public static let defaultAgent = URL(string: "http://127.0.0.1:27624/")!

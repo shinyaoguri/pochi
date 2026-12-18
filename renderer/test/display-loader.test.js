@@ -209,3 +209,19 @@ test("読めたあとは、同じリビジョンの snapshot で読み直さな�
   await settle();
   assert.equal(fetchJSON.calls.length, 1);
 });
+
+test("席を外したら、再試行を取り消し、取得中だった結果も使わない", async () => {
+  const waiting = setup();
+  waiting.fetchJSON.respond(http503());
+  await waiting.loader.want("A");
+  assert.deepEqual(waiting.clock.pending(), [5000]);
+  waiting.loader.stop();
+  assert.deepEqual(waiting.clock.pending(), []);
+
+  const reading = setup();
+  const done = reading.loader.want("B");
+  reading.loader.stop();
+  reading.fetchJSON.waiting[0].resolve({ version: 1 });
+  await done;
+  assert.deepEqual(reading.applied, []);
+});

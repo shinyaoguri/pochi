@@ -8,7 +8,7 @@ import Testing
         RendererURL.resolve(agentURL: agent, rendererURL: renderer, mock: mock)
     }
 
-    /// 既定は同梱の一覧のページで、この Mac を大きく、仲間を帯に並べる。読み先は既定のエージェントも書いて渡す。
+    /// 既定は同梱の一覧のページで、この Mac と仲間を同じ仕事部屋に描く。読み先は既定のエージェントも書いて渡す。
     @Test func defaultsToBundledPeersPage() {
         #expect(resolve() == .init(url: URL(string: "pochi://app/peers.html?focus=self&agent=http://127.0.0.1:27624/")!, problems: []))
         let url = resolve(agent: "http://127.0.0.1:9999").url

@@ -5,6 +5,8 @@ import { isImagePath } from "../../runtime/packs.js";
 
 // loadAnimation はアニメーションの宣言 (横一列のシート / Aseprite) を読み、{ image, frames, loop } にする。
 export async function loadAnimation(pack, spec) {
+  let url;
+  let frames;
   if (spec.atlas) {
     const res = await fetch(pack.url(spec.atlas), { cache: "no-cache" });
     if (!res.ok) throw new Error(`${spec.atlas}: HTTP ${res.status}`);
@@ -12,15 +14,18 @@ export async function loadAnimation(pack, spec) {
     const dir = spec.atlas.includes("/") ? spec.atlas.slice(0, spec.atlas.lastIndexOf("/") + 1) : "";
     const imagePath = dir + (atlas?.meta?.image ?? "");
     if (!isImagePath(imagePath)) throw new Error(`${spec.atlas}: meta.image がパックの中の PNG のファイル名ではありません`);
-    const frames = asepriteFrames(atlas, spec.tag);
+    frames = asepriteFrames(atlas, spec.tag);
     if (!frames || frames.length === 0) throw new Error(`${spec.atlas}: タグ ${spec.tag} がありません`);
-    return { image: pack.url(imagePath), frames, loop: spec.loop ?? true };
+    url = pack.url(imagePath);
+  } else {
+    url = pack.url(spec.image);
   }
-  const url = pack.url(spec.image);
+  // JSON だけ読めても PNG が壊れていると席が空になる。背景に設定する前に確かめる。
   const img = new Image();
   img.src = url;
   await img.decode();
-  return { image: url, frames: stripFrames(img.naturalWidth, img.naturalHeight, spec.frames ?? 1, spec.fps), loop: spec.loop ?? true };
+  frames ??= stripFrames(img.naturalWidth, img.naturalHeight, spec.frames ?? 1, spec.fps);
+  return { image: url, frames, loop: spec.loop ?? true };
 }
 
 export class DomSprite {

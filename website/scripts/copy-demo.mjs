@@ -16,7 +16,7 @@ rmSync(to, { recursive: true, force: true });
 cpSync(from, to, {
   recursive: true,
   filter: (src) =>
-    !/[\\/]renderer[\\/](test|package\.json|peers\.(html|js|css)|runtime[\\/]peers-page\.js)$/.test(src) && !src.endsWith(".DS_Store"),
+    !/[\\/]renderer[\\/](test|package\.json|peers\.(html|js|css)|runtime[\\/](peers-page|peers-display|workroom)\.js)$/.test(src) && !src.endsWith(".DS_Store"),
 });
 writeFileSync(`${to}index.html`, injectCSP(readFileSync(`${from}index.html`, "utf8")));
 console.log("renderer をデモとして写しました");
