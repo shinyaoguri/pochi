@@ -11,6 +11,7 @@ const sameOrigin = base.origin === location.origin;
 const local = !sameOrigin && ["127.0.0.1", "localhost", "[::1]"].includes(base.hostname);
 const page = createPeersDisplay({
   root: document.getElementById("peers"), document, origin: location.origin, agent, focus,
+  version: document.getElementById("version"),
   classic: params.get("layout") === "classic",
   readStats: focus && local ? createStatsReader(base) : null,
 });

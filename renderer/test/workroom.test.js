@@ -73,13 +73,50 @@ function setup(options = {}) {
     },
   } });
   const opts = {
-    root, document: fakeDoc, origin: "pochi://app", focus: true, log: silentLog,
+    root, version: new FakeElement("small"), document: fakeDoc, origin: "pochi://app", focus: true, log: silentLog,
     registry: { sprite: plugin("sprite"), lottie: plugin("lottie"), cards: plugin("cards") },
     load: async (m) => config(m?.id ?? "shiba"), ...options,
   };
   return { root, seen, removed, opts };
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test("仕事部屋の右上は自分の版だけを引き継ぎ、単独表示に戻ると枠に任せる", () => {
+  const { opts } = setup();
+  const page = createPeersDisplay(opts);
+  const mine = state(self, 0);
+  mine.snapshot.agent = { version: "1.2.3" };
+  page.setMachines([self]);
+  page.setState(mine);
+  assert.equal(opts.version.textContent, "");
+  page.setMachines([self, peer]);
+  assert.equal(opts.version.textContent, "pochi v1.2.3");
+  const other = state(peer, 1);
+  other.snapshot.agent = { version: "9.9.9" };
+  page.setState(other);
+  assert.equal(opts.version.textContent, "pochi v1.2.3");
+  page.setState(state(self, 0));
+  assert.equal(opts.version.textContent, "");
+  page.setState(mine);
+  page.setMachines([self]);
+  assert.equal(opts.version.textContent, "");
+});
+
+test("LAN 一覧は接続先の版を 1 回だけ出し、切断したら消す", () => {
+  const { opts } = setup({ focus: false });
+  const page = createPeersDisplay(opts);
+  page.setMachines([self]);
+  const mine = state(self, 0);
+  mine.snapshot.agent = { version: "1.2.3" };
+  page.setState(mine);
+  assert.equal(opts.version.textContent, "pochi v1.2.3");
+  page.setMachines([self, peer]);
+  mine.snapshot.agent.version = "1.2.4";
+  page.setState(mine);
+  assert.equal(opts.version.textContent, "pochi v1.2.4");
+  page.disconnectAll();
+  assert.equal(opts.version.textContent, "");
+});
 
 test("1 つの舞台で 2 匹・4 件。切断した席は残し、復帰と離脱に追従する", async () => {
   const { opts, seen, removed } = setup();
