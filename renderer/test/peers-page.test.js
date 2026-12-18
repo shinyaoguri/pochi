@@ -1,6 +1,6 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { chooseColumns, focusLayout, under, frameURL, label, createPeersPage, connectPeerEvents } from "../runtime/peers-page.js";
+import { chooseColumns, focusLayout, under, frameURL, label, createPeersPage, connectPeerEvents, BAND_FPS } from "../runtime/peers-page.js";
 import { READY, STATE } from "../runtime/source-parent.js";
 import { fakeDoc, FakeElement } from "./fake-dom.js";
 
@@ -29,6 +29,9 @@ test("この Mac は自分の display/ を、仲間は中継を読む renderer �
   assert.equal(frameURL({ id: "mac-mini-1", self: true }, local), `index.html?source=parent&agent=${encodeURIComponent(local)}`);
   // direct なら、この Mac の renderer は自分でエージェントを読む (?source=parent を付けない)
   assert.equal(frameURL({ id: "", self: true }, local, { direct: true }), `index.html?agent=${encodeURIComponent(local)}`);
+  // fps を渡したときだけ ?fps= を付ける
+  assert.equal(frameURL({ id: "mac-mini-2", self: false }, "/", { fps: 10 }), "index.html?source=parent&agent=%2Fpeers%2Fmac-mini-2%2F&fps=10");
+  assert.equal(frameURL({ id: "mac-mini-2", self: false }, "/", { fps: 0 }), "index.html?source=parent&agent=%2Fpeers%2Fmac-mini-2%2F");
   // ID は escape する
   assert.equal(frameURL({ id: "a/b?c", self: false }, local),
     `index.html?source=parent&agent=${encodeURIComponent("http://127.0.0.1:27624/peers/a%2Fb%3Fc/")}`);
@@ -120,7 +123,8 @@ test("focus: この Mac の枠を最初から作り、仲間だけを帯に並�
   assert.equal(p.band.children.length, 2);
   assert.equal(root.children.length, 2); // 仲間は帯の中
   assert.equal(p.tiles.get("mac-mini-3").frame.src,
-    `index.html?source=parent&agent=${encodeURIComponent("http://127.0.0.1:27624/peers/mac-mini-3/")}`);
+    `index.html?source=parent&agent=${encodeURIComponent("http://127.0.0.1:27624/peers/mac-mini-3/")}&fps=${BAND_FPS}`,
+    "帯の枠は描く回数を落とす (この Mac の枠には付けない)");
   assert.deepEqual([p.self.el.style.top, p.self.el.style.height], ["0px", "810px"]);
   assert.deepEqual([p.band.style.display, p.band.style.top, p.band.style.height], ["grid", "810px", "270px"]);
   assert.equal(p.band.style.gridTemplateColumns, "repeat(2, minmax(0, 1fr))");

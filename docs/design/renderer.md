@@ -36,6 +36,7 @@ renderer/
 | `?agent=<URL>` | 状態とファイルを読むエージェント。省略すると `http://127.0.0.1:27624`。一覧のページは、自分の枠に一覧のページの `?agent=` をそのまま、仲間の枠にはその下の `peers/<マシン ID>/` (display/ の中継) を付けて開く |
 | `?source=parent` | 状態を `/v1/events` からでなく、同じオリジンの親のページ (一覧のページ) から `postMessage` で受け取る (`runtime/source-parent.js`)。display/ は `?agent=` の下から読む。集計は読まない |
 | `?mock=<名前>` | エージェントにつながず、`dev/scenarios/<名前>.json` の筋書きを流す (開発用) |
+| `?fps=<1〜59>` | 描く回数を毎秒その回数までに落とす (`runtime/pacer.js`)。アニメーションの速さは変わらない。無い・範囲外なら毎フレーム描く。表示アプリの一覧のページが、仲間の帯の枠に `10` を付ける |
 | `?display=<名前>` | `?mock` と一緒に使う。`dev/displays/<名前>/` を `display/` として読む (開発用。無ければ同梱の標準素材) |
 
 ### 一覧のページ
@@ -63,6 +64,8 @@ renderer/
   `/v1/peers/events` が読めない (古いエージェント) ときも自分は出ます。名前の札は仲間の枠にだけ付けます
 - 表示アプリが読むこの Mac の中の待ち受けは、仲間の snapshot を要約して渡します ([state-protocol.md](state-protocol.md#この-mac-の中に出す仲間の要約))。
   仲間の枠は、ジョブの中身が無いのでカードを出しません (キャラクター・ジョブの数・負荷は出ます)
+- 仲間の枠は `?fps=10` で開き、描く回数を毎秒 10 回までに落とします (`BAND_FPS`)。帯の枠は小さく、台数分の renderer がランナーの Mac で常時動くためです。
+  自分の枠と、別の端末向けの一覧のページ (`focus` なし) は毎フレーム描きます。測った負荷は [ADR-0065](../decisions/0065-display-app-peers.md#仲間が多いときの負荷)
 - 公式サイトのデモには写しません (`website/scripts/copy-demo.mjs`)
 
 ## ホストがすること
@@ -254,6 +257,9 @@ export default {
   pochi agent --hook-inbox ./tmp/inbox --config-dir ../pochi-config --lan-listen 127.0.0.1:27625 --lan-token-file ./tmp/lan-token
   ```
 
+- 仲間が多いときの一覧のページ (表示アプリの既定の入口) は、`./scripts/peers-load.sh [仲間の台数] [idle|busy] [builtin|lottie]` で、
+  127.0.0.1 にエージェントを並べて試せる (既定は仲間 16 台。閲覧のトークンと名簿は一時ディレクトリに作り、Ctrl-C で全台を止めて消す)。
+  表示アプリは表示されたポートを `-agentURL` に渡して起こす。測った負荷と条件は [ADR-0065](../decisions/0065-display-app-peers.md)
 - 表示アプリに載せて見るなら、`./scripts/build-app.sh` で同梱し直して `open app/build/pochi.app --args -mock demo` ([表示アプリ](../guide/display-app.md))。
   開発サーバーの renderer を殻に読み込ませるなら `--args -rendererURL 'http://localhost:5173/?mock=demo'`
 - パックの書式と、参照するファイルがそろっているかは `pochi validate ../pochi-config` で確かめられる。

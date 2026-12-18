@@ -8,6 +8,7 @@ import { connectSSE } from "./runtime/source-sse.js";
 import { connectParent } from "./runtime/source-parent.js";
 import { createStatsReader } from "./runtime/source-stats.js";
 import { playScenario } from "./runtime/source-mock.js";
+import { createPacer, frameInterval } from "./runtime/pacer.js";
 import { registry } from "./plugins/registry.js";
 
 const params = new URLSearchParams(location.search);
@@ -85,10 +86,15 @@ if (mock) {
 if (loader.wanted === undefined) await loader.want(null);
 
 
-let lastFrame = performance.now();
+// ?fps= があれば描く回数を落とす。表示アプリの一覧のページが、仲間の帯の枠に付ける (docs/decisions/0065)。
+// 無ければ毎フレーム描く (自分の枠・1 台分の表示・別の端末向けの一覧のページ・モック)
+const pace = createPacer({ minIntervalMs: frameInterval(params.get("fps")), start: performance.now() });
 function frame(t) {
-  const dt = Math.min(0.25, (t - lastFrame) / 1000);
-  lastFrame = t;
+  const dt = pace(t);
+  if (dt === null) {
+    requestAnimationFrame(frame);
+    return;
+  }
   const view = buildView(snapshot, { connected, now: Date.now() });
   view.stats = readStats?.(view.now, view.connected && host.layers.some((l) => l.spec.use === "stats" && !l.failed)) ?? null;
   host.update(view, dt);
