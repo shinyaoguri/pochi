@@ -6,14 +6,24 @@ import { pathToFileURL } from "node:url";
 import { currentHour, readInput, failure, fields, version } from "./fields.mjs";
 
 const limit = 1000;
-const full = new Error("full");
+// 再現できずに終わった調査がこの回数に達したら、管理者へ引き継ぐ。試行用の仮の値。
+const attempts = 3;
+
+// 管理者に理由を見せてよい拒否。文面は固定語だけで組み立て、入力の値を含めない。
+class Refusal extends Error {}
+
+function capped(db, table) {
+  if (db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n > limit) throw new Refusal("full");
+}
 
 // 到着順によらず観測の時間順で集計する。同じ時間帯では失敗を優先し、最後に修正を紐付ける。
+// 同じ時間帯の代表には先行検査を選ぶ。前の版へ戻した先行機の正常版で、修正版を確かめられるようにする。
 function summarize(db) {
   const events = db.prepare(`
-    SELECT code, baseline, version, hour, NULL AS pr, NULL AS fixed FROM observations
-    UNION ALL SELECT code, baseline, version, hour, pr, fixed FROM fixes
-    ORDER BY hour, pr, code, version, baseline
+    SELECT code, baseline, version, hour, NULL AS pr, NULL AS fixed,
+      (code, baseline, version, hour) IN canaries AS canary FROM observations
+    UNION ALL SELECT code, baseline, version, hour, pr, fixed, 0 FROM fixes
+    ORDER BY hour, pr, code, version, canary DESC, baseline
   `).all();
   const items = new Map();
   const failed = new Set(events.filter(e => !e.pr && failure(e.code)).map(e => e.version + "/" + e.hour));
@@ -34,34 +44,82 @@ function summarize(db) {
     } else {
       let item = items.get(key);
       if (!item) {
-        item = { code: e.code, version: e.version, first: e.hour, count: 0, state: "watching", fixes: [] };
+        item = { code: e.code, version: e.version, first: e.hour, count: 0, state: "watching", canary: false, fixes: [] };
         items.set(key, item);
       }
       if (item.last === e.hour) continue;
-      if (item.state === "recovered" || (item.count > 0 && e.hour - item.last <= 24)) item.state = "candidate";
+      if (e.canary) item.canary = true;
+      if (e.canary || item.state === "recovered" || (item.count > 0 && e.hour - item.last <= 24)) item.state = "candidate";
       item.count++;
       item.last = e.hour;
       item.baseline = e.baseline;
     }
   }
+  const investigations = db.prepare(`
+    SELECT attempt, started, finished, result FROM investigations WHERE code = ? AND version = ? ORDER BY attempt
+  `);
+  for (const item of items.values()) {
+    item.investigations = investigations.all(item.code, item.version).map(i => ({ ...i }));
+    item.investigation = investigation(item);
+  }
   return [...items.values()];
 }
 
-function record(db, input, now) {
+// 次の調査を始めてよいのは ready だけ。回数は直近の回復より後に始めた調査で数える。
+function investigation({ state, fixes, investigations }) {
+  if (investigations.some(i => i.finished === null)) return "running";
+  if (state !== "candidate") return null;
+  const fix = fixes.at(-1);
+  if (fix && !fix.recovered) return "linked";
+  const current = investigations.filter(i => i.started > (fix?.recovered ?? -1));
+  if (current.some(i => i.result === "reproduced")) return "reproduced";
+  return current.length < attempts ? "ready" : "handoff";
+}
+
+function record(db, input, now, canary) {
   const { code, baseline, version, hour } = fields(input, now);
-  const result = db.prepare("INSERT OR IGNORE INTO observations VALUES (?, ?, ?, ?)").run(code, baseline, version, hour);
-  if (db.prepare("SELECT count(*) AS n FROM observations").get().n > limit) throw full;
-  return result.changes ? "recorded" : "duplicate";
+  let { changes } = db.prepare("INSERT OR IGNORE INTO observations VALUES (?, ?, ?, ?)").run(code, baseline, version, hour);
+  capped(db, "observations");
+  // 観測と 1 対 1 なので、観測の上限がそのまま効く。
+  if (canary && failure(code)) {
+    changes += db.prepare("INSERT OR IGNORE INTO canaries VALUES (?, ?, ?, ?)").run(code, baseline, version, hour).changes;
+  }
+  return changes ? "recorded" : "duplicate";
+}
+
+const find = (db, code, target) => summarize(db).find(i => i.code === code && i.version === target);
+
+function start(db, [code, target], now) {
+  if (!failure(code) || !version(target)) throw new Error("invalid investigation");
+  const item = find(db, code, target);
+  if (!item || now < item.last || !item.investigation) throw new Error("no candidate");
+  if (item.investigation !== "ready") throw new Refusal("investigation " + item.investigation);
+  const attempt = item.investigations.length + 1;
+  db.prepare("INSERT INTO investigations VALUES (?, ?, ?, ?, NULL, NULL)").run(code, target, attempt, now);
+  capped(db, "investigations");
+  return { attempt };
+}
+
+// 番号を指定させ、応答を失った終了の再送が次の調査を閉じないようにする。
+function finish(db, [code, target, number, result], now) {
+  if (!failure(code) || !version(target) || !/^[1-9]\d{0,3}$/.test(number) ||
+      (result !== "reproduced" && result !== "unreproduced")) throw new Error("invalid investigation");
+  const item = find(db, code, target)?.investigations[number - 1];
+  if (item?.result === result) return "duplicate";
+  if (!item || item.result || now < item.started) throw new Error("no investigation");
+  db.prepare("UPDATE investigations SET finished = ?, result = ? WHERE code = ? AND version = ? AND attempt = ?")
+    .run(now, result, code, target, item.attempt);
+  return "finished";
 }
 
 function link(db, [code, target, number, fixed], now) {
   if (!failure(code) || !version(target) || !version(fixed) || target === fixed ||
       typeof number !== "string" || !/^[1-9]\d{0,8}$/.test(number)) throw new Error("invalid fix");
-  const item = summarize(db).find(i => i.code === code && i.version === target);
+  const item = find(db, code, target);
   if (item?.fixes.some(f => f.pr === Number(number) && f.version === fixed)) return "duplicate";
   if (item?.state !== "candidate" || fixed === item.baseline || now < item.last) throw new Error("no candidate");
   db.prepare("INSERT INTO fixes VALUES (?, ?, ?, ?, ?, ?)").run(code, target, now, Number(number), fixed, item.baseline);
-  if (db.prepare("SELECT count(*) AS n FROM fixes").get().n > limit) throw full;
+  capped(db, "fixes");
   return "linked";
 }
 
@@ -70,7 +128,10 @@ export function ledger(dir, args, input, now = currentHour()) {
   const stat = lstatSync(dir);
   if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o077)) throw new Error("private directory required");
   const [command, ...params] = args;
-  if (command === "record" && input === null && !params.length) return "skipped";
+  // 先行検査かどうかは管理者の引数からだけ決める。検査側の出力に項目を足しても fields が拒む。
+  const canary = params.length === 1 && params[0] === "--canary";
+  const recording = command === "record" && (canary || !params.length);
+  if (recording && input === null) return "skipped";
   const db = new DatabaseSync(join(dir, "trial.sqlite"), { timeout: 5000 });
   try {
     db.exec(`
@@ -83,9 +144,19 @@ export function ledger(dir, args, input, now = currentHour()) {
         code TEXT, version TEXT, hour INTEGER, pr INTEGER, fixed TEXT, baseline TEXT,
         PRIMARY KEY (code, version, hour)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS canaries (
+        code TEXT, baseline TEXT, version TEXT, hour INTEGER,
+        PRIMARY KEY (code, baseline, version, hour)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS investigations (
+        code TEXT, version TEXT, attempt INTEGER, started INTEGER, finished INTEGER, result TEXT,
+        PRIMARY KEY (code, version, attempt)
+      ) STRICT;
     `);
     let result;
-    if (command === "record" && !params.length) result = record(db, input, now);
+    if (recording) result = record(db, input, now, canary);
+    else if (command === "start" && params.length === 2) result = start(db, params, now);
+    else if (command === "finish" && params.length === 4) result = finish(db, params, now);
     else if (command === "link" && params.length === 4) result = link(db, params, now);
     else if (command === "list" && !params.length) result = summarize(db);
     else throw new Error("invalid command");
@@ -103,7 +174,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const input = args[0] === "record" ? await readInput(512) : null;
     console.log(JSON.stringify(ledger(process.env.POCHI_PROBE_LEDGER, args, input)));
   } catch (error) {
-    console.error(error === full ? "probe ledger full" : "probe ledger error");
+    console.error(error instanceof Refusal ? "probe ledger " + error.message : "probe ledger error");
     process.exitCode = 2;
   }
 }
