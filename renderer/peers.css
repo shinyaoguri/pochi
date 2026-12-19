@@ -115,6 +115,7 @@
 }
 .floor {
   position: relative;
+  isolation: isolate;
   margin: 0 1.5vmin 1.5vmin;
   min-height: 0;
 }
@@ -131,6 +132,8 @@
   box-shadow: inset 0 -1vmin #744431;
 }
 
+/* 席は重なりの文脈を作らない (z-index や transform を付けない)。机・歩く子・名札を、席をまたいで重ねるため。
+   机と子は奥行きの順、名札はいつも手前 (workroom.js の move) */
 .seat { position: absolute; text-align: center; }
 .desk {
   position: absolute;
@@ -145,7 +148,32 @@
     url("builtin/scenes/room/desk.png") 54px 30px / 62px 33px no-repeat,
     url("builtin/scenes/room/rug.png") 3px 53px / 66px 14px no-repeat;
 }
-.actor { position: absolute; inset: 0 auto 0 0; width: 72px; }
+.actor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 72px;
+  height: 68px;
+  transform-origin: 0 0;
+}
+/* 向きと姿勢は足元 (36, 63) を軸に変える */
+.actor .body { position: absolute; inset: 0; transform-origin: 36px 63px; }
+/* 何をしているかの印。どのキャラクターパックにも重ねられるよう、舞台の右上に置く */
+.actor .mark {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  min-width: 8px;
+  padding: 0 3px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 13px;
+  color: #51362d;
+  background: #fff5db;
+  border: 1px solid #51362d;
+  border-radius: 4px;
+}
+.actor .mark:empty { display: none; }
 .screen {
   position: absolute;
   left: 68px;
@@ -159,9 +187,10 @@
   animation: typing 1.33s steps(4) infinite;
 }
 @keyframes typing { to { background-position: -120px 0; } }
-.seat[data-connected="false"] .desk { filter: saturate(0.28) brightness(0.78); }
+.seat[data-connected="false"] :is(.desk, .actor) { filter: saturate(0.28) brightness(0.78); }
 .tag {
   position: absolute;
+  z-index: 1000000;
   bottom: 0.25em;
   left: 50%;
   transform: translateX(-50%);
