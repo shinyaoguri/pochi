@@ -9,8 +9,9 @@
 # renderer/dev/displays/lottie/ にする (1 号は標準素材のまま)。
 #
 # 待ち受けは 127.0.0.1 だけ。Ctrl-C で全台を止め、一時ディレクトリを消す。
-# 表示アプリは別の端末から次のように起こす (止めるときは Esc):
-#   open app/build/pochi.app --args -agentURL http://127.0.0.1:<表示されたポート>/
+# 表示アプリは別の端末から次のように起こす (止めるときは Esc)。負荷は描く面積で変わるので、測るときは全画面にする。
+# 動きを見るだけなら -windowed YES を足すと、画面を覆わないウィンドウで出る (#364):
+#   open -n app/build/pochi.app --args -agentURL http://127.0.0.1:<表示されたポート>/
 set -eu
 
 peers=${1:-16}
@@ -86,7 +87,8 @@ EOF
 done
 
 echo "エージェント $((peers + 1)) 台を起こしました (仲間 $peers 台・${mode}・${look})。作業場所: $work"
-echo "表示アプリ: open app/build/pochi.app --args -agentURL http://127.0.0.1:$base/"
+echo "表示アプリ: open -n app/build/pochi.app --args -agentURL http://127.0.0.1:$base/"
+echo "  画面を覆わずに見るなら、後ろに -windowed YES を足す"
 echo "名簿の確かめ: curl -s http://127.0.0.1:$base/v1/peers/events (この Mac の中の待ち受け)"
 echo "止めるときは Ctrl-C"
 wait

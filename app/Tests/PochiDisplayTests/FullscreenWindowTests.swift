@@ -21,8 +21,9 @@ import PochiDisplayCore
                 context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))
     }
 
-    @Test func escapeExitsEvenIfContentTakesKeys() throws {
-        let window = FullscreenWindow()
+    @Test(arguments: [WindowStyle.covering, .windowed])
+    func escapeExitsEvenIfContentTakesKeys(style: WindowStyle) throws {
+        let window = FullscreenWindow(style: style)
         let content = GreedyView()
         window.contentView = content
         window.makeFirstResponder(content)
@@ -44,6 +45,15 @@ import PochiDisplayCore
         #expect(window.level > .mainMenu)
         let frame = NSRect(x: 0, y: 0, width: 1800, height: 1169)
         #expect(window.constrainFrameRect(frame, to: NSScreen.screens.first) == frame)
+    }
+
+    /// 開発用のウィンドウ表示は、ほかのウィンドウの上にも、ほかの Space にも居座らない (#364)。
+    @Test func windowedBehavesLikeOrdinaryWindow() {
+        let window = FullscreenWindow(style: .windowed)
+        #expect(window.level == .normal)
+        #expect(window.styleMask.isSuperset(of: [.titled, .closable, .resizable]))
+        #expect(!window.collectionBehavior.contains(.canJoinAllSpaces))
+        #expect(window.canBecomeKey)
     }
 }
 
