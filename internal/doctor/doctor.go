@@ -47,11 +47,17 @@ const (
 	// RunnerGroupAccess は runner group の利用範囲 (docs/decisions/0050)。
 	RunnerGroupAccess ID = "runner-group-access"
 	// Maintenance は、保守のための休止を解き忘れていないか (docs/decisions/0060)。
-	Maintenance  ID = "maintenance"
-	ACSleep      ID = "ac-sleep"
-	PowerRestart ID = "power-restart"
-	WorkSpace    ID = "work-space"
-	OtherRunners ID = "other-runners"
+	Maintenance      ID = "maintenance"
+	ACSleep          ID = "ac-sleep"
+	PowerRestart     ID = "power-restart"
+	WorkSpace        ID = "work-space"
+	OtherRunners     ID = "other-runners"
+	TimeMachine      ID = "time-machine"
+	Spotlight        ID = "spotlight"
+	VMLoad           ID = "vm-load"
+	MacOSAutoInstall ID = "macos-auto-install"
+	JobHTTPS         ID = "job-https"
+	JobAccess        ID = "job-access"
 )
 
 // Status は 1 項目の結果。ゼロ値は Unknown (結果を入れ忘れても「問題なし」にならない)。
@@ -109,13 +115,18 @@ type Checker struct {
 	// nil なら、その項目は「調べられない」。
 	OpenGitHub func(ctx context.Context, m machine.Machine) (GitHub, error)
 
-	// 以下は時計と、ファイルとユーザーの読み取りの境界。テストで差し替える。
-	readWork  func([]string) (host.WorkSpace, error)
-	now       func() time.Time
-	lstat     func(path string) (fs.FileInfo, error)
-	readFile  func(path string) ([]byte, error)
-	lookupUID func(name string) (int, error)
-	lookupGID func(name string) (int, error)
+	// RunAsJob はジョブのユーザーで固定の診断コマンドを実行する。nil なら権限が無い。
+	RunAsJob func(ctx context.Context, argv []string) (stdout string, code int, err error)
+
+	// 以下は負荷・時計・ファイル・ユーザーの読み取りの境界。テストで差し替える。
+	readHost   func() (host.Sample, error)
+	waitSample func(context.Context) error
+	readWork   func([]string) (host.WorkSpace, error)
+	now        func() time.Time
+	lstat      func(path string) (fs.FileInfo, error)
+	readFile   func(path string) ([]byte, error)
+	lookupUID  func(name string) (int, error)
+	lookupGID  func(name string) (int, error)
 	// inGroup は、ユーザー name が gid のグループに (補助グループとして) 入っているかを返す。
 	inGroup     func(name string, gid int) (bool, error)
 	checkKey    func(path string, uid int) error
@@ -132,6 +143,8 @@ func New(layout service.Layout) *Checker {
 		Timeout:     DefaultTimeout,
 		now:         time.Now,
 		readWork:    host.ReadWorkSpace,
+		readHost:    host.Read,
+		waitSample:  waitSample,
 		lstat:       os.Lstat,
 		readFile:    os.ReadFile,
 		lookupUID:   lookupUID,
@@ -224,7 +237,7 @@ func (c *Checker) Run(ctx context.Context) []Result {
 	return c.runItems(ctx, c.items())
 }
 
-// RunEnvironment は setup がこの Mac で一度だけ調べる項目。GitHub に問い合わせない。
+// RunEnvironment は setup がこの Mac で一度だけ調べる項目。GitHub の登録や版は問い合わせない。
 func (c *Checker) RunEnvironment(ctx context.Context) []Result {
 	return c.runItems(ctx, c.environmentItems())
 }
