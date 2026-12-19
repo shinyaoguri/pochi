@@ -152,6 +152,22 @@ func cltDir(root string) string {
 	return filepath.Join(root, "CommandLineTools")
 }
 
+// placeRunnerJobs は、ランナーの LaunchDaemon の定義を、この版が置く内容で置く。
+func placeRunnerJobs(t *testing.T, f *fixture) {
+	t.Helper()
+	for _, inst := range f.runners.list {
+		job, err := f.Layout.RunnerJob(inst.Name, inst.Dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plist, err := job.Plist()
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, f.Layout.PlistPath(job.Label), string(plist), 0o644)
+	}
+}
+
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	root := t.TempDir()
@@ -167,6 +183,7 @@ func newFixture(t *testing.T) *fixture {
 	l.HookInboxDir = filepath.Join(l.HooksDir, "inbox")
 	l.MachineFile = filepath.Join(l.DataDir, "machine.json")
 	l.MaintenanceFile = filepath.Join(l.DataDir, "maintenance.json")
+	l.ReloadFile = filepath.Join(l.DataDir, "reload.json")
 	l.LogDir = filepath.Join(root, "logs")
 	l.LaunchDaemonsDir = filepath.Join(root, "LaunchDaemons")
 	l.SudoersFile = filepath.Join(root, "sudoers")
@@ -210,7 +227,8 @@ func newFixture(t *testing.T) *fixture {
 		},
 		cltDir: cltDir(root),
 		runners: &fakeRunners{
-			list:     []runner.Instance{{Name: "mac-1-1", Registered: true}, {Name: "mac-1-2", Registered: true}},
+			list: []runner.Instance{{Name: "mac-1-1", Dir: l.RunnerDir("mac-1-1"), Registered: true},
+				{Name: "mac-1-2", Dir: l.RunnerDir("mac-1-2"), Registered: true}},
 			versions: map[string]string{"mac-1-1": "2.340.0", "mac-1-2": "2.340.0"},
 			latest:   "2.340.0",
 			// 猶予はとうに過ぎている
@@ -761,6 +779,26 @@ func TestChecks(t *testing.T) {
 		{"休止していない", Maintenance, nil, OK, "休止していない", ""},
 		{"休止中", Maintenance, func(t *testing.T, f *fixture) { write(t, f.Layout.MaintenanceFile, pausedRecord, 0o644) }, Warning,
 			"2026-12-", "sudo pochi maintenance off"},
+		{"入れ直し中の group", RunnerGroupAccess, func(t *testing.T, f *fixture) {
+			f.github.in["mac-1-1"] = 9
+			f.github.groups = append(f.github.groups, runner.Group{ID: 9, Name: "pochi-maintenance", Visibility: "selected"})
+			write(t, f.Layout.ReloadFile, pausedRecord, 0o644)
+		}, OK, "入れ直しの途中", ""},
+		{"入れ直しの要るランナーが無い", RunnerReload, placeRunnerJobs, OK, "入れ直しの要るランナーは無い", ""},
+		{"入れ直しが途中で止まった", RunnerReload, func(t *testing.T, f *fixture) { write(t, f.Layout.ReloadFile, pausedRecord, 0o644) }, Warning,
+			"2026-12-", "sudo pochi setup"},
+		{"入れ直しの記録が壊れている", RunnerReload, func(t *testing.T, f *fixture) { write(t, f.Layout.ReloadFile, "{", 0o644) }, Unknown, "読めない", "sudo pochi setup"},
+		{"入れ直しの記録を読む権限が無い", RunnerReload, func(t *testing.T, f *fixture) {
+			write(t, f.Layout.ReloadFile, pausedRecord, 0o000)
+		}, Unknown, "権限が無い", ""},
+		{"古い定義のまま", RunnerReload, func(t *testing.T, f *fixture) {
+			placeRunnerJobs(t, f)
+			write(t, f.Layout.PlistPath(service.LabelPrefix+"runner.mac-1-2"), "前の版の plist", 0o644)
+		}, Warning, "古い定義のまま動いている: mac-1-2", "sudo pochi setup"},
+		{"定義が無い", RunnerReload, func(t *testing.T, f *fixture) {
+			placeRunnerJobs(t, f)
+			remove(t, f.Layout.PlistPath(service.LabelPrefix+"runner.mac-1-2"))
+		}, Unknown, "mac-1-2 の LaunchDaemon の定義が無い", "sudo pochi setup"},
 		{"休止の記録が壊れている", Maintenance, func(t *testing.T, f *fixture) { write(t, f.Layout.MaintenanceFile, "{", 0o644) }, Unknown, "読めない", ""},
 
 		// 登録したときの group が Default でも、ランナーがいま実際に入っている group で決める
@@ -981,7 +1019,7 @@ func TestItemIDsAreStable(t *testing.T) {
 	}
 	want := []string{"filevault", "remote-login", "screen-sharing", "firewall", "command-line-tools", "data-permissions", "log-files",
 		"private-key", "sudoers", "runner-version", "update-held", "display-app-version", "fork-pr-approval", "runner-group-access",
-		"maintenance", "ac-sleep", "power-restart", "work-space", "other-runners",
+		"maintenance", "runner-reload", "ac-sleep", "power-restart", "work-space", "other-runners",
 		"time-machine", "spotlight", "vm-load", "macos-auto-install", "job-https", "job-access"}
 	if !slices.Equal(got, want) {
 		t.Errorf("項目 = %q, want %q", got, want)
@@ -1011,7 +1049,7 @@ func TestBeforeInit(t *testing.T) {
 	f.updateErr = errors.New("エージェントが動いていない")
 	for _, r := range f.Run(context.Background()) {
 		switch r.ID {
-		case DataPermissions, LogFiles, PrivateKey, Sudoers, RunnerVersion, UpdateHeld, DisplayAppVer, ForkPRApproval, RunnerGroupAccess, WorkSpace, TimeMachine, Spotlight, JobHTTPS, JobAccess:
+		case DataPermissions, LogFiles, PrivateKey, Sudoers, RunnerVersion, UpdateHeld, DisplayAppVer, ForkPRApproval, RunnerGroupAccess, RunnerReload, WorkSpace, TimeMachine, Spotlight, JobHTTPS, JobAccess:
 			if r.Status != Unknown || r.Detail == "" || r.Hint == "" {
 				t.Errorf("%s = %+v", r.ID, r)
 			}

@@ -73,6 +73,9 @@ type Layout struct {
 	MachineFile string
 	// MaintenanceFile は、保守のための休止の記録 (internal/maintenance。docs/decisions/0060)。休止している間だけある。
 	MaintenanceFile string
+	// ReloadFile は、`pochi setup` がランナーを入れ直すために受付を止めている間の記録 (docs/decisions/0314)。書式は MaintenanceFile と同じ。
+	// 保守の休止と分けるのは、人が off を打つまで続くものと、setup が自分で戻すものを取り違えないため。
+	ReloadFile string
 	// LogDir は LaunchDaemon の標準出力・標準エラーの出力先。
 	LogDir string
 	// LaunchDaemonsDir は plist の置き場。
@@ -131,6 +134,7 @@ func DefaultLayout() Layout {
 		HookInboxDir:     "/var/pochi/hooks/inbox",
 		MachineFile:      "/var/pochi/machine.json",
 		MaintenanceFile:  "/var/pochi/maintenance.json",
+		ReloadFile:       "/var/pochi/reload.json",
 		LogDir:           "/Library/Logs/pochi",
 		LaunchDaemonsDir: "/Library/LaunchDaemons",
 		LaunchAgentsDir:  "/Library/LaunchAgents",

@@ -5,7 +5,7 @@
 採用 (2026-12-12)。[0005](0005-security-baseline.md) が決めた「`pochi doctor` で環境を検査する。警告だけで作業は止めない」の、
 項目・調べ方・結果の形 (#20 の前半) と、結果を画面に出すところ (#20 の後半) を決める。
 後半で「ランナーの版は、公開から 10 日の猶予を置いてから警告する」と「結果は警告の id だけを状態プロトコルに載せる」の節を足した。
-あとから `command-line-tools` の項目を足した (#103)。`update-held` の項目を足した (#214。[0045](0045-managed-update.md))。`display-app-version` の項目を足した (#220。[0047](0047-managed-display-app.md))。`runner-group-access` の項目を足した (#250。[0050](0050-runner-group-access.md))。`maintenance` の項目を足した (#252。[0060](0060-maintenance-drain.md))。環境診断の 4 項目 (#354) とアプリや通信の干渉の 6 項目 (#356) を足した。実機では #66 で一部を確かめた (「実機で確かめたこと」)
+あとから `command-line-tools` の項目を足した (#103)。`update-held` の項目を足した (#214。[0045](0045-managed-update.md))。`display-app-version` の項目を足した (#220。[0047](0047-managed-display-app.md))。`runner-group-access` の項目を足した (#250。[0050](0050-runner-group-access.md))。`maintenance` の項目を足した (#252。[0060](0060-maintenance-drain.md))。`runner-reload` の項目を足した (#314。[0314](0314-rolling-runner-reload.md))。環境診断の 4 項目 (#354) とアプリや通信の干渉の 6 項目 (#356) を足した。実機では #66 で一部を確かめた (「実機で確かめたこと」)
 
 ## 文脈
 
@@ -49,6 +49,7 @@ id は安定した名前で、表示の文面を変えても変えない (状態
 | `fork-pr-approval` | fork からの PR の承認設定 | 確かめる画面の URL を案内するだけ | × | × | × |
 | `runner-group-access` | この Mac のランナーが入っている runner group の利用範囲 ([0050](0050-runner-group-access.md))。公開リポジトリを許す・選んだリポジトリが 0 件なら警告。限定と全 private は問題なし | runner group の API (一覧・group ごとのランナー・リポジトリの件数。App のインストールトークン)。秘密鍵は所有者でないと使えない (root も) | × | ○ | × |
 | `maintenance` | 保守のために休止したまま (`pochi maintenance on`) でないか ([0060](0060-maintenance-drain.md))。長さに依らず、休止中なら警告。保守の最中か戻し忘れかは見分けられない | `/var/pochi/maintenance.json` (誰でも読める)。読めない・壊れているときは「調べられない」 | ○ | ○ | ○ |
+| `runner-reload` | ランナーの入れ直しが途中で止まっていないか、ランナーの LaunchDaemon が古い定義のままでないか ([0314](0314-rolling-runner-reload.md))。どちらも警告 | `/var/pochi/reload.json` と `/Library/LaunchDaemons` の plist (誰でも読める) を、この版が置く内容と比べる。ランナーの一覧は置き場の印から読むので、読めないユーザーでは「調べられない」 | × | ○ | ○ |
 | `ac-sleep` | AC 電源で本体の自動スリープが有効なら警告 | `pmset -g custom` の AC Power の `sleep` と `pmset -g` の全体設定 | ○ | ○ | ○ |
 | `power-restart` | 停電後の自動起動が無効なら警告 | AC Power の `autorestart`。項目の無い機種では「調べられない」 | ○ | ○ | ○ |
 | `work-space` | 作業先の空きが 10 GiB 未満なら警告 | [0051](0051-swap-and-work-volume.md) と同じ `host.ReadWorkSpace`。両方の置き場を読めるときだけ判定 | ○ | ○ | ○ |

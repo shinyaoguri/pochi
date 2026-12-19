@@ -27,6 +27,8 @@ type fakeRunner struct {
 	name  string
 	group int64
 	busy  bool
+	// offline なら GitHub に接続していない。
+	offline bool
 }
 
 // fakeGitHub は、runner group とランナーを持つ organization の代わり。
@@ -40,6 +42,8 @@ type fakeGitHub struct {
 	// failRead と failMove は、nil でなければその誤りを返す。
 	failRead func() error
 	failMove func(name string) error
+	// failRunners は、nil でなければ group のランナーの一覧の誤り。
+	failRunners error
 }
 
 func (g *fakeGitHub) Groups(context.Context, string) ([]runner.Group, error) {
@@ -56,10 +60,17 @@ func (g *fakeGitHub) GroupRepositoryCount(_ context.Context, _ string, id int64)
 }
 
 func (g *fakeGitHub) GroupRunners(_ context.Context, _ string, id int64) ([]runner.Registration, error) {
+	if g.failRunners != nil {
+		return nil, g.failRunners
+	}
 	var list []runner.Registration
 	for _, r := range g.runners {
 		if r.group == id {
-			list = append(list, runner.Registration{ID: r.id, Name: r.name, Status: "online", Busy: r.busy})
+			status := "online"
+			if r.offline {
+				status = "offline"
+			}
+			list = append(list, runner.Registration{ID: r.id, Name: r.name, Status: status, Busy: r.busy})
 		}
 	}
 	return list, nil

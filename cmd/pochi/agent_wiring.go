@@ -225,13 +225,16 @@ func newWiring(deps agentDeps, m machine.Machine, model *state.Model, logger *lo
 		}
 	}
 	w.rec, err = reconcile.New(reconcile.Options{
-		Config:          w.reconcileConfig,
-		Runners:         runners,
-		Services:        services,
-		Activity:        w.activity,
-		Listing:         w.listing,
-		HoldRemovals:    w.holdRemovals,
-		Paused:          pausedBy(layout.MaintenanceFile, newRepeated(logger, "", "休止の記録を読めるようになりました")),
+		Config:       w.reconcileConfig,
+		Runners:      runners,
+		Services:     services,
+		Activity:     w.activity,
+		Listing:      w.listing,
+		HoldRemovals: w.holdRemovals,
+		Paused: anyOf(
+			pausedBy(layout.MaintenanceFile, newRepeated(logger, "", "休止の記録を読めるようになりました")),
+			// setup がランナーを入れ直している間 (docs/decisions/0314)。受付を止めた枠を起こし直したり外したりしない
+			pausedBy(layout.ReloadFile, newRepeated(logger, "", "入れ直しの記録を読めるようになりました"))),
 		ListingFreshFor: activityFreshFor,
 		Now:             deps.clock.Now,
 		NewTimer:        deps.clock.NewTimer,
@@ -372,6 +375,17 @@ func pausedBy(path string, problems *repeated) func() bool {
 		}
 		problems.report(err)
 		return active
+	}
+}
+
+// anyOf は、checks のどれかが true なら true を返す関数を返す。読めない記録を残せるよう、どれも必ず呼ぶ。
+func anyOf(checks ...func() bool) func() bool {
+	return func() bool {
+		found := false
+		for _, check := range checks {
+			found = check() || found
+		}
+		return found
 	}
 }
 
