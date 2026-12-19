@@ -246,6 +246,14 @@ curl -sN http://127.0.0.1:27624/v1/events
   (上の `busy` と、`runners[]` にランナーが出れば足りる)。読めなければ ACL に替える `[0036]`
 - [ ] 受け口のファイルが `_pochirunner:_pochirunner` で 660 になり、エージェントによる回転 (`.1` への rename) のあとも追記が続く `[0036]`
 
+### 導入後の実ジョブ検査
+
+[手順](../../templates/update-probe/README.md#導入後の実ジョブの確認) に沿って、管理者専用の非公開リポジトリから手動で実行する。
+
+- [ ] 指定した 1 枠で `job.yml` が checkout・依存取得と照合・ビルド・テストを通し、`tested` で成功する
+- [ ] 同じ枠の次の run で `probe.yml` が前の run の印を調べ、`clean` で成功する
+- [ ] 期限内に両 run の開始・終了の記録、版と同期を確認し、管理側で `judge.mjs --job` が `ok` を返す
+
 ### checkout と Git
 
 試験用のリポジトリに次のワークフローを置いて起こす。ランナーが Git の実体を使えないと、`actions/checkout` は REST API でファイルだけを取り、

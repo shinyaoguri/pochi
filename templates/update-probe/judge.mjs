@@ -9,7 +9,7 @@ const validTime = n => Number.isSafeInteger(n) && n > 0;
 const identifier = s => typeof s === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(s);
 const version = s => typeof s === "string" && /^\d+\.\d+\.\d+$/.test(s) && s !== "0.0.0";
 
-function checkPair(pair, target, seen) {
+function checkPair(pair, target, seen, expectedMark = "marked") {
   const { openedAt, deadline, observedAt, machine, expected, ready, sync, mark, check } = pair;
   if (![openedAt, deadline, observedAt].every(validTime) || deadline <= openedAt || observedAt < openedAt) {
     return unknown("window");
@@ -37,10 +37,16 @@ function checkPair(pair, target, seen) {
   // 観測が欠けたときと、記録を読めて片方の hook だけが無いときを分ける。
   const hooks = [mark.hooks, check.hooks];
   if (!hooks.every(h => ["both", "start-only", "end-only"].includes(h)) ||
-      mark.result !== "marked" || !["clean", "residue"].includes(check.result)) return unknown("evidence");
+      mark.result !== expectedMark || !["clean", "residue"].includes(check.result)) return unknown("evidence");
   if (hooks.some(h => h !== "both")) return failed("hooks");
   if (check.result === "residue") return failed("residue");
   return ok;
+}
+
+export function judgeJob(input) {
+  if (!identifier(input?.machine) || !identifier(input?.runner)) return unknown("target");
+  if (!input.job) return unknown("evidence");
+  return checkPair(input.job, input, new Set(), "tested");
 }
 
 export function judge(input) {
@@ -58,7 +64,11 @@ export function judge(input) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let result;
   try {
-    result = judge(JSON.parse(readFileSync(0, "utf8")));
+    const args = process.argv.slice(2);
+    const input = JSON.parse(readFileSync(0, "utf8"));
+    if (args.length === 0) result = judge(input);
+    else if (args.length === 1 && args[0] === "--job") result = judgeJob(input);
+    else result = unknown("input");
   } catch {
     result = unknown("input");
   }

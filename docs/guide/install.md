@@ -223,6 +223,8 @@ App の権限 (Contents: read・Actions: read) は、インストールしたす
 
 organization のリポジトリのジョブをこの Mac で流すまで (runner group・`runs-on`・入れておく道具) は [using-runners.md](using-runners.md)。
 
+導入した枠で checkout からビルド・テスト、片付けまでを試すには、管理者が [実ジョブで確認する](doctor.md#実ジョブで確認する) 手順を実行します。セットアップからは自動で投入しません。
+
 ほかの端末のブラウザからも様子を見たいときは [lan-view.md](lan-view.md) (既定では見せません)。
 
 ## 直す・確かめる

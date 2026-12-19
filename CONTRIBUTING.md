@@ -24,8 +24,9 @@ CGO_ENABLED=0 go vet ./...
 shellcheck scripts/*.sh internal/jobhook/*.sh
 actionlint
 actionlint templates/config/.github/workflows/*.yml
-actionlint templates/update-probe/probe.yml
+actionlint templates/update-probe/*.yml
 node scripts/check-action-pins.mjs --remote
+node scripts/check-action-pins.mjs --remote templates/update-probe/*.yml
 PR_TITLE="feat: 例" ./scripts/check-pr-title.sh
 node --test 'renderer/test/*.test.js'
 node --test 'scripts/test/*.test.mjs'
@@ -57,7 +58,7 @@ cd website && npm ci && npm test && npm run build && npm run check
 ## ワークフローの依存
 
 `.github/workflows/` の Action は、完全なコミット SHA で固定し、版をコメントに書く ([ADR-0054](docs/decisions/0054-pin-workflow-dependencies.md))。
-形が違うと `node --test 'scripts/test/*.test.mjs'` が落ちる。設定リポジトリの雛形 (`templates/config/`) は固定しない。
+形が違うと `node --test 'scripts/test/*.test.mjs'` が落ちる。実ジョブ検査の雛形 (`templates/update-probe/`) も独立に固定し、CI でタグを照合する。設定リポジトリの雛形 (`templates/config/`) は固定しない。
 
 ```yaml
 - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -69,6 +70,7 @@ cd website && npm ci && npm test && npm run build && npm run check
 ```bash
 git ls-remote https://github.com/actions/checkout refs/tags/v7.0.1 'refs/tags/v7.0.1^{}'   # ^{} の行があればそちら
 node scripts/check-action-pins.mjs --remote
+node scripts/check-action-pins.mjs --remote templates/update-probe/*.yml
 ```
 
 - actionlint は `scripts/install-actionlint.sh` が公式リリースの配布物を取り、書いてある SHA-256 と照合してから置く (`./scripts/install-actionlint.sh <置くディレクトリ>`)。

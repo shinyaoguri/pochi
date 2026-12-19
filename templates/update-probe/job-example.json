@@ -1,0 +1,37 @@
+{
+  "machine": "m1",
+  "runner": "r1",
+  "job": {
+    "openedAt": 2000,
+    "deadline": 2600,
+    "observedAt": 2120,
+    "expected": "0.5.0",
+    "machine": "m1",
+    "ready": true,
+    "sync": {
+      "status": "ok",
+      "checkedAt": 2110
+    },
+    "mark": {
+      "id": "13",
+      "attempt": 1,
+      "runner": "r1",
+      "version": "0.5.0",
+      "hooks": "both",
+      "result": "tested",
+      "startedAt": 2020,
+      "finishedAt": 2030
+    },
+    "check": {
+      "id": "14",
+      "attempt": 1,
+      "runner": "r1",
+      "version": "0.5.0",
+      "hooks": "both",
+      "markId": "13",
+      "result": "clean",
+      "startedAt": 2050,
+      "finishedAt": 2060
+    }
+  }
+}
