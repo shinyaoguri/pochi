@@ -78,3 +78,18 @@ POCHI_PROBE_LEDGER="$ledger_dir" node templates/update-probe/ledger.mjs list
 4. 登録と最後の異常の両方より後の時間帯に、登録時の正常版と修正版で同じ検査を行い、上と同じ手順で記録します。更新前から異常がある組は未確認です。両方の検査が成功し、同じ時間帯の修正版に異常がなければ `recovered` になり、`fixes` に PR 番号・正常版・修正版・登録と回復の時間帯が残ります。後から異常の報告が届くと判定も変わりえます。元の版で再発すれば同じ記録が候補に戻り、新たな修正の登録が必要です。異なる対象版の異常は別に追います。
 
 試行の結果は [ADR-0067](../../docs/decisions/0067-probe-incidents.md) にあります。実機では管理者が候補と実際の障害を照合し、誤報と重複の件数を別に記録してください。
+
+## 段階配信を模擬する
+
+`node --test scripts/test/rollout.test.mjs` で、[段階配信と復旧の判断](../../docs/decisions/0070-staged-rollout.md)を架空の Mac で試せます。
+`rollout.mjs` は管理側の純粋な判定関数です。実機や GitHub に接続しません。結果をそのまま配信や復旧の指示に使わないでください。
+
+1. `planRollout(candidate, machines)` に、管理側で検証済みの版、コミット SHA、配布物の SHA-256 と対象全台を渡します。
+   `verified` は照合済み、`recovery` は復旧実証済みなら `proven`、不可逆なら `irreversible` です。後者で `approved` が true でなければ `approval`、判断材料が欠ければ `hold` を返します。
+   各台に仮名、ランナー、更新前の版、原因を絞るための区分を指定します。複数台では候補指定済み（`allowed`）かつ検査可能（`ready`）な中から、負荷（`load`、0〜1）が最小の 1 台を選びます。同値なら入力順です。
+2. `planned` のとき、返された計画を固定して `evaluate(plan, applied)` に渡します。`applied` は適用済みの全台で、観測待ちの台も含めます。
+   各行に仮名、照合したコミットと配布物、上記の検査入力（`probe`）を持たせます。`next` は次に検査する組、`complete` は全台正常、`hold` は保留です。次の組の稼働状況は適用前に改めて確認します。
+3. `stop` では異常のあった `investigate`、自動復旧候補の `rollback`、管理者の対応が必要な `manual` を分けます。
+   `cause` は管理側が個体（`machine`）か同じ条件（`group`）に限定できたときだけ範囲を狭めます。入力の `rollback` が `ready` で安全を確認した台だけが自動復旧候補です。`restored` は復旧確認済み、`failed` は復旧失敗で、自動では再試行しません。
+
+入力の出所や履歴の完全性はこの関数では検証できません。実際の入力例は [模擬テスト](../../scripts/test/rollout.test.mjs) を参照してください。
