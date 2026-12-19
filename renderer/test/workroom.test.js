@@ -145,6 +145,95 @@ test("1 つの舞台で 2 匹・4 件。切断した席は残し、復帰と離�
   room.destroy();
 });
 
+// 仕事部屋の動きを、時計と床の大きさを決めて確かめる
+function roam({ machines = [self, peer], width = 1200, height = 600 } = {}) {
+  let now = 1_800_000_000_000;
+  let t = 0;
+  const { opts, root, seen } = setup({ focus: false, clock: () => now });
+  const room = createWorkroom(opts);
+  const floor = root.children[0].children.find(el => el.className === "floor");
+  const resize = (w, h) => { Object.assign(floor, { clientWidth: w, clientHeight: h }); room.layout(); };
+  resize(width, height);
+  room.setMachines(machines);
+  for (const m of machines) room.setState(state(m, 0));
+  const find = (el, cls) => el.className === cls ? el : el.children.map(c => find(c, cls)).find(Boolean);
+  return {
+    room, seen, resize,
+    part: (i, cls) => find(floor.children[i], cls),
+    at: i => find(floor.children[i], "actor").style.transform,
+    // 動き出した所で止めたいテストのために、1 回 (0.1 秒) ずつ進める
+    run(seconds, until = () => false) {
+      for (let i = 0; i < seconds * 10 && !until(); i++) { now += 100; t += 100; room.update(t); }
+    },
+  };
+}
+
+test("暇な子は席を離れ、仕事が入ると件数とモニターはすぐ変わり、次の描画から帰席する", async () => {
+  const r = roam();
+  await settle();
+  r.room.setState(state(self, 1));
+  r.run(0.1);
+  const home = r.at(0);
+  r.room.setState(state(self, 0));
+  r.run(3600, () => r.at(0) !== home);
+  r.run(2);
+  const away = r.at(0);
+  assert.notEqual(away, home);
+  r.room.setState(state(self, 3));
+  assert.equal(r.part(0, "jobs").textContent, "3 件");
+  assert.equal(r.part(0, "seat").dataset.busy, "true");
+  assert.equal(r.at(0), away, "状態が届いただけでは位置を書かない");
+  r.seen.length = 0;
+  r.run(0.1);
+  assert.notEqual(r.at(0), away);
+  assert.equal(r.seen.find(s => s.name === "a").view.state, "picking_up", "戻る間は仕事を受け取った様子");
+  r.run(5);
+  assert.equal(r.at(0), home);
+  assert.equal(r.seen.findLast(s => s.name === "a").view.state, "working");
+  assert.equal(r.seen.findLast(s => s.name === "a").view.jobs, 3);
+  r.room.destroy();
+});
+
+test("切断した子はその場に残り、つながり直すとまた動く", async () => {
+  const r = roam();
+  await settle();
+  r.room.setState(state(peer, 1));
+  r.run(0.1);
+  const home = r.at(1);
+  r.room.setState(state(peer, 0));
+  r.run(3600, () => r.at(1) !== home);
+  r.room.setState({ ...state(peer, 0), connected: false });
+  const stopped = r.at(1);
+  assert.notEqual(stopped, home);
+  r.run(130);
+  assert.equal(r.at(1), stopped);
+  assert.equal(r.part(1, "mark").textContent, "");
+  r.room.setState(state(peer, 1));
+  r.run(6);
+  assert.equal(r.at(1), home);
+  r.room.destroy();
+});
+
+test("窓の大きさや台数が変わったら、古い床の座標を残さない", async () => {
+  const r = roam();
+  await settle();
+  r.run(40);
+  for (const [w, h] of [[390, 500], [1600, 400], [0, 0], [800, 600]]) {
+    r.resize(w, h);
+    r.run(0.1);
+    for (const i of [0, 1]) {
+      const { left, top } = r.part(i, "seat").style;
+      const [x, y] = r.at(i).match(/-?[\d.]+/g).map(Number);
+      assert.ok(x + parseFloat(left) >= -1 && x + parseFloat(left) <= w + 1, r.at(i));
+      assert.ok(y + parseFloat(top) >= -1 && y + parseFloat(top) <= h + 1, r.at(i));
+    }
+  }
+  const before = r.at(0);
+  r.room.layout();
+  assert.equal(r.at(0), before, "大きさが同じなら置き直さない");
+  r.room.destroy();
+});
+
 test("読み込み・初期化・描画の失敗はその席だけ標準素材に戻す", async () => {
   const { opts, seen } = setup({ focus: false, load: async m => {
     if (m?.id === "broken") throw Error("読めない");
