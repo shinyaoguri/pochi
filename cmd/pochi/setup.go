@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/shinyaoguri/pochi/internal/doctor"
@@ -119,7 +120,8 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 		check: newSetupCheckDeps(layout),
 		fetch: newSetupFetchDeps(),
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	// init の段は、止められたときにランナーの受付を元に戻す。先に終わって、それを途中で打ち切らない (runInteractive)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	return setupMain(ctx, deps, args, stdout, stderr)
 }
@@ -141,7 +143,8 @@ const setupUsage = `pochi setup — この Mac を organization のランナー�
                  Command Line Tools は、sudo した管理者の画面に Apple のインストール画面を出して待つ。Homebrew は公式の
                  署名付き pkg で入れ、ほかは Homebrew の持ち主 (sudo した管理者) として brew install する。
                  揃わなければ、要る操作を表示して止まる (初期設定には進まない)
-  3. 初期設定:   置いた pochi で pochi init を行う (GitHub App・設定リポジトリ・隠しユーザー・ランナー・LaunchDaemon)
+  3. 初期設定:   置いた pochi で pochi init を行う (GitHub App・設定リポジトリ・隠しユーザー・ランナー・LaunchDaemon)。
+                 定義の変わったランナーは、半数ずつ受付を止め、実行中のジョブの完走を待ってから入れ直す (--wait まで)
   4. 確かめる:   電源・作業先・管理外ランナー・バックアップや索引作成・仮想環境の負荷・macOS 更新の設定と、
                  ジョブ用ユーザーの GitHub 接続と権限を診断する (警告や未確認では止めない)。
                  置いたランナーごとに、ジョブのユーザー (_pochirunner) として実際の HOME・PATH で、作業領域とキャッシュに
@@ -164,11 +167,11 @@ sudo を付けずに実行するか --dry-run を付けると、行う操作を�
 
 次のフラグは pochi init にそのまま渡す (意味は pochi init --help)。GitHub に問い合わせずに分かる誤り (書式・organization 名・
 マシン ID・App の名前の長さなど) は、どの段より前に init と同じ規則で確かめて止まる:
-  --id・--app-name・--config-repo・--config-branch・--template・--app-id・--key・--allow-existing-runners・--timeout
+  --id・--app-name・--config-repo・--config-branch・--template・--app-id・--key・--allow-existing-runners・--timeout・--wait
 `
 
 // setupInitFlags は、`pochi setup` が受け取って、そのまま `pochi init` に渡すフラグ。
-var setupInitFlags = []string{"id", "app-name", "config-repo", "config-branch", "template", "app-id", "key", "allow-existing-runners", "timeout"}
+var setupInitFlags = []string{"id", "app-name", "config-repo", "config-branch", "template", "app-id", "key", "allow-existing-runners", "timeout", "wait"}
 
 func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("pochi setup", flag.ContinueOnError)
@@ -540,6 +543,9 @@ func setupPlan(ctx context.Context, deps setupDeps, req setupPlanRequest, stdout
 func runInteractive(ctx context.Context, argv []string, stdout, stderr io.Writer) error {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, stderr
+	// 既定の SIGKILL では、init が受付を止めたランナーを元に戻せない (docs/decisions/0314)。終わるよう頼み、片付けを待つ
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = reloadResumeTimeout + time.Minute
 	return cmd.Run()
 }
 

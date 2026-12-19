@@ -102,6 +102,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		// 隠しサブコマンド。job hooks がジョブのユーザーとして呼ぶ (docs/decisions/0040)。使い方には載せない。
 		// 出力はジョブのログに載るので、標準出力にまとめる
 		return runJobClean(fs.Args()[1:], stdout)
+	case runnerReloadCommand:
+		// 隠しサブコマンド。root の pochi init が、エージェントのユーザーとして呼ぶ (docs/decisions/0314)。使い方には載せない
+		return runRunnerReload(fs.Args()[1:], stdout, stderr)
 	case "setup":
 		return runSetup(fs.Args()[1:], stdout, stderr)
 	case "init":

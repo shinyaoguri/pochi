@@ -245,10 +245,10 @@ func setupFetch(ctx context.Context, deps setupFetchDeps, req setupFetchRequest,
 	}
 
 	// ジョブの実行中に入れてよい版なら、ランナーが空くのを待たない (docs/decisions/0061)。ランナーの LaunchDaemon の入れ直しが要るときは、
-	// 引き継いだ版の init の 6 の段が、ジョブを実行中のランナーだけ入れ直しを見送る (同じ版の setup と同じ。#152)。
+	// 引き継いだ版の init の 6 の段が、ジョブを止めずに入れ直す (完走を待つか、見送る。#152・#314)。
 	// 入れてよいと名乗らない版は、今までどおり、ジョブを実行中のランナーがあれば何も変えずに止まる
 	if safe, why := safeDuringJobs(ctx, deps.output, bin, deps.compat); safe {
-		fmt.Fprintf(stdout, "v%s は、ジョブの実行中でも止めずに入れられる版です (ランナーを入れ直すときは、ジョブを実行中のものを見送ります)\n", target)
+		fmt.Fprintf(stdout, "v%s は、ジョブの実行中でも止めずに入れられる版です (ランナーの入れ直しが要るときも、実行中のジョブは止めません)\n", target)
 	} else if busy, err := deps.busyRunners(ctx); err != nil {
 		if req.initialized {
 			fmt.Fprintf(stdout, "エージェントの状態を読めないので、ジョブを実行中のランナーがあるかは確かめていません (%v)\n", err)

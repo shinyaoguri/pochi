@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/shinyaoguri/pochi/internal/config"
@@ -88,6 +89,7 @@ type initDeps struct {
 	// 応答に無い名前は map に入らない。問い合わせられなければ誤り。
 	// 6 の段で、読み込み済みのランナーを入れ直す (動いているジョブが止まる) 前にだけ呼ぶ (#152・#248)
 	runnerActivity func(ctx context.Context, names []string) (map[string]string, error)
+	now            func() time.Time
 }
 
 // runInit は `pochi init` の入口。
@@ -121,8 +123,10 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 		adminToken:     newAdminTokenSource().token,
 		adminRepos:     openAdminRepos(""),
 		runnerActivity: agentRunnerActivity,
+		now:            time.Now,
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	// 完走を長く待つ間に、端末が閉じることもある (SIGHUP)。受付を止めたランナーを戻してから終わる
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	return initMain(ctx, deps, args, stdout, stderr)
 }
@@ -161,6 +165,8 @@ root の所有で管理者以外が書き換えられない場所 (sudo ./pochi 
                           organization に <マシン ID>-<連番> のランナーが登録済みでも進む
                           (このマシンの以前の登録の残りだと分かっているときだけ。同じ名前の登録は置き換わる)
   --timeout <時間>         ブラウザでの操作と、設定リポジトリが用意されるのを待つ時間 (既定は 15m)
+  --wait <時間>            設定の変わったランナーを入れ直す前に、実行中のジョブの完走を待つ上限 (既定は 6h)。
+                          新しいジョブの受付を半数ずつ止めて待ち、ジョブは止めない。0 なら待たず、空いているランナーだけを入れ直す
   --dry-run               行う操作を表示するだけで、何も変えない
 `
 
@@ -172,7 +178,9 @@ type initOptions struct {
 	key                  string
 	allowExistingRunners bool
 	timeout              time.Duration
-	dryRun               bool
+	// wait は、ランナーを入れ直す前に、実行中のジョブの完走を待つ上限。0 なら待たず、空いているランナーだけを入れ直す。
+	wait   time.Duration
+	dryRun bool
 }
 
 // initCmd は `pochi init` 1 回分の実行。
@@ -217,6 +225,7 @@ func parseInitArgs(args []string, out io.Writer) (initOptions, error) {
 	flags.StringVar(&o.key, "key", "", "")
 	flags.BoolVar(&o.allowExistingRunners, "allow-existing-runners", false, "")
 	flags.DurationVar(&o.timeout, "timeout", 15*time.Minute, "")
+	flags.DurationVar(&o.wait, "wait", defaultMaintenanceTimeout, "")
 	flags.BoolVar(&o.dryRun, "dry-run", false, "")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -231,6 +240,8 @@ func parseInitArgs(args []string, out io.Writer) (initOptions, error) {
 		return o, errors.New("--org は必須です")
 	case o.timeout <= 0:
 		return o, errors.New("--timeout は正の時間にしてください")
+	case o.wait != 0 && o.wait < minDrainTimeout:
+		return o, fmt.Errorf("--wait は 0 か、%s 以上にしてください (空いたことを続けて確かめるため)", minDrainTimeout)
 	case o.appID < 0:
 		return o, errors.New("--app-id は正の整数にしてください")
 	case o.template != "" && !templateRE.MatchString(o.template):
@@ -501,8 +512,13 @@ func (c *initCmd) printPlan(ctx context.Context) error {
 		fmt.Fprintln(c.stdout, "\n6 の段 (いま分かっている分。ランナーは 5 の段のあとで決まる):")
 		printPlan(c.stdout, services.steps())
 		if names := services.reloads(); len(names) > 0 {
-			fmt.Fprintf(c.stdout, "入れ直すランナー (%s) は、直前にエージェントの状態を読み、ジョブを実行中か、実行中かが分からなければ置き直しません\n",
-				strings.Join(names, ", "))
+			if c.o.wait > 0 {
+				fmt.Fprintf(c.stdout, "入れ直すランナー (%s) は、半数ずつ新しいジョブの受付を止め、実行中のジョブの完走を待ってから入れ直します (最長 %s。ジョブは止めません)\n",
+					strings.Join(names, ", "), c.o.wait)
+			} else {
+				fmt.Fprintf(c.stdout, "入れ直すランナー (%s) は、直前にエージェントの状態を読み、ジョブを実行中か、実行中かが分からなければ置き直しません\n",
+					strings.Join(names, ", "))
+			}
 		}
 	}
 	return nil
@@ -517,6 +533,10 @@ func (c *initCmd) rootStages(ctx context.Context) int {
 		}
 		fmt.Fprintf(c.stdout, "\n== %s\n", title)
 		return m.Apply(ctx, steps, c.stdout)
+	}
+
+	if err := c.restoreReload(ctx); err != nil {
+		return c.fail(err)
 	}
 
 	// 1. 隠しユーザーと置き場と sudoers。install -d は既にあるディレクトリにも所有者と権限を当て直すので、毎回行う。
@@ -574,14 +594,33 @@ pochi init: %s として行う段が終わりませんでした (%v)。
 		return c.fail(err)
 	}
 	// 読み込み済みのランナーを入れ直すと、実行中のジョブが止まる。新しい版の配布物を取っている間に始まったジョブもあるので、
-	// 入れ直す直前に、設定の同期と同じ判定で確かめる (#152・#248)
-	holds := c.holdBusyRunners(ctx, &services)
+	// 受付を止めて完走を待つ (docs/decisions/0314)。止められなければ、入れ直す直前に、設定の同期と同じ判定で確かめる (#152・#248)
+	names := services.reloads()
+	var rolling []string
+	var holds runnerHolds
+	if c.canDrain(ctx, names) {
+		rolling = c.idleFirst(ctx, names)
+		dropHeld(&services, runnerHolds{busy: rolling})
+	} else if ctx.Err() != nil {
+		return c.fail(ctx.Err())
+	} else {
+		holds = c.holdBusyRunners(ctx, &services)
+	}
 	if err := apply("6. エージェントとランナーを LaunchDaemon として登録する", services.steps()); err != nil {
 		return c.fail(err)
 	}
 	if !holds.empty() {
 		holds.report(c.stderr)
 		return exitError
+	}
+	if len(rolling) > 0 {
+		if code := c.rollRunners(ctx, rolling); code != exitOK {
+			return code
+		}
+	}
+	if len(names) > 0 {
+		// エージェントの起動時の検査は、入れ直す前の定義を見ている。「古い定義のまま」の警告を 1 日残さない
+		restartAgent(ctx, m, c.stdout, c.stderr)
 	}
 
 	fmt.Fprintf(c.stdout, `

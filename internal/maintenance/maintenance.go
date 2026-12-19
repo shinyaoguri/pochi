@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,6 +31,8 @@ var (
 	ErrGroupInUse = errors.New("maintenance: 休止に使う runner group が、どのリポジトリからも使えない設定になっていない")
 	// ErrOtherOrg は、別の organization に登録したランナーがあるとき。この Mac の App では、その受付を止められない。
 	ErrOtherOrg = errors.New("maintenance: 別の organization に登録したランナーがあり、受付を止められない")
+	// ErrNotOnline は、起こし直したランナーが、期限までに GitHub につながらなかったとき (WaitOnline)。
+	ErrNotOnline = errors.New("maintenance: 期限までに、ランナーが GitHub につながらなかった")
 )
 
 // GitHub は runner group の境界。*runner.Manager がそのまま当てはまる。
@@ -41,10 +44,13 @@ type GitHub interface {
 	MoveToGroup(ctx context.Context, org string, groupID, runnerID int64) error
 }
 
-// Session は、1 台の Mac の休止と再開。
+// Session は、1 台の Mac の休止と再開。保守のための休止 (docs/decisions/0060) のほか、`pochi setup` がランナーを
+// 少しずつ入れ直すとき (docs/decisions/0314) も、対象 (Names) と記録の置き場 (Path) を変えて使う。
 type Session struct {
-	// Path は記録の置き場 (service.Layout.MaintenanceFile)。
+	// Path は記録の置き場 (service.Layout.MaintenanceFile か ReloadFile)。
 	Path string
+	// Names は、対象のランナーの名前。空なら、この Mac のランナー全部。
+	Names []string
 	// Org はランナーを登録した organization。
 	Org string
 	// GitHub は runner group の境界。
@@ -53,7 +59,7 @@ type Session struct {
 	Local func() ([]runner.Instance, error)
 	// Stopped は、name の LaunchDaemon が止めてあるか (`pochi service stop`) を返す。
 	Stopped func(ctx context.Context, name string) (bool, error)
-	// Working は、この Mac でジョブのプロセス (Runner.Worker) が動いているかを返す。
+	// Working は、対象のランナーのジョブのプロセス (Runner.Worker) が動いているかを返す。
 	// GitHub の busy だけに頼らないため (接続が切れている間は、古い値のことがある)。
 	Working func(ctx context.Context) (bool, error)
 	// Now と Sleep は時計。Sleep は ctx が終わったら、その誤りを返す。
@@ -63,7 +69,16 @@ type Session struct {
 	Printf func(format string, args ...any)
 }
 
-// Drain は、この Mac のランナーの受付を止め、実行中のジョブが終わって空になるまで待つ。
+// Prepare は、対象のランナーの受付を止められるかを確かめ、休止に使う runner group が無ければ作る。ランナーは移さず、記録も書かない。
+func (s *Session) Prepare(ctx context.Context) error {
+	if _, err := s.local(); err != nil {
+		return err
+	}
+	_, err := s.ensureGroup(ctx)
+	return err
+}
+
+// Drain は、対象のランナーの受付を止め、実行中のジョブが終わって空になるまで待つ。
 // nil を返したときだけ、どのランナーもジョブを持っておらず、これからも受け取らない。
 //
 // 既に休止していれば続きから確かめ直す。誤り (ErrTimeout・ctx の終わりを含む) で戻ったときも、止めた受付は戻さない。
@@ -154,7 +169,12 @@ func (s *Session) ensureGroup(ctx context.Context) (runner.Group, error) {
 	return g, s.checkEmpty(ctx, g)
 }
 
-// local は、この Mac の登録済みのランナーを返す。登録の途中で止まった作りかけは、ジョブが来ないので含めない。
+// wanted は、name が対象のランナーかを返す。
+func (s *Session) wanted(name string) bool {
+	return len(s.Names) == 0 || slices.ContainsFunc(s.Names, func(n string) bool { return strings.EqualFold(n, name) })
+}
+
+// local は、この Mac の登録済みのランナーのうち、対象のものを返す。登録の途中で止まった作りかけは、ジョブが来ないので含めない。
 // s.Org 以外に登録したものがあれば ErrOtherOrg。「登録が消えた」と取り違えて、受付が止まっていないのに空とみなさないため。
 func (s *Session) local() ([]runner.Instance, error) {
 	all, err := s.Local()
@@ -163,7 +183,7 @@ func (s *Session) local() ([]runner.Instance, error) {
 	}
 	var list []runner.Instance
 	for _, inst := range all {
-		if !inst.Registered {
+		if !inst.Registered || !s.wanted(inst.Name) {
 			continue
 		}
 		if org, ok := inst.Scope.Org(); !ok || !strings.EqualFold(org, s.Org) {
@@ -368,7 +388,7 @@ func (s *Session) Restore(ctx context.Context) error {
 		return err
 	}
 	for _, inst := range local {
-		if _, ok := parked[strings.ToLower(inst.Name)]; ok && rec.find(inst.Name) < 0 {
+		if _, ok := parked[strings.ToLower(inst.Name)]; ok && s.wanted(inst.Name) && rec.find(inst.Name) < 0 {
 			rec.Runners = append(rec.Runners, Runner{Name: inst.Name, GroupName: inst.Group})
 		}
 	}
@@ -416,6 +436,53 @@ func (s *Session) Restore(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// WaitOnline は、起こし直したランナー (記録にあるもの) が、受付を止めたまま GitHub につながるのを待つ。
+// 起こし直す前の接続が、少しの間 online のまま見えることがあるので、間を置いてから、続けて 2 回つながっていることを確かめる。
+// GitHub の登録が消えていたランナー (Drain が元の group を見つけられなかったもの) は、待ってもつながらないので見ない。
+func (s *Session) WaitOnline(ctx context.Context, timeout time.Duration) error {
+	rec, err := Load(s.Path)
+	if err != nil {
+		return err
+	}
+	var names []string
+	for _, r := range rec.Runners {
+		if r.GroupID == 0 {
+			s.Printf("%s は GitHub の登録が見つからないので、つながるのを待ちません", r.Name)
+			continue
+		}
+		names = append(names, r.Name)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	s.Printf("GitHub につながるのを待っています (%s)", strings.Join(names, ", "))
+	deadline := s.Now().Add(timeout)
+	for seen := 0; ; {
+		if err := s.Sleep(ctx, PollInterval); err != nil {
+			return err
+		}
+		regs, err := s.GitHub.GroupRunners(ctx, s.Org, rec.GroupID)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		parked := byRunnerName(regs)
+		offline := slices.DeleteFunc(slices.Clone(names), func(n string) bool { return parked[strings.ToLower(n)].Online() })
+		if err == nil && len(offline) == 0 {
+			if seen++; seen == 2 {
+				return nil
+			}
+		} else {
+			seen = 0
+		}
+		if !s.Now().Before(deadline) {
+			if err != nil {
+				return fmt.Errorf("%w (%s): %w", ErrNotOnline, strings.Join(names, ", "), err)
+			}
+			return fmt.Errorf("%w (%s)", ErrNotOnline, strings.Join(offline, ", "))
+		}
+	}
 }
 
 func byID(groups []runner.Group, id int64) int {

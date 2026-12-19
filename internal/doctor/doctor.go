@@ -47,7 +47,9 @@ const (
 	// RunnerGroupAccess は runner group の利用範囲 (docs/decisions/0050)。
 	RunnerGroupAccess ID = "runner-group-access"
 	// Maintenance は、保守のための休止を解き忘れていないか (docs/decisions/0060)。
-	Maintenance      ID = "maintenance"
+	Maintenance ID = "maintenance"
+	// RunnerReload は、ランナーの入れ直しが途中で止まっていないか、古い定義のまま動いていないか (docs/decisions/0314)。
+	RunnerReload     ID = "runner-reload"
 	ACSleep          ID = "ac-sleep"
 	PowerRestart     ID = "power-restart"
 	WorkSpace        ID = "work-space"
@@ -226,6 +228,7 @@ func (c *Checker) items() []item {
 		{ForkPRApproval, "fork からの PR の承認設定", c.checkForkPRApproval},
 		{RunnerGroupAccess, "runner group の利用範囲", c.checkRunnerGroupAccess},
 		{Maintenance, "保守のための休止", c.checkMaintenance},
+		{RunnerReload, "ランナーの入れ直し", c.checkRunnerReload},
 	}, c.environmentItems()...)
 }
 

@@ -29,7 +29,7 @@ sudo pochi maintenance on
 - 行う操作だけを見るには `--dry-run` を付けます
 - 待っているジョブは GitHub に残ります。ほかに使えるランナーがあれば、そちらで動きます (GitHub は、24 時間始まらなかったジョブを失敗にします)
 
-初めて使うと、organization に runner group `pochi-maintenance` が 1 つできます。ほかの Mac でも使うので、再開しても消しません。
+初めて使うと、organization に runner group `pochi-maintenance` が 1 つできます。ほかの Mac や、[ランナーの入れ直し](update.md#ランナーの入れ直しが要る版)でも使うので、再開しても消しません。
 **この group にリポジトリを足さないでください。** 足されていると、休止できないので止まります。
 
 ## 元に戻す
@@ -68,5 +68,6 @@ pochi maintenance status
 | 期限までに、ランナーが空いたと確かめられなかった | 長いジョブが残っている。もう一度 `on` を実行して待つか、GitHub の画面でジョブを止める |
 | 元の runner group が無い | 休止の間に group が消されている。表示された URL で、ランナーを使う group へ移してから、`off` をやり直す |
 | ほかの pochi setup・init・maintenance が動いています、前に始めた段がまだ動いています | 終わるのを待って、やり直す |
+| ランナーの入れ直しが途中で止まっています | `sudo pochi setup` が途中で止まり、受付が止まったままのランナーがある。`sudo pochi setup` をやり直して元に戻してから、`on` を実行する ([ランナーの入れ直しが要る版](update.md#ランナーの入れ直しが要る版)) |
 | 起こせなかったランナーがあります | ほかのランナーは再開している。`pochi service status` で様子を見て、`sudo pochi service start runner/<名前>` で起こす |
 | 休止の記録を読めない | 表示のとおりに `maintenance.json` を消して `off` を実行すると、登録したときの runner group に戻る。止まっているランナーは `sudo pochi service start runner/<名前>` で起こす |

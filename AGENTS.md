@@ -130,8 +130,13 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `cmd/pochi/install.go` — `pochi install` (自分を `service.Layout.BinPath` へ置く) と `pochi uninstall` (`pochi init` の逆) ([0028](docs/decisions/0028-distribution-and-uninstall.md))
 - `cmd/pochi/maintenance.go` — `pochi maintenance on|off|status` ([0060](docs/decisions/0060-maintenance-drain.md))。root で動き、GitHub と記録に触る段は同じコマンドを `_pochi` として起こし直す。
   `on` は空いたと確かめられたときだけランナーを止めて 0 で終わる。`pochi init` と同じ鍵を取る。`pochi setup`・`pochi init` は、休止中なら `refuseDuringMaintenance` で止まる
+- `cmd/pochi/runner_reload.go` — 定義の変わったランナーを、半数ずつ受付を止めて完走を待ってから入れ直す ([0314](docs/decisions/0314-rolling-runner-reload.md))。`pochi init` の 6 の段 (root) が進め、
+  GitHub と記録に触る段は隠しサブコマンド `pochi runner-reload prepare|drain|resume|restore` を `_pochi` として起こす (sudoers には載せない)。
+  ジョブは中断しない。どこで止まっても受付を戻し、戻せなければ `/var/pochi/reload.json` が残って、次の setup が最初に戻す。
+  テストの土台 (`reloadFixture`) は時計・GitHub・launchd を模し、ジョブの実行中に外したら落ちる
 - `internal/maintenance/` — 休止の手順 (空の runner group `pochi-maintenance` へ移す・60 秒を超えて空き続けるのを待つ・戻す) と、記録 (`/var/pochi/maintenance.json`)。
-  記録があることが「休止中」の正本で、読めない記録も休止中とみなす (`Active`)。ランナーを足す・起こす処理を新しく書くときは、これを見る
+  記録があることが「休止中」の正本で、読めない記録も休止中とみなす (`Active`)。ランナーを足す・起こす処理を新しく書くときは、これを見る。
+  入れ直しでは、対象を `Session.Names` で絞り、記録を `Layout.ReloadFile` に分ける。記録の有無は、休止と入れ直しの両方を見る
 - `cmd/pochi/doctor.go` — `pochi doctor` の表示と終了コード。検査は `internal/doctor`
 - `internal/doctor/` — 設定の抜けの検査 ([0032](docs/decisions/0032-doctor.md))。読むだけで、`sudo` を呼ばない。分からないものは「問題なし」にせず `Unknown` にする。
   項目を足すときは、id (変えない約束)・ADR の表・3 つの結果のテストを一緒に足す

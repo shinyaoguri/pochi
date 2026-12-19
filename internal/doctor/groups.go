@@ -74,9 +74,15 @@ func (c *Checker) checkRunnerGroupAccess(ctx context.Context) finding {
 		return githubUnknown(err, screen)
 	}
 
-	// 保守のために休止している間は、ランナーをわざと空の group に入れている。解き忘れは maintenance の項目が知らせる
-	paused, err := maintenance.Load(c.Layout.MaintenanceFile)
-	resting := err == nil
+	// 保守のために休止している間と、setup が入れ直している間は、ランナーをわざと空の group に入れている。
+	// 戻し忘れは maintenance と runner-reload の項目が知らせる
+	resting := map[int64]string{}
+	if rec, err := maintenance.Load(c.Layout.ReloadFile); err == nil {
+		resting[rec.GroupID] = "入れ直しの途中で、ジョブを受け取らない"
+	}
+	if rec, err := maintenance.Load(c.Layout.MaintenanceFile); err == nil {
+		resting[rec.GroupID] = "保守のための休止中で、ジョブを受け取らない"
+	}
 
 	var warns, fixes, unknowns, oks []string
 	for _, u := range uses {
@@ -87,8 +93,8 @@ func (c *Checker) checkRunnerGroupAccess(ctx context.Context) finding {
 			warns = append(warns, g.Summary()+" (公開リポジトリのジョブも受け取る。外の人が fork から出した PR がこの Mac で動きうる)")
 			fixes = append(fixes, url+" で Allow public repositories をオフにする")
 		case runner.AccessNone:
-			if resting && g.ID == paused.GroupID {
-				oks = append(oks, g.Name+" (保守のための休止中で、ジョブを受け取らない)")
+			if why, ok := resting[g.ID]; ok {
+				oks = append(oks, g.Name+" ("+why+")")
 				continue
 			}
 			warns = append(warns, g.Summary()+" (ジョブが来ない)")

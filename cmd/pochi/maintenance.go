@@ -43,10 +43,10 @@ type maintenanceDeps struct {
 	sleep  func(ctx context.Context, d time.Duration) error
 }
 
-// runMaintenance は `pochi maintenance` の入口。
-func runMaintenance(args []string, stdout, stderr io.Writer) int {
+// newMaintenanceDeps は、実際のマシンと GitHub に触る maintenanceDeps を返す。
+func newMaintenanceDeps() maintenanceDeps {
 	layout := service.DefaultLayout()
-	deps := maintenanceDeps{
+	return maintenanceDeps{
 		goos: runtime.GOOS,
 		euid: os.Geteuid(),
 		username: func() (string, error) {
@@ -79,9 +79,13 @@ func runMaintenance(args []string, stdout, stderr io.Writer) int {
 			}
 		},
 	}
+}
+
+// runMaintenance は `pochi maintenance` の入口。
+func runMaintenance(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return maintenanceMain(ctx, deps, args, stdout, stderr)
+	return maintenanceMain(ctx, newMaintenanceDeps(), args, stdout, stderr)
 }
 
 const maintenanceUsage = `pochi maintenance — 再起動や道具の更新の前に、実行中のジョブを完走させてからランナーを止める
@@ -136,8 +140,8 @@ func maintenanceMain(ctx context.Context, deps maintenanceDeps, args []string, s
 		fmt.Fprintf(stderr, "pochi maintenance %s: 余分な引数 %q\n\n%s", verb, flags.Args(), maintenanceUsage)
 		return exitUsage
 	}
-	if least := maintenance.Quiet + 2*maintenance.PollInterval; timeout < least {
-		fmt.Fprintf(stderr, "pochi maintenance on: --timeout は %s 以上にしてください (空いたことを %s 続けて確かめるため)\n", least, maintenance.Quiet)
+	if timeout < minDrainTimeout {
+		fmt.Fprintf(stderr, "pochi maintenance on: --timeout は %s 以上にしてください (空いたことを %s 続けて確かめるため)\n", minDrainTimeout, maintenance.Quiet)
 		return exitUsage
 	}
 	if deps.goos != "darwin" {
@@ -184,6 +188,10 @@ func maintenanceMain(ctx context.Context, deps maintenanceDeps, args []string, s
 	}
 	defer release()
 	if verb == "on" {
+		// 入れ直しの途中で止まった setup の記録があると、どのランナーをどの group へ戻すかが 2 か所に分かれる
+		if active, _ := maintenance.Active(c.layout.ReloadFile); active {
+			return c.fail(errors.New("ランナーの入れ直しが途中で止まっています。先に sudo pochi setup をやり直して、受付を元に戻してください"))
+		}
 		return c.on(ctx, timeout)
 	}
 	return c.off(ctx)
@@ -237,27 +245,9 @@ func (c *maintenanceCmd) userStage(ctx context.Context, timeout time.Duration) i
 		return c.fail(err)
 	}
 	defer release()
-	m, err := machine.Load(c.layout.MachineFile)
+	s, err := c.session(ctx, c.layout.MaintenanceFile, nil)
 	if err != nil {
 		return c.fail(err)
-	}
-	gh, err := c.deps.github(ctx, m)
-	if err != nil {
-		return c.fail(fmt.Errorf("GitHub に問い合わせられない: %w", err))
-	}
-	s := &maintenance.Session{
-		Path: c.layout.MaintenanceFile, Org: m.Org, GitHub: gh, Local: c.deps.local,
-		Stopped: func(ctx context.Context, name string) (bool, error) {
-			st, err := c.serviceState(ctx, name)
-			return st == service.StateStopped, err
-		},
-		Working: func(ctx context.Context) (bool, error) {
-			return jobProcess(ctx, c.deps.service.Cmd, c.layout.RunnerUser)
-		},
-		Now: c.deps.now, Sleep: c.deps.sleep,
-		Printf: func(format string, args ...any) {
-			fmt.Fprintf(c.stdout, "%s  %s\n", c.deps.now().Local().Format("15:04:05"), fmt.Sprintf(format, args...))
-		},
 	}
 	if c.verb == "on" {
 		err = s.Drain(ctx, timeout)
@@ -386,14 +376,19 @@ func (c *maintenanceCmd) off(ctx context.Context) int {
 }
 
 // restartAgent は、エージェントを起こし直す。起動時の検査 (pochi doctor と同じもの) が、休止していることを画面に出す・引っ込める。
-// 表示のためだけなので、できなくても休止・再開の結果は変えない。
 func (c *maintenanceCmd) restartAgent(ctx context.Context) {
-	steps, err := c.deps.service.PlanRestart(ctx, service.AgentLabel())
+	restartAgent(ctx, c.deps.service, c.stdout, c.stderr)
+}
+
+// restartAgent は、起動時の検査をやり直させるために、エージェントを起こし直す。
+// 表示のためだけなので、できなくても呼んだ側の結果は変えない。
+func restartAgent(ctx context.Context, m *service.Manager, stdout, stderr io.Writer) {
+	steps, err := m.PlanRestart(ctx, service.AgentLabel())
 	if err == nil {
-		err = c.deps.service.Apply(ctx, steps, c.stdout)
+		err = m.Apply(ctx, steps, stdout)
 	}
 	if err != nil {
-		fmt.Fprintf(c.stderr, "注意: エージェントを起こし直せませんでした。画面の警告は、次の検査 (1 日 1 回) まで変わりません: %v\n", err)
+		fmt.Fprintf(stderr, "注意: エージェントを起こし直せませんでした。画面の警告は、次の検査 (1 日 1 回) まで変わりません: %v\n", err)
 	}
 }
 

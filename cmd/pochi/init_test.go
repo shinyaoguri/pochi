@@ -120,6 +120,8 @@ type initFixture struct {
 	activityErr   error
 	activityCalls int
 	activityAsked []string
+	// reload は、隠しユーザーの段 runner-reload の代わり (runner_reload_test.go)。nil なら、受付を止められない organization として断る。
+	reload func(ctx context.Context, user string, args []string, stdout, stderr io.Writer) error
 }
 
 // goodConfig は、fixture のマシン (mac-mini・App ID 123456) の、ランナー 1 つの設定を返す。
@@ -146,6 +148,7 @@ func newInitFixture(t *testing.T) *initFixture {
 	layout.HookInboxDir = filepath.Join(root, "hooks", "inbox")
 	layout.MachineFile = filepath.Join(root, "machine.json")
 	layout.MaintenanceFile = filepath.Join(root, "maintenance.json")
+	layout.ReloadFile = filepath.Join(root, "reload.json")
 	layout.SudoersFile = filepath.Join(root, "sudoers.d", "pochi")
 	layout.InitLockFile = filepath.Join(root, "init.lock")
 	layout.InitStageLockFile = filepath.Join(root, "init-stage.lock")
@@ -196,6 +199,7 @@ func newInitFixture(t *testing.T) *initFixture {
 			ch <- time.Time{}
 			return ch
 		},
+		now: time.Now,
 		runnerActivity: func(_ context.Context, names []string) (map[string]string, error) {
 			f.activityCalls++
 			f.activityAsked = names
@@ -215,6 +219,12 @@ func newInitFixture(t *testing.T) *initFixture {
 	// 隠しユーザーとして同じコマンドを起こす代わりに、ユーザーだけを変えて入り直す
 	f.deps.runAs = func(ctx context.Context, user string, argv []string, stdout, stderr io.Writer) error {
 		f.ranAs = append(f.ranAs, argv)
+		if argv[1] == runnerReloadCommand {
+			if f.reload == nil {
+				return errors.New("追加の runner group を作れない")
+			}
+			return f.reload(ctx, user, argv[2:], stdout, stderr)
+		}
 		child := f.deps
 		child.euid = 250
 		child.username = func() (string, error) { return user, nil }

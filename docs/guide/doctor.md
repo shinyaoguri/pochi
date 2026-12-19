@@ -90,3 +90,4 @@ sudo pochi doctor
 | fork からの PR の承認設定 | pochi からは読めないので、いつも「調べられない」になる。表示された URL を organization の管理者が開いて確かめる |
 | runner group の利用範囲 | この Mac のランナーがいま入っている runner group (GitHub の画面で移したら、移した先) が、公開リポジトリのジョブも受け取る設定か、選んだリポジトリが 0 件 (ジョブが来ない) だと警告になる。選んだリポジトリだけと、公開でないリポジトリすべては問題なし ([ランナーを使い始める](using-runners.md#1-runner-group-を選ぶ))。GitHub App の秘密鍵で問い合わせるので、`sudo pochi doctor` (root) では「調べられない」になる。`sudo -u _pochi /usr/local/bin/pochi doctor` で調べる (エージェントも 1 日 1 回調べる)。出すのは件数と設定の画面の URL だけで、リポジトリの名前は出さない ([ADR-0050](../decisions/0050-runner-group-access.md)) |
 | 保守のための休止 | `sudo pochi maintenance on` で休止したままだと警告になる。保守が終わっていれば `sudo pochi maintenance off` で戻す ([保守の前にランナーを休止する](maintenance.md)) |
+| ランナーの入れ直し | 新しい版が変えたランナーの定義がまだ効いていないか、入れ直しが途中で止まって受付が止まったままだと警告になる。`sudo pochi setup` で直す。実行中のジョブは止めない ([ランナーの入れ直しが要る版](update.md#ランナーの入れ直しが要る版)) |
