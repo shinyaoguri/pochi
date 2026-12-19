@@ -26,12 +26,18 @@ base=${PEERS_LOAD_PORT:-27800}
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/pochi-peers-load.XXXXXX")
 pids=""
+finished=false
 
 cleanup() {
+  status=$?
   trap - EXIT INT TERM
   for pid in $pids; do kill "$pid" 2>/dev/null || true; done
   for pid in $pids; do wait "$pid" 2>/dev/null || true; done
   rm -rf "$work"
+  # macOS の /bin/sh は set -u の展開エラーでも EXIT に 0 を渡すことがある。
+  # 最後の wait まで済んだときだけ 0 を認める。
+  if [ "$status" -eq 0 ] && [ "$finished" = false ]; then status=1; fi
+  exit "$status"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -79,8 +85,9 @@ EOF
   i=$((i + 1))
 done
 
-echo "エージェント $((peers + 1)) 台を起こしました (仲間 $peers 台・$mode・$look)。作業場所: $work"
+echo "エージェント $((peers + 1)) 台を起こしました (仲間 $peers 台・${mode}・${look})。作業場所: $work"
 echo "表示アプリ: open app/build/pochi.app --args -agentURL http://127.0.0.1:$base/"
 echo "名簿の確かめ: curl -s http://127.0.0.1:$base/v1/peers/events (この Mac の中の待ち受け)"
 echo "止めるときは Ctrl-C"
 wait
+finished=true
