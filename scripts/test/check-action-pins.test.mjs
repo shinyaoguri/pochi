@@ -37,6 +37,19 @@ test("このリポジトリのワークフローの Action はコミット SHA �
   assert.ok(pinned.some((e) => e.file.endsWith("release.yml")));
 });
 
+test("共通の核の検査だけは @main を許し、似た参照は許さない", () => {
+  const ok = "shinyaoguri/claude-plugins/.github/workflows/repo-core.yml@main";
+  assert.equal(checkEntry({ ref: ok, comment: "" }), null);
+  for (const ref of [
+    "shinyaoguri/claude-plugins/.github/workflows/repo-core.yml@dev",
+    "shinyaoguri/claude-plugins/.github/workflows/other.yml@main",
+    "someone/claude-plugins/.github/workflows/repo-core.yml@main",
+    "actions/checkout@main",
+  ]) {
+    assert.match(checkEntry({ ref, comment: "" }), /固定されていない/);
+  }
+});
+
 test("parseUses はステップの先頭と途中の uses: と、引用符とコメントを読む", () => {
   const text = workflow(
     [

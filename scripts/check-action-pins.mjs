@@ -16,6 +16,9 @@ import { pathToFileURL } from "node:url";
 const USES_LINE = /^\s*(?:-\s+)?uses:\s*(["']?)([^"'\s#]+)\1\s*(?:#\s*(.*?))?\s*$/;
 // 固定の形。リポジトリの中のパス (`owner/repo/path`) も許す
 const PINNED = /^([A-Za-z0-9-]+\/[A-Za-z0-9._-]+)(?:\/[^@]+)?@([0-9a-f]{40})$/;
+// 固定しないのはこの 1 つだけ。開発規約の共通の核の検査で、固定すると検査を直すたびに全リポの PR が要る。
+// main が保護された同じ持ち主のリポで、渡すトークンも読み取りだけ (docs/decisions/0054 の改訂)。完全一致で比べる
+const UNPINNED = "shinyaoguri/claude-plugins/.github/workflows/repo-core.yml@main";
 // コメントは完全な版のタグだけ (Dependabot が SHA と一緒に書き換える形)
 const VERSION = /^v?\d+\.\d+\.\d+$/;
 
@@ -33,7 +36,7 @@ export function parseUses(text) {
 // 固定の形なら repo・sha・version を entry に足す
 export function checkEntry(entry) {
   const { ref, comment } = entry;
-  if (ref.startsWith("./") || ref.startsWith("docker://")) return null;
+  if (ref.startsWith("./") || ref.startsWith("docker://") || ref === UNPINNED) return null;
   const m = PINNED.exec(ref);
   if (!m) return `${ref}: 完全なコミット SHA (40 桁) で固定されていない`;
   if (!VERSION.test(comment)) {

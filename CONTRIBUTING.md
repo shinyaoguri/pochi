@@ -58,7 +58,7 @@ cd website && npm ci && npm test && npm run build && npm run check
 ## ワークフローの依存
 
 `.github/workflows/` の Action は、完全なコミット SHA で固定し、版をコメントに書く ([ADR-0054](docs/decisions/0054-pin-workflow-dependencies.md))。
-形が違うと `node --test 'scripts/test/*.test.mjs'` が落ちる。実ジョブ検査の雛形 (`templates/update-probe/`) も独立に固定し、CI でタグを照合する。設定リポジトリの雛形 (`templates/config/`) は固定しない。
+形が違うと `node --test 'scripts/test/*.test.mjs'` が落ちる。実ジョブ検査の雛形 (`templates/update-probe/`) も独立に固定し、CI でタグを照合する。設定リポジトリの雛形 (`templates/config/`) は固定しない。共通の核の検査 (`repo-core.yml`) だけは `@main` で呼ぶ。
 
 ```yaml
 - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
