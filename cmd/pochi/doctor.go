@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
@@ -32,7 +34,10 @@ type doctorDeps struct {
 
 // runDoctor は `pochi doctor` の入口。
 func runDoctor(args []string, stdout, stderr io.Writer) int {
-	deps := doctorDeps{goos: runtime.GOOS, run: newDoctor(service.DefaultLayout()).Run, thisMac: realThisMac}
+	layout := service.DefaultLayout()
+	c := newDoctor(layout)
+	enableJobChecks(c, os.Geteuid(), execAs(layout))
+	deps := doctorDeps{goos: runtime.GOOS, run: c.Run, thisMac: realThisMac}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	return doctorMain(ctx, deps, args, stdout, stderr)
@@ -45,10 +50,11 @@ const doctorUsage = `pochi doctor — この Mac の設定の抜けを調べる
   pochi doctor --workflows [--this-mac] [<リポジトリ>]
 
 FileVault・共有サービス・ファイアウォール・pochi の置き場と秘密鍵の権限・エージェントに許した sudo・ランナーの版・設定で選んだ pochi の版・runner group の利用範囲を調べる。
-本体の自動スリープ・停電後の自動起動・作業先の空き・管理外のランナーも調べる。
+電源・作業先・管理外ランナー・Time Machine・Spotlight・仮想環境の負荷・macOS 更新の設定も調べる。
+root で実行するとジョブ用ユーザーで GitHub への HTTPS と作業先・起動ファイルの権限を確認する。
 調べるだけで、何も変えない。警告があっても終了コードは 0。
 
-管理者権限が要る項目は「調べられない」と出る。すべて調べるには sudo pochi doctor を実行する。
+管理者権限が要る項目は「調べられない」と出る。管理者権限での確認には sudo pochi doctor を実行する。
 runner group の利用範囲は GitHub App の秘密鍵で問い合わせるので、sudo -u _pochi pochi doctor でだけ調べられる。
 
 --workflows を付けると、この Mac ではなく、リポジトリ (既定はいまのディレクトリ) の .github/workflows を
@@ -67,6 +73,22 @@ func newDoctor(layout service.Layout) *doctor.Checker {
 	c.Update = agentUpdateAt("http://" + defaultListen + "/v1/state")
 	c.OpenGitHub = doctorGitHub(layout, "")
 	return c
+}
+
+// enableJobChecks は root で動く setup と doctor だけに、ジョブ用ユーザーでの確認を渡す。
+// execAs で補助グループも切り替え、起動元のプロキシ・認証情報・環境変数を渡さない。
+func enableJobChecks(c *doctor.Checker, euid int, runAs func(context.Context, string, []string, io.Writer, io.Writer) error) {
+	if euid == 0 {
+		c.RunAsJob = func(ctx context.Context, argv []string) (string, int, error) {
+			var out bytes.Buffer
+			err := runAs(ctx, c.Layout.RunnerUser, argv, &out, io.Discard)
+			var exit *exec.ExitError
+			if errors.As(err, &exit) {
+				return "", exit.ExitCode(), nil
+			}
+			return out.String(), 0, err
+		}
+	}
 }
 
 // doctorGitHub は、runner group の利用範囲の項目 (docs/decisions/0050) が organization を読む口を開く関数を返す。

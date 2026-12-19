@@ -158,7 +158,8 @@ func TestAgentServesDoctorWarnings(t *testing.T) {
 		close(started)
 		select {
 		case <-release:
-			return doctorResults(doctor.FileVault, doctor.ACSleep, doctor.PowerRestart, doctor.WorkSpace, doctor.OtherRunners)
+			return doctorResults(doctor.FileVault, doctor.ACSleep, doctor.PowerRestart, doctor.WorkSpace, doctor.OtherRunners,
+				doctor.TimeMachine, doctor.Spotlight, doctor.VMLoad, doctor.MacOSAutoInstall)
 		case <-ctx.Done():
 			return nil
 		}
@@ -173,7 +174,8 @@ func TestAgentServesDoctorWarnings(t *testing.T) {
 	}
 	close(release)
 	snap = s.until("doctor が載る", func(snap protocol.Snapshot) bool { return snap.Doctor != nil })
-	if !slices.Equal(snap.Doctor.Warnings, []string{"filevault", "ac-sleep", "power-restart", "work-space", "other-runners"}) || snap.State != protocol.Idle {
+	if !slices.Equal(snap.Doctor.Warnings, []string{"filevault", "ac-sleep", "power-restart", "work-space", "other-runners",
+		"time-machine", "spotlight", "vm-load", "macos-auto-install"}) || snap.State != protocol.Idle {
 		t.Errorf("doctor = %+v, state = %q", snap.Doctor, snap.State)
 	}
 	if _, body := a.getState(s); strings.Contains(body, "秘密") {

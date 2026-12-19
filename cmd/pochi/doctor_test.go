@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -383,5 +385,38 @@ func TestDoctorGitHub(t *testing.T) {
 	// pochi doctor は、この口を付けて検査する
 	if newDoctor(layout).OpenGitHub == nil {
 		t.Error("pochi doctor が runner group を調べる口を持たない")
+	}
+}
+
+func TestDoctorJobUser(t *testing.T) {
+	layout := service.DefaultLayout()
+	run := func(ctx context.Context, user string, argv []string, stdout, stderr io.Writer) error {
+		if user != layout.RunnerUser || stderr != io.Discard {
+			t.Fatal("実行ユーザーまたは診断の出力先が違う")
+		}
+		if argv[0] == "/bin/test" {
+			return exec.CommandContext(ctx, "/bin/test", "1", "=", "2").Run()
+		}
+		fmt.Fprint(stdout, "200")
+		return nil
+	}
+	c := newDoctor(layout)
+	if c.RunAsJob != nil {
+		t.Fatal("定期検査にジョブ用ユーザーへの切り替えがある")
+	}
+	enableJobChecks(c, 501, run)
+	if c.RunAsJob != nil {
+		t.Fatal("一般ユーザーで切り替えを試みる")
+	}
+	enableJobChecks(c, 0, run)
+	asJob := c.RunAsJob
+	if asJob == nil {
+		t.Fatal("root の検査が無い")
+	}
+	if s, code, err := asJob(t.Context(), []string{"/usr/bin/curl"}); err != nil || code != 0 || s != "200" {
+		t.Fatalf("通信結果: %q %d %v", s, code, err)
+	}
+	if s, code, err := asJob(t.Context(), []string{"/bin/test"}); err != nil || code != 1 || s != "" {
+		t.Fatalf("権限の検査: %q %d %v", s, code, err)
 	}
 }

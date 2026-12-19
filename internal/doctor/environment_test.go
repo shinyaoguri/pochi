@@ -20,11 +20,11 @@ const (
 func TestRunEnvironment(t *testing.T) {
 	f := newFixture(t)
 	got := f.RunEnvironment(t.Context())
-	if len(got) != 4 || f.runners.asked || len(f.github.names) != 0 {
+	if len(got) != 10 || f.runners.asked || len(f.github.names) != 0 {
 		t.Fatalf("環境以外を調べた: %+v", got)
 	}
 	all := f.Run(t.Context())
-	if !slices.Equal(got, all[len(all)-4:]) {
+	if !slices.Equal(got, all[len(all)-len(got):]) {
 		t.Errorf("通常の検査と違う: %+v", got)
 	}
 	for _, r := range got {
@@ -125,7 +125,7 @@ func TestEnvironmentUnreadable(t *testing.T) {
 	f.cmd[cmdPower] = reply{out: "AC Power:\n sleep 0\n autorestart 1\nsecret", code: 1}
 	f.cmd[cmdProcesses] = reply{err: errors.New("secret")}
 	for _, r := range f.RunEnvironment(t.Context()) {
-		if r.ID != WorkSpace && (r.Status != Unknown || r.Hint == "" || strings.Contains(fmt.Sprint(r), "secret")) {
+		if (r.ID == ACSleep || r.ID == PowerRestart || r.ID == OtherRunners) && (r.Status != Unknown || r.Hint == "" || strings.Contains(fmt.Sprint(r), "secret")) {
 			t.Errorf("読めない項目: %+v", r)
 		}
 	}

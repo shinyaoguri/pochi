@@ -21,6 +21,13 @@ func (c *Checker) environmentItems() []item {
 		})
 		return acValue(custom, key)
 	}
+	// Spotlight と仮想環境は同じ時間帯の負荷を使う。
+	var observe sync.Once
+	var load pressure
+	activity := func(ctx context.Context) pressure {
+		observe.Do(func() { load = c.observePressure(ctx) })
+		return load
+	}
 	return []item{
 		{ACSleep, "本体の自動スリープ", func(ctx context.Context) finding {
 			const hint = "システム設定の電源またはバッテリーで、電源接続中の自動スリープを確認する"
@@ -51,6 +58,12 @@ func (c *Checker) environmentItems() []item {
 		}},
 		{WorkSpace, "ジョブの作業先の空き", c.checkWorkSpace},
 		{OtherRunners, "管理外のランナー", c.checkOtherRunners},
+		{TimeMachine, "Time Machine と作業先", c.checkBackup},
+		{Spotlight, "Spotlight と作業先", func(ctx context.Context) finding { return c.checkSpotlight(ctx, activity) }},
+		{VMLoad, "Docker・仮想マシンの負荷", func(ctx context.Context) finding { return checkVM(activity(ctx)) }},
+		{MacOSAutoInstall, "macOS 更新の自動インストール", c.checkAutoInstall},
+		{JobHTTPS, "ジョブ用ユーザーの GitHub 接続", c.checkJobHTTPS},
+		{JobAccess, "ジョブ用ユーザーの作業先と起動権限", c.checkJobAccess},
 	}
 }
 

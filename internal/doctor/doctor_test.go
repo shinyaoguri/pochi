@@ -220,6 +220,24 @@ func newFixture(t *testing.T) *fixture {
 	c := New(l)
 	c.KeyPath = key
 	c.Cmd = f.cmd
+	f.cmd[cmdAutoInstall] = reply{out: "false"}
+	for _, root := range []string{l.JobsDir, l.RunnersDir} {
+		f.cmd[backupCmd(root)] = reply{out: "[Excluded]  " + root}
+		f.cmd[indexCmd(root)] = reply{out: "0"}
+		f.cmd["/bin/test -r "+root+" -a -x "+root] = reply{}
+	}
+	f.cmd[cmdUsage] = reply{out: "0.0 100 /sbin/launchd"}
+	c.waitSample = func(context.Context) error { return nil }
+	c.readHost = samples(10, 10, 10, false)
+	c.RunAsJob = func(_ context.Context, argv []string) (string, int, error) {
+		if argv[0] == "/usr/bin/curl" {
+			return "200", 0, nil
+		}
+		if argv[0] == "/bin/test" {
+			return "", 0, nil
+		}
+		return "", 0, fs.ErrPermission
+	}
 	c.readWork = func(paths []string) (host.WorkSpace, error) {
 		if !slices.Equal(paths, []string{l.JobsDir, l.RunnersDir}) {
 			return host.WorkSpace{}, fs.ErrNotExist
@@ -963,7 +981,8 @@ func TestItemIDsAreStable(t *testing.T) {
 	}
 	want := []string{"filevault", "remote-login", "screen-sharing", "firewall", "command-line-tools", "data-permissions", "log-files",
 		"private-key", "sudoers", "runner-version", "update-held", "display-app-version", "fork-pr-approval", "runner-group-access",
-		"maintenance", "ac-sleep", "power-restart", "work-space", "other-runners"}
+		"maintenance", "ac-sleep", "power-restart", "work-space", "other-runners",
+		"time-machine", "spotlight", "vm-load", "macos-auto-install", "job-https", "job-access"}
 	if !slices.Equal(got, want) {
 		t.Errorf("項目 = %q, want %q", got, want)
 	}
@@ -973,6 +992,7 @@ func TestItemIDsAreStable(t *testing.T) {
 func TestBeforeInit(t *testing.T) {
 	f := newFixture(t)
 	root := filepath.Join(t.TempDir(), "まだ無い")
+	f.RunAsJob = nil
 	f.Layout.DataDir = root
 	f.Layout.HomeDir = filepath.Join(root, "home")
 	f.Layout.RunnerHomeDir = filepath.Join(root, "runner-home")
@@ -991,7 +1011,7 @@ func TestBeforeInit(t *testing.T) {
 	f.updateErr = errors.New("エージェントが動いていない")
 	for _, r := range f.Run(context.Background()) {
 		switch r.ID {
-		case DataPermissions, LogFiles, PrivateKey, Sudoers, RunnerVersion, UpdateHeld, DisplayAppVer, ForkPRApproval, RunnerGroupAccess, WorkSpace:
+		case DataPermissions, LogFiles, PrivateKey, Sudoers, RunnerVersion, UpdateHeld, DisplayAppVer, ForkPRApproval, RunnerGroupAccess, WorkSpace, TimeMachine, Spotlight, JobHTTPS, JobAccess:
 			if r.Status != Unknown || r.Detail == "" || r.Hint == "" {
 				t.Errorf("%s = %+v", r.ID, r)
 			}
@@ -1035,7 +1055,7 @@ func TestRunDoesNotWaitForStuckCommand(t *testing.T) {
 
 	for _, r := range f.runBounded(t, context.Background()) {
 		switch r.ID {
-		case FileVault, RemoteLogin, ScreenSharing, Firewall, CommandLineTools, ACSleep, PowerRestart, OtherRunners:
+		case FileVault, RemoteLogin, ScreenSharing, Firewall, CommandLineTools, ACSleep, PowerRestart, OtherRunners, TimeMachine, Spotlight, VMLoad, MacOSAutoInstall:
 			if r.Status != Unknown || !strings.Contains(r.Detail, "のうちに終わらなかった") {
 				t.Errorf("%s = %+v", r.ID, r)
 			}

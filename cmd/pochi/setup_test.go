@@ -752,7 +752,7 @@ func TestSetupStopsWhenProbeFails(t *testing.T) {
 	if n := len(f.calls); n < 2 || !strings.Contains(f.calls[n-1], "probe mac-1-2") {
 		t.Errorf("全部のランナーを見ていない: %q", f.calls)
 	}
-	check(t, "stderr", stderr, "通らなかったランナー: mac-1-1, mac-1-2")
+	checkAll(t, "stderr", stderr, "通らなかったランナー: mac-1-1, mac-1-2", "権限とセキュリティ製品の記録")
 	if strings.Contains(stdout, "セットアップが終わりました") {
 		t.Error("完了と表示した")
 	}
