@@ -73,7 +73,9 @@ renderer/
 - 表示アプリが読むこの Mac の中の待ち受けは、仲間の snapshot を要約して渡します ([state-protocol.md](state-protocol.md#この-mac-の中に出す仲間の要約))。
   仲間の枠は、ジョブの中身が無いのでカードを出しません (キャラクター・ジョブの数・負荷は出ます)
 - 仲間の枠は `?fps=10` で開き、描く回数を毎秒 10 回までに落とします (`BAND_FPS`)。帯の枠は小さく、台数分の renderer がランナーの Mac で常時動くためです。
-  自分の枠と、別の端末向けの一覧のページ (`focus` なし) は毎フレーム描きます。測った負荷は [ADR-0065](../decisions/0065-display-app-peers.md#仲間が多いときの負荷)
+  自分の枠と、別の端末向けの一覧のページ (`focus` なし) は毎フレーム `update` を呼びます。測った負荷は [ADR-0065](../decisions/0065-display-app-peers.md#仲間が多いときの負荷)
+- Canvas は、`clearRect` だけでも触るたびに、その面積の合成を起こします。プラグインで使うときは、描く範囲だけの大きさにして、描くものが変わらない回は触らないでください
+  (負荷の測定は [ADR-0065](../decisions/0065-display-app-peers.md#自分の枠の負荷))
 
 ## ホストがすること
 
@@ -161,7 +163,7 @@ export default {
 |---|---|---|
 | `backdrop` | シーンパックの背景とアイテム ([シーンパック](character-pack.md#シーンパック)) | DOM |
 | `sprite` | キャラクターパックのキャラクター ([キャラクターパック](character-pack.md#キャラクターパック)) | DOM |
-| `particles` | 汗・湯気などの粒 (`with.kind`・`with.offset`・`with.rate`)。`with.when` は自分で判定する | Canvas 2D |
+| `particles` | 汗・湯気などの粒 (`with.kind`・`with.offset`・`with.rate`)。`with.when` は自分で判定する。Canvas は粒の届く範囲だけの大きさで、描くのは毎秒 20 回まで。粒が無い間は触らない | Canvas 2D |
 | `cards` | 吹き出し ([ジョブの見せ方](character-pack.md#ジョブの見せ方)) | DOM (文字列は `textContent` で描く) |
 | `usage` | Mac 全体の CPU 使用率・メモリ使用量と直近 60 秒の推移を右下に表示。スワップ (使っている間) とジョブの作業先の空き・その増減も文字で添える ([ADR-0048](../decisions/0048-host-usage.md)・[ADR-0051](../decisions/0051-swap-and-work-volume.md)) | DOM と SVG |
 | `stats` | この Mac の今日・今週の完了件数、結果の内訳、実行時間の中央値と稼働率を左下に表示。設定の警告があればその上に置く ([ADR-0052](../decisions/0052-job-stats.md)) | DOM |
