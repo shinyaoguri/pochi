@@ -1,0 +1,73 @@
+name: pochi runner job
+on: workflow_dispatch
+
+permissions:
+  contents: read
+concurrency:
+  group: pochi-update-probe
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: >-
+      github.event.repository.private &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      vars.POCHI_PROBE_LABEL != '' && vars.POCHI_PROBE_RUNNER != ''
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.POCHI_PROBE_LABEL }}"]
+    # 小さな検査用リポジトリの checkout、依存取得 (30 秒まで)、C 1 ファイルのビルドと実行。
+    timeout-minutes: 5
+    steps:
+      - name: 実行先と初回の試行を確かめる
+        shell: bash
+        env:
+          EXPECT_RUNNER: ${{ vars.POCHI_PROBE_RUNNER }}
+        run: |
+          set -eu
+          [[ -n "$EXPECT_RUNNER" && "$RUNNER_NAME" == "$EXPECT_RUNNER" ]] || exit 2
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ]] || exit 2
+          [[ -d "$HOME" && -r "$HOME" && -x "$HOME" && -d "$TMPDIR" ]] || exit 2
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: checkout の照合・依存の取得・ビルド・テスト・印の作成
+        shell: bash
+        run: |
+          set -eu
+          echo checkout
+          head=$(git rev-parse --verify HEAD)
+          [[ "$head" == "$GITHUB_SHA" ]] || exit 2
+
+          echo dependency
+          work=$(mktemp -d "$TMPDIR/pochi-job.XXXXXXXX")
+          cd "$work"
+          # jsmn v1.1.0。取得先と内容を固定し、照合が済むまでコンパイラに渡さない。
+          curl -q -fsS --max-time 30 --max-filesize 65536 -o jsmn.h \
+            https://raw.githubusercontent.com/zserge/jsmn/fdcef3ebf886fa210d14956d3c068a653e76a24e/jsmn.h
+          echo '1ed6154dedf009212a08a397e9c4ed50a0ce31d5a8301bb294e137ae3188c13b  jsmn.h' | shasum -a 256 -c -
+
+          echo build
+          cat > test.c <<'C'
+          #include "jsmn.h"
+          #include <string.h>
+
+          static int parse(const char *json) {
+            jsmn_parser parser;
+            jsmntok_t tokens[4];
+            jsmn_init(&parser);
+            return jsmn_parse(&parser, json, strlen(json), tokens, 4);
+          }
+
+          int main(void) {
+            if (parse("[1,2]") != 3) return 1;
+            if (parse("[1,2") != JSMN_ERROR_PART) return 1;
+            return 0;
+          }
+          C
+          clang -std=c11 test.c -o test-json
+          echo test
+          ./test-json
+
+          /bin/mkdir -m 700 "$HOME/.pochi-probe-$GITHUB_RUN_ID" 2>/dev/null || exit 2
+          echo tested
