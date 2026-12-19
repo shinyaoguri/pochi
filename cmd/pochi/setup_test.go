@@ -14,6 +14,7 @@ import (
 
 	"github.com/shinyaoguri/pochi/internal/config"
 	"github.com/shinyaoguri/pochi/internal/configsync"
+	"github.com/shinyaoguri/pochi/internal/doctor"
 	"github.com/shinyaoguri/pochi/internal/envsetup"
 	"github.com/shinyaoguri/pochi/internal/machine"
 	"github.com/shinyaoguri/pochi/internal/protocol"
@@ -110,6 +111,14 @@ func newSetupFixture() *setupFixture {
 			}
 			return f.asErr
 		},
+		diagnose: func(context.Context) []doctor.Result {
+			f.record("diagnose")
+			return []doctor.Result{
+				{Status: doctor.Warning, Title: "本体の自動スリープ", Detail: "15 分", Hint: "電源設定を確認"},
+				{Status: doctor.Unknown, Title: "停電後の自動起動", Detail: "設定値が無い"},
+				{Status: doctor.OK, Title: "作業先の空き", Detail: "余裕あり"},
+			}
+		},
 		runners: func() ([]string, error) { return f.runnerNames, nil },
 	}
 	return f
@@ -136,7 +145,7 @@ func TestSetupFresh(t *testing.T) {
 	if !slices.Equal(f.calls, want) {
 		t.Errorf("段が違う:\n got %q\nwant %q", f.calls, want)
 	}
-	check(t, "stdout", stdout, "セットアップが終わりました")
+	checkAll(t, "stdout", stdout, "セットアップが終わりました", "ランナーの環境診断", "警告 1 件、未確認 1 件")
 }
 
 // 導入済みの Mac: --org を省くと、マシン側の設定の organization で init を起こす。
@@ -573,6 +582,7 @@ func TestSetupEnvStageOrder(t *testing.T) {
 		"env plan=false tools=ffmpeg,tex",
 		"run /usr/local/bin/pochi init --org mylab",
 		"save tools=ffmpeg,tex",
+		"diagnose",
 		"as _pochi /usr/local/bin/pochi setup --verify-timeout 5m0s",
 	}
 	if !slices.Equal(f.calls, want) {
@@ -718,7 +728,10 @@ func TestSetupProbesRunners(t *testing.T) {
 	if !slices.Equal(f.calls, want) {
 		t.Errorf("段が違う:\n got %q\nwant %q", f.calls, want)
 	}
-	check(t, "stdout", stdout, "ランナー mac-1-2 の環境 (_pochirunner として)")
+	checkAll(t, "stdout", stdout, "ランナー mac-1-2 の環境 (_pochirunner として)", "[警告] 本体の自動スリープ", "15 分", "電源設定を確認", "[調べられない] 停電後の自動起動", "警告 1 件、未確認 1 件")
+	if strings.Count(stdout, "本体の自動スリープ") != 1 || strings.Index(stdout, "本体の自動スリープ") > strings.Index(stdout, "ランナー mac-1-1 の環境") {
+		t.Fatalf("環境診断は probe の前に一度だけ行う: %s", stdout)
+	}
 }
 
 // ジョブのユーザーとしての確認に通らなければ、完了にしない (_pochi の確認にも進まない)。全部のランナーを見てから止まる。
@@ -800,4 +813,20 @@ func TestSetupRepairsDisplayUser(t *testing.T) {
 	if slices.ContainsFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, "as _pochi") }) {
 		t.Errorf("止まったのに確かめる段へ進んだ: %q", f.calls)
 	}
+}
+
+func TestSetupCancelledDuringDiagnosis(t *testing.T) {
+	f := newSetupFixture()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.deps.diagnose = func(context.Context) []doctor.Result {
+		cancel()
+		return []doctor.Result{{Status: doctor.Unknown}}
+	}
+	var out, stderr bytes.Buffer
+	code := setupMain(ctx, f.deps, []string{"--org", "mylab"}, &out, &stderr)
+	if code != exitError || len(f.calls) != 2 || strings.Contains(out.String(), "セットアップが終わりました") {
+		t.Fatalf("中断後に続行: %d %q %s", code, f.calls, out.String())
+	}
+	check(t, "stderr", stderr.String(), "中断")
 }

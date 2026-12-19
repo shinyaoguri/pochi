@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/shinyaoguri/pochi/internal/ghauth"
+	"github.com/shinyaoguri/pochi/internal/host"
 	"github.com/shinyaoguri/pochi/internal/machine"
 	"github.com/shinyaoguri/pochi/internal/protocol"
 	"github.com/shinyaoguri/pochi/internal/runner"
@@ -198,6 +199,9 @@ func newFixture(t *testing.T) *fixture {
 
 	f := &fixture{
 		cmd: fakeCommander{
+			cmdPower:     {out: "AC Power:\n sleep 0\n autorestart 1\n"},
+			cmdActive:    {out: "System-wide power settings:\nCurrently in use:\n sleep 10\n"},
+			cmdProcesses: {out: "    0 /sbin/launchd\n"},
 			cmdFileVault: {out: "true\n"},
 			cmdSSH:       {out: notLoaded, code: 113},
 			cmdScreen:    {out: notLoaded, code: 113},
@@ -216,6 +220,12 @@ func newFixture(t *testing.T) *fixture {
 	c := New(l)
 	c.KeyPath = key
 	c.Cmd = f.cmd
+	c.readWork = func(paths []string) (host.WorkSpace, error) {
+		if !slices.Equal(paths, []string{l.JobsDir, l.RunnersDir}) {
+			return host.WorkSpace{}, fs.ErrNotExist
+		}
+		return host.WorkSpace{AvailBytes: 10 << 30}, nil
+	}
 	c.Runners = f.runners
 	c.lstat = func(path string) (fs.FileInfo, error) {
 		if strings.HasPrefix(path, "/System/Library/LaunchDaemons/") {
@@ -953,7 +963,7 @@ func TestItemIDsAreStable(t *testing.T) {
 	}
 	want := []string{"filevault", "remote-login", "screen-sharing", "firewall", "command-line-tools", "data-permissions", "log-files",
 		"private-key", "sudoers", "runner-version", "update-held", "display-app-version", "fork-pr-approval", "runner-group-access",
-		"maintenance"}
+		"maintenance", "ac-sleep", "power-restart", "work-space", "other-runners"}
 	if !slices.Equal(got, want) {
 		t.Errorf("項目 = %q, want %q", got, want)
 	}
@@ -981,7 +991,7 @@ func TestBeforeInit(t *testing.T) {
 	f.updateErr = errors.New("エージェントが動いていない")
 	for _, r := range f.Run(context.Background()) {
 		switch r.ID {
-		case DataPermissions, LogFiles, PrivateKey, Sudoers, RunnerVersion, UpdateHeld, DisplayAppVer, ForkPRApproval, RunnerGroupAccess:
+		case DataPermissions, LogFiles, PrivateKey, Sudoers, RunnerVersion, UpdateHeld, DisplayAppVer, ForkPRApproval, RunnerGroupAccess, WorkSpace:
 			if r.Status != Unknown || r.Detail == "" || r.Hint == "" {
 				t.Errorf("%s = %+v", r.ID, r)
 			}
@@ -1025,7 +1035,7 @@ func TestRunDoesNotWaitForStuckCommand(t *testing.T) {
 
 	for _, r := range f.runBounded(t, context.Background()) {
 		switch r.ID {
-		case FileVault, RemoteLogin, ScreenSharing, Firewall, CommandLineTools:
+		case FileVault, RemoteLogin, ScreenSharing, Firewall, CommandLineTools, ACSleep, PowerRestart, OtherRunners:
 			if r.Status != Unknown || !strings.Contains(r.Detail, "のうちに終わらなかった") {
 				t.Errorf("%s = %+v", r.ID, r)
 			}

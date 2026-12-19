@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shinyaoguri/pochi/internal/doctor"
 	"github.com/shinyaoguri/pochi/internal/envsetup"
 	"github.com/shinyaoguri/pochi/internal/host"
 	"github.com/shinyaoguri/pochi/internal/machine"
@@ -58,6 +59,8 @@ type setupDeps struct {
 	runBinary func(ctx context.Context, argv []string, stdout, stderr io.Writer) error
 	// runAs は argv を別のユーザーとして実行する (init_exec_unix.go の execAs)。確かめる段に使う。
 	runAs func(ctx context.Context, username string, argv []string, stdout, stderr io.Writer) error
+	// diagnose は、動作確認の前にこの Mac の環境を調べる。警告や未確認では止めない。
+	diagnose func(context.Context) []doctor.Result
 	// runners は、この Mac に置いたランナーの名前を返す (runner.Manager.List)。確かめる段で、ジョブのユーザーとして確かめる。
 	runners func() ([]string, error)
 	// check は、隠しユーザーの段で動作を確かめるところ (setup_check.go)。
@@ -99,6 +102,7 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 			d.fromSetup = true
 			return installMain(ctx, d, args, stdout, stderr)
 		},
+		diagnose:  doctor.New(layout).RunEnvironment,
 		runBinary: runInteractive,
 		runAs:     execAs(layout),
 		runners: func() ([]string, error) {
@@ -135,10 +139,11 @@ const setupUsage = `pochi setup — この Mac を organization のランナー�
                  署名付き pkg で入れ、ほかは Homebrew の持ち主 (sudo した管理者) として brew install する。
                  揃わなければ、要る操作を表示して止まる (初期設定には進まない)
   3. 初期設定:   置いた pochi で pochi init を行う (GitHub App・設定リポジトリ・隠しユーザー・ランナー・LaunchDaemon)
-  4. 確かめる:   置いたランナーごとに、ジョブのユーザー (_pochirunner) として実際の HOME・PATH で、作業領域とキャッシュに
+  4. 確かめる:   本体の自動スリープ・停電後の自動起動・作業先の空き・管理外のランナーを診断する (警告や未確認では止めない)。
+                 置いたランナーごとに、ジョブのユーザー (_pochirunner) として実際の HOME・PATH で、作業領域とキャッシュに
                  書き込めること・Git で一時リポジトリの差分を取れること・選んだ道具が起動できることを確かめる。
                  そのあと、エージェントの応答・設定の同期・設定どおりのランナーが GitHub に接続したことを、期限まで待って確かめる。
-                 確かめられなければ、未確認の項目を表示して失敗で終わる
+                 必須の動作を確かめられなければ、未確認の項目を表示して失敗で終わる
 sudo を付けずに実行するか --dry-run を付けると、行う操作を表示するだけで何も変えない (版を変えるときは、取得もしない)。
 
 フラグ:
@@ -150,7 +155,7 @@ sudo を付けずに実行するか --dry-run を付けると、行う操作を�
                           次からは省ける。--tools= (空) で選んだものを外す (入れたものは消さない)。
                           xcode と tex は pochi が入れない (入るまで止まり、入れ方を表示する)
   --clt-timeout <時間>    Command Line Tools のインストール画面を出してから、入り終わるまで待つ時間 (既定は 30m)
-  --verify-timeout <時間>  4 の段で待つ時間 (既定は 5m)
+  --verify-timeout <時間>  4 の段でエージェントと接続を待つ時間 (既定は 5m。環境診断は別に最長 15s)
   --dry-run               行う操作を表示するだけで、何も変えない
 
 次のフラグは pochi init にそのまま渡す (意味は pochi init --help)。GitHub に問い合わせずに分かる誤り (書式・organization 名・
@@ -357,7 +362,14 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 		}
 	}
 
-	fmt.Fprintf(stdout, "\n== setup 4/4. 動作を確かめる (%s として。最長 %s)\n", layout.User, *verifyTimeout)
+	fmt.Fprintln(stdout, "\n== setup 4/4. 動作を確かめる\nランナーの環境診断")
+	results := deps.diagnose(ctx)
+	if ctx.Err() != nil {
+		fmt.Fprintln(stderr, "pochi setup: 環境診断を中断しました")
+		return exitError
+	}
+	count := printDoctorResults(stdout, results)
+	fmt.Fprintln(stdout, "ランナーの動作確認")
 	if err := probeRunners(ctx, deps, tools, stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, `
 pochi setup: ランナーがジョブを受け取れる環境か確かめられませんでした (%v)。
@@ -365,14 +377,17 @@ pochi setup: ランナーがジョブを受け取れる環境か確かめられ�
 `, err)
 		return exitError
 	}
+	fmt.Fprintf(stdout, "エージェントと GitHub への接続の確認 (%s として。最長 %s)\n", layout.User, *verifyTimeout)
 	checkArgs := []string{layout.BinPath, "setup", "--verify-timeout", verifyTimeout.String()}
 	if err := deps.runAs(ctx, layout.User, checkArgs, stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "\npochi setup: 動作を確かめられませんでした (%v)。上の表示に従って直してから、同じコマンドをやり直してください\n", err)
 		return exitError
 	}
-	fmt.Fprintf(stdout, `
-セットアップが終わりました。
-  直す・確かめる:    sudo pochi setup
+	fmt.Fprintf(stdout, "\nセットアップが終わりました。環境診断は警告 %d 件、未確認 %d 件です。\n", count[doctor.Warning], count[doctor.Unknown])
+	if count[doctor.Warning]+count[doctor.Unknown] > 0 {
+		fmt.Fprintln(stdout, "  環境を調べ直す:  sudo pochi doctor")
+	}
+	fmt.Fprint(stdout, `  直す・確かめる:    sudo pochi setup
   これからの変更:    設定リポジトリの pochi.yaml を PR で直す
 `)
 	return exitOK
@@ -508,7 +523,7 @@ func setupPlan(ctx context.Context, deps setupDeps, req setupPlanRequest, stdout
 		fmt.Fprintf(stderr, "pochi setup: 初期設定の計画を表示できません (%v)\n", err)
 		return exitError
 	}
-	fmt.Fprintf(stdout, "\n== setup 4/4. 動作を確かめる\n%s として、置いたランナーごとに作業領域・キャッシュへの書き込み・Git・道具の起動を確かめ、\n%s として、エージェントの応答・設定の同期・ランナーが GitHub に接続したことを確かめます\n", deps.layout.RunnerUser, deps.layout.User)
+	fmt.Fprintf(stdout, "\n== setup 4/4. 動作を確かめる\nこの Mac の電源設定・作業先の空き・管理外のランナーを診断します。\n%s として、置いたランナーごとに作業領域・キャッシュへの書き込み・Git・道具の起動を確かめ、\n%s として、エージェントの応答・設定の同期・ランナーが GitHub に接続したことを確かめます\n", deps.layout.RunnerUser, deps.layout.User)
 	if req.dryRun {
 		return exitOK
 	}
