@@ -137,4 +137,15 @@ import Testing
             #expect(settings.agentURL == nil)
         }
     }
+
+    /// 起動引数の `-windowed YES` は、文字列の "YES" として入る。
+    @Test func windowedIsOffUnlessAsked() throws {
+        try withSettings { settings, defaults in
+            #expect(!settings.windowed)
+            defaults.set("YES", forKey: "windowed")
+            #expect(settings.windowed)
+            defaults.set("NO", forKey: "windowed")
+            #expect(!settings.windowed)
+        }
+    }
 }

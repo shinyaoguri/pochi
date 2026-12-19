@@ -4,6 +4,7 @@ import PochiDisplayCore
 /// 全画面表示の開始・終了と、置くディスプレイ・スリープの抑止・カーソルの面倒を見る。
 ///
 /// macOS 標準のフルスクリーンは使わず、枠の無いウィンドウをディスプレイに重ねる (docs/decisions/0029)。
+/// 開発用のウィンドウ表示 (`WindowStyle.windowed`) では、前面・Dock・メニューバー・カーソル・スリープのどれにも触らない。
 @MainActor
 final class FullscreenController: NSObject, NSWindowDelegate {
     /// 始めたかどうか。ディスプレイが 1 枚も無くてウィンドウを出せない間も true のままで、つながれば出す。
@@ -11,6 +12,7 @@ final class FullscreenController: NSObject, NSWindowDelegate {
 
     private let settings: DisplaySettings
     private let mode: LaunchMode
+    let style: WindowStyle
     private let sleepBlocker = SleepBlocker()
     private var window: FullscreenWindow?
     private var renderer: RendererView?
@@ -22,6 +24,7 @@ final class FullscreenController: NSObject, NSWindowDelegate {
     init(settings: DisplaySettings, mode: LaunchMode) {
         self.settings = settings
         self.mode = mode
+        style = mode.windowStyle(windowed: settings.windowed)
         super.init()
         NotificationCenter.default.addObserver(
             self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification,
@@ -30,8 +33,13 @@ final class FullscreenController: NSObject, NSWindowDelegate {
 
     /// reason は記録に出す。常時表示の画面が閉じていたとき、人の操作だったのかを後から確かめられるようにする。
     func start(reason: String) {
-        if !isOn { logger.notice("全画面表示を始めます (\(reason, privacy: .public))") }
+        if !isOn { logger.notice("\(self.style.name, privacy: .public)を始めます (\(reason, privacy: .public))") }
         isOn = true
+        if style == .windowed {
+            // 前面を奪わない。既に出ていれば、動かした位置と大きさのまま前に出すだけにする
+            if window == nil { placeWindow() } else { window?.orderFrontRegardless() }
+            return
+        }
         sleepBlocker.start()
         placeWindow()
         NSApp.activate()
@@ -40,13 +48,15 @@ final class FullscreenController: NSObject, NSWindowDelegate {
 
     func stop(reason: String) {
         guard isOn else { return }
-        logger.notice("全画面表示を終えます (\(reason, privacy: .public))")
+        logger.notice("\(self.style.name, privacy: .public)を終えます (\(reason, privacy: .public))")
         isOn = false
         sleepBlocker.stop()
         closeWindow()
     }
 
     @objc private func screensChanged() {
+        // ウィンドウ表示では、動かした位置と大きさを保つ。外れたディスプレイからは macOS が移す
+        if style == .windowed && window != nil { return }
         placeWindow()
     }
 
@@ -61,12 +71,13 @@ final class FullscreenController: NSObject, NSWindowDelegate {
             return
         }
         if window == nil { openWindow() }
-        window?.setFrame(screen.frame, display: true)
+        let frame = style == .windowed ? WindowStyle.windowedFrame(in: screen.visibleFrame) : screen.frame
+        window?.setFrame(frame, display: true)
         window?.orderFrontRegardless()
     }
 
     private func openWindow() {
-        let window = FullscreenWindow()
+        let window = FullscreenWindow(style: style)
         window.delegate = self
         window.onExit = { [weak self] in self?.onEscape() }
         window.onMouseMoved = { [weak self] in self?.hideCursorLater() }
@@ -102,6 +113,7 @@ final class FullscreenController: NSObject, NSWindowDelegate {
     // 表示専用ユーザーのセッションでは、アプリの切り替え・強制終了のパネル・ログアウトのメニューも止める (docs/decisions/0046)。
     // これも前面にある間だけ効くので、前面を取り戻すのは AppDelegate の役目
     func windowDidBecomeKey(_ notification: Notification) {
+        guard style == .covering else { return }
         NSApp.presentationOptions = NSApplication.PresentationOptions(mode.presentation)
         hideCursorLater()
     }
@@ -111,16 +123,22 @@ final class FullscreenController: NSObject, NSWindowDelegate {
         if !mode.isKiosk { NSApp.presentationOptions = [] }
     }
 
+    /// ウィンドウ表示の閉じるボタン。Esc と同じく WebView ごと捨てる。
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        stop(reason: "閉じるボタン")
+        return false
+    }
+
     private func hideCursorLater() {
         cursorTimer?.invalidate()
-        guard window?.isKeyWindow == true else { return }
+        guard style == .covering, window?.isKeyWindow == true else { return }
         cursorTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { _ in
             NSCursor.setHiddenUntilMouseMoves(true)
         }
     }
 }
 
-/// 枠の無い全画面のウィンドウ。
+/// renderer を出すウィンドウ。既定は枠の無い全画面で、開発用にふつうのウィンドウにもなる。
 @MainActor
 final class FullscreenWindow: NSWindow {
     private static let escapeKeyCode: UInt16 = 53
@@ -130,14 +148,25 @@ final class FullscreenWindow: NSWindow {
     var onExit: () -> Void = {}
     var onMouseMoved: () -> Void = {}
 
-    init() {
-        super.init(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+    private let style: WindowStyle
+
+    init(style: WindowStyle = .covering) {
+        self.style = style
+        super.init(
+            contentRect: .zero,
+            styleMask: style == .windowed ? [.titled, .closable, .miniaturizable, .resizable] : .borderless,
+            backing: .buffered, defer: false)
         isReleasedWhenClosed = false
         backgroundColor = .black
-        level = Self.coveringLevel
-        collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         animationBehavior = .none
         acceptsMouseMovedEvents = true
+        switch style {
+        case .covering:
+            level = Self.coveringLevel
+            collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        case .windowed:
+            title = "pochi (開発用のウィンドウ表示)"
+        }
     }
 
     // 枠の無いウィンドウは、既定ではキー入力を受けない
@@ -145,7 +174,9 @@ final class FullscreenWindow: NSWindow {
     override var canBecomeMain: Bool { true }
 
     // メニューバーに重なる位置へ置くので、画面の中へ押し戻させない
-    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        style == .covering ? frameRect : super.constrainFrameRect(frameRect, to: screen)
+    }
 
     /// Esc は WebView へ渡す前に拾う。renderer がキーを横取りしても、必ず終われるようにする。
     override func sendEvent(_ event: NSEvent) {

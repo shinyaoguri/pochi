@@ -38,7 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = item
         watchRunners()
 
-        if settings.startsFullscreenOnLaunch { fullscreen.start(reason: "起動") }
+        if settings.startsFullscreenOnLaunch || fullscreen.style == .windowed { fullscreen.start(reason: "起動") }
     }
 
     /// 起動中にもう一度開いたとき (Finder のダブルクリックなど)。メニューバーの項目が隠れていても始められるようにする。
@@ -133,7 +133,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         runners.addItems(to: menu)
         menu.addItem(.separator())
         menu.addItem(
-            item(fullscreen.isOn ? "全画面表示を終了 (Esc)" : "全画面表示を開始", #selector(toggleFullscreen)))
+            item(
+                fullscreen.style.name + (fullscreen.isOn ? "を終了 (Esc)" : "を開始"), #selector(toggleFullscreen)))
         menu.addItem(.separator())
 
         let displays = NSMenuItem(title: "表示するディスプレイ", action: nil, keyEquivalent: "")

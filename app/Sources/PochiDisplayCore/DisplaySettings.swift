@@ -10,6 +10,7 @@ public struct DisplaySettings {
         static let agentURL = "agentURL"
         static let rendererURL = "rendererURL"
         static let mock = "mock"
+        static let windowed = "windowed"
     }
 
     private let defaults: UserDefaults
@@ -41,6 +42,8 @@ public struct DisplaySettings {
     public var rendererURL: String? { text(Key.rendererURL) }
     /// エージェントにつながず、モックの筋書きを流す (開発用)。
     public var mock: String? { text(Key.mock) }
+    /// 画面を覆わず、ふつうのウィンドウで出す (開発用)。効くかどうかは `LaunchMode.windowStyle` が決める。
+    public var windowed: Bool { defaults.bool(forKey: Key.windowed) }
 
     private func text(_ key: String) -> String? {
         guard let value = defaults.string(forKey: key), !value.isEmpty else { return nil }

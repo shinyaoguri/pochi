@@ -269,9 +269,18 @@ export default {
 
 - 仲間が多いときの一覧のページ (表示アプリの既定の入口) は、`./scripts/peers-load.sh [仲間の台数] [idle|busy] [builtin|lottie]` で、
   127.0.0.1 にエージェントを並べて試せる (自分を含む 16 台の確認には仲間 15 台を指定。閲覧のトークンと名簿は一時ディレクトリに作り、Ctrl-C で全台を止めて消す)。
-  表示アプリは表示されたポートを `-agentURL` に渡して起こす。従来の帯で測った負荷と条件は [ADR-0065](../decisions/0065-display-app-peers.md)
-- 表示アプリに載せて見るなら、`./scripts/build-app.sh` で同梱し直して `open app/build/pochi.app --args -mock demo` ([表示アプリ](../guide/display-app.md))。
-  開発サーバーの renderer を殻に読み込ませるなら `--args -rendererURL 'http://localhost:5173/?mock=demo'`
+  表示アプリは表示されたポートを `-agentURL` に渡して起こす (負荷は描く面積で変わるので、測るときは全画面にする)。従来の帯で測った負荷と条件は [ADR-0065](../decisions/0065-display-app-peers.md)
+- 表示アプリに載せて見るなら、`./scripts/build-app.sh` で同梱し直し、画面を覆わないウィンドウ表示で起こす ([表示アプリ](../guide/display-app.md#メニューに無い設定))。
+  前面を奪わず、Esc か閉じるボタンで閉じる。アプリはメニューバーに残るので、「pochi を終了」で終わらせる
+
+  ```bash
+  open -n -g app/build/pochi.app --args -windowed YES -mock demo
+  ```
+
+  - `-g` は前面に出さない指定、`-n` は別に起こす指定。`-n` が無いと、既に動いている pochi が開き直され、引数が渡らずに全画面が始まる
+  - ほかのウィンドウに完全に隠れると、WebKit が描画を止めることがある。動きを見る間は一部を見せておく
+  - 開発サーバーの renderer を殻に読み込ませるなら、`-mock demo` の代わりに `-rendererURL 'http://localhost:5173/?mock=demo'`
+  - メニューバーと Dock を覆うことと、全画面での負荷は、`-windowed YES` を外して確かめる
 - パックの書式と、参照するファイルがそろっているかは `pochi validate ../pochi-config` で確かめられる。
   書式を変えるときは、`runtime/packs.js`・`conditions.js` と一緒に、JSON Schema・例・Go の検査も直す ([書式の検査](character-pack.md#書式の検査))。
   標準プラグインの `with` を変えるときも、`with.schema.json`・`test/plugin-cases/`・Go の検査を一緒に直す ([プラグインを足す](#プラグインを足す))

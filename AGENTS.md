@@ -248,7 +248,8 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `app/` — 表示アプリの殻 (Swift Package。依存なし。[0029](docs/decisions/0029-display-app-shell.md))。`Sources/PochiDisplayCore` が画面なしでテストできる部分、
   `Sources/PochiDisplay` が AppKit・WebKit に触る薄い部分。renderer のオリジン (`RendererBundle.origin`) は、`cmd/pochi/agent.go` の `displayAppOrigin` と一致させる。
   既定の入口は一覧のページ (`RendererURL.resolve`。`mock` か `rendererURL` があれば 1 台分の renderer)。
-  `.app` は `scripts/build-app.sh` が `app/build/` に組み立てる。動かすと画面を覆うので、短く済ませて止める (Esc で終わる)。`.go` ファイルは置かない。
+  `.app` は `scripts/build-app.sh` が `app/build/` に組み立てる。**動かすときは画面を覆わないウィンドウ表示にする**: `open -n -g app/build/pochi.app --args -windowed YES -mock demo`
+  (`WindowStyle`。前面も奪わない。#364)。全画面で動かすのは全画面そのもの (覆い方・キオスク・全画面での負荷) を確かめるときだけで、先に利用者へ伝え、短く済ませて止める (Esc で終わる)。`.go` ファイルは置かない。
   `--kiosk-user <名前>` で起こすと、そのユーザーのセッションでだけ閉じられない全画面になる (`KioskPolicy`。[0046](docs/decisions/0046-display-user-kiosk.md))。
   手元で自分の名前を渡して試すと Esc でも終われないので、バックグラウンドで起こして止める。Info.plist の `PochiKioskUser` はこの動きを知る版の印で、`pochi display-user` が見る (`service.DisplayAppKioskKey` と一致させる)。
   LaunchAgent が渡すユーザー名は `service.DisplayUserName`
