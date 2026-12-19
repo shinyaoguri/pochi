@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/shinyaoguri/pochi/internal/ghauth"
+	"github.com/shinyaoguri/pochi/internal/host"
 	"github.com/shinyaoguri/pochi/internal/machine"
 	"github.com/shinyaoguri/pochi/internal/protocol"
 	"github.com/shinyaoguri/pochi/internal/runner"
@@ -46,7 +47,11 @@ const (
 	// RunnerGroupAccess は runner group の利用範囲 (docs/decisions/0050)。
 	RunnerGroupAccess ID = "runner-group-access"
 	// Maintenance は、保守のための休止を解き忘れていないか (docs/decisions/0060)。
-	Maintenance ID = "maintenance"
+	Maintenance  ID = "maintenance"
+	ACSleep      ID = "ac-sleep"
+	PowerRestart ID = "power-restart"
+	WorkSpace    ID = "work-space"
+	OtherRunners ID = "other-runners"
 )
 
 // Status は 1 項目の結果。ゼロ値は Unknown (結果を入れ忘れても「問題なし」にならない)。
@@ -105,6 +110,7 @@ type Checker struct {
 	OpenGitHub func(ctx context.Context, m machine.Machine) (GitHub, error)
 
 	// 以下は時計と、ファイルとユーザーの読み取りの境界。テストで差し替える。
+	readWork  func([]string) (host.WorkSpace, error)
 	now       func() time.Time
 	lstat     func(path string) (fs.FileInfo, error)
 	readFile  func(path string) ([]byte, error)
@@ -125,6 +131,7 @@ func New(layout service.Layout) *Checker {
 		Runners:     &runner.Manager{Layout: layout},
 		Timeout:     DefaultTimeout,
 		now:         time.Now,
+		readWork:    host.ReadWorkSpace,
 		lstat:       os.Lstat,
 		readFile:    os.ReadFile,
 		lookupUID:   lookupUID,
@@ -190,7 +197,7 @@ type item struct {
 
 // items は、表示する順に並べた検査項目。
 func (c *Checker) items() []item {
-	return []item{
+	return append([]item{
 		{FileVault, "FileVault (ディスクの暗号化)", c.checkFileVault},
 		{RemoteLogin, "リモートログイン (SSH)", c.checkRemoteLogin},
 		{ScreenSharing, "画面共有", c.checkScreenSharing},
@@ -206,7 +213,7 @@ func (c *Checker) items() []item {
 		{ForkPRApproval, "fork からの PR の承認設定", c.checkForkPRApproval},
 		{RunnerGroupAccess, "runner group の利用範囲", c.checkRunnerGroupAccess},
 		{Maintenance, "保守のための休止", c.checkMaintenance},
-	}
+	}, c.environmentItems()...)
 }
 
 // Run はすべての項目を調べ、決まった順に返す。どの項目も必ず結果を持つ。
@@ -214,6 +221,15 @@ func (c *Checker) items() []item {
 // 項目は並べて調べ、Timeout か ctx で打ち切る。時間内に終わらなかった項目は、コマンドの終わりを待たずに
 // Unknown にする (止められないコマンドがあっても、呼んだ側は待ち続けない)。
 func (c *Checker) Run(ctx context.Context) []Result {
+	return c.runItems(ctx, c.items())
+}
+
+// RunEnvironment は setup がこの Mac で一度だけ調べる項目。GitHub に問い合わせない。
+func (c *Checker) RunEnvironment(ctx context.Context) []Result {
+	return c.runItems(ctx, c.environmentItems())
+}
+
+func (c *Checker) runItems(ctx context.Context, items []item) []Result {
 	timeout := c.Timeout
 	if timeout <= 0 {
 		timeout = DefaultTimeout
@@ -225,10 +241,9 @@ func (c *Checker) Run(ctx context.Context) []Result {
 		if ctx.Err() != nil {
 			return unknown("", "途中で打ち切られた")
 		}
-		return unknown("", "%s のうちに終わらなかった", timeout)
+		return unknown("pochi doctor で調べ直す", "%s のうちに終わらなかった", timeout)
 	}
 
-	items := c.items()
 	found := make([]chan finding, len(items))
 	for i, it := range items {
 		// 待つのをやめたあとに届いても送る側が止まらないよう、1 つ分の余裕を持たせる

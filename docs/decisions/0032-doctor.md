@@ -5,7 +5,7 @@
 採用 (2026-12-12)。[0005](0005-security-baseline.md) が決めた「`pochi doctor` で環境を検査する。警告だけで作業は止めない」の、
 項目・調べ方・結果の形 (#20 の前半) と、結果を画面に出すところ (#20 の後半) を決める。
 後半で「ランナーの版は、公開から 10 日の猶予を置いてから警告する」と「結果は警告の id だけを状態プロトコルに載せる」の節を足した。
-あとから `command-line-tools` の項目を足した (#103)。`update-held` の項目を足した (#214。[0045](0045-managed-update.md))。`display-app-version` の項目を足した (#220。[0047](0047-managed-display-app.md))。`runner-group-access` の項目を足した (#250。[0050](0050-runner-group-access.md))。`maintenance` の項目を足した (#252。[0060](0060-maintenance-drain.md))。実機では #66 で一部を確かめた (「実機で確かめたこと」)
+あとから `command-line-tools` の項目を足した (#103)。`update-held` の項目を足した (#214。[0045](0045-managed-update.md))。`display-app-version` の項目を足した (#220。[0047](0047-managed-display-app.md))。`runner-group-access` の項目を足した (#250。[0050](0050-runner-group-access.md))。`maintenance` の項目を足した (#252。[0060](0060-maintenance-drain.md))。環境診断の 4 項目を足した (#354)。実機では #66 で一部を確かめた (「実機で確かめたこと」)
 
 ## 文脈
 
@@ -49,13 +49,35 @@ id は安定した名前で、表示の文面を変えても変えない (状態
 | `fork-pr-approval` | fork からの PR の承認設定 | 確かめる画面の URL を案内するだけ | × | × | × |
 | `runner-group-access` | この Mac のランナーが入っている runner group の利用範囲 ([0050](0050-runner-group-access.md))。公開リポジトリを許す・選んだリポジトリが 0 件なら警告。限定と全 private は問題なし | runner group の API (一覧・group ごとのランナー・リポジトリの件数。App のインストールトークン)。秘密鍵は所有者でないと使えない (root も) | × | ○ | × |
 | `maintenance` | 保守のために休止したまま (`pochi maintenance on`) でないか ([0060](0060-maintenance-drain.md))。長さに依らず、休止中なら警告。保守の最中か戻し忘れかは見分けられない | `/var/pochi/maintenance.json` (誰でも読める)。読めない・壊れているときは「調べられない」 | ○ | ○ | ○ |
+| `ac-sleep` | AC 電源で本体の自動スリープが有効なら警告 | `pmset -g custom` の AC Power の `sleep` と `pmset -g` の全体設定 | ○ | ○ | ○ |
+| `power-restart` | 停電後の自動起動が無効なら警告 | AC Power の `autorestart`。項目の無い機種では「調べられない」 | ○ | ○ | ○ |
+| `work-space` | 作業先の空きが 10 GiB 未満なら警告 | [0051](0051-swap-and-work-volume.md) と同じ `host.ReadWorkSpace`。両方の置き場を読めるときだけ判定 | ○ | ○ | ○ |
+| `other-runners` | 管理外のランナーが動いていれば警告 | `ps -Aww -o uid=,comm=` で実行ユーザーと実行ファイルの場所を調べ、管理下の登録と照合 | △ | ○ | ○ |
 
 - `管理者 (sudo なし)` の列のうち、上の 5 つのコマンドが root なしで読めることは macOS 27.2 で確かめた。`_pochi` と root の列は、
   ファイルの権限と man page からの見込み (「まだ確かめていないこと」)
-- `_pochi` で確かめられないのは `sudoers` の「問題なし」と `fork-pr-approval` だけ。どちらも警告を見落とすのではなく「調べられない」になるので、
-  警告を数えるエージェントからも、そのまま使える
+- `_pochi` でも `sudoers` の「問題なし」と `fork-pr-approval` は確認できない。電源設定の有無や、ほかのユーザーのプロセスがどこまで見えるかでも結果は変わる
 
-調べ方の根拠:
+### setup の環境診断 (#353 の Phase 1、#354)
+
+着手時の計画は、導入時・手動・定期検査の判定を共用し、初回・再実行と取得できない条件をテストすること。
+`setup` の 4/4 の冒頭で、作業先ができたあと、ランナーが 0 台でもこの Mac で 1 回だけ `RunEnvironment` を実行する。
+全検査を root で繰り返すと、GitHub への重複した問い合わせや、鍵の所有者しか調べられない項目が生じるので、この 4 項目に絞る。
+通常と同じく並列に調べ、全体で 15 秒まで待つ。警告・未確認は完了時にも件数を伝える。明示的な中断、[0044](0044-runner-environment-provisioning.md)
+のジョブ環境の確認失敗、接続確認の失敗は引き続き成功にしない。電源設定を変更せず、ほかのプロセスに操作を加えない。
+
+- 電源設定は 1 回の診断で 1 度だけ読み、次の診断で取り直す。`pmset(1)` に従い `sleep` は 0 が無効、正の分数が有効。
+  現在の電源に左右されないよう AC 電源の設定を使い、画面消灯、ディスク、アプリによる一時的な抑止は含めない。
+  有効でも全体の `SleepDisabled` と矛盾するか、全体設定を読めなければ未確認。`autorestart` は 0 が無効、1 が有効で、電源をつなぐと起動する `autorestartatconnect` は別の設定。
+- 空きは `JobsDir` と `RunnersDir` の小さい方。しきい値は [0062](0062-slot-advice.md)・[0063](0063-admission-observe.md) の逼迫と合わせ、
+  ちょうど 10 GiB は警告しない。1 回の値だけで枠数は変えない。
+- 実行中の `bin/Runner.Listener` と自己更新後の `bin.<版>/Runner.Listener` の絶対パスを対象にする。
+  `/private/var` と `/var` の違いを吸収し、置き場の外なら件数を警告する。中なら実行ユーザーと登録済みの印の両方が合うときだけ管理下と判断する。
+  パスが省略された候補や登録と合わない候補は未確認。プロセス名だけでは判定せず、引数・環境変数を収集しない。パス、ユーザー番号、生の出力を表示・配信しない。
+- 導入前の実機で、`autorestart` キーが無い場合と未作成の作業先が未確認になることを確認した。登録済みの実機での権限差と運用中の確認は
+  [実機確認手順](../guide/real-machine-check.md) に残す。
+
+### 既存の検査の根拠
 
 - **FileVault**: `fdesetup isactive` は、有効なら `true` と 0、無効なら `false` と 1 を返すと man page に書かれている。
   人が読む文の `fdesetup status` より、こちらに頼る。言葉と終了コードの両方が合うときだけ判断する

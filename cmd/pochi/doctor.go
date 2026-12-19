@@ -45,6 +45,7 @@ const doctorUsage = `pochi doctor — この Mac の設定の抜けを調べる
   pochi doctor --workflows [--this-mac] [<リポジトリ>]
 
 FileVault・共有サービス・ファイアウォール・pochi の置き場と秘密鍵の権限・エージェントに許した sudo・ランナーの版・設定で選んだ pochi の版・runner group の利用範囲を調べる。
+本体の自動スリープ・停電後の自動起動・作業先の空き・管理外のランナーも調べる。
 調べるだけで、何も変えない。警告があっても終了コードは 0。
 
 管理者権限が要る項目は「調べられない」と出る。すべて調べるには sudo pochi doctor を実行する。
@@ -152,6 +153,14 @@ func doctorMain(ctx context.Context, deps doctorDeps, args []string, stdout, std
 		fmt.Fprintln(stderr, "pochi doctor: 中断しました")
 		return exitError
 	}
+	count := printDoctorResults(stdout, results)
+	fmt.Fprintf(stdout, "\n警告 %d 件、調べられない %d 件、問題なし %d 件\n",
+		count[doctor.Warning], count[doctor.Unknown], count[doctor.OK])
+	return exitOK
+}
+
+// printDoctorResults は doctor と setup の環境診断で同じ説明と次の手を表示する。
+func printDoctorResults(stdout io.Writer, results []doctor.Result) map[doctor.Status]int {
 	count := map[doctor.Status]int{}
 	for _, r := range results {
 		count[r.Status]++
@@ -160,7 +169,5 @@ func doctorMain(ctx context.Context, deps doctorDeps, args []string, stdout, std
 			fmt.Fprintf(stdout, "    → %s\n", r.Hint)
 		}
 	}
-	fmt.Fprintf(stdout, "\n警告 %d 件、調べられない %d 件、問題なし %d 件\n",
-		count[doctor.Warning], count[doctor.Unknown], count[doctor.OK])
-	return exitOK
+	return count
 }
