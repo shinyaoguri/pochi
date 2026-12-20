@@ -117,6 +117,7 @@ function absence(view) {
 export function createWorkroom({
   root, document: doc, focus = false, agent = "/", registry = plugins,
   log = console, load = m => loadMachine(agent, m), clock = Date.now,
+  labRenderer = { loadLab, mountLab },
 }) {
   function add(parent, cls, tag = "div") {
     const el = doc.createElement(tag);
@@ -197,7 +198,7 @@ export function createWorkroom({
       }
       current?.host.teardown();
       current = { host, standard, lab: config.standardLab };
-      if (config.standardLab && !images) loadLab().then(value => { images = value; }, err => log.warn("[pochi] 研究室を読み込めません", err));
+      if (config.standardLab && !images) labRenderer.loadLab().then(value => { images = value; }, err => log.warn("[pochi] 研究室を読み込めません", err));
       body.replaceChildren(holder);
     }
 
@@ -383,7 +384,7 @@ export function createWorkroom({
       if (images && seats.has(owner) && order.every(s => s.standardLab)) {
         if (!lab) {
           roomEl.style.display = "none";
-          lab = mountLab(root, images);
+          lab = labRenderer.mountLab(root, images);
         }
         lab.update(seats.get(owner).localView(now), dt, views);
         return;
@@ -392,6 +393,9 @@ export function createWorkroom({
         lab.destroy();
         lab = null;
         roomEl.style.display = "";
+        // 非表示中の名簿変更やリサイズでは部屋の寸法が 0 になる。
+        layout();
+        summarize();
       }
       const hour = new Date(now).getHours();
       const light = hour >= 6 && hour < 18 ? "day" : "night";
