@@ -21,6 +21,7 @@ function trial(t) {
     add: event => run(["record"], 100, event),
     canary: event => run(["record", "--canary"], 100, event),
     list: () => run(["list"], 100),
+    blocked: () => run(["blocked"], 100),
     start: (hour, version = "0.5.0", code = "hooks") => run(["start", code, version], hour),
     finish: (attempt, result, hour) => run(["finish", "hooks", "0.5.0", String(attempt), result], hour),
     link: (hour, pr = "123", fixed = "0.5.1") => run(["link", "hooks", "0.5.0", pr, fixed], hour),
@@ -206,6 +207,7 @@ test("以前の形の台帳ファイルを読み、続きを記録できる", t 
     { code: "residue", version: "0.5.0", first: 2, count: 1, state: "watching", canary: false,
       fixes: [], last: 2, baseline: "0.4.0", investigation: null, investigations: [] },
   ]);
+  assert.deepEqual(db.blocked(), ["0.5.0"]);
   assert.equal(db.canary(sample(2, "residue")), "recorded");
   assert.deepEqual(db.start(5, "0.5.0", "residue"), { attempt: 1 });
   db.canary(sample(6));
@@ -271,4 +273,48 @@ test("共有ディレクトリでは始めない。観測の上限でも、既�
   assert.equal(record(29970, "--canary"), "recorded");
   assert.deepEqual(db.start(100000), { attempt: 1 });
   assert.equal(db.finish(1, "reproduced", 100000), "finished");
+});
+
+test("異常を確認した版を不良版として返す。単発の異常と正常は含めず、回復しても外さない", t => {
+  const db = trial(t);
+  db.canary(sample(1, "verified", "0.6.0"));
+  db.add(sample(1, "hooks", "0.7.0"));
+  assert.deepEqual(db.blocked(), []);
+  // 先行検査は初回から、通常運用は候補になってから。同じ版の別の異常は 1 つにまとめる。
+  db.canary(sample(1, "residue"));
+  db.canary(sample(1));
+  assert.deepEqual(db.blocked(), ["0.5.0"]);
+  db.add(sample(2, "hooks", "0.7.0"));
+  assert.deepEqual(db.blocked(), ["0.5.0", "0.7.0"]);
+  db.link(3);
+  db.canary(sample(4, "verified", "0.5.1"));
+  assert.equal(db.list().find(i => i.code === "hooks" && i.version === "0.5.0").state, "recovered");
+  db.canary(sample(5, "verified", "0.5.0"));
+  assert.deepEqual(db.blocked(), ["0.5.0", "0.7.0"]);
+  // 修正版で別の異常が出れば、修正版も不良版になる。
+  db.canary(sample(6, "residue", "0.5.1"));
+  assert.deepEqual(db.blocked(), ["0.5.0", "0.5.1", "0.7.0"]);
+});
+
+test("台帳が無い・上限に達したときは、不良版なしと答えずに拒む", t => {
+  const db = trial(t);
+  assert.throws(() => db.blocked(), /missing/);
+  assert.deepEqual(readdirSync(db.path), []);
+  const cli = () => spawnSync(process.execPath, ["ledger.mjs", "blocked"], {
+    cwd: dir, encoding: "utf8", env: { POCHI_PROBE_LEDGER: db.path },
+  });
+  const missing = cli();
+  assert.deepEqual([missing.status, missing.stdout, missing.stderr], [2, "", "probe ledger missing\n"]);
+  db.list();
+  assert.deepEqual(db.blocked(), []);
+  assert.equal(cli().stdout, "[]\n");
+  assert.throws(() => db.run(["blocked", "0.5.0"], 100));
+
+  const record = hour => db.run(["record"], 100000, sample(hour, "verified"));
+  for (let i = 0; i < 999; i++) record(i);
+  assert.deepEqual(db.blocked(), []);
+  record(999);
+  // 次の異常を残せない。新しい不良版が一覧に載らないまま進ませない。
+  assert.throws(() => db.run(["record", "--canary"], 100000, sample(1000)), /full/);
+  assert.throws(() => db.blocked(), /full/);
 });

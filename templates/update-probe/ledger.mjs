@@ -1,5 +1,5 @@
 // 管理側。観測の原文は受け取らず、修正の指定は管理者の引数からだけ読む。
-import { lstatSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
@@ -87,6 +87,13 @@ function record(db, input, now, canary) {
   return changes ? "recorded" : "duplicate";
 }
 
+// 異常を確認した版。公開した配布物は差し替えないので、修正版で回復しても元の版は外さない。
+// 上限に達した台帳は次の異常を残せない。一覧の漏れに気づけないので、ここで止める。
+function blocked(db) {
+  if (db.prepare("SELECT count(*) AS n FROM observations").get().n >= limit) throw new Refusal("full");
+  return [...new Set(summarize(db).filter(i => i.state !== "watching").map(i => i.version))].sort();
+}
+
 const find = (db, code, target) => summarize(db).find(i => i.code === code && i.version === target);
 
 function start(db, [code, target], now) {
@@ -132,7 +139,10 @@ export function ledger(dir, args, input, now = currentHour()) {
   const canary = params.length === 1 && params[0] === "--canary";
   const recording = command === "record" && (canary || !params.length);
   if (recording && input === null) return "skipped";
-  const db = new DatabaseSync(join(dir, "trial.sqlite"), { timeout: 5000 });
+  const file = join(dir, "trial.sqlite");
+  // 場所を取り違えた空の台帳で「不良版なし」と答えない。
+  if (command === "blocked" && !existsSync(file)) throw new Refusal("missing");
+  const db = new DatabaseSync(file, { timeout: 5000 });
   try {
     db.exec(`
       BEGIN IMMEDIATE;
@@ -159,6 +169,7 @@ export function ledger(dir, args, input, now = currentHour()) {
     else if (command === "finish" && params.length === 4) result = finish(db, params, now);
     else if (command === "link" && params.length === 4) result = link(db, params, now);
     else if (command === "list" && !params.length) result = summarize(db);
+    else if (command === "blocked" && !params.length) result = blocked(db);
     else throw new Error("invalid command");
     db.exec("COMMIT");
     return result;

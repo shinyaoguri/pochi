@@ -207,6 +207,7 @@ cd website && npm ci && npm test && npm run build && npm run check
   init の 2 の段への組み込みは `cmd/pochi/init_configrepo.go`。template の仮の値 (`id: my-mac`・`app_id: 1`) を変えたら、`templateMachineID`・`templateAppID` も直す
 - [`templates/update-probe/`](templates/update-probe/README.md) — 導入後のビルド試験 (#353) と先行機の更新前後の検査 (#330) の雛形。受付・片付けと hook の判定を共有する。実機の指定や配信は行わない。
   `report.mjs` は観測から許可した項目だけを渡し、`ledger.mjs` は管理側の非公開台帳で、繰り返す異常か先行検査の初回の異常 (`record --canary`)・調査の開始と終了・修正後の回復を追う ([0067](docs/decisions/0067-probe-incidents.md))。外部へ起票しない。
+  `evidence.mjs` は検査の前に決めた期待値と観測を照合し、合ったものだけを `record --canary` へ渡す。`rollout.mjs` (段階配信の模擬判定) も同じ照合を使い、台帳の `blocked` (不良版の一覧) を必ず受け取って、その版を候補にも復旧先にも選ばない ([0070](docs/decisions/0070-staged-rollout.md))。
 - `templates/config/` — 設定リポジトリの雛形 (template リポジトリ `pochi-config-template` の中身の正本)。
   中のワークフローはこのリポジトリの CI としては動かない。`go test` が、雛形が `pochi validate` を通ることを確かめる
 - `internal/ghapp/` — GitHub App を manifest フローで作る (`pochi app create`。[0016](docs/decisions/0016-app-manifest-flow.md))。秘密鍵は `KeySaver` に渡すだけで、保管は持たない

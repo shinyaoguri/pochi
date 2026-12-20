@@ -1,7 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { planRollout, evaluate } from "../../templates/update-probe/rollout.mjs";
+import * as rollout from "../../templates/update-probe/rollout.mjs";
+
+// 不良版の一覧は必須。ここでは「不良版なし」を既定にし、渡さない場合は専用のテストで確かめる。
+const planRollout = (candidate, machines, blocked = []) => rollout.planRollout(candidate, machines, blocked);
+const evaluate = (plan, rows, blocked = []) => rollout.evaluate(plan, rows, blocked);
 
 const candidate = {
   version: "0.5.0", commit: "a".repeat(40), digest: "b".repeat(64),
@@ -26,7 +30,8 @@ function applied(plan, count) {
       }
       pair.check.markId = pair.mark.id;
     }
-    return { id, commit: candidate.commit, digest: candidate.digest, probe, rollback: "ready" };
+    const window = { before: { openedAt: 1000, deadline: 1300 }, after: { openedAt: 2000, deadline: 2300 } };
+    return { id, commit: candidate.commit, digest: candidate.digest, window, probe, rollback: "ready" };
   });
 }
 
@@ -84,8 +89,11 @@ for (const [name, change] of [
   ["別の版", r => r.probe.after.expected = "0.6.0"],
   ["別の正常版", r => r.probe.before.expected = "0.1.0"],
   ["別の対象", r => r.probe.machine = "m9"],
+  ["別の Mac で揃った観測", r => r.probe.machine = r.probe.before.machine = r.probe.after.machine = "m9"],
   ["別ランナー", r => r.probe.runner = "other"],
   ["期限超過", r => r.probe.after.observedAt = 2301],
+  ["観測側で延ばした期限", r => { r.probe.after.deadline = 2500; r.probe.after.observedAt = 2400; }],
+  ["適用時に決めた期限の欠落", r => delete r.window],
   ["検査待ち", r => delete r.probe],
   ["同期失敗", r => r.probe.after.sync.status = "error"],
 ]) test(name + "は最終段階でも完了にも復旧にも進めない", () => {
@@ -164,4 +172,64 @@ test("原因のグループが特定できなければ範囲を絞らない", ()
   rows[2].cause = "group";
   rows[2].probe.after.check.result = "residue";
   assert.equal(evaluate(p, rows).rollback.length, 3);
+});
+
+test("不良版は候補に選ばず、台数や承認によらず配らない", () => {
+  for (const extra of [{}, { approved: true }, { recovery: "irreversible", approved: true }]) {
+    for (const n of [1, 16]) {
+      assert.deepEqual(planRollout({ ...candidate, ...extra }, fleet(n), ["0.4.9", "0.5.0"]), { status: "blocked" });
+    }
+  }
+  assert.equal(planRollout(candidate, fleet(16), ["0.4.9", "0.5.1"]).status, "planned");
+});
+
+test("配信中に不良版と分かったら、次の組へも完了へも進めない。戻して履歴が空でも配り直さない", () => {
+  const p = planRollout(candidate, fleet(3));
+  for (const n of [0, 1, 3]) {
+    assert.deepEqual(evaluate(p, applied(p, n), ["0.5.0"]), { status: "blocked" });
+  }
+  // 観測が欠けた台が残っていても同じ。
+  const rows = applied(p, 3);
+  delete rows[2].probe;
+  assert.deepEqual(evaluate(p, rows, ["0.5.0"]), { status: "blocked" });
+  // 異常を確認できた行があれば、範囲を絞る判断は今までどおり。
+  rows[0].probe.after.check.result = "residue";
+  rows[0].cause = "machine";
+  assert.deepEqual(evaluate(p, rows, ["0.5.0"]), {
+    status: "stop", investigate: [rows[0].id], rollback: [rows[0].id], manual: [],
+  });
+});
+
+test("不良版を復旧先に選ばない。修正版は承認があれば不良版の残る Mac にも届けられる", () => {
+  const machines = fleet(3);
+  machines[0].baseline = "0.4.9";
+  assert.deepEqual(planRollout(candidate, machines, ["0.4.9"]), { status: "approval" });
+  const p = planRollout({ ...candidate, approved: true }, machines, ["0.4.9"]);
+  assert.equal(p.status, "planned");
+  const rows = applied(p, 3);
+  const row = rows.find(r => r.id === "m0");
+  const before = row.probe.before;
+  before.expected = before.mark.version = before.check.version = "0.4.9";
+  assert.equal(evaluate(p, rows, ["0.4.9"]).status, "complete");
+  rows[0].probe.after.check.result = "residue";
+  assert.deepEqual(evaluate(p, rows, ["0.4.9"]), {
+    status: "stop", investigate: ["m2"], rollback: ["m2", "m1"], manual: ["m0"],
+  });
+  // 計画の後で復旧先が不良版と分かった場合も同じ。
+  assert.deepEqual(evaluate(p, rows, ["0.4.0", "0.4.9"]).rollback, []);
+});
+
+test("不良版の一覧が無い・読めないときは進めない。異常の停止は妨げず、自動復旧だけを止める", () => {
+  const p = planRollout(candidate, fleet(1));
+  const rows = applied(p, 1);
+  const broken = applied(p, 1);
+  broken[0].probe.after.check.result = "residue";
+  for (const blocked of [undefined, null, "0.5.0", {}, [null], ["v0.5.0"], [["0.5.0"]]]) {
+    assert.deepEqual(rollout.planRollout(candidate, fleet(1), blocked), { status: "hold" });
+    assert.deepEqual(rollout.evaluate(p, [], blocked), { status: "hold" });
+    assert.deepEqual(rollout.evaluate(p, rows, blocked), { status: "hold" });
+    assert.deepEqual(rollout.evaluate(p, broken, blocked), {
+      status: "stop", investigate: ["m0"], rollback: [], manual: ["m0"],
+    });
+  }
 });
