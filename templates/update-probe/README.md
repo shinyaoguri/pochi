@@ -111,15 +111,32 @@ POCHI_PROBE_LEDGER="$ledger_dir" node templates/update-probe/ledger.mjs list
 
 ### 先行検査の異常を記録する
 
-先行機は最初の異常で前の版へ戻すので、2 回目の観測を待つと調査が始まりません。管理者が先行検査として照合した観測だけ、保存側に `--canary` を付けます。
-`hooks` か `residue` なら 1 回で `candidate` になり、一覧の `canary` が true になります。
-正常（`verified`）と未確認（`null`）の扱いは変わらないので、先行検査では結果によらず付けてかまいません。
+先行機は最初の異常で前の版へ戻すので、2 回目の観測を待つと調査が始まりません。先行検査では、`report.mjs` の代わりに `evidence.mjs` で観測を照合し、合ったものだけを `record --canary` に渡します。
+`hooks` か `residue` なら 1 回で `candidate` になり、一覧の `canary` が true になります。正常なら `verified` として残ります。
 
 ```sh
-node --permission --allow-fs-read=templates/update-probe templates/update-probe/report.mjs \
-  < templates/update-probe/example.json |
+node --permission --allow-fs-read=templates/update-probe templates/update-probe/evidence.mjs \
+  templates/update-probe/expected-example.json < templates/update-probe/evidence-example.json |
   POCHI_PROBE_LEDGER="$ledger_dir" node templates/update-probe/ledger.mjs record --canary
 ```
+
+1. **検査を始める前に**、管理者が [期待値](expected-example.json) を作ります。配る版と更新前の版、対象コミット、配布物の SHA-256、Mac とランナーの仮名、更新前後の組それぞれの開始と期限です。検査の後に観測から写すと、照合になりません。リポジトリの外に置くときは、そのファイルにも `--allow-fs-read` を付けます。
+2. 検査が終わったら、管理者が [観測](evidence-example.json) を作ります。`probe` は [観測結果を判定する](#観測結果を判定する) と同じ形です。`commit` と `digest` には、その Mac に適用した配布物の値を、期待値とは別に確かめて入れます。
+3. 合えば 4 項目だけを出します。合わない・欠けている・期限切れの観測は `null` になり、台帳は `skipped` として捨てます。**正常にも異常にも数えません。** 理由は標準エラーに `probe evidence unknown: window` のように出ます。
+
+| 理由 | 意味 |
+|---|---|
+| `expected` | 期待値が欠けているか、形が違う |
+| `evidence` | 検査の観測が欠けている |
+| `artifact` | 対象コミットか配布物のハッシュが違う |
+| `target` | Mac かランナーが違う |
+| `version` | 配る版か更新前の版が違う |
+| `window` | 開始か期限が、先に決めた値と違う。または組の中の時刻が前後している |
+| `timeout` | 期限までに観測できていない |
+| `future` | 観測時刻が現在より後 |
+| そのほか | 照合の後の判定で未確認になった（更新前からの異常の `baseline`、同期の `sync` など） |
+
+照合で分かるのは取り違えと使い回しです。観測を作った人やプログラムが本物かどうか、配布物の署名が正しいかは確かめません。
 
 先行検査であることは検査側の出力では指定できません。4 項目のほかに何か足した入力は拒みます。
 付け忘れたときは、同じ入力に `--canary` を付けて記録し直します。観測の数は増えません。
@@ -162,6 +179,19 @@ POCHI_PROBE_LEDGER="$ledger_dir" node templates/update-probe/ledger.mjs finish h
 - `finish` は同じ番号と結果なら何度送っても `duplicate` になり、次の調査を閉じたり回数を増やしたりしません。閉じた結果は変えられません。
 - `handoff` の後も、管理者は自分で調べて `link` で修正を登録できます。回復した後に再発したら、回数は 0 から数え直します。以前の調査の記録は残ります。
 
+### 不良版の一覧
+
+`blocked` は、異常を確認した版を `["0.5.0"]` のように返します。段階配信の判定に渡し、同じ版を配り直さないようにします。
+
+```sh
+POCHI_PROBE_LEDGER="$ledger_dir" node templates/update-probe/ledger.mjs blocked
+```
+
+- 先行検査の異常は初回から、通常運用の異常は `candidate` になってから入ります。`watching` の単発は入りません。
+- 修正版で回復しても、元の版は外れません。公開した配布物は差し替えないので、直したものは新しい版で配ります。誤って不良とした版を外す操作もありません。
+- 台帳がまだ無ければ `probe ledger missing`、観測が上限に達していれば `probe ledger full` で拒みます（終了コード 2）。**拒まれたら配信を進めないでください。** 場所の取り違えや記録の漏れを「不良版なし」と読まないためです。新しい台帳を使い始めるときは、先に `list` を 1 回実行します。
+- 保管先を切り替えても、以前の不良版は引き継がれません。古い台帳を残し、両方の版を合わせて判定に渡します。上限に達した台帳では `list` から `state` が `watching` 以外の `version` を写します。
+
 試行の結果は [ADR-0067](../../docs/decisions/0067-probe-incidents.md) にあります。実機では管理者が候補と実際の障害を照合し、誤報と重複の件数を別に記録してください。
 
 ## 段階配信を模擬する
@@ -169,12 +199,15 @@ POCHI_PROBE_LEDGER="$ledger_dir" node templates/update-probe/ledger.mjs finish h
 `node --test scripts/test/rollout.test.mjs` で、[段階配信と復旧の判断](../../docs/decisions/0070-staged-rollout.md)を架空の Mac で試せます。
 `rollout.mjs` は管理側の純粋な判定関数です。実機や GitHub に接続しません。結果をそのまま配信や復旧の指示に使わないでください。
 
-1. `planRollout(candidate, machines)` に、管理側で検証済みの版、コミット SHA、配布物の SHA-256 と対象全台を渡します。
+1. `planRollout(candidate, machines, blocked)` に、管理側で検証済みの版、コミット SHA、配布物の SHA-256、対象全台、[不良版の一覧](#不良版の一覧) を渡します。
+   一覧は省けません。無いか読めなければ `hold` です。候補が不良版なら `blocked` を返し、承認があっても配りません。
    `verified` は照合済み、`recovery` は復旧実証済みなら `proven`、不可逆なら `irreversible` です。後者で `approved` が true でなければ `approval`、判断材料が欠ければ `hold` を返します。
    各台に仮名、ランナー、更新前の版、原因を絞るための区分を指定します。複数台では候補指定済み（`allowed`）かつ検査可能（`ready`）な中から、負荷（`load`、0〜1）が最小の 1 台を選びます。同値なら入力順です。
-2. `planned` のとき、返された計画を固定して `evaluate(plan, applied)` に渡します。`applied` は適用済みの全台で、観測待ちの台も含めます。
-   各行に仮名、照合したコミットと配布物、上記の検査入力（`probe`）を持たせます。`next` は次に検査する組、`complete` は全台正常、`hold` は保留です。次の組の稼働状況は適用前に改めて確認します。
+   更新前の版が不良版の Mac が混じると、自動で戻す先がありません。`approved` が true でなければ `approval` を返します。
+2. `planned` のとき、返された計画を固定して `evaluate(plan, applied, blocked)` に渡します。一覧は呼ぶたびに読み直します。`applied` は適用済みの全台で、観測待ちの台も含めます。
+   各行に仮名、照合したコミットと配布物、適用時に決めた各組の開始と期限（`window`。期待値と同じ形）、上記の検査入力（`probe`）を持たせます。[先行検査の照合](#先行検査の異常を記録する) と同じ条件で確かめ、合わない行は未確認にします。`next` は次に検査する組、`complete` は全台正常、`hold` は保留です。
+   配信中の版が不良版の一覧に載ると、行に異常が無くても `blocked` を返します。前の版へ戻して `applied` が空になっても配り直しません。戻す範囲は示さないので、管理者が決めます。次の組の稼働状況は適用前に改めて確認します。
 3. `stop` では異常のあった `investigate`、自動復旧候補の `rollback`、管理者の対応が必要な `manual` を分けます。
-   `cause` は管理側が個体（`machine`）か同じ条件（`group`）に限定できたときだけ範囲を狭めます。入力の `rollback` が `ready` で安全を確認した台だけが自動復旧候補です。`restored` は復旧確認済み、`failed` は復旧失敗で、自動では再試行しません。
+   `cause` は管理側が個体（`machine`）か同じ条件（`group`）に限定できたときだけ範囲を狭めます。入力の `rollback` が `ready` で安全を確認した台だけが自動復旧候補です。戻す先が不良版か、一覧を読めない台は `manual` にします。`restored` は復旧確認済み、`failed` は復旧失敗で、自動では再試行しません。
 
 入力の出所や履歴の完全性はこの関数では検証できません。実際の入力例は [模擬テスト](../../scripts/test/rollout.test.mjs) を参照してください。

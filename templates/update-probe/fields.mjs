@@ -3,6 +3,9 @@ export const currentHour = () => Math.floor(Date.now() / 3600000);
 export const failure = code => code === "hooks" || code === "residue";
 export const version = value => typeof value === "string" &&
   /^(0|[1-9]\d{0,5})(\.(0|[1-9]\d{0,5})){2}$/.test(value) && value !== "0.0.0";
+export const identifier = value => typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value);
+const hex = (value, length) => typeof value === "string" && value.length === length && /^[a-f0-9]+$/.test(value);
+export const artifact = value => version(value?.version) && hex(value.commit, 40) && hex(value.digest, 64);
 
 export function fields(input, now) {
   const { code, baseline, version: target, hour } = input;

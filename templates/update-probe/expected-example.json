@@ -1,0 +1,18 @@
+{
+  "version": "0.5.0",
+  "baseline": "0.4.0",
+  "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "machine": "m1",
+  "runner": "r1",
+  "window": {
+    "before": {
+      "openedAt": 1000,
+      "deadline": 1300
+    },
+    "after": {
+      "openedAt": 2000,
+      "deadline": 2300
+    }
+  }
+}
