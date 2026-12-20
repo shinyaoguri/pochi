@@ -1,5 +1,6 @@
 // この Mac の部屋。机は持ち主の 1 つだけで、仕事の無い仲間が遊びに来る (ADR-0069 の追記)。
 // 名簿・状態・描画の時計を共有し、素材とプラグインの失敗は 1 匹ごとに扱う。
+import { loadLab, mountLab } from "./lab/index.js";
 import { under, BAND_FPS } from "./peers-page.js";
 import { loadConfig, httpFetchJSON } from "./display.js";
 import { createDisplayLoader } from "./display-loader.js";
@@ -148,7 +149,7 @@ export function createWorkroom({
   const seats = new Map();
   let order = [];
   let views = [];
-  let owner;
+  let owner, lab, images;
   let room = roomLayout(0, 0, 0);
   let walls = wallLayout(room, focus);
   let opened = null;
@@ -195,7 +196,8 @@ export function createWorkroom({
         throw new Error("キャラクターを初期化できません");
       }
       current?.host.teardown();
-      current = { host, standard };
+      current = { host, standard, lab: config.standardLab };
+      if (config.standardLab && !images) loadLab().then(value => { images = value; }, err => log.warn("[pochi] 研究室を読み込めません", err));
       body.replaceChildren(holder);
     }
 
@@ -232,7 +234,7 @@ export function createWorkroom({
     function show(state) {
       const next = seatView(state);
       view = !next.connected && !state.snapshot ? Object.freeze({ ...next, name: view.name }) : next;
-      snapshot = details ? state.snapshot : null;
+      snapshot = own ? state.snapshot : null;
       el.dataset.connected = String(view.connected);
       print(name, view.name);
       print(count, own ? absence(view) ?? "" : "");
@@ -243,6 +245,8 @@ export function createWorkroom({
 
     return {
       el, show, get view() { return view; },
+      get standardLab() { return current?.lab; },
+      localView(now) { return { ...buildView(snapshot, { connected: view.connected, now }), machine: { id: view.id } }; },
       resize() {
         details?.resize(room.width, room.height);
         replace = true;
@@ -376,6 +380,19 @@ export function createWorkroom({
       const dt = pace(t);
       if (dt === null) return;
       const now = clock();
+      if (images && seats.has(owner) && order.every(s => s.standardLab)) {
+        if (!lab) {
+          roomEl.style.display = "none";
+          lab = mountLab(root, images);
+        }
+        lab.update(seats.get(owner).localView(now), dt, views);
+        return;
+      }
+      if (lab) {
+        lab.destroy();
+        lab = null;
+        roomEl.style.display = "";
+      }
       const hour = new Date(now).getHours();
       const light = hour >= 6 && hour < 18 ? "day" : "night";
       if (roomEl.dataset.light !== light) roomEl.dataset.light = light;
@@ -387,6 +404,7 @@ export function createWorkroom({
     },
     destroy() {
       for (const seat of order) seat.destroy();
+      lab?.destroy();
       roomEl.remove();
     },
   };

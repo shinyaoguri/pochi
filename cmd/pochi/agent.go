@@ -53,6 +53,8 @@ func defaultHookInbox() string {
 
 // agentDeps は `pochi agent` の、テストで差し替えるところ。
 type agentDeps struct {
+	// queue は通常のエージェントだけが研究室の待ち候補を読む。
+	queue bool
 	// pollInterval は受け口と負荷を見る間隔。
 	pollInterval time.Duration
 	// samplerOptions は負荷の sampler に渡すオプション。
@@ -136,6 +138,7 @@ func runAgent(args []string, stdout, stderr io.Writer) int {
 	defer stop()
 	layout := service.DefaultLayout()
 	deps := agentDeps{
+		queue:        true,
 		pollInterval: defaultPollInterval, bootTime: host.BootTime, layout: layout, executable: os.Executable,
 		workPaths:  agentWorkPaths(layout),
 		localNames: localNames(lookupLocalNames, time.Now),
@@ -347,8 +350,14 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 	if stats != nil {
 		run(func() { stats.run(ctx, model, &wire) })
 	}
-	if w := wire.Load(); w != nil {
+	startWiring := func(w *wiring) {
 		w.start(ctx, run)
+		if deps.queue {
+			run(func() { w.runQueue(ctx, options.Peers) })
+		}
+	}
+	if w := wire.Load(); w != nil {
+		startWiring(w)
 	}
 	if retry {
 		run(func() {
@@ -359,7 +368,7 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 				return
 			}
 			// 部品を動かしてから見せる (動く前の部品へ、hook のイベントを渡さない)
-			w.start(ctx, run)
+			startWiring(w)
 			wire.Store(w)
 			announce(m)
 			if m.LANPort != 0 && m.LANPort != lanPort {

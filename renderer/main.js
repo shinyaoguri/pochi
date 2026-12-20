@@ -1,5 +1,6 @@
 // 標準 renderer の入口。状態の入口 (エージェント / モック)・display/ の読み込み・ホストをつなぐ (docs/design/renderer.md)。
 
+import { loadLab, mountLab } from "./runtime/lab/index.js";
 import { Host } from "./runtime/host.js";
 import { buildView, versionLabel } from "./runtime/view.js";
 import { loadConfig, httpFetchJSON, describeFallbacks } from "./runtime/display.js";
@@ -30,6 +31,23 @@ const debug = params.has("debug") ? document.getElementById("debug") : null;
 if (debug) debug.hidden = false;
 
 const host = new Host({ root: document.getElementById("stage"), registry });
+let lab;
+async function show(config) {
+  if (config.standardLab && params.get("layout") !== "classic") {
+    if (lab) return;
+    try {
+      const images = await loadLab();
+      host.teardown();
+      lab = mountLab(document.getElementById("stage"), images);
+      return;
+    } catch (err) {
+      console.warn("[pochi] 研究室の読み込みに失敗しました", err);
+    }
+  }
+  lab?.destroy();
+  lab = null;
+  await host.apply(config);
+}
 const resize = () => host.resize(window.innerWidth, window.innerHeight);
 window.addEventListener("resize", resize);
 resize();
@@ -44,7 +62,7 @@ const loader = createDisplayLoader({
   async apply(config) {
     fallbackNote = describeFallbacks(config.fallbacks);
     if (fallbackNote) console.warn(`[pochi] 名前のパックが display/ にも同梱にも無いので、標準のもので代えます: ${fallbackNote}`);
-    await host.apply(config);
+    await show(config);
     shown = true;
   },
   async onError(err) {
@@ -52,7 +70,7 @@ const loader = createDisplayLoader({
     if (shown) return;
     // 1 度も読めていなければ、同梱の素材で描く
     try {
-      await host.apply(await loadConfig({ fetchJSON: httpFetchJSON, displayBase: null, builtinBase }));
+      await show(await loadConfig({ fetchJSON: httpFetchJSON, displayBase: null, builtinBase }));
       shown = true;
     } catch (e) {
       console.error("[pochi] 同梱の素材も読めませんでした:", e);
@@ -105,7 +123,8 @@ function frame(t) {
   }
   const view = buildView(snapshot, { connected, now: Date.now() });
   view.stats = readStats?.(view.now, view.connected && host.layers.some((l) => l.spec.use === "stats" && !l.failed)) ?? null;
-  host.update(view, dt);
+  if (lab) lab.update(view, dt);
+  else host.update(view, dt);
   if (debug) debug.textContent = `${view.state}  jobs=${view.jobs}  cpu=${view.host?.cpu ?? "-"}  rev=${loader.loaded}${fallbackNote ? `  fallback: ${fallbackNote}` : ""}`;
   requestAnimationFrame(frame);
 }

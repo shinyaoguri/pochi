@@ -24,6 +24,10 @@
       "type": "array",
       "items": { "$ref": "#/$defs/runner" }
     },
+    "queue": {
+      "description": "研究室で待つジョブの依頼者。未確認なら省略、依頼者不明は空文字",
+      "type": "array", "items": { "type": "string" }
+    },
     "recent": {
       "description": "最近終わったジョブ (新しい順)",
       "type": "array",

@@ -34,6 +34,7 @@ export function scenarioSnapshot(step, now) {
     type: "snapshot", v: 1, machine,
     state: step.state ?? (jobs.length > 0 ? "working" : "idle"),
     runners,
+    ...(Array.isArray(step.queue) ? { queue: step.queue } : {}),
     recent: (step.recent ?? []).map((r) => ({
       repo: r.repo ?? "", workflow: r.workflow ?? "", actor: r.actor ?? "", event: r.event ?? "", ref: r.ref ?? "",
       conclusion: r.conclusion ?? null, finishedAt: iso(r.finishedAgo),

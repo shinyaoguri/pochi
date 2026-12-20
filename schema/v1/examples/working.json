@@ -24,6 +24,7 @@
     },
     { "name": "mac-mini-1-2", "scope": "org:mylab", "status": "idle", "job": null }
   ],
+  "queue": ["hina", "ren"],
   "recent": [
     {
       "repo": "mylab/paper",

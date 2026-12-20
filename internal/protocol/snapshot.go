@@ -28,6 +28,8 @@ type Snapshot struct {
 	Runners []Runner `json:"runners"`
 	// Recent は最近終わったジョブ (新しい順)。無いときも null ではなく空の配列にする。
 	Recent []RecentJob `json:"recent"`
+	// Queue は研究室で待機中のジョブの依頼者。未確認なら省略、0件なら空配列。
+	Queue *[]string `json:"queue,omitempty"`
 	// Host はマシンの負荷。値が無いときは null。
 	Host *Host `json:"host"`
 	// Sync は設定リポジトリとの同期の状態。

@@ -1,11 +1,12 @@
 // Package state は、集めた入力からマシン 1 台ぶんの snapshot (internal/protocol) を組み立てる。
 //
-// 入力は 8 つで、どれも Model のメソッドとして受ける。届く順序に頼らず、同じ入力がもう一度来ても結果が変わらないようにしてある。
+// 入力は 9 つで、どれも Model のメソッドとして受ける。届く順序に頼らず、同じ入力がもう一度来ても結果が変わらないようにしてある。
 //
 //   - ApplyHookEvents — job hooks のイベント (internal/jobhook)。ジョブの開始・終了と「誰のジョブか」
 //   - ApplyJobInfo — API で補った結果 (conclusion)・ジョブ名・URL (internal/jobinfo)
 //   - ApplyRunners — API で見たランナーの idle / busy / offline (internal/jobinfo)。hook が届かないときの最低限の状態
 //   - WatchRunners — API でランナーを見始めたこと。これより後は、API で確かめていないランナーを unknown にする
+//   - SetQueue — 研究室の待ち候補
 //   - SetHost — マシンの負荷 (internal/host)
 //   - SetSync・SetMachine・SetRunners — 設定リポジトリから決まるもの (internal/configsync・#11)
 //   - SetDoctor — 設定の抜けの検査の結果 (internal/doctor)
@@ -140,6 +141,7 @@ type Model struct {
 
 	mu      sync.Mutex
 	machine protocol.Machine
+	queue   []string
 	// update は snapshot の agent.update。agent が無ければ載らない。
 	update *protocol.Update
 	// configured は設定で決まっているランナー。known が false の間は、hook と API で見えたランナーを出す。
@@ -379,6 +381,17 @@ func (m *Model) SetRunners(runners []RunnerConfig) {
 			delete(m.runners, name)
 		}
 	}
+	m.notify()
+}
+
+// SetQueue は依頼者だけを保持する。nil と空の一覧を区別する。
+func (m *Model) SetQueue(names []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if (names == nil) == (m.queue == nil) && slices.Equal(names, m.queue) {
+		return
+	}
+	m.queue = slices.Clone(names)
 	m.notify()
 }
 
@@ -771,6 +784,10 @@ func (m *Model) Snapshot() protocol.Snapshot {
 
 	snap := protocol.NewSnapshot()
 	snap.Machine = m.machine
+	if m.queue != nil {
+		q := slices.Clone(m.queue)
+		snap.Queue = &q
+	}
 	snap.Sync = m.syncInfo
 	if m.syncInfo.Revision != nil {
 		v := *m.syncInfo.Revision

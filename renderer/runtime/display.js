@@ -34,7 +34,9 @@ export async function loadConfig({ fetchJSON, displayBase, builtinBase }) {
   };
   await load(scenes, sceneNames, { dir: "scenes", file: "scene.json", fallback: DEFAULT_SCENE, validate: validateScene });
   await load(characters, characterNames, { dir: "characters", file: "character.json", fallback: DEFAULT_CHARACTER, validate: validateCharacter });
-  return { display, scenes, characters, fromDisplay, fallbacks };
+  const standardLab = !("layers" in raw) && display.character === DEFAULT_CHARACTER && display.scene === DEFAULT_SCENE
+    && scenes.get(display.scene).base.startsWith(builtinBase) && characters.get(display.character).base.startsWith(builtinBase);
+  return { display, scenes, characters, fromDisplay, fallbacks, standardLab };
 }
 
 async function loadPack({ fetchJSON, bases, builtinBase, dir, file, name, fallback, validate }) {
