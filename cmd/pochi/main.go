@@ -105,6 +105,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case runnerReloadCommand:
 		// 隠しサブコマンド。root の pochi init が、エージェントのユーザーとして呼ぶ (docs/decisions/0314)。使い方には載せない
 		return runRunnerReload(fs.Args()[1:], stdout, stderr)
+	case "app-setup":
+		return setupEntry(fs.Args()[1:], stdout, io.Discard, true)
 	case "setup":
 		return runSetup(fs.Args()[1:], stdout, stderr)
 	case "init":
