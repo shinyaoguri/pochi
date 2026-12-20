@@ -55,6 +55,18 @@ for key in CFBundleShortVersionString CFBundleVersion; do
 done
 codesign --verify --strict --deep --all-architectures "$app"
 
+if plutil -extract PochiSetupTeam raw "$app/Contents/Info.plist" >/dev/null 2>&1; then
+  cmp "$pochi" "$app/Contents/MacOS/pochi"
+  test -x "$app/Contents/MacOS/PochiInstaller"
+  plutil -lint -s "$app/Contents/Library/LaunchDaemons/io.github.shinyaoguri.pochi.installer.plist"
+  xcrun stapler validate "$app"
+  spctl --assess --type execute "$app"
+else
+  test -z "${POCHI_DEVELOPER_ID:-}"
+  test ! -e "$app/Contents/MacOS/PochiInstaller"
+  test ! -e "$app/Contents/MacOS/pochi"
+fi
+
 # 取得用スクリプト: 版が埋め込まれていて、実物の配布物を取って照合し、展開した pochi に setup を渡すこと。
 # sudo は差し替えて、渡された pochi の --version と引数を書き出すだけにする (何も置かない)
 expect "setup.sh の版" "version='$version'" "$(grep -E "^version=" setup.sh)"

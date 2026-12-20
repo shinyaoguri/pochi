@@ -3,6 +3,9 @@
 pochi を Mac に入れて、organization のセルフホストランナーにするまでの手順です。
 置き場と所有者の決め方は [ADR-0028](../decisions/0028-distribution-and-uninstall.md) にあります。
 
+**公開中の表示専用の `pochi.app` だけではランナーは入りません。** このページのコマンドで本体を入れます。
+アプリからの初回導入は [#376](https://github.com/shinyaoguri/pochi/issues/376) で検証中です。
+
 ## 前提
 
 - macOS 13 以上の Apple シリコン (M1 以上) の Mac。Intel の Mac は対象にしていません ([ADR-0037](../decisions/0037-apple-silicon-only.md))。

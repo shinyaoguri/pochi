@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 表示アプリ (app/) をビルドし、同梱の renderer と合わせて app/build/pochi.app に組み立てる (docs/decisions/0029)。
-# 署名は ad-hoc。Developer ID の署名と公証はしない (docs/decisions/0031)。
+# 通常は表示専用。署名済みの導入版は同じ版の本体と Developer ID を渡す (ADR-0377)。
 #
 #   ./scripts/build-app.sh [--version X.Y.Z]
 #
@@ -47,9 +47,41 @@ if [ -n "$version" ]; then
   plutil -replace CFBundleShortVersionString -string "$version" "$bundle/Contents/Info.plist"
   plutil -replace CFBundleVersion -string "$version" "$bundle/Contents/Info.plist"
 fi
+# 未署名のヘルパーは登録しない。表示専用ビルドでも SDK とソースの整合を確かめる。
+team="${POCHI_TEAM_ID:-}"
+identity="${POCHI_DEVELOPER_ID:-}"
+cli="${POCHI_BUNDLED_CLI:-}"
+digest=""
+label=io.github.shinyaoguri.pochi.installer
+if [[ -n "$team$identity$cli" ]]; then
+  [[ "$team" =~ ^[A-Z0-9]{10}$ && -n "$identity" && -n "$version" && -f "$cli" ]] || {
+    echo '導入版には署名・チーム・版・同梱する本体がすべて必要です' >&2
+    exit 1
+  }
+  requirement="anchor apple generic and certificate leaf[subject.OU] = \"$team\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+  codesign --verify --strict -R="$requirement" "$cli"
+  [[ "$("$cli" --version)" == "pochi $version" ]] || exit 1
+  cp "$cli" "$bundle/Contents/MacOS/pochi"
+  digest="$(shasum -a 256 "$bundle/Contents/MacOS/pochi" | cut -d' ' -f1)"
+fi
+printf 'enum InstallerBuild { static let team = "%s"; static let digest = "%s" }\n' "$team" "$digest" > "$work/InstallerBuild.swift"
+swiftc -O -target arm64-apple-macos15.0 -import-objc-header "$package/Installer/Membership.h" \
+  "$package/Installer/main.swift" "$package/Sources/PochiDisplayCore/SetupFlow.swift" "$work/InstallerBuild.swift" -o "$work/PochiInstaller"
+plutil -lint -s "$package/Installer/$label.plist"
+if [[ -n "$team" ]]; then
+  mkdir -p "$bundle/Contents/Library/LaunchDaemons"
+  cp "$package/Installer/$label.plist" "$bundle/Contents/Library/LaunchDaemons/"
+  plutil -insert PochiSetupTeam -string "$team" "$bundle/Contents/Info.plist"
+  cp "$work/PochiInstaller" "$bundle/Contents/MacOS/"
+  codesign --force --options runtime --timestamp --sign "$identity" --identifier "$label" "$bundle/Contents/MacOS/PochiInstaller"
+  codesign --force --options runtime --timestamp --sign "$identity" "$bundle"
+  codesign --verify --strict -R="$requirement" "$bundle"
+  codesign --verify --strict -R="$requirement" "$bundle/Contents/MacOS/PochiInstaller"
+else
+  codesign --force --sign - "$bundle"
+fi
 plutil -lint -s "$bundle/Contents/Info.plist"
-codesign --force --sign - "$bundle"
-codesign --verify --strict "$bundle"
+codesign --verify --strict --deep "$bundle"
 test -f "$bundle/Contents/Resources/renderer/index.html"
 
 echo "$bundle"

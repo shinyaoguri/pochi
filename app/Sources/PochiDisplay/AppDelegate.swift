@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let loginItem = LoginItem()
     private lazy var fullscreen = FullscreenController(settings: settings, mode: mode, version: version)
     private let maintenance = Maintenance()
+    private var setupWindow: SetupWindow?
     private var statusItem: NSStatusItem?
     private var runners: RunnerMenu = .checking
     private var runnerTask: Task<Void, Never>?
@@ -40,11 +41,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = item
         watchRunners()
 
+        if SetupClient.team != nil && settings.mock == nil && NSUserName() != "pochi-display"
+            && Bundle.main.bundlePath != "/Applications/pochi.app"
+            && SetupWindow.launch == .new {
+            let alert = NSAlert()
+            alert.messageText = "pochi.app を「アプリケーション」に移してください"
+            alert.informativeText = "移動後にもう一度開くと、この Mac のセットアップを始められます。"
+            alert.runModal()
+            NSApp.terminate(nil)
+            return
+        }
+        if SetupWindow.available && settings.mock == nil {
+            let launch = SetupWindow.launch
+            if launch == .new || launch == .resume || launch == .unknown {
+                openSetup()
+                return
+            }
+        }
         if settings.startsFullscreenOnLaunch || fullscreen.style == .windowed { fullscreen.start(reason: "起動") }
     }
 
     /// 起動中にもう一度開いたとき (Finder のダブルクリックなど)。メニューバーの項目が隠れていても始められるようにする。
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if let setupWindow {
+            setupWindow.show()
+            return false
+        }
         fullscreen.start(reason: "開き直し")
         return false
     }
@@ -156,6 +178,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         menu.addItem(.separator())
+        if SetupWindow.available && settings.mock == nil {
+            menu.addItem(item("セットアップ…", #selector(openSetup)))
+        }
         menu.addItem(.info(title: version.title))
         menu.addItem(NSMenuItem(title: "pochi を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     }
@@ -184,6 +209,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.target = self
         item.state = on ? .on : .off
         return item
+    }
+
+    @objc private func openSetup() {
+        guard mode == .normal, SetupWindow.available else { return }
+        if fullscreen.isOn { fullscreen.stop(reason: "セットアップ") }
+        if setupWindow == nil {
+            setupWindow = SetupWindow(launch: SetupWindow.launch) { [weak self] show in
+                self?.setupWindow = nil
+                if show { self?.fullscreen.start(reason: "セットアップ完了") }
+            }
+        }
+        setupWindow?.show()
     }
 
     @objc private func toggleFullscreen() {
