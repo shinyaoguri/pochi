@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fakeDoc, FakeElement, silentLog } from "./fake-dom.js";
-import { createWorkroom, seatView, seatLayout } from "../runtime/workroom.js";
+import { createWorkroom, seatView, wallLayout, boardLayout, clockText } from "../runtime/workroom.js";
+import { roomLayout } from "../runtime/roaming.js";
 import { createPeersDisplay } from "../runtime/peers-display.js";
 
 const self = { id: "a", self: true };
@@ -30,27 +31,36 @@ test("LAN の詳しい状態からも、席には名前・状態・件数・負�
   assert.equal(seatView({ ...s, snapshot: null }).connected, false);
 });
 
-test("縦長・横長とも 2〜16 台の席は重ならず、端数の行は中央に寄せる", () => {
-  for (const [w, h] of [[1440, 800], [390, 700], [2560, 880]]) {
+test("壁に置くものは画面に収まり、互いに重ならず、机のモニターにかからない", () => {
+  const apart = (a, b) => a.x + a.w <= b.x + 1e-6 || b.x + b.w <= a.x + 1e-6 || a.y + a.h <= b.y + 1e-6 || b.y + b.h <= a.y + 1e-6;
+  for (const [w, h] of [[1440, 900], [1920, 1080], [390, 844], [2560, 1080], [768, 1024], [1024, 768], [640, 360]]) {
     for (let count = 2; count <= 16; count++) {
-      const boxes = seatLayout(count, w, h);
-      assert.equal(boxes.length, count);
-      for (const [i, b] of boxes.entries()) {
-        assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.w <= w && b.y + b.h <= h);
-        assert.ok(b.w >= 92 && b.h >= 80);
-        for (const a of boxes.slice(0, i)) assert.ok(a.y + a.h <= b.y || a.x + a.w <= b.x);
+      const room = roomLayout(count, w, h), what = `${w}×${h} ${count} 台`;
+      const { window, clock, door, shelf, say, board } = wallLayout(room);
+      for (const [name, b] of Object.entries({ window, clock, door, shelf, say, board })) {
+        if (b) assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.w <= w && b.y + b.h <= room.wall + 1e-6, `${what}: ${name}`);
       }
-      const last = boxes.at(-1);
-      assert.ok(Math.abs(boxes.find(b => b.y === last.y).x - (w - last.x - last.w)) <= 1);
+      const solid = [window, clock, shelf, board, say].filter(Boolean);
+      solid.forEach((a, i) => solid.slice(0, i).forEach(b => assert.ok(apart(a, b), `${what}: ${JSON.stringify([a, b])}`)));
+      const screen = { x: room.home.x + 54 * room.scale, y: room.home.y - 70 * room.scale, w: 30 * room.scale, h: 26 * room.scale };
+      for (const b of [say, board]) assert.ok(apart(b, screen), `${what}: モニターにかかる`);
+      // 全員が留守でも、ふつうの大きさの画面なら板の文字を 11px 以上に保つ
+      const { font } = boardLayout(count - 1, board.w, board.h);
+      assert.ok(font >= (Math.min(w, h) < 700 ? 5 : 11), `${what}: 板の文字 ${font}`);
     }
   }
+});
+
+test("時計は端末の時刻を 24 時間で、分を 2 桁で出す", () => {
+  assert.deepEqual(clockText(new Date(2026, 11, 20, 9, 5).getTime()), { time: "9:05", date: "12 月 20 日 (日)" });
+  assert.equal(clockText(new Date(2026, 11, 19, 21, 40).getTime()).time, "21:40");
 });
 
 function config(name) {
   return {
     display: { character: name, layers: [
       { use: "backdrop", with: {} }, { use: name === "b" ? "lottie" : "sprite", with: {} },
-      { use: "cards", with: {} },
+      { use: "cards", with: {} }, { use: "usage", with: {} }, { use: "stats", with: {} }, { use: "doctor", with: {} },
     ] },
     characters: new Map([[name, { name, json: {} }]]), scenes: new Map(),
   };
@@ -74,7 +84,8 @@ function setup(options = {}) {
   } });
   const opts = {
     root, version: new FakeElement("small"), document: fakeDoc, origin: "pochi://app", focus: true, log: silentLog,
-    registry: { sprite: plugin("sprite"), lottie: plugin("lottie"), cards: plugin("cards") },
+    registry: { sprite: plugin("sprite"), lottie: plugin("lottie"), cards: plugin("cards"), doctor: plugin("doctor"),
+      usage: plugin("usage"), stats: plugin("stats") },
     load: async (m) => config(m?.id ?? "shiba"), ...options,
   };
   return { root, seen, removed, opts };
@@ -118,34 +129,180 @@ test("LAN 一覧は接続先の版を 1 回だけ出し、切断したら消す"
   assert.equal(opts.version.textContent, "");
 });
 
-test("1 つの舞台で 2 匹・4 件。切断した席は残し、復帰と離脱に追従する", async () => {
-  const { opts, seen, removed } = setup();
+// 部屋の動きを、時計と部屋の大きさを決めて確かめる
+function enter({ machines = [self, peer], width = 1200, height = 800, jobs = 0, ...options } = {}) {
+  let now = new Date(2026, 11, 20, 10, 0).getTime();
+  let t = 0;
+  const { opts, root, seen, removed } = setup({ clock: () => now, ...options });
   const room = createWorkroom(opts);
-  room.layout(1920, 1080);
-  room.setMachines([self, peer]);
-  room.setState(state(self, 3));
-  room.setState(state(peer, 1));
+  const el = root.children[0];
+  const resize = (w, h) => { Object.assign(el, { clientWidth: w, clientHeight: h }); room.layout(); };
+  const find = (e, cls) => e.className === cls ? e : e.children.map(c => find(c, cls)).find(Boolean);
+  resize(width, height);
+  room.setMachines(machines);
+  for (const m of machines) room.setState(state(m, jobs));
+  const pals = () => el.children.filter(c => c.className === "pal");
+  return {
+    room, seen, removed, resize, el, pals,
+    size: () => roomLayout(machines.length, el.clientWidth, el.clientHeight),
+    part: (i, cls) => find(pals()[i], cls),
+    find: cls => find(el, cls),
+    at: i => find(pals()[i], "actor").style.transform,
+    shown: i => pals()[i].style.display !== "none",
+    // 動き出した所で止めたいテストのために、1 回 (0.1 秒) ずつ進める
+    run(seconds, until = () => false) {
+      for (let i = 0; i < seconds * 10 && !until(); i++) { now += 100; t += 100; room.update(t); }
+    },
+    board: () => {
+      const b = find(el, "board");
+      return b.style.display === "none" ? null
+        : b.children.filter(c => c.className === "row").map(r => r.children.map(c => c.textContent).join(" "));
+    },
+  };
+}
+
+test("机は持ち主の 1 つだけ。仕事中と切断中の仲間は部屋におらず、壁の板に出る", async () => {
+  const r = enter({ machines: [self, peer, { id: "c" }, { id: "d" }] });
   await settle();
-  room.update(1000);
-  assert.equal(room.summary.textContent, "2 匹が作業中");
-  assert.deepEqual(seen.map(s => s.use).sort(), ["cards", "lottie", "sprite"]);
-  const other = seen.find(s => s.use === "lottie");
-  assert.equal(other.view.jobs, 1);
-  assert.deepEqual(other.peers.map(p => p.jobs), [3, 1]);
-  assert.ok(!JSON.stringify(other).includes("private"));
-  assert.equal(seen.find(s => s.use === "cards").view.cards.length, 3);
-  room.setState({ ...state(peer, 1), connected: false });
-  assert.equal(room.summary.textContent, "1 匹が作業中");
-  room.setState(state(peer, 2));
-  assert.equal(room.summary.textContent, "2 匹が作業中");
-  room.setMachines([self, { id: "c" }]);
-  assert.deepEqual(removed, ["b"]);
-  room.disconnectAll();
-  assert.equal(room.summary.textContent, "0 匹が作業中");
-  room.destroy();
+  r.run(1);
+  assert.equal(r.el.children.filter(c => c.className === "desk").length, 1);
+  assert.deepEqual([0, 1, 2, 3].map(r.shown), [true, true, true, true]);
+  assert.equal(r.board(), null, "誰も留守でなければ板を出さない");
+  r.room.setState(state(peer, 2));
+  r.room.setState({ ...state({ id: "c" }, 0), connected: false });
+  assert.deepEqual(r.board(), ["名前 b 2 件", "名前 c 切断中"], "帰るのを待たずに板へ出す");
+  assert.equal(r.shown(1), true, "すぐには消えず、戸口まで走る");
+  r.run(8);
+  assert.deepEqual([0, 1, 2, 3].map(r.shown), [true, false, false, true]);
+  r.room.setState(state(peer, 0));
+  assert.deepEqual(r.board(), ["名前 c 切断中"]);
+  r.run(0.1);
+  assert.equal(r.shown(1), true, "仕事が終わると戸口から入ってくる");
+  const { door, guest } = r.size();
+  const [x] = r.at(1).match(/-?[\d.]+/g).map(Number);
+  assert.ok(Math.abs(x + 36 * guest - door.x) < 12 * guest);
+  r.room.destroy();
 });
 
-test("読み込み・初期化・描画の失敗はその席だけ標準素材に戻す", async () => {
+test("GitHub につながらない仲間も留守として理由を出し、終わった直後の仲間は部屋で喜ぶ", async () => {
+  const r = enter({ machines: [self, peer, { id: "c" }] });
+  const b = state(peer, 0), c = state({ id: "c" }, 0);
+  b.snapshot.state = "offline";
+  c.snapshot.state = "success";
+  r.room.setState(b);
+  r.room.setState(c);
+  await settle();
+  r.run(1);
+  assert.deepEqual(r.board(), ["名前 b GitHub 切断"]);
+  assert.deepEqual([r.shown(1), r.shown(2)], [false, true]);
+  assert.equal(r.seen.findLast(s => s.name === "c").view.state, "success");
+  r.room.destroy();
+});
+
+test("開いたときに来ていた仲間は最初から部屋にいて、あとから来た仲間は戸口から入る", async () => {
+  const r = enter();
+  await settle();
+  r.run(0.1);
+  const near = i => {
+    const { door, guest } = r.size();
+    const [x, y] = r.at(i).match(/-?[\d.]+/g).map(Number);
+    return Math.hypot(x + 36 * guest - door.x, y + 63 * guest - door.y) < 12 * guest;
+  };
+  assert.equal(near(1), false);
+  r.run(5);
+  r.room.setMachines([self, peer, { id: "c" }]);
+  r.room.setState(state({ id: "c" }, 0));
+  r.run(0.1);
+  assert.equal(near(2), true);
+  r.room.destroy();
+});
+
+test("表示アプリの吹き出しには自分のジョブと警告だけを渡し、負荷と集計の欄は作らない", async () => {
+  const r = enter({ jobs: 3 });
+  await settle();
+  r.run(1);
+  assert.deepEqual([...new Set(r.seen.map(s => s.use))].sort(), ["cards", "doctor", "sprite"]);
+  const card = r.seen.findLast(s => s.use === "cards");
+  assert.equal(card.name, "a");
+  assert.equal(card.view.cards.length, 3);
+  const pal = r.seen.findLast(s => s.use === "sprite");
+  assert.deepEqual(pal.peers.map(p => p.jobs), [3, 3]);
+  assert.ok(!JSON.stringify([pal.view, pal.peers]).includes("private"));
+  r.room.destroy();
+
+  const lan = enter({ jobs: 3, focus: false });
+  await settle();
+  lan.run(1);
+  assert.deepEqual([...new Set(lan.seen.map(s => s.use))], ["sprite"], "LAN の一覧には件数だけを出す");
+  assert.equal(lan.part(0, "jobs").textContent, "3 件");
+  lan.room.destroy();
+});
+
+test("暇な持ち主は机を離れ、仕事が入ると件数とモニターはすぐ変わり、次の描画から机へ戻る", async () => {
+  const r = enter({ focus: false });
+  await settle();
+  r.room.setState(state(self, 1));
+  r.run(6);
+  const home = r.at(0);
+  r.room.setState(state(self, 0));
+  r.run(3600, () => r.at(0) !== home);
+  r.run(2);
+  const away = r.at(0);
+  assert.notEqual(away, home);
+  r.room.setState(state(self, 3));
+  assert.equal(r.part(0, "jobs").textContent, "3 件");
+  assert.equal(r.find("desk").dataset.busy, "true");
+  assert.equal(r.at(0), away, "状態が届いただけでは位置を書かない");
+  r.seen.length = 0;
+  r.run(0.1);
+  assert.notEqual(r.at(0), away);
+  assert.equal(r.seen.find(s => s.name === "a").view.state, "picking_up", "戻る間は仕事を受け取った様子");
+  r.run(6);
+  assert.equal(r.at(0), home);
+  assert.equal(r.seen.findLast(s => s.name === "a").view.state, "working");
+  assert.equal(r.seen.findLast(s => s.name === "a").view.jobs, 3);
+  r.room.destroy();
+});
+
+test("持ち主が切断したらその場に残し、一覧ごと切れたら仲間は全員留守にする", async () => {
+  const r = enter({ focus: false });
+  await settle();
+  r.run(5);
+  r.room.disconnectAll();
+  const stopped = r.at(0);
+  assert.equal(r.part(0, "jobs").textContent, "切断中");
+  assert.deepEqual(r.board(), ["名前 b 切断中"]);
+  r.run(130);
+  assert.equal(r.at(0), stopped);
+  assert.equal(r.part(0, "mark").textContent, "");
+  assert.deepEqual([r.shown(0), r.shown(1)], [true, false]);
+  r.room.setMachines([self, { id: "c" }]);
+  assert.deepEqual(r.removed, ["b"]);
+  r.room.destroy();
+});
+
+test("窓の大きさが変わったら、古い部屋の座標を残さない", async () => {
+  const r = enter({ machines: [self, peer, { id: "c" }], focus: false });
+  await settle();
+  r.run(40);
+  r.room.setState(state({ id: "c" }, 1));
+  r.run(0.1);
+  for (const [w, h] of [[390, 700], [1600, 700], [0, 0], [800, 600]]) {
+    r.resize(w, h);
+    r.run(0.1);
+    for (const i of [0, 1]) {
+      const [x, y] = r.at(i).match(/-?[\d.]+/g).map(Number);
+      assert.ok(x >= -1 && x <= w + 1 && y >= -1 && y <= h + 1, `${w}×${h} ${r.at(i)}`);
+    }
+    assert.equal(r.shown(2), false, "帰る途中だった仲間は、帰ったことにする");
+  }
+  const before = r.at(0);
+  r.room.layout();
+  assert.equal(r.at(0), before, "大きさが同じなら置き直さない");
+  r.room.destroy();
+});
+
+test("読み込み・初期化・描画の失敗はその 1 匹だけ標準素材に戻す", async () => {
   const { opts, seen } = setup({ focus: false, load: async m => {
     if (m?.id === "broken") throw Error("読めない");
     return config(m?.id ?? "shiba");
@@ -153,7 +310,7 @@ test("読み込み・初期化・描画の失敗はその席だけ標準素材�
   const room = createWorkroom(opts);
   const all = [peer, { id: "bad" }, { id: "crash" }, { id: "broken" }];
   room.setMachines(all);
-  for (const m of all) room.setState(state(m, 1));
+  for (const m of all) room.setState(state(m, 0));
   await settle();
   room.update(1000);
   await settle();
@@ -163,7 +320,7 @@ test("読み込み・初期化・描画の失敗はその席だけ標準素材�
   room.destroy();
 });
 
-test("離脱前の遅い読み込みを同じ ID で入り直した席に反映しない", async () => {
+test("離脱前の遅い読み込みを同じ ID で入り直した仲間に反映しない", async () => {
   const old = Promise.withResolvers();
   let first = true;
   const { opts, seen } = setup({ focus: false, load: async m => {
@@ -175,11 +332,11 @@ test("離脱前の遅い読み込みを同じ ID で入り直した席に反映�
   room.setState(state(peer, 1));
   room.setMachines([self]);
   room.setMachines([self, peer]);
-  room.setState(state(peer, 2));
+  room.setState(state(peer, 0));
   old.resolve(config("stale"));
   await settle();
   room.update(1000);
-  assert.ok(seen.some(s => s.name === "b" && s.view.jobs === 2));
+  assert.ok(seen.some(s => s.name === "b"));
   assert.ok(!seen.some(s => s.name === "stale"));
   room.destroy();
 });

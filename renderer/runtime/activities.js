@@ -1,4 +1,4 @@
-// 仕事部屋の行動を選ぶ。座標、アニメーション、時計の同期は描画側で扱う。
+// 仕事部屋の行動を選ぶ。位置と動きは roaming.js、描画は workroom.js が扱う。
 // 同じ名簿・性格・区間番号からは、途中参加しても同じ組が得られるようにする。
 const traits = {
   playful: { social: 75, walk: 80 },
@@ -8,7 +8,7 @@ const traits = {
 const defaults = ["playful", "quiet", "curious"];
 
 // 端末ごとの乱数や表示名を使わず、ID と用途ごとに安定した値を取る。
-function draw(key) {
+export function draw(key) {
   let value = 2166136261;
   for (let i = 0; i < key.length; i++) {
     value = Math.imul(value ^ key.charCodeAt(i), 16777619);
