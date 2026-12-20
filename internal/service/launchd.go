@@ -327,6 +327,8 @@ type Status struct {
 	PID int
 	// LastExit は launchd が覚えている、前回の終わり方 (`0`・`(never exited)` など)。分からなければ空。
 	LastExit string
+	// SpawnFailure は停止中で job state が spawn failed のときの前回の終了理由。
+	SpawnFailure string
 	// Log はログファイルの様子。plist が置かれているときだけ調べる。調べられなければ LogFileOK のまま
 	// (表示の補助なので、状態そのものを誤りにはしない。確かめるのは pochi doctor の log-files)。
 	Log LogFileState
@@ -430,6 +432,8 @@ func parseDisabled(out []byte, label string) (bool, error) {
 // この出力は安定した形式だと約束されていないので、拾えなかった項目は空のままにし、誤りにはしない。
 func parsePrint(out []byte) Status {
 	st := Status{State: StateWaiting}
+	var stopped, spawnFailed bool
+	var reason string
 	for _, line := range strings.Split(string(out), "\n") {
 		// 最上位の項目はタブ 1 つ。入れ子の辞書にも同じ名前の項目があるが、タブが残るのでキーが一致しない
 		rest, ok := strings.CutPrefix(line, "\t")
@@ -442,6 +446,7 @@ func parsePrint(out []byte) Status {
 		}
 		switch key {
 		case "state":
+			stopped = value == "not running"
 			if value == "running" {
 				st.State = StateRunning
 			}
@@ -449,7 +454,15 @@ func parsePrint(out []byte) Status {
 			st.PID, _ = strconv.Atoi(value)
 		case "last exit code":
 			st.LastExit = value
+		case "last exit reason":
+			reason = value
+		case "job state":
+			spawnFailed = value == "spawn failed"
 		}
+	}
+	// 起動途中 (xpcproxy) にも前回の失敗が残る。
+	if stopped && st.PID == 0 && spawnFailed {
+		st.SpawnFailure = reason
 	}
 	return st
 }

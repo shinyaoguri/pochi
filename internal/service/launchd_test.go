@@ -534,6 +534,18 @@ const printWaiting = "system/x = {\n" +
 	"\tlast exit code = 78: EX_CONFIG\n" +
 	"}\n"
 
+func TestParseSpawnFailure(t *testing.T) {
+	const last = "\tlast exit reason = OS_REASON_CODESIGNING\n\t\tstate = active\n\tjob state = spawn failed\n"
+	if st := parsePrint([]byte("\tstate = not running\n" + last)); st.SpawnFailure != "OS_REASON_CODESIGNING" {
+		t.Errorf("起動失敗を拾えない: %+v", st)
+	}
+	for _, state := range []string{"\tstate = xpcproxy\n\tpid = 42\n", "\tstate = xpcproxy\n", "\t\tstate = not running\n"} {
+		if st := parsePrint([]byte(state + last)); st.SpawnFailure != "" {
+			t.Errorf("起動途中か状態不明で前回の失敗を拾った: %+v", st)
+		}
+	}
+}
+
 func TestStatus(t *testing.T) {
 	tests := []struct {
 		name   string

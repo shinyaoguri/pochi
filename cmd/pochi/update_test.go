@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/shinyaoguri/pochi/internal/dist"
@@ -144,6 +145,7 @@ func newUpdateFixture(t *testing.T) *updateFixture {
 			return f.installErr
 		},
 		kickstart:   func(context.Context) error { f.kicked++; return f.kickErr },
+		jobStatus:   func(context.Context) (service.Status, error) { return service.Status{}, nil },
 		agentUpdate: func(context.Context) (*protocol.Update, error) { return f.agentUpdate, f.agentErr },
 		lock: func(string) (func(), bool, error) {
 			if f.locked {
@@ -470,9 +472,77 @@ func TestUpdateRunCountsAttempts(t *testing.T) {
 	}
 }
 
-// start は、版の書式を確かめて要求を書き、更新ジョブを起こすだけ。取得はしない。
+// kickstart が 0 で返っても、更新ジョブが開始前に止まることがある (#372)。
+func TestUpdateStartWithoutReceipt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newUpdateFixture(t)
+		f.deps.now = time.Now
+		f.deps.jobStatus = func(context.Context) (service.Status, error) {
+			return service.Status{SpawnFailure: "OS_REASON_CODESIGNING"}, nil
+		}
+		f.request(updateCurrent)
+		_, before, _ := f.run()
+		time.Sleep(time.Second)
+		var out, diag bytes.Buffer
+		start := time.Now()
+		code := updateStart(t.Context(), f.deps, "v"+updateCurrent, &out, &diag)
+		if code != exitError || out.Len() != 0 || !strings.Contains(diag.String(), "pochi update status") || time.Since(start) != updateStartTimeout {
+			t.Errorf("開始記録なしで code %d, stdout %q, stderr %q", code, out.String(), diag.String())
+		}
+		updateStatus(t.Context(), f.deps, &out, &diag)
+		for _, msg := range []string{diag.String(), out.String()} {
+			if !strings.Contains(msg, "OS_REASON_CODESIGNING") || !strings.Contains(msg, "codesign --verify") {
+				t.Errorf("診断がない: %s", msg)
+			}
+		}
+		if after, ok, err := selfupdate.ReadResult(f.layout.UpdateResultPath()); err != nil || !ok || after != before {
+			t.Errorf("前の結果を変更した: %+v %v", after, err)
+		}
+	})
+}
+
+func TestUpdateStartFastFinish(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newUpdateFixture(t)
+		f.deps.now = time.Now
+		f.deps.jobStatus = func(context.Context) (service.Status, error) {
+			t.Error("前回の終了理由で開始を判定した")
+			return service.Status{SpawnFailure: "OS_REASON_CODESIGNING"}, nil
+		}
+		f.deps.kickstart = func(ctx context.Context) error {
+			go func() {
+				time.Sleep(250 * time.Millisecond)
+				if updateRun(ctx, f.deps, io.Discard, io.Discard) != exitOK {
+					t.Error("同じ版の確認に失敗")
+				}
+			}()
+			return nil
+		}
+		var out, diag bytes.Buffer
+		if code := updateStart(t.Context(), f.deps, "v"+updateCurrent, &out, &diag); code != exitOK || diag.Len() != 0 {
+			t.Fatalf("code %d: %s", code, diag.String())
+		}
+		out.Reset()
+		updateStatus(t.Context(), f.deps, &out, &diag)
+		if !strings.Contains(out.String(), "適用済み") || strings.Contains(out.String(), "要求:") {
+			t.Error(out.String())
+		}
+	})
+}
+
+// start は、版の書式を確かめて要求を書き、更新ジョブの開始を確かめる。取得はしない。
 func TestUpdateStart(t *testing.T) {
 	f := newUpdateFixture(t)
+	f.deps.kickstart = func(context.Context) error {
+		f.kicked++
+		req, err := selfupdate.ReadRequest(f.layout.UpdateRequestPath())
+		if err != nil {
+			return err
+		}
+		return selfupdate.WriteResult(f.layout.UpdateResultPath(), selfupdate.Result{
+			Target: req.Version, RequestedAt: req.RequestedAt, StartedAt: f.deps.now(), Outcome: selfupdate.Running,
+		})
+	}
 	var out bytes.Buffer
 	if code := updateMain(context.Background(), f.deps, []string{"start", "v0.3.1"}, &out, &out); code != exitOK {
 		t.Fatalf("code %d: %s", code, out.String())

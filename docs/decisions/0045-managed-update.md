@@ -45,7 +45,7 @@ actions/runner の自己更新 (公式の仕組み) とも切り分ける。
 pochi.yaml (設定リポジトリ)
   └─ update.version ─▶ エージェント (_pochi): 適用する版を決める・busy でない・待ち時間が過ぎた
                          └─ sudo -n /usr/local/bin/pochi update start vX.Y.Z   … sudoers が許すのはこの形だけ
-                              └─ root: 版の書式を確かめ、要求を書いて、更新ジョブを kickstart してすぐ返る
+                              └─ root: 版の書式を確かめ、要求を書いて、更新ジョブを kickstart し、開始記録を確かめる
                                    └─ 更新ジョブ (root の LaunchDaemon): 公式リリースを取得 → 照合 → 署名の確認
                                         → busy を確かめ直す → 取り出した版の `pochi install` (確かめと戻しは #124 のまま)
                                         → 結果を /Library/Logs/pochi/update-result.json に書く
@@ -79,7 +79,7 @@ _pochi ALL = (root) NOPASSWD: /usr/local/bin/pochi ^update start v[0-9]+\.[0-9]+
 ```
 
 - 引数は正規表現で縛る (既存の規則と同じく sudo 1.9.10 以降。古い sudo では何も許さない側に倒れる)。sudoers の文面は `internal/service/sudoers.go` が持ち、`pochi install`・`pochi init` が置き直す
-- **`update start` は、版の書式を確かめ直し、要求 (`/Library/Logs/pochi/update-request`) を書き、更新ジョブを `launchctl kickstart` するだけ**ですぐ返る。取得もしない
+- `update start` は、版の書式を確かめ直し、要求 (`/Library/Logs/pochi/update-request`) を書き、更新ジョブを `launchctl kickstart` する。取得は更新ジョブに任せ、開始だけを確かめる
 - 更新ジョブは常設の LaunchDaemon `io.github.shinyaoguri.pochi.update` で、`RunAtLoad`・`KeepAlive` を付けず、`kickstart` されたときだけ `pochi update run` を 1 回動かす。
   動いている間の `kickstart` は何もしないので、更新が重ならない
 - エージェントの子プロセスにしないのは、更新の途中でエージェントを起こし直す (`kickstart -k`) と、launchd がエージェントのプロセスグループを止め、
@@ -120,6 +120,7 @@ _pochi ALL = (root) NOPASSWD: /usr/local/bin/pochi ^update start v[0-9]+\.[0-9]+
 | `reason` | `failed`・`deferred` の種類 (下の表)。それ以外では空 |
 | `detail` | 人が読む 1 行 (最後のエラー)。秘密は含まない |
 | `attempts` | 同じ `target` で続けて失敗・見送りになった回数 |
+| `requestedAt` | 読んだ要求の時刻 (RFC 3339)。旧版の結果には無い |
 | `startedAt`・`finishedAt` | RFC 3339 |
 
 | `reason` | いつ | エージェントはその版をもう一度要求するか |
@@ -153,6 +154,16 @@ _pochi ALL = (root) NOPASSWD: /usr/local/bin/pochi ^update start v[0-9]+\.[0-9]+
   - 要求してから 5 分以内 (更新ジョブがまだ結果を書いていない)。`running` のまま 1 時間たったものは、止まったと見なして `unavailable` と同じに扱う
 - 固定した版がいまより古ければ、要求する (悪い版から戻す道)。`update` を持たない版なら、更新ジョブが `unsupported` で止める
 - 設定の同期が `error` でも、last-known-good の設定で判断する (壊れた設定の PR が更新を止めない)
+
+### 更新ジョブが要求を読んだことを確かめる (#372)
+
+実機で `kickstart` が成功しても、macOS の起動制約により更新ジョブが開始記録を書く前に終了した。
+再試行が成功した際にも、起動途中の `launchctl print` に前回の `OS_REASON_CODESIGNING` が残っていた。
+そこで `update start` は最長 5 秒、100 ミリ秒ごとに結果を読み、版と要求時刻が一致し、開始時刻のある記録を待つ。
+完了済みでも開始を確認できる。旧版の結果を読む `status` とエージェントは、要求時刻の項目が無いときだけ従来の開始時刻との比較を使う。
+
+確認できなければ `start` は失敗で返す。前回の終了理由は診断の補助に限る。遅れて更新ジョブが始まる可能性があるので、結果は更新ジョブだけが書く。
+エージェントは要求失敗時の既存の待ち時間 (30 分) を使い、その間は要求ファイルだけで更新中と扱わない。遅れて届いた結果は次の判断に使う。
 
 ### `pochi.yaml` の書式
 

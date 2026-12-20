@@ -262,6 +262,22 @@ func TestSelfUpdaterLatestRetryAfterLookupFailure(t *testing.T) {
 	}
 }
 
+func TestSelfUpdaterStartUnconfirmed(t *testing.T) {
+	f := newUpdaterFixture(t, "v0.3.1")
+	f.requestErr = errors.New("開始を確認できない")
+	f.wantUpdate(f.tick(), protocol.UpdatePinned, "0.3.1", protocol.UpdateWaiting)
+	f.pending = &selfupdate.Request{Version: "0.3.1", RequestedAt: f.now}
+	f.now = f.now.Add(updateTick)
+	f.wantUpdate(f.tick(), protocol.UpdatePinned, "0.3.1", protocol.UpdateWaiting)
+	// 遅れて更新ジョブが始まったら、その記録を優先する。
+	f.result = &selfupdate.Result{Target: "0.3.1", StartedAt: f.now, Outcome: selfupdate.Running}
+	f.now = f.now.Add(updateTick)
+	f.wantUpdate(f.tick(), protocol.UpdatePinned, "0.3.1", protocol.UpdateApplying)
+	if len(f.requests) != 1 {
+		t.Errorf("再要求した: %q", f.requests)
+	}
+}
+
 // 要求 (sudo) に失敗したら、30 分は要求し直さない。
 func TestSelfUpdaterRequestFailure(t *testing.T) {
 	f := newUpdaterFixture(t, "v0.3.1")
