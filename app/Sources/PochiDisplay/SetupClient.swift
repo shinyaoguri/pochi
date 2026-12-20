@@ -18,6 +18,22 @@ final class SetupClient {
     private var authorization: AuthorizationRef?
     private var attempt = UUID()
 
+    static func prepareService(
+        status: () -> SMAppService.Status, register: () throws -> Void
+    ) throws -> SMAppService.Status {
+        // 初回は plist があっても登録レコードが無く、.notFound が返ることがある。
+        let initial = status()
+        guard initial == .notRegistered || initial == .notFound else { return initial }
+        do {
+            try register()
+        } catch {
+            // 登録時にエラーが返っても、OS が承認待ちなら設定画面に案内する。
+            if status() == .requiresApproval { return .requiresApproval }
+            throw error
+        }
+        return status()
+    }
+
     func start(
         org: String, kiosk: Bool, displayOnly: Bool,
         progress: @escaping @MainActor @Sendable (String) -> Void,
@@ -30,17 +46,19 @@ final class SetupClient {
             return
         }
         do {
-            if service.status == .notRegistered { try service.register() }
-            if service.status == .requiresApproval {
+            let status = try Self.prepareService(status: { service.status }, register: service.register)
+            if status == .requiresApproval {
                 SMAppService.openSystemSettingsLoginItems()
                 completion(5)
                 return
             }
-            guard service.status == .enabled else {
+            guard status == .enabled else {
+                logger.error("導入用ヘルパーの登録後の状態: \(status.rawValue, privacy: .public)")
                 completion(4)
                 return
             }
         } catch {
+            logger.error("導入用ヘルパーの登録エラー: \((error as NSError).code, privacy: .public)")
             completion(4)
             return
         }

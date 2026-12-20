@@ -177,7 +177,7 @@ private struct SetupView: View {
                 displayOnly = true
                 message =
                     "ランナーの確認は完了しました。システム設定で次の名前の標準ユーザーを新しく追加し、戻って再確認してください。フルネームは確認後に pochi display に変わります。"
-            case 4: message = "導入用ヘルパーを登録できません。「アプリケーション」に置いた配布版を開いてください。"
+            case 4: message = "導入用ヘルパーを登録できません。pochi を終了し、「アプリケーション」から開き直して再試行してください。"
             case 5: message = "システム設定の「ログイン項目と機能拡張」で pochi のバックグラウンド実行を許可してから、もう一度確認してください。"
             default: handleStop()
             }
