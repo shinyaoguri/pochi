@@ -53,11 +53,11 @@ const initial = scenes.find((s) => s.name === "working")!;
 ---
 
 <section id="demo" aria-labelledby="demo-title">
-  <div class="eyebrow">表示アプリのデモ</div>
+  <div class="eyebrow">キャラクターのデモ</div>
   <h2 id="demo-title">ビルドの様子を、ぽちの動きで。</h2>
   <p>
     ジョブの開始と終了を知らせる GitHub Actions の job hooks と、Mac の CPU・メモリ使用率に合わせて、
-    ぽちの動きが変わります。場面を選んで、実際の表示アプリの画面を試せます。
+    ぽちの動きが変わります。場面を選んで、実際のキャラクターの動きを試せます。
   </p>
   <div class="demo">
     <div class="screen">
@@ -65,7 +65,7 @@ const initial = scenes.find((s) => s.name === "working")!;
         name="pochi-demo"
         loading="lazy"
         src={src(initial.name)}
-        title="表示アプリのデモ（サンプルデータ）"
+        title="キャラクターのデモ（サンプルデータ）"
         referrerpolicy="no-referrer"
       ></iframe>
       <div class="poster" hidden>
@@ -102,7 +102,7 @@ const initial = scenes.find((s) => s.name === "working")!;
   </div>
   <div class="follow">
     <p>サンプルデータを使用しています。GitHub API やお使いの Mac には接続しません。</p>
-    <a href={guideURL("display-app")}>表示アプリの設定 ↗</a>
+    <a href={guideURL("display-app")}>公開版の表示手順 ↗</a>
   </div>
 </section>
 

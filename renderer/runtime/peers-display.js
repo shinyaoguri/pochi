@@ -17,7 +17,7 @@ export function createPeersDisplay(options) {
   let selfId;
 
   function showVersion() {
-    // 表示アプリの単独表示と従来の帯では、自分の枠が直接エージェントを読む。
+    // ローカル表示の単独表示と従来の帯では、自分の枠が直接エージェントを読む。
     const self = states.get(selfId);
     version.textContent = (shared || !focus) && self?.connected ? versionLabel(self.snapshot) : "";
   }
@@ -57,7 +57,7 @@ export function createPeersDisplay(options) {
     disconnectAll() {
       states.clear();
       showVersion();
-      // 表示アプリは仲間の SSE が読めない間も /v1/events で自分を表示する。
+      // ローカル表示は仲間の SSE が読めない間も /v1/events で自分を表示する。
       if (shared && focus) setMachines([]);
       else page.disconnectAll();
     },

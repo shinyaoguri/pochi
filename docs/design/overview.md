@@ -1,14 +1,14 @@
 # pochi 全体設計
 
 pochi は、macOS で動く GitHub Actions のセルフホストランナーを簡単に構築・運用するための支援ツールです。
-ランナーのジョブの状態とマシンの負荷を、キャラクターが働く様子として全画面に表示します。
+ランナーのジョブの状態とマシンの負荷を、キャラクターが働く様子としてブラウザに表示します。
 
 想定する利用者は、自分と研究室です。OSS として公開して開発します。
 
 pochi は次の 2 つに分かれます ([ADR-0012](../decisions/0012-split-monitor-and-display.md))。
 
 - **監視側** (`pochi` の CLI とエージェント): ランナーの導入・登録・リコンサイルと、ジョブ状態・負荷の収集。結果を[状態プロトコル](state-protocol.md)で配る。GUI は持たない
-- **表示側** (表示アプリと renderer): 状態プロトコルを読み、キャラクターを描くクライアントの 1 つ
+- **表示側** (ブラウザの renderer とメニューバー): 状態プロトコルを読み、キャラクターやランナーの状態を表示する
 
 ## 想定する使い方
 
@@ -30,7 +30,7 @@ pochi は次の 2 つに分かれます ([ADR-0012](../decisions/0012-split-moni
 
 - 部品と依存を増やさない。標準の仕組み (launchd・HTTP・macOS の API・言語の標準ライブラリ) で足りるなら外部ライブラリを入れない
 - 公式に文書化されたものだけに依存する (例: ランナーのログではなく job hooks — [ADR-0007](../decisions/0007-job-status-from-runner-hooks.md))
-- どこかが落ちても、ほかは動き続ける。ランナーはエージェントが止まってもジョブを続け、表示アプリはエージェントにつながらなくても `offline` を描き続ける
+- どこかが落ちても、ほかは動き続ける。ランナーはエージェントが止まってもジョブを続け、開いているブラウザはエージェントにつながらなくても `offline` を描き続ける
 - 操作は冪等にする。設定の反映は「1 リビジョン丸ごとを検証してから差し替える」「変わったランナーは作り直す」で、どの状態からでも同じ手順で収束させる
 - 監視側は表示の語彙を持たない。表示側とは状態プロトコルと設定リポジトリの `display/` のファイルだけでつなぐ ([ADR-0012](../decisions/0012-split-monitor-and-display.md))
 - 描画は差し替えられる部品として切り離す ([ADR-0008](../decisions/0008-replaceable-renderer.md))。標準 renderer の中でも、描画はレイヤーごとのプラグインに分ける ([ADR-0027](../decisions/0027-renderer-host-and-layer-plugins.md))
@@ -53,18 +53,19 @@ GitHub
 │       ├── ホストの負荷の収集
 │       └── 状態と display/ の配信 (HTTP + SSE・localhost。別の端末に見せるときは、トークン必須の待ち受けを足す)
 ├── actions/runner × N       … LaunchDaemon (_pochirunner ユーザー。ジョブもこのユーザーで動く)。job hooks でエージェントへ通知
-└── pochi 表示アプリ          … 表示側。メニューバー常駐 + 全画面表示 (同梱の renderer を読み込むだけの殻)
+├── ブラウザ                   … 状態とキャラクターの表示
+└── pochi menubar            … 任意。ログイン中のユーザーの足あととランナー一覧
 ```
 
 | 要素 | 実装 | 役割 |
 |---|---|---|
 | CLI | Go (`pochi` のサブコマンド) | GitHub App の作成、ランナーの導入・登録・削除、サービス化、`init`・`validate`・`doctor`・`lan` |
 | エージェント | Go (`pochi agent`) | 設定リポジトリとの同期、ランナー構成の反映、状態の収集と配信、`display/` をそのまま配る |
-| 表示アプリ | Swift (AppKit) + WKWebView (`app/`。[ADR-0029](../decisions/0029-display-app-shell.md)) | 全画面表示、スリープ抑止、メニューバーからの操作。renderer を同梱し、描画は renderer に任せる |
+| メニューバー | Swift (AppKit。[ADR-0386](../decisions/0386-standalone-menubar.md)) | 状態を足あとと一覧で表示し、既定のブラウザを開く |
 | renderer | 静的 Web バンドル (標準はビルド不要の JS のホスト + レイヤープラグイン — [renderer.md](renderer.md)) | 状態プロトコルと `display/` を読み、背景・キャラクター・吹き出しを重ねて動かす。プラグインの描画は好きな Web 技術で書け、renderer ごと差し替えもできる |
 
 CLI とエージェントは 1 つのバイナリで、配るもの・版を合わせるものを 1 つに保ちます。
-監視側の言語は [ADR-0013](../decisions/0013-monitor-in-go.md)、表示アプリの殻は [ADR-0029](../decisions/0029-display-app-shell.md) で決めました。
+監視側の言語は [ADR-0013](../decisions/0013-monitor-in-go.md)、ブラウザ表示は [ADR-0382](../decisions/0382-browser-only.md) で決めました。
 
 エージェントは `_pochi`、ランナー (とジョブ) は `_pochirunner` のユーザーの LaunchDaemon として、`pochi service` で登録します。ユーザーの作り方、データ・秘密情報・ログの置き場、
 管理者権限が要る操作の見せ方は [ADR-0017](../decisions/0017-launchdaemon-service-layout.md) と、ユーザーを分けた [ADR-0036](../decisions/0036-separate-runner-user.md) にあります。
@@ -95,6 +96,6 @@ M1〜M3 は監視側、M4・M5 は表示側の作業です。表示側は状態�
 | M1 セットアップ CLI | GitHub App、ランナーの登録・削除、サービス化、`pochi init` (`sudo pochi init --org <org>` で、App の作成からランナーの LaunchDaemon までを通す — [ADR-0025](../decisions/0025-init-and-machine-settings.md)) |
 | M2 設定リポと GitOps | 設定のスキーマと検証、pull と反映 |
 | M3 収集と配信 | job hooks・API・負荷の収集、状態プロトコル v1 の配信 |
-| M4 全画面表示 | 表示アプリの殻の選定と実装、標準 renderer、標準キャラクター |
+| M4 ブラウザ表示 | メニューバー、標準 renderer、標準キャラクター |
 | M5 キャラクターパック | パックの読み込み・ホットリロード、`display/` からの読み込み |
 | Backlog | 複数のマシンを並べて見る画面、JIT ランナー (見送り中。見直す条件は [ADR-0034](../decisions/0034-defer-jit-runners.md))、renderer の設定リポジトリ経由の配布、PAT 対応、repo 単位のランナー、キャラクター同士の連携 |

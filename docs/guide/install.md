@@ -104,6 +104,12 @@ git clone https://github.com/shinyaoguri/pochi.git
 cd pochi && go build -o pochi ./cmd/pochi
 ```
 
+ブラウザ表示はこのビルドで使えます。メニューバーも含めるときは、リポジトリの中で Swift 6.2 以上を使って次のようにビルドします。
+
+```bash
+./scripts/build-menubar.sh && go build -tags pochi_menubar -o pochi ./cmd/pochi
+```
+
 できるのは、ビルドした Mac の CPU と macOS 用です。別の Mac に入れるときは、その Mac でビルドするか、配布物を使います。
 
 ## 2. セットアップする
@@ -147,6 +153,9 @@ Homebrew (`/opt/homebrew/bin`) や `go install` で入れた pochi では、初�
 これらは pochi を置き直しても直りません。pochi は共有のディレクトリを変えないので、表示された対象のパスと確かめる条件に従い、この Mac の管理者が直すかを決めます。
 
 同じ Mac で setup や init が動いている間に重ねて実行すると、後から実行した方は何もせずに止まります。
+
+導入後、キャラクターはこの Mac で [ブラウザを開く](http://127.0.0.1:27624/)と見られます。
+[メニューバーの足あと](display-app.md)も使う場合は、ログイン中のユーザーで `pochi menubar on` を実行します。
 
 ### 標準環境を揃える段
 
@@ -294,6 +303,9 @@ setup の段は、それぞれ単独のコマンドとしても使えます。�
 - `sudo -u _pochi pochi setup`: 確かめる段だけ
 
 ## 取り除く
+
+メニューの自動起動を使っていた人は、各自が先に `pochi menubar off` を実行します。
+手動起動したメニューは「メニューバーを終了」で止めます。管理者による取り除きでは各ユーザーのホームに触れません。
 
 ```bash
 sudo pochi uninstall

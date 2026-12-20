@@ -83,7 +83,7 @@ function setup(options = {}) {
     },
   } });
   const opts = {
-    root, version: new FakeElement("small"), document: fakeDoc, origin: "pochi://app", focus: true, log: silentLog,
+    root, version: new FakeElement("small"), document: fakeDoc, origin: "http://127.0.0.1:27624", focus: true, log: silentLog,
     registry: { sprite: plugin("sprite"), lottie: plugin("lottie"), cards: plugin("cards"), doctor: plugin("doctor"),
       usage: plugin("usage"), stats: plugin("stats") },
     load: async (m) => config(m?.id ?? "shiba"), ...options,
@@ -243,7 +243,7 @@ test("開いたときに来ていた仲間は最初から部屋にいて、あ�
   r.room.destroy();
 });
 
-test("表示アプリの吹き出しには自分のジョブと警告だけを渡し、負荷と集計の欄は作らない", async () => {
+test("ローカル表示の吹き出しには自分のジョブと警告だけを渡し、負荷と集計の欄は作らない", async () => {
   const r = enter({ jobs: 3 });
   await settle();
   r.run(1);

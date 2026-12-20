@@ -40,9 +40,9 @@ function fixture({ version = VERSION, sums = "ok", archive = true } = {}) {
   const tar = spawnSync("tar", ["-czf", tarball, "-C", build, "pochi"]);
   assert.equal(tar.status, 0, String(tar.stderr));
   const digest = sha256(tarball);
-  if (sums === "ok") writeFileSync(join(release, "SHA256SUMS"), `${"0".repeat(64)}  pochi-app-macos-arm64.zip\n${digest}  pochi-macos-arm64.tar.gz\n`);
+  if (sums === "ok") writeFileSync(join(release, "SHA256SUMS"), `${"0".repeat(64)}  setup.sh\n${digest}  pochi-macos-arm64.tar.gz\n`);
   if (sums === "mismatch") writeFileSync(join(release, "SHA256SUMS"), `${"0".repeat(64)}  pochi-macos-arm64.tar.gz\n`);
-  if (sums === "missing-line") writeFileSync(join(release, "SHA256SUMS"), `${digest}  pochi-app-macos-arm64.zip\n`);
+  if (sums === "missing-line") writeFileSync(join(release, "SHA256SUMS"), `${digest}  setup.sh\n`);
   if (!archive) spawnSync("rm", [tarball]);
 
   writeExecutable(join(shim, "uname"), '#!/bin/sh\ncase $1 in -s) echo "$FAKE_OS" ;; -m) echo "$FAKE_ARCH" ;; esac\n');

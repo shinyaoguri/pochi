@@ -29,10 +29,10 @@ minimum_macos() {
 
 cd "$dist"
 files=(*)
-expect "配布物" "SHA256SUMS SHA256SUMS.sig pochi-app-macos-arm64.zip pochi-macos-arm64.tar.gz setup.sh" "${files[*]}"
+expect "配布物" "SHA256SUMS SHA256SUMS.sig pochi-macos-arm64.tar.gz setup.sh" "${files[*]}"
 ssh-keygen -Y verify -f "$signers" -I pochi-release -n pochi-release -s SHA256SUMS.sig < SHA256SUMS
 shasum -a 256 -c SHA256SUMS
-expect "SHA256SUMS の行数" 3 "$(wc -l < SHA256SUMS | xargs)"
+expect "SHA256SUMS の行数" 2 "$(wc -l < SHA256SUMS | xargs)"
 
 expect "pochi-macos-arm64.tar.gz の中身" "pochi" "$(tar -tzf pochi-macos-arm64.tar.gz)"
 tar -xzf pochi-macos-arm64.tar.gz -C "$work"
@@ -42,18 +42,8 @@ expect "pochi の最低の macOS" "13.0" "$(minimum_macos "$pochi")"
 codesign --verify --strict --all-architectures "$pochi"
 expect "pochi --version" "pochi $version" "$("$pochi" --version)"
 
-# pochi (internal/dist の FetchApp) は、pochi.app の下のディレクトリと通常ファイルだけを取り出し、ほかの種類と名前を弾く (docs/decisions/0047)。
-# zipinfo の 1・2 行目は見出し、最後の行は合計なので外し、各行の最初の文字 (種類) を集める
-expect "pochi-app-macos-arm64.zip の項目の種類" "-d" "$(zipinfo pochi-app-macos-arm64.zip | sed '1,2d;$d' | cut -c1 | sort -u | tr -d '\n')"
-expect "pochi-app-macos-arm64.zip の pochi.app の外の項目" "0" "$(zipinfo -1 pochi-app-macos-arm64.zip | grep -cv '^pochi\.app/' || true)"
-ditto -x -k pochi-app-macos-arm64.zip "$work"
-app="$work/pochi.app"
-expect "pochi.app の CPU" "arm64" "$(lipo -archs "$app/Contents/MacOS/PochiDisplay")"
-expect "pochi.app の最低の macOS" "15.0" "$(minimum_macos "$app/Contents/MacOS/PochiDisplay")"
-for key in CFBundleShortVersionString CFBundleVersion; do
-  expect "pochi.app の $key" "$version" "$(plutil -extract "$key" raw "$app/Contents/Info.plist")"
-done
-codesign --verify --strict --deep --all-architectures "$app"
+# 同梱したメニューを GUI なしで起動し、版の引き渡しも確かめる
+expect "pochi menubar --version" "pochi v$version" "$("$pochi" menubar --version)"
 
 # 取得用スクリプト: 版が埋め込まれていて、実物の配布物を取って照合し、展開した pochi に setup を渡すこと。
 # sudo は差し替えて、渡された pochi の --version と引数を書き出すだけにする (何も置かない)

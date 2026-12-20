@@ -11,7 +11,8 @@ const checks = [
   ["手動移行", /^(internal\/(machine|service|envsetup)\/|cmd\/pochi\/(init|setup|install|service|maintenance|display_user)[_.])/],
   ["ランナーの入れ直し", /^(internal\/(jobhook|jobclean|runner|runnerenv|service|reconcile)\/|cmd\/pochi\/(runner|job_clean)[_.])/],
   ["互換性", /^(schema\/|internal\/(config|protocol|displaypack|jobhook)\/|renderer\/runtime\/|go\.(mod|sum)$|app\/Package\.swift$)/],
-  ["表示アプリ", /^(app\/|renderer\/|scripts\/build-app\.sh$)/],
+  ["メニューバー", /^(app\/|cmd\/pochi\/menubar.*\.go$|scripts\/build-menubar\.sh$)/],
+  ["ブラウザ表示", /^(renderer\/|renderer\.go$)/],
 ];
 
 function classify(path) {

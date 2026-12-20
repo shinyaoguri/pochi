@@ -7,7 +7,7 @@ import PochiDisplayCore
 @MainActor
 @Suite struct RunnerMenuItemTests {
     @Test func checkingDoesNotUseDimmedMenuText() throws {
-        let delegate = AppDelegate(mode: .normal)
+        let delegate = AppDelegate(version: AppVersion(nil))
         let menu = NSMenu()
         delegate.menuNeedsUpdate(menu)
         let item = try #require(menu.items.first)
@@ -20,7 +20,7 @@ import PochiDisplayCore
     }
 
     @Test func showsColorsInSummaryAndRows() async throws {
-        let url = RunnerMenu.endpoint(nil)
+        let url = RunnerMenu.endpoint
         let runners = await RunnerMenu.read(from: url) { _ in
             let body = """
                 {"type":"snapshot","v":1,"runners":[

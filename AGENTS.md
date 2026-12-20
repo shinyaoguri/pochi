@@ -27,10 +27,10 @@ shinyaoguri のリポジトリに共通する最低限の規約。**食い違う
 
 - 対象は Apple シリコン (M1 以上) の Mac だけ。Intel の Mac は考えない ([0037](docs/decisions/0037-apple-silicon-only.md))
 - 目的と全体設計は [docs/design/overview.md](docs/design/overview.md)。pochi は監視側 (CLI とエージェント) と
-  表示側 (表示アプリと renderer) に分かれ、状態プロトコルと設定リポジトリの `display/` だけでつながる
+  表示側 (メニューバーとブラウザの renderer) に分かれ、状態プロトコルと設定リポジトリの `display/` だけでつながる
   ([0012](docs/decisions/0012-split-monitor-and-display.md))。監視側は Go で書く
-  ([0013](docs/decisions/0013-monitor-in-go.md))。表示アプリの殻は Swift
-  ([0029](docs/decisions/0029-display-app-shell.md))
+  ([0013](docs/decisions/0013-monitor-in-go.md))。足あとと一覧は Swift の単体実行ファイルを同梱する
+  ([0386](docs/decisions/0386-standalone-menubar.md))
 - 状態プロトコル v1 が確定している ([state-protocol.md](docs/design/state-protocol.md)・[0023](docs/decisions/0023-state-server.md))。
   `pochi agent` は、負荷 (`internal/host`) と job hooks (`internal/jobhook`) を状態モデル (`internal/state`) へ入れ、
   HTTP + SSE で配る (`internal/server`)。マシン側の設定 (`internal/machine`) があれば、設定の同期 (`internal/configsync`)・
@@ -56,8 +56,8 @@ shinyaoguri のリポジトリに共通する最低限の規約。**食い違う
 
 ## 検証コマンド
 
-CI の `go-linux` / `go-macos` / `go-race` / `lint` / `pr-policy` / `renderer` / `app` ジョブと同じ (最後の 2 つは macOS でだけ動く。
-`app` は表示アプリに関わる PR と main への push でだけ走り、必須チェックには結果を確かめるゲート `app-required` を登録する。[0053](docs/decisions/0053-app-check-required-via-gate.md)):
+CI の `go-linux` / `go-macos` / `go-race` / `lint` / `pr-policy` / `renderer` / `app` ジョブと同じ (最後の 3 つは macOS でだけ動く。
+`app` はメニューバーやその配布に関わる PR と main への push でだけ走り、必須チェックには結果を確かめるゲート `app-required` を登録する。[0053](docs/decisions/0053-app-check-required-via-gate.md)):
 
 ```bash
 gofmt -l .
@@ -77,7 +77,8 @@ PR_TITLE="feat: 例" ./scripts/check-pr-title.sh
 node --test 'renderer/test/*.test.js'
 node --test 'scripts/test/*.test.mjs'
 swift test --package-path app
-./scripts/build-app.sh
+./scripts/build-menubar.sh
+go build -tags pochi_menubar ./cmd/pochi
 ```
 
 `gofmt -l .` は何も出なければよい。`GOOS=linux go vet ./...` は、darwin 専用のファイルを外しても
@@ -113,13 +114,11 @@ cd website && npm ci && npm test && npm run build && npm run check
   確かめる段は、置いたランナーごとに `_pochirunner` として `pochi runner-user probe` を起こしてから、`_pochi` として同じコマンドを起こし直す (エージェントの版・同期のリビジョン・ランナーの台数・GitHub での online)。新しい判定は持たず、段の判定は install と init に任せる。
   その前の「版を確かめる」段 (`setup_fetch.go`) は、適用する版が自分と違えば、その版の配布物を取って確かめ、その版の `pochi setup` に `--version` を付けて引き継ぐ
 - `internal/dist/` — pochi 自身の配布物 (GitHub Releases の `pochi-macos-arm64.tar.gz` と `SHA256SUMS`) を調べ、取って照合し、`pochi` を取り出す ([0039](docs/decisions/0039-setup-as-single-entry.md))。
-  表示アプリの配布物 (`pochi-app-macos-arm64.zip`) も同じ署名で照合し、`pochi.app` の下のディレクトリと通常ファイルだけを `os.Root` の上で取り出す (`FetchApp`。[0047](docs/decisions/0047-managed-display-app.md))。
   失敗は `ErrUnavailable`・`ErrNotFound`・`ErrBroken` で見分ける。配布物の名前は `scripts/build-release.sh` と一致させる。
   `SHA256SUMS` の署名 (`SHA256SUMS.sig`) を、埋め込んだ公開鍵 (`allowed_signers`) で確かめてから使う (`sshsig.go`。[0045](docs/decisions/0045-managed-update.md))。名前空間は `scripts/sign-release.sh` と一致させる
 - `cmd/pochi/update.go` — `pochi update start|run|status` ([0045](docs/decisions/0045-managed-update.md))。`start` はエージェントが sudoers の規則で root として呼び、要求を書いて更新ジョブ
   (`service.UpdateJob`。root で動く唯一の LaunchDaemon) を kickstart し、今回の版と要求時刻に対応する開始記録まで確かめる。`run` が取得・署名と照合の確認・取り出した版の `install --dry-run`・busy の確認・`install` を行い、
   結果を `internal/selfupdate` の形で `/Library/Logs/pochi/update-result.json` に書く。更新ジョブの中の `install` は、更新ジョブ自身の LaunchDaemon を入れ直さない。
-  本体の版が変わったら、結果を書いたあとで置いた版の `display-user refresh` を起こす。失敗しても結果は変えない ([0047](docs/decisions/0047-managed-display-app.md))。
   取り出した版の隠しの `update compat` が、いまの版の受け付ける hook の呼び出しの形 (`jobhook.AcceptedContracts`) を全部含めば、busy の確認を飛ばす
   ([0061](docs/decisions/0061-update-during-jobs.md)。`pochi setup` の版の取得 (`setup_fetch.go`) も同じ)
 - `internal/selfupdate/` — 更新の要求と結果のファイルの形と、理由ごとのやり直しの可否 (`Reason.Retryable`)。書くのは root、読むのはエージェントと人。
@@ -146,7 +145,7 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `internal/state/` — 入力 (hook・補完・ランナーの online/busy・負荷・同期・検査の警告) から snapshot を組み立てる状態モデル。
   マシン全体の `state` の決め方と、時間で決まる部分 (一瞬の状態・結果を待つ長さ) を持つ。HTTP も GitHub も知らない
 - `internal/server/` — `/v1/state`・`/v1/events` (SSE)・`/v1/display/...` の配信。`Host` と `Origin` の検査、`display/` の境界を持つ。
-  仲間の状態の SSE (`/v1/peers/events`) と `display/` の中継は、この Mac の中の待ち受け (表示アプリが読む) にもあり、そちらでは仲間の snapshot を要約する
+  仲間の状態の SSE (`/v1/peers/events`) と `display/` の中継は、この Mac の中の待ち受け (ブラウザが読む) にもあり、そちらでは仲間の snapshot を要約する
   (`summarizePeer`。許す項目を並べる形。項目を足すときは [0065](docs/decisions/0065-display-app-peers.md) の表と漏れてはいけない語のテストを一緒に直す)。
   `/v1/agent/activity` は、`pochi setup` がランナーを入れ直す前に読む、設定の同期と同じ判定 (`Options.Activity`。#248)。この Mac の中の待ち受けだけで答える。
   別の端末に見せるための待ち受けは、`LANOptions` を渡した別の `Server` (`lan.go`。[0033](docs/decisions/0033-lan-view.md)): トークンと Cookie・renderer の静的ファイル・
@@ -155,11 +154,9 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `internal/peers/` — 閲覧のトークンを共有する同じネットワークの pochi (仲間) の名簿 (`/var/pochi/lan-peers.json`) と、仲間ごとの `/v1/events` の購読 ([0064](docs/decisions/0064-lan-peers.md))。
   名乗り (`Pochi-Peer-Id`・`Pochi-Peer-Port`) を受けたら接続元へつなぎ返し、同じトークンで入れて `machine.id` が合った相手だけを載せる。仲間へ書き込む口は無い。
   HTTP サーバーとは `server.Peers` でつなぐ (配線は `cmd/pochi/agent_lan.go`)。上限と時間の数字を変えるときは ADR の表と一緒に直す
-- `cmd/pochi/display_user.go` — `pochi display-user on|off|status` ([0046](docs/decisions/0046-display-user-kiosk.md))。root で表示専用ユーザー `pochi-display` (sysadminctl がパスワードを聞く。pochi は受け取らない) と、
-  全ユーザー向けの LaunchAgent を置き、マシン側の設定 (`display_user`) は `_pochi` として書く。計画と状態の読み取りは `internal/service/display_user.go`。
-  印 (`DisplayUserMarker`) の無い同名のアカウントには触らず、アカウントは消さない。`pochi setup` は `display_user` があれば同じ段を起こし直し、`pochi uninstall` は LaunchAgent を外す。
-  表示アプリは、この pochi と同じ版のリリースから取り (`dist.FetchApp`)、`codesign` と Info.plist を確かめて root の所有の `service.Layout.DisplayApp` に置く。人が `/Applications` に置いたものには触らない
-  ([0047](docs/decisions/0047-managed-display-app.md))。隠しの `refresh` は、更新ジョブが本体を置いたあとに起こすもので、root でだけ動き、対話せず、アカウントを作らない
+- `cmd/pochi/display_user.go` — 旧版の `pochi display-user status|off` と、旧更新ジョブからの `refresh` (何もしない)。
+  旧設定の読み取りは保ち、明示されたときだけ LaunchAgent と管理下のアプリを撤去する。アカウント、ホーム、手動配置のアプリは消さない ([0382](docs/decisions/0382-browser-only.md))
+- `cmd/pochi/menubar.go` — `pochi menubar [on|off]`。ログイン中のユーザーでだけ起動する。自動起動には本人の LaunchAgent を使う
 - `cmd/pochi/lan.go`・`agent_lan.go` — `pochi lan` (見せる・やめる・作り直す・`--join` で仲間に入る。置き場には `_pochi` として触り、仲間のリンクは引数でなく標準入力で渡す) と、エージェントが別の端末向けの待ち受けと仲間の名簿を開く部分
 - `renderer.go` — 標準 renderer の静的ファイルの埋め込み (`go:embed`)。`renderer/` に `.go` を置かないため、ここだけ根に置く
 - `schema/v1/` — 状態プロトコルの JSON Schema と、その例 (表示側が fixture に使う)。監視側にも表示側にも属さない契約なので `internal/` の外に置く
@@ -245,37 +242,32 @@ cd website && npm ci && npm test && npm run build && npm run check
 - テストは対象と同じディレクトリの `_test.go`
 - `renderer/` — 標準 renderer ([renderer.md](docs/design/renderer.md)・[0027](docs/decisions/0027-renderer-host-and-layer-plugins.md))。
   `runtime/` がホスト (依存ゼロ)、`plugins/` がレイヤープラグインと登録表 (`registry.js`)、`builtin/` が同梱の標準素材 (仮素材)、
-  `peers.html` (と `peers.js`・`peers.css`・`runtime/peers-page.js`) が別の端末向けと表示アプリの一覧のページ (仲間を `index.html?source=parent` の iframe で並べる。[0064](docs/decisions/0064-lan-peers.md)。表示アプリは `?focus=self&agent=` で自分を大きく出す。[0065](docs/decisions/0065-display-app-peers.md)。公式サイトのデモには写さない)、
+  `peers.html` (と `peers.js`・`peers.css`・`runtime/peers-page.js`) が別の端末向けとローカルの一覧のページ (仲間を `index.html?source=parent` の iframe で並べる。[0064](docs/decisions/0064-lan-peers.md)。ローカルは `/local/` で自分を中心に表示する。[0065](docs/decisions/0065-display-app-peers.md)。公式サイトのデモには写さない)、
   2〜16 台なら読み先の Mac の部屋 (`runtime/workroom.js`。机は 1 つで、仕事の無い仲間が遊びに来る) を描く。仕事の無い子が何をするかは `runtime/activities.js` が選び、間取りと床の上の位置・向き・印は `runtime/roaming.js` が決める (どちらも DOM と時計を持たない。[0071](docs/decisions/0071-room-activities.md))。
   `dev/scenarios/` がモックの筋書き。`?mock=demo` で、エージェント無しで動かせる。テストは `renderer/test/` (`node --test`)。
   `idle`・`working`・`busy`・`success`・`failure` の筋書きは公式サイトのデモが名前で指す (`renderer/test/scenarios.test.js`)
   `plugins/lottie/` は Lottie を描くプラグインで、lottie-web の light 版を `vendor/` に同梱する ([0049](docs/decisions/0049-lottie-plugin.md))。同梱物は手で直さず、`vendor/VENDOR.md` の手順で取り直す。
   `?mock=<筋書き>&display=<名前>` で `dev/displays/<名前>/` を `display/` として読む (Lottie の例は `dev/displays/lottie/`)。
   標準プラグインの `with` を変えるときは、`plugins/<id>/with.schema.json`・例 (`test/plugin-cases/`)・`internal/displaypack` を一緒に直す (Go と JS のテストが同じ例を読む。[0030](docs/decisions/0030-pack-format-v1.md))
-- `app/` — 表示アプリの殻 (Swift Package。依存なし。[0029](docs/decisions/0029-display-app-shell.md))。`Sources/PochiDisplayCore` が画面なしでテストできる部分、
-  `Sources/PochiDisplay` が AppKit・WebKit に触る薄い部分。renderer のオリジン (`RendererBundle.origin`) は、`cmd/pochi/agent.go` の `displayAppOrigin` と一致させる。
-  既定の入口は一覧のページ (`RendererURL.resolve`。`mock` か `rendererURL` があれば 1 台分の renderer)。
-  `.app` は `scripts/build-app.sh` が `app/build/` に組み立てる。**動かすときは画面を覆わないウィンドウ表示にする**: `open -n -g app/build/pochi.app --args -windowed YES -mock demo`
-  (`WindowStyle`。前面も奪わない。#364)。全画面で動かすのは全画面そのもの (覆い方・キオスク・全画面での負荷) を確かめるときだけで、先に利用者へ伝え、短く済ませて止める (Esc で終わる)。`.go` ファイルは置かない。
-  `--kiosk-user <名前>` で起こすと、そのユーザーのセッションでだけ閉じられない全画面になる (`KioskPolicy`。[0046](docs/decisions/0046-display-user-kiosk.md))。
-  手元で自分の名前を渡して試すと Esc でも終われないので、バックグラウンドで起こして止める。Info.plist の `PochiKioskUser` はこの動きを知る版の印で、`pochi display-user` が見る (`service.DisplayAppKioskKey` と一致させる)。
-  LaunchAgent が渡すユーザー名は `service.DisplayUserName`
+- `app/` — メニューバー (Swift Package、外部依存なし。[0386](docs/decisions/0386-standalone-menubar.md))。
+  `Sources/PochiDisplayCore` はランナーの状態判定、`Sources/PochiDisplay` は AppKit の足あと・一覧とブラウザを開く操作。
+  `scripts/build-menubar.sh` で作る単体実行ファイルを `-tags pochi_menubar` で CLI に埋め込む。通常の Go ビルドは Swift 不要
 - `website/` — 公式サイト (Astro。[0043](docs/decisions/0043-website.md))。npm の依存はこの中だけに置く。
   トップにデモとインストール手順を載せる。導入コマンドとリンク先を公開タグの `docs/guide/` から取り出し (`scripts/prepare-release.mjs`)、デモは `renderer/` を写して CSP を足す (`scripts/copy-demo.mjs`)。
   どちらの生成物もコミットしない。詳しい手順は GitHub の同じタグを指す。旧 URL には転送だけを残す。
   ビルドした `dist/` は `scripts/check-site.mjs` が検査する (内部リンクとサブパス・案内する版と配布物・デモの隔離)。テストは `scripts/test/`
-- `docs/guide/` — 使う人向けの手順 (導入・更新・取り除き、ランナーを使い始める、表示アプリ、別の端末からの閲覧、設定の抜けの検査、保守の前の休止) と、実機確認の手順 (`real-machine-check.md`)
+- `docs/guide/` — 使う人向けの手順 (導入・更新・取り除き、ランナーを使い始める、ブラウザとメニューバー、別の端末からの閲覧、設定の抜けの検査、保守の前の休止) と、実機確認の手順 (`real-machine-check.md`)
 - `docs/design/` — 設計の叩き台
 - `docs/decisions/` — ADR (状態 / 文脈 / 決定 / 影響)。設計判断はここへ残す
-- `scripts/` — CI とローカルで共用するスクリプト (検査と、表示アプリの組み立て)。リリース ([0031](docs/decisions/0031-release-by-tag-and-github-releases.md)) のものは、
+- `scripts/` — CI とローカルで共用するスクリプト (検査と、メニューバーのビルド)。リリース ([0031](docs/decisions/0031-release-by-tag-and-github-releases.md)) のものは、
   `release.mjs` (版の計算とノート。テストは `scripts/test/`)・`release-github.mjs` (出してよいコミットかの確認と、下書きの Release の作成・確認・公開・片付け、公開した版が immutable になったかの確認 ([0058](docs/decisions/0058-immutable-releases.md))。下書きは id で指し、この実行が作ったものだけを消す。テストは偽の GitHub を渡し、GitHub には触れない)・`build-release.sh` (配布物を `dist/` に作る)・`sign-release.sh` (`SHA256SUMS` に署名する。[0045](docs/decisions/0045-managed-update.md))・`verify-release.sh` (展開して確かめる)。
   配布物の名前を変えるときは、README と `docs/guide/` の手順と一緒に直す (`scripts/test/release-assets.test.mjs` が確かめる)。
   `setup.sh` は pochi の無い Mac で最初に打つ取得用スクリプトの雛形 (POSIX sh。[0039](docs/decisions/0039-setup-as-single-entry.md))で、
   `build-release.sh` が版を埋め込んで配布物に入れる。テストは `scripts/test/setup-sh.test.mjs`
-  `peers-load.sh` は、127.0.0.1 にエージェントを並べて、仲間が多いときの表示アプリの負荷を手元で測る仕掛け (#80。CI では使わない。使い方は `docs/design/renderer.md` の「開発のしかた」)
+  `peers-load.sh` は、127.0.0.1 にエージェントを並べて、仲間が多いときのブラウザの負荷を手元で測る仕掛け (#80。CI では使わない。使い方は `docs/design/renderer.md` の「開発のしかた」)
   `coverage-diff.mjs` は CI の `go-coverage` が使う、Go のカバレッジの比較 (2 組の profile から増減の表を作る。依存なし。テストは `scripts/test/coverage-diff.test.mjs`)
-  `app-affected.mjs` は CI の `app-changes`・`app-required` が使う、表示アプリの検査を走らせるかとゲートの判定 ([0053](docs/decisions/0053-app-check-required-via-gate.md))。
-  対象の一覧 (`APP_INPUTS`) は、`build-app.sh` が同梱するものと Swift のテストが読むファイルを含む (テストが両方のソースと突き合わせる)。Swift のテストに読むファイルを足したら一覧にも足す
+  `app-affected.mjs` は CI の `app-changes`・`app-required` が使う、メニューバーの検査を走らせるかとゲートの判定 ([0053](docs/decisions/0053-app-check-required-via-gate.md))。
+  対象の一覧 (`APP_INPUTS`) は Swift と CLI への組み込み、配布と検査のスクリプトを含む
   `check-action-pins.mjs` はワークフローの Action がコミット SHA と版のコメントで固定されていることの検査 (`--remote` で公式のリポジトリのタグとの一致も。CI の `lint`)、
   `install-actionlint.sh` は actionlint を公式リリースから取り、書いた SHA-256 と照合してから置く (CI の `lint`。版は人が上げる) ([0054](docs/decisions/0054-pin-workflow-dependencies.md))
 - `.github/workflows/` — Action は `uses: owner/repo@<40 桁の SHA> # vX.Y.Z` で固定する (Dependabot が SHA とコメントを書き換える。形が違うと `scripts/test/check-action-pins.test.mjs` が落ちる)。

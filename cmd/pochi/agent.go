@@ -37,9 +37,6 @@ const (
 	// defaultListen は状態プロトコルを待ち受ける既定のアドレス。この Mac の中からだけ読める。
 	// ポートは pochi が決めた値 (macOS の /etc/services に登録が無いことだけ確かめた)。
 	defaultListen = "127.0.0.1:27624"
-	// displayAppOrigin は表示アプリ (app/) の中のページのオリジン。いつも CORS で許可する (docs/decisions/0029)。
-	// アプリの中だけのスキームなので、Web サイトからは名乗れない。app/ の RendererBundle.origin と一致させる。
-	displayAppOrigin = "pochi://app"
 	// defaultPollInterval は、job hook の受け口を読み、負荷の最新の値を状態へ写す間隔。
 	// hook の時刻が秒単位なので、これより細かくしても見え方は変わらない。
 	defaultPollInterval = time.Second
@@ -116,7 +113,7 @@ SIGINT か SIGTERM で終わる。ふつうは pochi service install agent で L
   --hook-inbox <ディレクトリ>  job hook の受け口 (既定 %s)
   --config-dir <ディレクトリ>  手元の設定リポジトリを読み、マシンの名前と display/ に使う (開発用)。
                            渡すと、マシン側の設定があっても GitHub とは同期せず、ランナーの構成にも触れない
-  --allow-origin <オリジン>  表示アプリ (%s) のほかに CORS で読ませるオリジン (繰り返し指定できる)。例: http://localhost:5173
+  --allow-origin <オリジン>  同一オリジンのほかに CORS で読ませるオリジン (繰り返し指定できる)。例: http://localhost:5173
   --allow-host <ホスト>     --listen のアドレスのほかに受け付ける Host ヘッダー (繰り返し指定できる)
   --lan-listen <アドレス>   別の端末から見せるための待ち受けを足す (開発用。ふつうは sudo pochi lan on)。閲覧のトークンが無ければ起動しない
   --lan-token-file <ファイル>  --lan-listen の閲覧のトークン (既定 %s)
@@ -169,7 +166,7 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 	lanPeersFile := fs.String("lan-peers-file", lanPeersPath(deps.layout), "")
 	fs.Var(&origins, "allow-origin", "")
 	fs.Var(&hosts, "allow-host", "")
-	usage := fmt.Sprintf(agentUsage, defaultListen, defaultHookInbox(), displayAppOrigin, lanTokenPath(service.DefaultLayout()),
+	usage := fmt.Sprintf(agentUsage, defaultListen, defaultHookInbox(), lanTokenPath(service.DefaultLayout()),
 		lanPeersPath(service.DefaultLayout()))
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -271,11 +268,11 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 	options.Activity = wiredActivity(&wire)
 	// ジョブと稼働の集計 (docs/decisions/0052)。これも別の端末には見せない
 	options.Stats = stats.handler()
-	options.AllowedOrigins = append([]string{displayAppOrigin}, origins...)
+	options.AllowedOrigins = origins
 	options.AllowedHosts = hosts
 
 	// 別の端末から見せるための待ち受け。トークンが無ければ、決して開かない。
-	// 仲間の名簿はここで作り、この Mac の中の待ち受け (表示アプリが読む) にも渡すので、先に開く (docs/decisions/0065)
+	// 仲間の名簿はここで作り、この Mac の中の待ち受け (ブラウザが読む) にも渡すので、先に開く (docs/decisions/0065)
 	lanAddress, tokenFile, peersFile := *lanListen, *lanTokenFile, *lanPeersFile
 	if lanAddress == "" && lanPort != 0 {
 		// アドレスを選ばずに待ち受ける (DHCP で変わる)。何が書かれていても、誰に見せるかはトークンで決まる

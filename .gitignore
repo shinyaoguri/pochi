@@ -21,7 +21,8 @@ Thumbs.db
 *.log
 tmp/
 
-# 表示アプリのビルド生成物 (swift build・scripts/build-app.sh)
+# メニューバーのビルド生成物と、旧版のローカルビルド
+/cmd/pochi/pochi-menubar
 /app/.build/
 /app/build/
 

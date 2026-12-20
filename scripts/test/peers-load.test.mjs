@@ -37,6 +37,7 @@ for (const locale of ["C", "C.UTF-8"]) {
     const r = run(t, locale);
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /仲間 1 台・busy・lottie/);
+    assert.match(r.stdout, /^ブラウザで開く: http:\/\/127\.0\.0\.1:27800\/$/m);
     assert.match(r.stdout, /止めるときは Ctrl-C/);
   });
 }

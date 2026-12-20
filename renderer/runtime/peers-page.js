@@ -3,7 +3,7 @@
 // (iframe の中は ?source=parent の renderer。runtime/source-parent.js)。DOM は外から渡す (テストが偽物を渡す)。
 //
 // 並べ方は 2 つ。既定は全員を同じ大きさの格子に (別の端末向けの待ち受けの入口)。focus なら、この Mac を大きく、仲間を帯に小さく並べる
-// (表示アプリの入口。docs/decisions/0065)。読み先 (agent) は既定で同じオリジン ("/")。表示アプリは、この Mac の中の待ち受けを渡す。
+// (ローカル表示の入口。docs/decisions/0065)。読み先 (agent) は既定で同じオリジン ("/")。ローカル表示は、この Mac の中の待ち受けを渡す。
 
 import { READY, STATE } from "./source-parent.js";
 

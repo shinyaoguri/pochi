@@ -1,5 +1,7 @@
 # 0031. 版の正本は git のタグにし、人が起こすワークフローが universal binary を GitHub Releases に置く
 
+> [0386](0386-standalone-menubar.md) で一部変更。表示アプリ ZIP の配布を終了し、メニューを CLI に同梱。
+
 ## 状態
 
 採用 (2026-12-12)。[0028](0028-distribution-and-uninstall.md) が「別に決める」としたリリースの仕組みと、[0029](0029-display-app-shell.md) が #65 に預けた

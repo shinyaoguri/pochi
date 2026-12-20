@@ -1,9 +1,9 @@
 # pochi
 
 macOS で動く GitHub Actions のセルフホストランナーを、簡単に構築・運用するための支援ツールです (開発中)。
-ランナーの構成とキャラクターを Mac ごとの設定リポジトリで管理し、ジョブの状態とマシンの負荷を、キャラクターが働く様子として全画面に表示します。
+ランナーの構成とキャラクターを Mac ごとの設定リポジトリで管理し、ジョブの状態とマシンの負荷を、キャラクターが働く様子としてブラウザに表示します。
 
-**[公式サイト](https://shinyaoguri.github.io/pochi/)** で、[表示アプリを試し](https://shinyaoguri.github.io/pochi/#demo)、[公開版のインストール手順](https://shinyaoguri.github.io/pochi/#install)を確認できます。
+**[公式サイト](https://shinyaoguri.github.io/pochi/)** で、[デモを試し](https://shinyaoguri.github.io/pochi/#demo)、[公開版のインストール手順](https://shinyaoguri.github.io/pochi/#install)を確認できます。
 
 ## 全体像
 
@@ -33,9 +33,10 @@ Mac ごとに次の 2 つを organization に用意します。
    curl -fsSL -o pochi-setup.sh https://github.com/shinyaoguri/pochi/releases/latest/download/setup.sh && sh pochi-setup.sh --org <org>
    ```
 
-2. 任意で、キャラクターを画面に出す表示アプリを入れる。同じ画面を別の端末のブラウザから見ることもできます (既定では見せません)
+2. この Mac のブラウザで [http://127.0.0.1:27624/](http://127.0.0.1:27624/) を開く。LAN 公開は既定で無効です。
+   足あととランナー一覧をメニューバーに常駐させたい人は、自分のアカウントで `pochi menubar on` を実行します。
 
-手順は [導入・更新・取り除き](docs/guide/install.md)・[表示アプリ](docs/guide/display-app.md)・[別の端末からの閲覧](docs/guide/lan-view.md)・
+手順は [導入・更新・取り除き](docs/guide/install.md)・[ブラウザとメニューバー](docs/guide/display-app.md)・[別の端末からの閲覧](docs/guide/lan-view.md)・
 [設定の抜けの検査](docs/guide/doctor.md)・[保守の前の休止](docs/guide/maintenance.md) にあります。ランナーをどのリポジトリに使わせるか (runner group) は [ランナーを使い始める](docs/guide/using-runners.md)。
 
 ## ジョブを流す人
@@ -74,15 +75,14 @@ pochi 本体の修正は、次の順に進みます。
 
 [旧版の表示専用ユーザーから移行する](docs/guide/display-app.md#旧版の表示専用ユーザーから移行する)手順も確認してください。
 
-
 ## 構成
 
 - `cmd/pochi/`・`internal/` — 監視側 (CLI とエージェント) の Go のソースとテスト
-- `app/` — 表示アプリの殻 (Swift)
+- `app/` — メニューバーの足あととランナー一覧 (Swift)
 - `website/` — 公式サイト (デモとインストール手順を載せ、詳しいガイドは GitHub の公開タグへ案内する)
 - `renderer/` — 標準 renderer (描画)
 - `templates/config/` — 設定リポジトリの雛形 (pochi-config-template の中身の正本)
-- `docs/guide/` — 使い方 (導入・更新・取り除き・ランナーを使い始める・表示アプリ・別の端末からの閲覧・設定の抜けの検査)
+- `docs/guide/` — 使い方 (導入・更新・取り除き・ランナーを使い始める・ブラウザとメニューバー・別の端末からの閲覧・設定の抜けの検査)
 - `docs/design/` — 設計の叩き台 (全体像は [overview.md](docs/design/overview.md))
 - `docs/decisions/` — 設計判断の記録 (ADR)
 - `scripts/` — CI とローカルで共用するスクリプト

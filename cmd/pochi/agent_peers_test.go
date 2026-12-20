@@ -308,9 +308,9 @@ func waitStreamedPeer(t *testing.T, p *peerAgent, url string, header http.Header
 	}
 }
 
-// 表示アプリが読む、この Mac の中の待ち受けにも仲間が並ぶ。仲間の snapshot は要約し、ジョブの中身を出さない (docs/decisions/0065)。
+// ブラウザが読む、この Mac の中の待ち受けにも仲間が並ぶ。仲間の snapshot は要約し、ジョブの中身を出さない (docs/decisions/0065)。
 // 別の端末向けの一覧 (トークンあり) には今までどおり載る。仲間の display/ も中継し、名簿 (仲間の URL) は配らない。
-func TestAgentShowsPeersToDisplayApp(t *testing.T) {
+func TestAgentShowsPeersToLocalBrowser(t *testing.T) {
 	token := lantoken.New()
 	a := startPeerAgent(t, "mac-mini-1", token)
 	b := startPeerAgent(t, "mac-mini-2", token, a)
@@ -326,7 +326,7 @@ func TestAgentShowsPeersToDisplayApp(t *testing.T) {
 		}
 		return st.state.Connected && json.Unmarshal(st.state.Snapshot, &snap) == nil && len(snap.Runners) == 1 && snap.Runners[0].Status == "busy"
 	}
-	local := waitStreamedPeer(t, a, a.agent.url+protocol.PeerEventsPath, http.Header{"Origin": {displayAppOrigin}}, "mac-mini-2", busy)
+	local := waitStreamedPeer(t, a, a.agent.url+protocol.PeerEventsPath, http.Header{"Origin": {a.agent.url}}, "mac-mini-2", busy)
 	for _, word := range []string{"mylab/paper", "alice", "feat/login", "latex", "org:"} {
 		if strings.Contains(local.raw, word) {
 			t.Errorf("この Mac の中の一覧に、仲間の %q が出ている: %s", word, local.raw)
@@ -353,14 +353,14 @@ func TestAgentShowsPeersToDisplayApp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Origin", displayAppOrigin)
+	req.Header.Set("Origin", b.agent.url)
 	resp, err := http.DefaultTransport.RoundTrip(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || string(body) != wiredDisplayJSON || resp.Header.Get("Access-Control-Allow-Origin") != displayAppOrigin {
+	if resp.StatusCode != http.StatusOK || string(body) != wiredDisplayJSON || resp.Header.Get("Access-Control-Allow-Origin") != b.agent.url {
 		t.Errorf("B が この Mac の中で中継した A の display.json = %d %q %v", resp.StatusCode, body, resp.Header)
 	}
 	resp, err = http.Get(b.agent.url + protocol.PeersPath)

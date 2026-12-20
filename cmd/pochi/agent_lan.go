@@ -66,7 +66,7 @@ type lanView struct {
 // openLAN は、別の端末から見せるための待ち受けを開く。トークンを読めなければ、待ち受けずに誤りを返す。
 // opts には、この Mac の中だけの待ち受けと同じ状態と display/ の出どころを渡す。
 // selfID があれば、仲間の名簿 (peersFile に残す) も作る。名簿を作れなくても、待ち受けは開く。
-// 名簿は、この Mac の中の待ち受け (表示アプリが読む) にも渡す (docs/decisions/0065)。
+// 名簿は、この Mac の中の待ち受け (ブラウザが読む) にも渡す (docs/decisions/0065)。
 func openLAN(deps agentDeps, address, tokenFile, peersFile, selfID string, opts server.Options, logger *log.Logger) (*lanView, error) {
 	if _, err := lantoken.Load(tokenFile); err != nil {
 		return nil, err

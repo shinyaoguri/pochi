@@ -22,7 +22,7 @@ test("1 台分の枠が最も大きくなる列数を選ぶ", () => {
 test("この Mac は自分の display/ を、仲間は中継を読む renderer を開く", () => {
   assert.equal(frameURL({ id: "mac-mini-1", self: true }), "index.html?source=parent&agent=%2F");
   assert.equal(frameURL({ id: "mac-mini-2", self: false }), "index.html?source=parent&agent=%2Fpeers%2Fmac-mini-2%2F");
-  // 表示アプリは、この Mac の中の待ち受けを読む
+  // ローカル表示は、この Mac の中の待ち受けを読む
   const local = "http://127.0.0.1:27624/";
   assert.equal(frameURL({ id: "mac-mini-2", self: false }, local),
     `index.html?source=parent&agent=${encodeURIComponent("http://127.0.0.1:27624/peers/mac-mini-2/")}`);
@@ -109,7 +109,7 @@ test("並べるマシンごとに枠を作り、残るものは作り直さず�
 test("focus: この Mac の枠を最初から作り、仲間だけを帯に並べる", () => {
   const root = new FakeElement("main");
   const local = "http://127.0.0.1:27624/";
-  const p = createPeersPage({ root, document: fakeDoc, origin: "pochi://app", agent: local, focus: true });
+  const p = createPeersPage({ root, document: fakeDoc, origin: "http://127.0.0.1:27624", agent: local, focus: true });
   assert.equal(root.dataset.focus, "self");
   // 仲間の SSE を読む前から、この Mac は自分でエージェントを読む renderer で出ている
   assert.equal(p.self.frame.src, `index.html?agent=${encodeURIComponent(local)}`);
@@ -131,7 +131,7 @@ test("focus: この Mac の枠を最初から作り、仲間だけを帯に並�
 
   // この Mac の状態は、自分で読んでいる枠には渡さない
   p.self.frame.contentWindow = frameWindow();
-  p.onMessage({ origin: "pochi://app", source: p.self.frame.contentWindow, data: { type: READY } });
+  p.onMessage({ origin: "http://127.0.0.1:27624", source: p.self.frame.contentWindow, data: { type: READY } });
   p.setState({ id: "mac-mini-2", self: true, connected: true, snapshot: { machine: { id: "mac-mini-2" } } });
   assert.deepEqual(p.self.frame.contentWindow.posted, []);
 
