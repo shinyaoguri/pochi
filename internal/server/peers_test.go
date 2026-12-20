@@ -461,7 +461,7 @@ const fullPeerSnapshot = `{"type":"snapshot","v":1,"machine":{"id":"mac-mini-3",
 	`"job":"latex","actor":"alice","event":"push","ref":"main","startedAt":"2026-12-02T12:00:00Z",` +
 	`"url":"https://github.com/mylab/secret-paper/actions/runs/1/job/2"}},` +
 	`{"name":"mac-mini-3-b","scope":"org:mylab","status":"idle","job":null}],` +
-	`"recent":[{"repo":"mylab/secret-thesis","workflow":"test","actor":"bob","event":"pull_request","ref":"feature/x",` +
+	`"queue":["secret-queue"],"recent":[{"repo":"mylab/secret-thesis","workflow":"test","actor":"bob","event":"pull_request","ref":"feature/x",` +
 	`"conclusion":"failure","finishedAt":"2026-12-02T11:59:00Z","concludedAt":"2026-12-02T11:59:05Z"}],` +
 	`"host":{"cpu":0.5,"mem":0.25,"thermal":"nominal","swap":{"usedBytes":1024,"inBytesPerSec":0,"outBytesPerSec":0}},` +
 	`"sync":{"status":"ok","revision":"abc123","checkedAt":"2026-12-02T12:00:00Z"},` +

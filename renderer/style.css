@@ -346,3 +346,13 @@ html, body {
   .usage-row svg { width: 26vmin; }
   #debug { bottom: 32vmin; }
 }
+
+/* 研究室は単独表示・仲間がいる部屋で同じ縦横比を使う。 */
+canvas.lab {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: min(100vw, 177.777778vh);
+  height: auto;
+  aspect-ratio: 16 / 9;
+}

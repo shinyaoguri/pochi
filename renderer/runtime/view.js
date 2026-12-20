@@ -57,6 +57,13 @@ export function buildView(snapshot, { connected, now }) {
     machine: snapshot.machine ?? null,
     host: snapshot.host ?? null,
     jobs: busy.length,
+    // 依頼箱と付箋はカードの表示上限とは別。仕事名が分からない busy も1枚と数える。
+    queue: Array.isArray(snapshot.queue) ? snapshot.queue : null,
+    running: busy.map(r => ({ actor: str(r.job?.actor), started: Date.parse(r.job?.startedAt) || 0 }))
+      .sort((a, b) => a.started - b.started),
+    finished: recent.filter(j => j && doneVisible(j, now))
+      .map(j => ({ actor: str(j.actor), conclusion: j.conclusion, at: Date.parse(j.concludedAt ?? j.finishedAt) }))
+      .sort((a, b) => b.at - a.at),
     runners: runnersOf(runners, snapshot.runnerList),
     cards: all.slice(0, MAX_CARDS),
     more: Math.max(0, all.length - MAX_CARDS),

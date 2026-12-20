@@ -58,7 +58,7 @@ function plan(scale, font, width, height) {
     const y = rows > 1 ? top + (bottom - top) * row / (rows - 1) : top;
     // 机と持ち主の名札に頭がかかる行では、机の左だけを使う
     const w = y - ACTOR.y * guest >= home.y + label ? width : home.x - 30 * scale;
-    const n = Math.max(0, Math.floor(w / (CELL * guest)));
+    const n = guest > 0 ? Math.max(0, Math.floor(w / (CELL * guest))) : 0;
     const slack = n ? w / n - CELL * guest : 0;
     for (let i = 0; i < n; i++) {
       // 格子に見えないよう、余った幅の中でずらす

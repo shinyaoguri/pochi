@@ -92,6 +92,32 @@ function setup(options = {}) {
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
+test("研究室の表示中に独自素材の仲間が増えたら、部屋を測り直して机を戻す", async () => {
+  const { root, opts } = setup({
+    load: async m => ({ ...config(m.id), standardLab: m.self }),
+    labRenderer: { loadLab: async () => ({}), mountLab: () => ({ update() {}, destroy() {} }) },
+  });
+  const room = createWorkroom(opts);
+  const el = root.children[0];
+  Object.defineProperties(el, {
+    clientWidth: { get: () => el.style.display === "none" ? 0 : 1280 },
+    clientHeight: { get: () => el.style.display === "none" ? 0 : 720 },
+  });
+  room.setMachines([self]);
+  room.setState(state(self, 0));
+  await settle();
+  room.update(1000);
+  assert.equal(el.style.display, "none");
+  room.setMachines([self, peer]);
+  room.setState(state(peer, 0));
+  await settle();
+  room.update(2000);
+  assert.equal(el.style.display, "");
+  const desk = el.children.find(c => c.className === "desk");
+  assert.ok(desk.style.transform.endsWith(`scale(${roomLayout(2, 1280, 720).scale})`), desk.style.transform);
+  room.destroy();
+});
+
 test("仕事部屋の右上は自分の版だけを引き継ぎ、単独表示に戻ると枠に任せる", () => {
   const { opts } = setup();
   const page = createPeersDisplay(opts);

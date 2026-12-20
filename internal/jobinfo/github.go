@@ -76,13 +76,15 @@ type rateInfo struct {
 
 // apiJob は workflow jobs API の 1 件のうち、使う項目だけ。
 type apiJob struct {
-	RunID      int64  `json:"run_id"`
-	RunAttempt int    `json:"run_attempt"` // 応答に無いことがある
-	ID         int64  `json:"id"`
-	Name       string `json:"name"`
-	HTMLURL    string `json:"html_url"`
-	Status     string `json:"status"`
-	Conclusion string `json:"conclusion"` // 終わるまで null
+	Labels     []string `json:"labels"`
+	RunnerID   int64    `json:"runner_id"`
+	RunID      int64    `json:"run_id"`
+	RunAttempt int      `json:"run_attempt"` // 応答に無いことがある
+	ID         int64    `json:"id"`
+	Name       string   `json:"name"`
+	HTMLURL    string   `json:"html_url"`
+	Status     string   `json:"status"`
+	Conclusion string   `json:"conclusion"` // 終わるまで null
 	// StartedAt と CompletedAt は null のときゼロ値のまま残る。
 	StartedAt   time.Time `json:"started_at"`
 	CompletedAt time.Time `json:"completed_at"`
@@ -91,6 +93,9 @@ type apiJob struct {
 
 // apiRunner は self-hosted runners API の 1 件のうち、使う項目だけ。
 type apiRunner struct {
+	Labels []struct {
+		Name string `json:"name"`
+	} `json:"labels"`
 	ID     int64  `json:"id"`
 	Name   string `json:"name"`
 	Status string `json:"status"` // "online" / "offline"
@@ -146,6 +151,9 @@ func (c *client) listJobs(ctx context.Context, key attemptKey, etag string) (lis
 		TotalCount int      `json:"total_count"`
 		Jobs       []apiJob `json:"jobs"`
 	}) (int, []apiJob) {
+		if page.Jobs == nil {
+			return -1, nil
+		}
 		return page.TotalCount, page.Jobs
 	})
 }
@@ -165,13 +173,17 @@ func (c *client) listRunners(ctx context.Context, org, etag string) (listResult[
 func list[P, T any](ctx context.Context, c *client, path, what, etag string, unpack func(P) (int, []T)) (listResult[T], error) {
 	var out listResult[T]
 	var expected int
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
 	for page := 1; page <= maxPages; page++ {
 		// 2 ページ目以降は無条件に取る。1 ページ目が変わっていれば、続きも取り直す
 		pageETag := ""
 		if page == 1 {
 			pageETag = etag
 		}
-		resp, err := c.get(ctx, path+"?per_page="+strconv.Itoa(perPage)+"&page="+strconv.Itoa(page), pageETag)
+		resp, err := c.get(ctx, path+sep+"per_page="+strconv.Itoa(perPage)+"&page="+strconv.Itoa(page), pageETag)
 		if err != nil {
 			return listResult[T]{}, fmt.Errorf("%sの一覧を取得できない: %w", what, err)
 		}
