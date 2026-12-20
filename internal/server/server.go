@@ -13,7 +13,7 @@
 //   - Origin ヘッダー: 許可したオリジンにだけ CORS のヘッダーを返し、それ以外のオリジンからのリクエストは断る
 //
 // この Mac の外から届くアドレスで待ち受けるときは、Options.LAN を渡した別の Server にする (lan.go。docs/decisions/0033)。
-// そちらは、トークンを Cookie に替えた相手にだけ読ませ、renderer の静的ファイルも配る。
+// そちらは、トークンを Cookie に替えた相手にだけ読ませる。
 //
 // snapshot をどう組み立てるかは知らない (Source から受け取るだけ)。
 package server
@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
@@ -102,6 +103,8 @@ type Options struct {
 	// Peers は仲間の名簿 (docs/decisions/0064)。nil なら、仲間の口 (/v1/peers/events・/peers/...) はこの Mac だけを見せる。
 	// この Mac の中の待ち受けでは、仲間の snapshot を要約して出す (docs/decisions/0065)。名簿 (/v1/peers) と名乗りは、別の端末向けの待ち受けだけ。
 	Peers Peers
+	// LocalRenderer はこの Mac だけの /local/ で配る静的ファイル。nil なら配らない。
+	LocalRenderer fs.FS
 	// LAN を渡すと、別の端末から見せるための待ち受けになる。AllowedOrigins・AllowedHosts は使わない。
 	LAN *LANOptions
 
@@ -117,18 +120,19 @@ type Options struct {
 
 // Server は状態プロトコルを配る HTTP サーバー。
 type Server struct {
-	source       Source
-	origins      map[string]bool
-	extraHosts   []string
-	displayDir   func() string
-	activity     func(string) string
-	stats        func(from, to time.Time) (any, error)
-	keepAlive    time.Duration
-	writeTimeout time.Duration
-	newTicker    func(time.Duration) (<-chan time.Time, func())
-	logf         func(string, ...any)
-	peers        Peers // nil なら仲間を持たない
-	lan          *lan  // nil なら、この Mac の中だけに配る
+	source        Source
+	origins       map[string]bool
+	extraHosts    []string
+	displayDir    func() string
+	activity      func(string) string
+	stats         func(from, to time.Time) (any, error)
+	keepAlive     time.Duration
+	writeTimeout  time.Duration
+	newTicker     func(time.Duration) (<-chan time.Time, func())
+	logf          func(string, ...any)
+	peers         Peers // nil なら仲間を持たない
+	localRenderer map[string]staticFile
+	lan           *lan // nil なら、この Mac の中だけに配る
 
 	// events は SSE の接続の枠 (仲間を名乗る接続は、別の端末向けの待ち受けでは lan.peerEvents で数える)。
 	events eventPool
@@ -188,6 +192,12 @@ func New(opts Options) (*Server, error) {
 		if s.lan, err = newLAN(*opts.LAN, s.logf); err != nil {
 			return nil, err
 		}
+	} else if opts.LocalRenderer != nil {
+		files, err := loadStatic(opts.LocalRenderer)
+		if err != nil {
+			return nil, fmt.Errorf("server: ローカル表示を読めない: %w", err)
+		}
+		s.localRenderer = files
 	}
 	return s, nil
 }
@@ -259,7 +269,7 @@ func (s *Server) Handler(addr net.Addr) http.Handler {
 		// 応答がオリジンごとに変わることを、途中のキャッシュに伝える
 		h.Add("Vary", "Origin")
 		if origin := r.Header.Get("Origin"); origin != "" {
-			if !s.origins[origin] {
+			if !s.origins[origin] && (s.localRenderer == nil || origin != "http://"+strings.ToLower(r.Host)) {
 				http.Error(w, "forbidden origin", http.StatusForbidden)
 				return
 			}
@@ -273,6 +283,25 @@ func (s *Server) Handler(addr net.Addr) http.Handler {
 			h.Set("Allow", "GET, HEAD, OPTIONS")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
+		}
+		if s.localRenderer != nil {
+			if r.URL.Path == "/" {
+				h.Set("Cache-Control", "no-store")
+				http.Redirect(w, r, "/local/"+peersPage, http.StatusSeeOther)
+				return
+			}
+			if name, ok := strings.CutPrefix(r.URL.Path, "/local/"); ok {
+				file, found := s.localRenderer[name]
+				if !found {
+					http.NotFound(w, r)
+					return
+				}
+				h.Set("Content-Security-Policy", rendererCSP)
+				h.Set("Referrer-Policy", "no-referrer")
+				h.Set("Cross-Origin-Resource-Policy", "same-origin")
+				s.serveStatic(w, r, file)
+				return
+			}
 		}
 		if r.URL.Path == ActivityPath {
 			s.serveActivity(w, r)

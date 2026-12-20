@@ -1,5 +1,6 @@
 // 標準 renderer の入口。状態の入口 (エージェント / モック)・display/ の読み込み・ホストをつなぐ (docs/design/renderer.md)。
 
+import { browserSource } from "./runtime/browser.js";
 import { loadLab, mountLab } from "./runtime/lab/index.js";
 import { Host } from "./runtime/host.js";
 import { buildView, versionLabel } from "./runtime/view.js";
@@ -18,7 +19,7 @@ const mock = params.get("mock");
 const fromParent = !mock && params.get("source") === "parent";
 // 親から状態を受け取る枠では、親が画面全体に 1 つだけ版を出す。
 const version = fromParent ? null : document.getElementById("version");
-const agent = new URL(params.get("agent") ?? "http://127.0.0.1:27624/", location.href);
+const { agent, login, stats } = browserSource(new URL(location.href));
 const builtinBase = new URL("builtin/", import.meta.url).href;
 // モックのときはエージェントの display/ を読まず、同梱の素材だけで描く。
 // ?display=<名前> を添えると、dev/displays/<名前>/ を display/ として読む (プラグインと display/ の試し書き用)
@@ -100,13 +101,8 @@ if (mock) {
   // 一覧のページの中。SSE は親が 1 本だけ読む。display/ は ?agent= の下 (仲間なら中継) から読む。集計は読まない
   connectParent({ onSnapshot, onConnected });
 } else {
-  // エージェントが配ったページ (別の端末から見ているとき) なら、トークンが無効になったら入れ直す画面へ移る。
-  // 表示アプリと開発サーバーはオリジンが違うので、ここは通らない (docs/decisions/0033)
-  const onDenied = agent.origin === location.origin ? () => location.replace(new URL("login", agent)) : null;
-  // LAN の閲覧には集計を配らない。ローカルの表示アプリからだけ読む。
-  if (!onDenied && ["127.0.0.1", "localhost", "[::1]"].includes(agent.hostname)) {
-    readStats = createStatsReader(agent);
-  }
+  const onDenied = login ? () => location.replace(new URL("login", agent)) : null;
+  if (stats) readStats = createStatsReader(agent);
   connectSSE(agent, { onSnapshot, onConnected, onDenied });
 }
 if (loader.wanted === undefined) await loader.want(null);

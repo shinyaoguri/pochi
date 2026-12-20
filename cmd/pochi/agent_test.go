@@ -497,3 +497,43 @@ func TestInboxGroup(t *testing.T) {
 		t.Errorf("無いグループ: %d, want -1", got)
 	}
 }
+
+func TestAgentLocalBrowser(t *testing.T) {
+	a := startAgent(t)
+	for _, tt := range []struct {
+		path, origin, content string
+		status                int
+	}{
+		{"/", "", "peers.js", 200},
+		{"/local/index.html", a.url, "main.js", 200},
+		{"/local/runtime/source-sse.js", a.url, "connectSSE", 200},
+		{"/v1/state", a.url, "machine", 200},
+		{"/local/peers.html", "https://example.org", "", 403},
+		{"/local/main.js", a.url + "0", "", 403},
+		{"/local/dev/scenarios/demo.json", "", "", 404},
+		{"/local/../go.mod", "", "", 404},
+		{"/login", "", "", 404},
+	} {
+		t.Run(tt.path, func(t *testing.T) {
+			req, err := http.NewRequest("GET", a.url+tt.path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.origin != "" {
+				req.Header.Set("Origin", tt.origin)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil || resp.StatusCode != tt.status || !strings.Contains(string(body), tt.content) {
+				t.Fatalf("status=%d, want %d and %q, err=%v", resp.StatusCode, tt.status, tt.content, err)
+			}
+			if tt.path == "/" && (resp.Request.URL.Path != "/local/peers.html" || !strings.Contains(resp.Header.Get("Content-Security-Policy"), "frame-ancestors 'self'")) {
+				t.Errorf("入口または CSP が不正: %v, %v", resp.Request.URL, resp.Header)
+			}
+		})
+	}
+}

@@ -1,6 +1,6 @@
 // Package pochi は、標準 renderer (renderer/) の静的ファイルをバイナリに埋め込む。
 //
-// 別の端末から見せるとき (docs/decisions/0033) に、エージェントが中身を解釈せずに配る。
+// この Mac の中と別の端末向けに (docs/decisions/0382)、エージェントが中身を解釈せずに配る。
 // go:embed は自分より上のディレクトリを読めず、renderer/ に .go ファイルは置かない (docs/decisions/0014) ので、
 // このファイルだけをリポジトリの根に置く。
 package pochi

@@ -21,7 +21,9 @@ export function connectSSE(agentBase, { onSnapshot, onConnected, onDenied = null
     });
     es.addEventListener("error", () => {
       onConnected(false);
-      if (onDenied && es.readyState === EventSource.CLOSED) givenUp();
+      if (es.readyState !== EventSource.CLOSED || stopped) return;
+      if (onDenied) givenUp();
+      else timer = setTimeout(connect, retryMs);
     });
   }
 
