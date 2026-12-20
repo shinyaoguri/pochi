@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/shinyaoguri/pochi"
 	"github.com/shinyaoguri/pochi/internal/config"
 	"github.com/shinyaoguri/pochi/internal/doctor"
 	"github.com/shinyaoguri/pochi/internal/ghauth"
@@ -265,6 +266,7 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 	stats := openStats(deps, stateOptions.BootTime, logger)
 	options := server.Options{Source: model, DisplayDir: displayDir, Logf: logger.Printf}
 	lanOptions := options
+	options.LocalRenderer = pochi.Renderer()
 	// ランナーを入れ直す前の pochi setup に、設定の同期と同じ判定を返す (#248)。別の端末には見せない
 	options.Activity = wiredActivity(&wire)
 	// ジョブと稼働の集計 (docs/decisions/0052)。これも別の端末には見せない

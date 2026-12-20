@@ -109,8 +109,12 @@ func TestAgentLAN(t *testing.T) {
 		t.Errorf("renderer のプラグイン = %d", resp.StatusCode)
 	}
 
-	// この Mac の中からは、今までどおりトークン無しで読める。renderer もログインの入口も配らない
-	for path, want := range map[string]int{"/v1/state": http.StatusOK, "/": http.StatusNotFound, "/main.js": http.StatusNotFound, "/login": http.StatusNotFound} {
+	if resp, _ := c.do(http.MethodGet, "/local/main.js", ""); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("LAN でローカル専用のパスが見える: %d", resp.StatusCode)
+	}
+
+	// この Mac の中からは、今までどおりトークン無しで読める。renderer は /local/ に限り、ログインの入口は配らない
+	for path, want := range map[string]int{"/v1/state": http.StatusOK, "/": http.StatusOK, "/local/main.js": http.StatusOK, "/main.js": http.StatusNotFound, "/login": http.StatusNotFound} {
 		resp, err := http.Get(a.url + path)
 		if err != nil {
 			t.Fatal(err)

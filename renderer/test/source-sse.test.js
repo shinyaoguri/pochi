@@ -65,12 +65,13 @@ test("snapshot を受け取り、切れている間は未接続にする", () =>
   assert.equal(es.readyState, FakeEventSource.CLOSED);
 });
 
-test("onDenied が無ければ、断られても問い合わせもつなぎ直しもしない (表示アプリと localhost)", async () => {
+test("ローカルはログイン確認をせず、接続が閉じられてもつなぎ直す", async () => {
   status = 401;
-  const { got, es } = open({ retryMs: 0 });
+  const { got, es, stop } = open({ retryMs: 0 });
   es.fail(FakeEventSource.CLOSED);
   await settle();
-  assert.deepEqual([got, asked, FakeEventSource.opened.length], [[false], [], 1]);
+  assert.deepEqual([got, asked, FakeEventSource.opened.length], [[false], [], 2]);
+  stop();
 });
 
 test("トークンが無効になったら onDenied を呼ぶ", async () => {

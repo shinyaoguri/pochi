@@ -20,7 +20,8 @@ v1 として確定しています。実装は `internal/protocol` (型)・`inter
 | `GET /v1/peers/events` | この Mac と、閲覧のトークンを共有する仲間の Mac の状態を 1 本で送る SSE (表示アプリが仲間を並べるのに読む)。形は[別の端末からの閲覧](#別の端末からの閲覧)の表と同じで、**仲間の `snapshot` は[要約](#この-mac-の中に出す仲間の要約)したもの**。仲間がいなければこの Mac だけ ([ADR-0065](../decisions/0065-display-app-peers.md)) |
 | `GET /peers/<マシン ID>/v1/display/<パス>` | 仲間の `display/` の中継。別の端末向けの待ち受けのものと同じ |
 
-renderer は表示側が同梱するので、エージェントは配りません ([ADR-0012](../decisions/0012-split-monitor-and-display.md)。別の端末に見せるときだけは配ります)。
+この Mac で `http://127.0.0.1:27624/` を開くと `/local/peers.html` に移ります。
+`/local/` の下で配るのは Go に埋め込んだ renderer だけです。LAN 公開は不要です（#382）。
 読み取り専用で、受け付けるメソッドは `GET`・`HEAD` (と CORS の preflight の `OPTIONS`) だけです。
 
 - 差分は送らない。1 台分なら十分に小さく、取りこぼしても次の `snapshot` で必ず正しい状態に戻る
@@ -70,10 +71,10 @@ renderer は表示側が同梱するので、エージェントは配りませ�
 - **`Host` ヘッダー**: 自分のアドレス宛て (`127.0.0.1:<port>`・`localhost:<port>`・`[::1]:<port>`) でないリクエストは 403 にする。
   別の名前をこのサーバーへ向けさせる攻撃 (DNS rebinding) は、向けさせられたページから見ると同じオリジンになり、CORS では防げないため。
   ほかの名前で読ませたいときは `pochi agent --allow-host <名前>` で足す
-- **`Origin` ヘッダー (CORS)**: 表示側は別のオリジンから読むので、許可したオリジンにだけ `Access-Control-Allow-Origin: <そのオリジン>` を返す。`*` は返さない。
+- **`Origin` ヘッダー (CORS)**: 許可したオリジンにだけ `Access-Control-Allow-Origin: <そのオリジン>` を返す。`*` は返さない。
   許可していないオリジンを名乗るリクエストは 403 にする
 
-**既定で許可するのは、表示アプリの `pochi://app` だけです** ([ADR-0029](../decisions/0029-display-app-shell.md))。アプリの中だけのスキームなので、Web サイトのページからは名乗れません。
+同一オリジンからの読み取りを許可します。移行中は旧表示アプリの `pochi://app` にも対応します ([ADR-0029](../decisions/0029-display-app-shell.md))。アプリの中だけのスキームなので、Web サイトのページからは名乗れません。
 ほかに読ませるオリジンは `pochi agent --allow-origin <オリジン>` で足します (繰り返し指定できる。例: 開発サーバーの `http://localhost:5173`)。
 
 - `Origin` を送らないクライアント (`curl`、ブラウザのアドレスバーに直接打ったとき) は、オリジンの許可が無くても読める。
