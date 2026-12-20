@@ -52,48 +52,55 @@ export function monitor(g, points) {
   }
 }
 
-// 天板の閉じたPCを覆う。底板→ヒンジ→液晶→前足の順に重ねる。
+// 液晶と底板を同じヒンジの両端から描く。座標はヒンジ左端からの相対位置。
 export function laptop(g, blink) {
+  const hingeX = 224, hingeY = 98, width = 28;
+  const rim = "#20213a", metal = "#bcc5de";
   function rect(x, y, w, h, color) {
     g.fillStyle = color;
-    g.fillRect(x, y, w, h);
+    g.fillRect(hingeX + x, hingeY + y, w, h);
   }
-  const rim = "#27223b",
-    metal = "#b5bdd6";
-  rect(214, 107, 33, 2, "#865440");
-  for (let i = 0; i < 10; i++) {
-    const x = 220 - Math.floor(i * 0.75);
-    rect(x, 98 + i, 247 - x, 1, rim);
-    rect(x + 1, 98 + i, 245 - x, 1, metal);
+
+  // 上の角を1ドット丸めた液晶とベゼル。
+  rect(2, -17, width - 2, 1, rim);
+  rect(1, -16, width, 14, rim);
+  rect(0, -2, width, 2, rim);
+  rect(2, -15, width - 2, 13, "#34445e");
+  rect(14, -16, 1, 1, metal);
+  rect(2, -15, width - 2, 1, "#577893");
+  rect(4, -13, 7, 1, "#99ead7");
+  rect(5, -11, 14, 1, "#d6c3fb");
+  rect(5, -9, 10, 1, "#ffcb86");
+  rect(4, -7, 6, 1, "#99ead7");
+  if (blink) rect(11, -7, 1, 1, "#fff8ed");
+
+  // 底板の左右とキーを同じ角度で手前に向ける。
+  // 背景にある閉じたPCの右下と影を、机の色で隠す。
+  rect(18, 6, 5, 6, "#ffd082");
+  const edge = y => 1 - y;
+  rect(edge(9), 11, width, 1, "#eca457");
+  for (let y = 1; y <= 9; y++) {
+    const x = edge(y);
+    rect(x, y, width, 1, rim);
+    rect(x + 1, y, width - 2, 1, y === 9 ? "#eef1fc" : metal);
   }
-  rect(214, 107, 33, 1, rim);
-  rect(215, 106, 31, 1, "#f0f0fc");
-  rect(231, 106, 5, 1, "#888ba8");
   for (let row = 0; row < 3; row++) {
-    for (let col = 0; col < 9; col++) {
-      rect(220 - row + col * 3, 99 + row * 2, 2.5, 1.5, "#484965");
+    const y = 2 + row * 2;
+    for (let col = 0; col < 8; col++) {
+      rect(edge(y) + 1.5 + col * 3, y, col === 7 ? 4 : 2.25, 1.5, "#484965");
     }
   }
-  rect(228, 104.5, 7, 1, "#777e9e");
-  rect(220, 97, 28, 2, rim);
-  rect(226, 98, 18, 0.5, "#7d80a1");
-  // 開いた蓋。左右の縁を一段ずつずらして奥へ倒す。
-  for (let i = 0; i < 16; i++) {
-    const x = 229 - Math.floor(i / 5);
-    rect(x, 82 + i, 22, 1, rim);
-    if (i > 1 && i < 15) rect(x + 1, 82 + i, 20, 1, "#34445e");
+  rect(edge(8) + 10, 8, 7, 1, "#818aaa");
+  rect(edge(9), 10, width, 1, rim);
+  rect(edge(9) + 11, 10, 5, 0.5, "#777e9e");
+
+  // 貫通する軸と両端の金具。
+  rect(0, 0, width, 1, rim);
+  rect(2, 0, width - 4, 0.5, "#535b7a");
+  for (const x of [2, width - 6]) {
+    rect(x, -1, 4, 2, "#747fa0");
+    rect(x, -1, 4, 1, metal);
   }
-  rect(239, 83, 1, 0.5, metal);
-  rect(229, 85, 20, 1, "#577893");
-  for (const [x, y, w, c] of [
-    [228, 87, 6, "#99ead7"],
-    [230, 89, 10, "#d6c3fb"],
-    [230, 91, 7, "#ffcb86"],
-    [228, 93, 5, "#99ead7"],
-  ]) {
-    rect(x + 2, y, w, 1, c);
-  }
-  if (blink) rect(236, 93, 1, 1, "#fff8ed");
 }
 
 export function pup(g, image, pose, size) {

@@ -59,8 +59,24 @@ test("切り替え中に高さだけ0でも居場所を無限に作らない", (
 });
 
 import { notesFor, visits } from "../runtime/lab/index.js";
-import { history } from "../runtime/lab/art.js";
+import { history, laptop } from "../runtime/lab/art.js";
 import { clips } from "../runtime/lab/clips.js";
+test("液晶の下辺、ヒンジ、キーボードの奥端は左右の端が一致する", () => {
+  for (const blink of [false, true]) {
+    const rows = new Map();
+    laptop({
+      fillRect(x, y, w, h) {
+        for (const line of [96, 97, 98, 99]) {
+          if (line < y || line >= y + h) continue;
+          const [left, right] = rows.get(line) ?? [Infinity, -Infinity];
+          rows.set(line, [Math.min(left, x), Math.max(right, x + w)]);
+        }
+      },
+    }, blink);
+    assert.equal(rows.size, 4);
+    for (const edge of rows.values()) assert.deepEqual(edge, rows.get(97));
+  }
+});
 test("片方の付箋を残し、残りの人だけ入れ替える", () => {
   assert.deepEqual(notesFor(["sora", "mugi"], ["mugi"], 0), [null, "mugi"]);
   assert.deepEqual(notesFor([null, "mugi"], ["mugi", "hina"], 0), ["hina", "mugi"]);
