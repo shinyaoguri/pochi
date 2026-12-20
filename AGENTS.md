@@ -245,7 +245,7 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `renderer/` — 標準 renderer ([renderer.md](docs/design/renderer.md)・[0027](docs/decisions/0027-renderer-host-and-layer-plugins.md))。
   `runtime/` がホスト (依存ゼロ)、`plugins/` がレイヤープラグインと登録表 (`registry.js`)、`builtin/` が同梱の標準素材 (仮素材)、
   `peers.html` (と `peers.js`・`peers.css`・`runtime/peers-page.js`) が別の端末向けと表示アプリの一覧のページ (仲間を `index.html?source=parent` の iframe で並べる。[0064](docs/decisions/0064-lan-peers.md)。表示アプリは `?focus=self&agent=` で自分を大きく出す。[0065](docs/decisions/0065-display-app-peers.md)。公式サイトのデモには写さない)、
-  2〜16 台の仕事部屋 (`runtime/workroom.js`) で仕事の無い子が何をするかは `runtime/activities.js` が選び、床の上の位置・向き・印は `runtime/roaming.js` が決める (どちらも DOM と時計を持たない。[0071](docs/decisions/0071-room-activities.md))。
+  2〜16 台なら読み先の Mac の部屋 (`runtime/workroom.js`。机は 1 つで、仕事の無い仲間が遊びに来る) を描く。仕事の無い子が何をするかは `runtime/activities.js` が選び、間取りと床の上の位置・向き・印は `runtime/roaming.js` が決める (どちらも DOM と時計を持たない。[0071](docs/decisions/0071-room-activities.md))。
   `dev/scenarios/` がモックの筋書き。`?mock=demo` で、エージェント無しで動かせる。テストは `renderer/test/` (`node --test`)。
   `idle`・`working`・`busy`・`success`・`failure` の筋書きは公式サイトのデモが名前で指す (`renderer/test/scenarios.test.js`)
   `plugins/lottie/` は Lottie を描くプラグインで、lottie-web の light 版を `vendor/` に同梱する ([0049](docs/decisions/0049-lottie-plugin.md))。同梱物は手で直さず、`vendor/VENDOR.md` の手順で取り直す。

@@ -1,5 +1,6 @@
-// 仲間全員が働く 1 つの舞台。名簿・状態・描画の時計を共有し、素材とプラグインの失敗は席ごとに扱う。
-import { chooseColumns, under, BAND_FPS } from "./peers-page.js";
+// この Mac の部屋。机は持ち主の 1 つだけで、仕事の無い仲間が遊びに来る (ADR-0069 の追記)。
+// 名簿・状態・描画の時計を共有し、素材とプラグインの失敗は 1 匹ごとに扱う。
+import { under, BAND_FPS } from "./peers-page.js";
 import { loadConfig, httpFetchJSON } from "./display.js";
 import { createDisplayLoader } from "./display-loader.js";
 import { Host } from "./host.js";
@@ -7,7 +8,7 @@ import { createPacer } from "./pacer.js";
 import { buildView } from "./view.js";
 import { STATES } from "./vocab.js";
 import { activities } from "./activities.js";
-import { advance, roaming, roundAt } from "./roaming.js";
+import { ACTOR, advance, roaming, roomLayout, roundAt } from "./roaming.js";
 import { registry as plugins } from "../plugins/registry.js";
 
 // LAN では job を含む snapshot が届く。共通の舞台と ctx.peers には使う項目だけを写す。
@@ -24,28 +25,63 @@ export function seatView({ id, snapshot, connected }) {
   });
 }
 
-// キャラクターの舞台の大きさと足元 (絵のドット)
-const ACTOR = { width: 72, height: 68, x: 36, y: 63 };
+const ARRIVING_MS = 3000; // 開いた直後に届いた仲間は、戸口からではなく最初から部屋にいたことにする
 const MARKS = { nap: "Zz", chat: "…", run: "♪", chase: "!" };
 
-// 席ごとの枠と、その中での文字・机の拡大率・席に着いたキャラクターの足元 (床の座標)。
-// lift は、横幅で大きさが決まる場合も机と札を席の中央にまとめるために、席を持ち上げる分。
-export function seatLayout(count, width, height) {
-  const cols = chooseColumns(count, width, height, 1.35);
-  const rows = Math.max(1, Math.ceil(count / cols));
-  const w = Math.floor(width / cols);
-  const h = Math.floor(height / rows);
-  const font = Math.max(9, Math.min(w / 11, h / 9, 30));
-  const scale = Math.max(0, Math.min(w / 128, (h - 2.2 * font) / 76));
-  const lift = Math.max(0, Math.floor((h - 2.2 * font - 76 * scale) / 2));
-  return Array.from({ length: count }, (_, i) => {
-    const row = Math.floor(i / cols);
-    const n = Math.min(cols, count - row * cols);
-    const x = Math.floor((width - w * n) / 2) + i % cols * w, y = row * h;
-    // 幅 120・高さ 68 の机を、札 (2em) の上の中央に置く
-    const foot = { x: x + w / 2 + (ACTOR.x - 60) * scale, y: Math.max(0, y + h - lift - 2 * font - 5 * scale) };
-    return { x, y, w, h, font, scale, lift, foot };
-  });
+// 壁に置くものと、持ち主の吹き出しの枠 (px)。吹き出しは持ち主の頭の上から上へ伸びる。
+// 時計・板・吹き出しは互いに重ならず、板と吹き出しは机のモニターにもかからない。
+// talks は吹き出しを使うか (使わない LAN の一覧では、狭い部屋の窓をその分だけ広く取る)。
+// 横長なら左から窓・時計・吹き出しと戸口・留守の板。狭ければ時計を左上、板を右上にし、窓は空きがあれば時計の下に置く。
+export function wallLayout(room, talks = true) {
+  const { width, wall, home, scale, guest, font } = room;
+  const pad = wall * 0.06, unit = wall / 95;
+  const door = { x: home.x - 20 * guest, y: wall - 70 * guest, w: 40 * guest, h: 70 * guest };
+  const top = Math.max(0, home.y - 60 * scale); // 持ち主の頭の上
+  const screen = Math.max(0, home.y - 74 * scale); // モニターの上
+
+  const side = door.x + door.w + pad;
+  const say = { w: Math.min(21 * font, side - 2 * pad) };
+  Object.assign(say, { x: side - pad - say.w, y: pad, h: Math.max(0, top - pad) });
+  let window = { x: 1.5 * pad, y: wall * 0.2, w: 64 * unit, h: 44 * unit };
+  let shelf = null;
+  const size = Math.min(wall * 0.2, (say.x - window.x - window.w - 2 * pad) / 3.1);
+  if (size >= wall * 0.13) {
+    const clock = { w: 3.1 * size, h: 1.6 * size, y: wall * 0.18, font: size };
+    if (say.x - window.x - window.w - clock.w >= 46 * unit + 3 * pad) {
+      shelf = { x: pad, y: wall - 70 * unit, w: 44 * unit, h: 70 * unit };
+      window.x = shelf.x + shelf.w + 1.5 * pad;
+    }
+    clock.x = (window.x + window.w + say.x - clock.w) / 2;
+    return { window, clock, door, shelf, say, board: { x: side, y: pad, w: Math.max(0, width - pad - side), h: Math.max(0, screen - 2 * pad) } };
+  }
+  // 狭い部屋。時計と板を上に並べ、吹き出しは時計とぶつかればその下を使う
+  const clockFont = Math.min(wall * 0.2, width * 0.42 / 3.1);
+  const clock = { x: pad, y: pad, w: 3.1 * clockFont, h: 1.6 * clockFont, font: clockFont };
+  const under = clock.y + clock.h + pad / 2;
+  const small = Math.min(((talks ? Math.min(say.x, door.x) : door.x) - 2 * pad) / 64, (wall * 0.9 - under) / 44);
+  window = small >= 1.5 ? { x: pad, y: under, w: 64 * small, h: 44 * small } : null;
+  if (say.x < clock.x + clock.w + pad) Object.assign(say, { y: under, h: Math.max(0, top - under) });
+  const left = Math.max(clock.x + clock.w, say.x + say.w) + pad;
+  return { window, clock, door, shelf, say, board: { x: left, y: pad, w: Math.max(0, width - pad - left), h: Math.max(0, screen - 2 * pad) } };
+}
+
+// 板の列数と文字の大きさ。n 匹の名前と件数が収まる中で、最も大きい文字にする。
+export function boardLayout(n, width, height) {
+  let best = { cols: 1, font: 0 };
+  for (let cols = 1; cols <= 4; cols++) {
+    const font = Math.min(height / (Math.ceil(n / cols) * 1.5 + 2.6), width / (cols * 10 + 1.6), 22);
+    if (font > best.font) best = { cols, font };
+  }
+  return best;
+}
+
+const DAYS = "日月火水木金土";
+export function clockText(now) {
+  const d = new Date(now);
+  return {
+    time: d.getHours() + ":" + String(d.getMinutes()).padStart(2, "0"),
+    date: `${d.getMonth() + 1} 月 ${d.getDate()} 日 (${DAYS[d.getDay()]})`,
+  };
 }
 
 const builtinBase = new URL("../builtin/", import.meta.url).href;
@@ -55,7 +91,7 @@ function loadMachine(agent, machine) {
   return loadConfig({ fetchJSON: httpFetchJSON, displayBase, builtinBase });
 }
 
-// v1 の部屋の家具や座標は持ち込まない。各席に常に 1 匹置くため、最初の無条件の
+// v1 の部屋の家具や座標は持ち込まない。1 台に 1 匹を描くため、最初の無条件の
 // キャラクター層を使う。なければ既定のキャラクターを sprite で描く。
 function actorConfig(config) {
   const layer = config.display.layers.find(l => ["sprite", "lottie"].includes(l.use) && !l.with.when)
@@ -70,8 +106,15 @@ function actorConfig(config) {
   };
 }
 
+// 留守の理由。部屋にいる子と、この部屋の持ち主は null
+function absence(view) {
+  if (!view.connected) return "切断中";
+  if (view.jobs > 0) return view.jobs + " 件";
+  return view.state === "offline" ? "GitHub 切断" : null;
+}
+
 export function createWorkroom({
-  root, document: doc, focus = false, agent = "/", readStats, registry = plugins,
+  root, document: doc, focus = false, agent = "/", registry = plugins,
   log = console, load = m => loadMachine(agent, m), clock = Date.now,
 }) {
   function add(parent, cls, tag = "div") {
@@ -84,16 +127,31 @@ export function createWorkroom({
   function write(el, key, value) {
     if (el.style[key] !== value) el.style[key] = value;
   }
+  function print(el, text) {
+    if (el.textContent !== text) el.textContent = text;
+  }
+  function place(el, box) {
+    write(el, "display", box ? "" : "none");
+    if (box) for (const [key, v] of [["left", box.x], ["top", box.y], ["width", box.w], ["height", box.h]]) write(el, key, v + "px");
+  }
 
-  const room = add(root, "workroom");
-  const wall = add(room, "wall");
-  const summary = add(wall, "summary");
-  const floor = add(room, "floor");
-  const panel = focus ? add(room, "details") : null;
+  const roomEl = add(root, "workroom");
+  const wall = add(roomEl, "wall");
+  const items = { window: add(wall, "window"), shelf: add(wall, "shelf"), door: add(wall, "door"), clock: add(wall, "clock") };
+  const time = add(items.clock, "time");
+  const date = add(items.clock, "date");
+  const board = add(wall, "board");
+  const deskEl = add(roomEl, "desk");
+  add(deskEl, "screen");
+  add(roomEl, "dusk");
+  const say = focus ? add(roomEl, "say") : null;
   const seats = new Map();
   let order = [];
   let views = [];
-  let boxes = [];
+  let owner;
+  let room = roomLayout(0, 0, 0);
+  let walls = wallLayout(room, focus);
+  let opened = null;
   let plan = { views: null, round: null, actions: new Map() };
   let builtin;
   const fallback = () => builtin ??= load(null);
@@ -101,27 +159,25 @@ export function createWorkroom({
   const makeHost = el => new Host({ root: el, doc, registry, log, peers: () => views });
 
   function createSeat(machine) {
-    const local = focus && machine.self;
-    const el = add(floor, "seat");
-    el.dataset.local = String(local);
-    const desk = add(el, "desk");
-    add(desk, "screen");
-    // 席を離れて歩くので、机の中には入れない。body は向きと姿勢、mark は頭の上の印
+    const own = machine.self === true;
+    const el = add(roomEl, "pal");
+    el.dataset.own = String(own);
+    // body は向きと姿勢、mark は頭の上の印。名札は絵の大きさに合わせて縮めない
     const actor = add(el, "actor");
     const body = add(actor, "body");
     const mark = add(actor, "mark");
     const tag = add(el, "tag");
     const name = add(tag, "who", "span");
     const count = add(tag, "jobs", "span");
-    const details = local ? makeHost(panel) : null;
+    const details = own && say ? makeHost(say) : null;
     let view = seatView(machine);
     let snapshot = null;
     let current = null;
     let stopped = false;
     let generation = 0;
-    let box = null;
-    let at = null;       // 床の上のどこにいるか (roaming.js の advance の結果)
-    let replace = false; // 前の床の座標は使えないので、次の描画で行き先に置き直す
+    let at = null;       // 部屋のどこにいるか (roaming.js の advance の結果)。留守なら null
+    let replace = false; // 前の部屋の座標は使えないので、次の描画で行き先に置き直す
+    write(el, "display", "none");
 
     // 読み終わるまで今の 1 匹を残す。離脱・設定変更の後から届いた素材は捨てる。
     async function mount(config, standard, rev) {
@@ -154,10 +210,11 @@ export function createWorkroom({
       }
     }
 
+    // 吹き出しと、設定の抜けの印だけを出す。負荷と集計は 1 台の表示と pochi stats で見る
     async function showDetails(config) {
-      const layers = config.display.layers.filter(l => ["cards", "usage", "stats", "doctor"].includes(l.use));
+      const layers = config.display.layers.filter(l => ["cards", "doctor"].includes(l.use));
       await details.apply({ ...config, display: { ...config.display, layers } });
-      details.resize(panel.clientWidth, panel.clientHeight);
+      details.resize(room.width, room.height);
     }
 
     const loader = createDisplayLoader({
@@ -167,7 +224,7 @@ export function createWorkroom({
         if (!stopped) await mount(config, false, rev);
       },
       onError(error, rev) {
-        log.warn("[pochi] この席は標準素材で描きます", error);
+        log.warn("[pochi] このキャラクターは標準素材で描きます", error);
         return useDefault(rev);
       },
     });
@@ -175,48 +232,45 @@ export function createWorkroom({
     function show(state) {
       const next = seatView(state);
       view = !next.connected && !state.snapshot ? Object.freeze({ ...next, name: view.name }) : next;
-      snapshot = local ? state.snapshot : null;
+      snapshot = details ? state.snapshot : null;
       el.dataset.connected = String(view.connected);
-      el.dataset.busy = String(view.jobs > 0);
-      name.textContent = (local ? "★ " : "") + view.name;
-      count.textContent = view.connected ? view.jobs + " 件" : "つながりません";
+      print(name, view.name);
+      print(count, own ? absence(view) ?? "" : "");
+      if (own) deskEl.dataset.busy = String(view.jobs > 0);
       if (view.connected) loader.want(state.snapshot.sync?.revision ?? null);
       else if (!current && loader.wanted === undefined) useDefault(undefined);
     }
 
     return {
       el, show, get view() { return view; },
-      resize(next, changed) {
-        details?.resize(panel.clientWidth, panel.clientHeight);
-        if (!changed && box === next) return;
-        box = next;
-        replace = at !== null;
-        const { x, y, w, h, font, scale, lift, foot } = box;
-        Object.assign(el.style, { left: x + "px", top: y - lift + "px", width: w + "px", height: h + "px" });
-        el.style.fontSize = font + "px";
-        desk.style.transform = "translateX(-50%) scale(" + scale + ")";
-        desk.style.zIndex = String(2 * Math.round(foot.y));
+      resize() {
+        details?.resize(room.width, room.height);
+        replace = true;
       },
       // 行き先へ 1 回分だけ動かす。手前にいる子と机ほど前に重ね、同じ奥行きなら子を机の前に出す
-      move(goal, dt, t) {
-        // 最初は席から歩き出す。切断した子の行き先は席なので、置き直すと席に戻る
-        const from = replace ? goal : at ?? box.foot;
+      move(goal, dt, t, early) {
+        if (goal.out && (!at || replace)) at = null; // 留守のまま。部屋の大きさが変わったら、帰る途中でも帰ったことにする
+        else {
+          const from = replace || !at && (own || early) ? goal : at ?? room.door;
+          at = advance({ face: 1, low: false, ...from }, goal, dt, t, room.desk);
+          if (goal.out && at.arrived) at = null;
+        }
         replace = false;
-        at = advance({ face: 1, low: false, ...from }, goal, dt, t);
-        const { scale } = box;
-        const x = Math.round(at.x - box.x - ACTOR.x * scale);
-        const y = Math.round(at.y - box.y + box.lift - ACTOR.y * scale);
+        write(el, "display", at ? "" : "none");
+        if (!at) return;
+        const scale = own ? room.scale : room.guest;
+        const x = Math.round(at.x), y = Math.round(at.y);
         const height = at.low ? (Math.floor(t / 1.5) % 2 ? 0.76 : 0.8) : 1;
-        write(actor, "transform", `translate(${x}px, ${y}px) scale(${scale})`);
-        write(actor, "zIndex", String(2 * Math.round(at.y) + 1));
+        write(actor, "transform", `translate(${Math.round(x - ACTOR.x * scale)}px, ${Math.round(y - ACTOR.y * scale)}px) scale(${scale})`);
+        write(actor, "zIndex", String(2 * y + 1));
         write(body, "transform", `translateY(${-at.hop}px) scale(${at.face}, ${height})`);
-        const text = MARKS[at.mark] ?? "";
-        if (mark.textContent !== text) mark.textContent = text;
+        write(tag, "transform", `translate(${x}px, ${Math.round(y + 3 * scale)}px) translateX(-50%)`);
+        print(mark, MARKS[at.mark] ?? "");
       },
       update(now, dt) {
-        if (current) {
-          // 席へ戻る間は「仕事を受け取った」様子にする。件数とモニターは待たせない
-          const state = view.state === "working" && !at?.arrived ? "picking_up" : view.state;
+        if (current && at) {
+          // 机へ戻る間・帰る間は「仕事を受け取った」様子にする。件数とモニターは待たせない
+          const state = view.state === "working" && !at.arrived ? "picking_up" : view.state;
           current.host.update({ ...view, state, now }, dt);
           if (current.host.layers[0].failed && !current.standard) {
             current.host.teardown();
@@ -224,11 +278,7 @@ export function createWorkroom({
             useDefault(loader.wanted);
           }
         }
-        if (!details) return;
-        const full = buildView(snapshot, { connected: view.connected, now });
-        const stats = details.layers.some(l => l.spec.use === "stats" && !l.failed);
-        full.stats = readStats?.(now, full.connected && stats) ?? null;
-        details.update(full, dt);
+        details?.update(buildView(snapshot, { connected: view.connected, now }), dt);
       },
       destroy() {
         stopped = true;
@@ -240,24 +290,53 @@ export function createWorkroom({
     };
   }
 
+  // 留守の仲間を壁の板に出す。誰も留守でなければ板ごと隠す
   function summarize() {
     views = Object.freeze(order.map(s => s.view));
-    summary.textContent = views.filter(v => v.jobs > 0).length + " 匹が作業中";
+    const away = views.filter(v => v.id !== owner && absence(v));
+    const { cols, font } = boardLayout(away.length, walls.board.w, walls.board.h);
+    write(board, "display", away.length ? "" : "none");
+    write(board, "left", walls.board.x + "px");
+    write(board, "top", walls.board.y + "px");
+    write(board, "fontSize", font + "px");
+    write(board, "gridTemplateColumns", `repeat(${cols}, minmax(0, 9.4em))`);
+    const text = JSON.stringify(away.map(v => [v.name, absence(v)]));
+    if (board.dataset.text === text) return;
+    board.dataset.text = text;
+    board.replaceChildren();
+    print(add(board, "title"), "いま留守の子");
+    for (const v of away) {
+      const row = add(board, "row");
+      row.dataset.busy = String(v.jobs > 0);
+      print(add(row, "who", "span"), v.name);
+      print(add(row, "jobs", "span"), absence(v));
+    }
   }
 
   function layout() {
-    const next = seatLayout(order.length, floor.clientWidth, floor.clientHeight);
-    const changed = JSON.stringify(next) !== JSON.stringify(boxes);
-    if (changed) boxes = next;
-    order.forEach((seat, i) => seat.resize(boxes[i], changed));
+    const next = roomLayout(order.length, roomEl.clientWidth, roomEl.clientHeight);
+    if (JSON.stringify(next) === JSON.stringify(room)) return;
+    const resized = next.width !== room.width || next.height !== room.height || next.scale !== room.scale;
+    room = next;
+    walls = wallLayout(room, focus);
+    write(roomEl, "fontSize", room.font + "px");
+    roomEl.style.setProperty?.("--tag", 46 * room.guest + "px"); // 並んで話す 2 匹の名札が重ならない幅
+    write(wall, "height", room.wall + "px");
+    for (const key of ["window", "shelf", "door", "clock"]) place(items[key], walls[key]);
+    write(items.clock, "fontSize", walls.clock.font + "px");
+    write(deskEl, "transform", `translate(${Math.round(room.home.x)}px, ${Math.round(room.home.y)}px) scale(${room.scale})`);
+    write(deskEl, "zIndex", String(2 * Math.round(room.home.y)));
+    if (say) place(say, walls.say);
+    if (resized) for (const seat of order) seat.resize();
   }
 
   // 行動は、区間か誰かの状態が変わったときだけ選び直す
   function move(now, dt) {
     const { round, elapsed } = roundAt(now);
+    opened ??= now;
     if (plan.views !== views || plan.round !== round) plan = { views, round, actions: activities(views, round) };
-    const goals = roaming(views.map(v => v.id), boxes, plan.actions, round, elapsed);
-    for (const seat of order) seat.move(goals.get(seat.view.id), dt, elapsed);
+    const goals = roaming(views, owner, room, plan.actions, round, elapsed);
+    for (const seat of order) seat.move(goals.get(seat.view.id), dt, elapsed, now - opened < ARRIVING_MS);
   }
 
   function setMachines(machines) {
@@ -272,12 +351,17 @@ export function createWorkroom({
       if (!seats.has(m.id)) seats.set(m.id, createSeat(m));
       return seats.get(m.id);
     });
-    summarize();
+    owner = machines.find(m => m.self)?.id;
     layout();
+    summarize();
   }
 
   return {
-    setMachines, layout, summary,
+    setMachines,
+    layout() {
+      layout();
+      summarize();
+    },
     setState(state) {
       const seat = seats.get(state.id);
       if (!seat) return;
@@ -294,14 +378,16 @@ export function createWorkroom({
       const now = clock();
       const hour = new Date(now).getHours();
       const light = hour >= 6 && hour < 18 ? "day" : "night";
-      if (wall.dataset.light !== light) wall.dataset.light = light;
+      if (roomEl.dataset.light !== light) roomEl.dataset.light = light;
+      const text = clockText(now);
+      print(time, text.time);
+      print(date, text.date);
       move(now, dt);
       for (const seat of order) seat.update(now, dt);
     },
     destroy() {
       for (const seat of order) seat.destroy();
-      readStats?.(clock(), false);
-      room.remove();
+      roomEl.remove();
     },
   };
 }

@@ -47,15 +47,16 @@ renderer/
 | クエリ | 意味 |
 |---|---|
 | `?agent=<URL>` | `/v1/peers/events` と `/v1/state` を読むエージェント。省略すると `/` (同じオリジン)。表示アプリは `agentURL` の設定 (既定 `http://127.0.0.1:27624/`) を渡す |
-| `?focus=self` | 表示アプリが付ける。自分の席に星を付け、自分の情報欄を出す。一覧の SSE が切れたら自分の単独表示に戻る |
+| `?focus=self` | 表示アプリが付ける。自分のジョブの吹き出しと、設定の警告の印を出す。一覧の SSE が切れたら自分の単独表示に戻る |
 | `?layout=classic` | 従来の格子を使う。`?focus=self&layout=classic` なら従来の帯 |
 
 `runtime/peers-display.js` が名簿に合わせて表示を切り替え、直近の状態を引き継ぎます。
-`runtime/workroom.js` は床に全員の席を置き、各 Mac の `display/` (仲間は中継) のキャラクターを同じ時計で動かします。
-キャラクターは席ごとに 72×68 の舞台に置き、足元を (36, 63) に合わせます。大きな素材は枠からはみ出した部分が隠れます。
-仕事の無い子は席を離れて過ごします。`runtime/activities.js` が 60 秒の区間ごとに行動と相手を選び、`runtime/roaming.js` が床の上の位置・向き・印にします ([ADR-0071](../decisions/0071-room-activities.md))。
-移動は絵の反転と上下の足踏みで見せるので、パックに歩く絵は要りません。席では右に机があるので、キャラクターは右向きに描きます。席へ戻る間は、`working` の代わりに `picking_up` を渡します。
-名札と机のモニターは busy の数で変わります。各席の状態は `/v1/peers/events` から受け取ります。
+`runtime/workroom.js` は、読み先の Mac の部屋を 1 つ描きます。机は持ち主の 1 つだけで、仕事の無い仲間が遊びに来ます。各 Mac の `display/` (仲間は中継) のキャラクターを同じ時計で動かします。
+キャラクターは 1 匹ずつ 72×68 の舞台に置き、足元を (36, 63) に合わせます。大きな素材は枠からはみ出した部分が隠れます。
+`runtime/activities.js` が 60 秒の区間ごとに行動と相手を選び、`runtime/roaming.js` が部屋の間取りと、床の上の位置・向き・印を決めます ([ADR-0071](../decisions/0071-room-activities.md))。
+移動は絵の反転と上下の足踏みで見せるので、パックに歩く絵は要りません。右に机があるので、キャラクターは右向きに描きます。机へ戻る間と戸口から帰る間は、`working` の代わりに `picking_up` を渡します。
+留守の仲間 (仕事中・切断中) は壁の板に名前と理由を出します。件数・板・モニターは、状態が届いた時点で変わります。状態は `/v1/peers/events` から受け取ります。
+部屋に出す情報のプラグインは `cards` と `doctor` だけで、`usage` と `stats` は 1 台の表示で使います。
 公式サイトのデモには一覧のページを写しません。
 
 #### 従来の格子と帯 (`?layout=classic`)
@@ -123,7 +124,7 @@ export default {
 |---|---|
 | `ctx.params` | `display.json` でこのレイヤーの `with` に書いたデータ (JSON)。検査はプラグインが行う |
 | `ctx.scene`・`ctx.character` | このレイヤーが使うシーンパック・キャラクターパック (読み込み済みの JSON と、その中の画像の URL を返す `url(path)`) |
-| `ctx.peers` | 仕事部屋では自分を含む全席の配列。更新のたびに読み直す。各席は `{id, name, connected, state, jobs, host}`。`host` は CPU・メモリ・熱状態 (`cpu, mem, thermal`) または `null`。仕事部屋以外では空配列 |
+| `ctx.peers` | 仕事部屋では留守の仲間と自分を含む全員の配列。更新のたびに読み直す。1 台分は `{id, name, connected, state, jobs, host}`。`host` は CPU・メモリ・熱状態 (`cpu, mem, thermal`) または `null`。仕事部屋以外では空配列 |
 | `ctx.stage` | 画面の座標 (`width`・`height`) と、実際の画面への拡大 (`scale`・`offsetX`・`offsetY`・`rendering`)。全レイヤーで共通 |
 | `ctx.stageBox()` | stage の座標で描ける要素を作って返す。画面への拡大と位置は、画面の大きさが変わってもホストが合わせ続ける |
 | `ctx.when(cond, view)` | 共通の表示条件 ([`when`](character-pack.md#表示条件-when)) を判定する |

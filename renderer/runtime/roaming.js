@@ -1,23 +1,28 @@
-// 仕事部屋の行動 (activities.js) を、床の上の位置・向き・印にする。DOM も時計も持たない (ADR-0071)。
+// 仕事部屋の間取りと、そこでの行動 (activities.js) の位置・向き・印を決める。DOM も時計も持たない (ADR-0071)。
+// 机は部屋の持ち主の 1 つだけで、仲間は戸口から遊びに来る。
 // roaming が「いま、どこで何をしているはずか」を決め、advance がいまの位置からそこへ 1 回分だけ進める。
 // 行動が途中で変わっても位置は飛ばず、その場から歩き出す。
-//
-// 使う場所は席の配置から決まる 3 種類だけ: 自分の席・机の前・席と席の間。どれも床の中にあり、互いに重ならず、
-// ほかの席のモニターの前にならない。2 点の間をまっすぐ進むので、途中でも床の外へは出ない。
 import { draw } from "./activities.js";
 
 export const ROUND_SECONDS = 60;
 
-// 速さ (毎秒) と距離の単位は、席の絵の 1 ドット (seatLayout の scale 倍で画面の px になる)
-const STROLL = 36;
+// キャラクターの舞台の大きさと足元。長さの単位は絵の 1 ドットで、scale 倍すると画面の px になる
+export const ACTOR = { width: 72, height: 68, x: 36, y: 63 };
+// 机の絵。足元から見た左端と幅
+export const DESK = { left: 26, width: 96 };
+
+const GUEST = 0.78;  // 仲間の大きさ (持ち主を 1 として)
+const CELL = 58;     // 居場所 1 つの幅
+const BODY = 48;     // 並んで話す 2 匹の間隔
+const BEHIND = 5;    // 追いかけっこの帰り道が奥へ下がる分
+const STROLL = 36;   // 速さ (毎秒)
 const TROT = 60;
 const RUN = 90;      // 追いかけっこの目標 (毎秒 TROT) に追いつける速さ
 const RETURN = 190;
-const FRONT = 44;    // 自分の席の足元から、机の前まで
-const HALF = 36;     // キャラクターの舞台の幅の半分
-const BEHIND = 5;    // 机の裏を通るときに奥へ下がる分。1 行目でも舞台が床に収まる深さ
 const LEG_SECONDS = 8;
 const TALK_SECONDS = 3;
+
+const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
 
 // 区間番号は時刻だけで決める。時計のずれた端末では、区間の境目だけが食い違う。
 export function roundAt(now) {
@@ -25,99 +30,165 @@ export function roundAt(now) {
   return { round: Math.floor(now / ms), elapsed: (now % ms) / 1000 };
 }
 
-const inRow = (boxes, i, j) => boxes[j] !== undefined && boxes[j].y === boxes[i].y;
-
-// 散歩で立ち寄る場所。席と席の間・端数の行の両脇と、散歩している子の席 (本人は留守)。隣り合う順に並べる。
-function stops(boxes, walkers) {
-  const list = [];
-  let margin = 0; // その行の左の余白。行は中央に寄せてあるので、右も同じ
-  for (const [i, { x, w, foot, scale }] of boxes.entries()) {
-    const add = at => list.push({ x: at, y: foot.y });
-    const first = !inRow(boxes, i, i - 1), last = !inRow(boxes, i, i + 1);
-    if (first) margin = x;
-    const aside = margin >= 2 * HALF * scale;
-    if (!first) add(x);
-    else if (aside) add(margin / 2);
-    if (walkers.has(i)) {
-      add(foot.x);
-      add(foot.x + FRONT * scale);
-    }
-    if (last && aside) add(x + w + margin / 2);
+// 部屋の間取り。座標は部屋全体の px で、y は足元。places は立ち止まってよい場所、pairs はそのうち 2 匹で使う隣同士。
+// 全員が同時に居られる数の場所が取れるまで、絵を縮める。
+export function roomLayout(count, width, height) {
+  const font = clamp(Math.min(width, height) / 55, 10, 20);
+  let scale = Math.min(width / 175, height / 195);
+  let room = plan(scale, font, width, height);
+  while (scale > 0.2 && (room.places.length <= count || room.pairs.length < count >> 1)) {
+    scale *= 0.97;
+    room = plan(scale, font, width, height);
   }
-  return list;
+  return room;
 }
 
-// 追いかけっこの道: 机の手前を右へ、裏を左へ回る。2 匹の席が隣なら両方のまわりを使う。
-function track(boxes, host, guest) {
-  const near = inRow(boxes, host, guest) && Math.abs(host - guest) === 1;
-  const from = near ? Math.min(host, guest) : host;
-  const to = near ? Math.max(host, guest) : host;
-  const { foot, scale } = boxes[host];
-  const left = boxes[from].x + (inRow(boxes, from, from - 1) ? 0 : HALF * scale);
-  const right = boxes[to].x + boxes[to].w - (inRow(boxes, to, to + 1) ? 0 : HALF * scale);
-  const length = right - left;
-  return {
-    length,
-    at(distance) {
-      const d = length > 0 ? ((distance % (2 * length)) + 2 * length) % (2 * length) : 0;
-      return d < length ? { x: left + d, y: foot.y } : { x: right - (d - length), y: foot.y - BEHIND * scale };
-    },
-  };
+function plan(scale, font, width, height) {
+  const guest = scale * GUEST;
+  const wall = Math.round(height * 0.45);
+  const label = 1.8 * font;
+  const home = { x: width - (DESK.left + DESK.width + 6) * scale, y: wall + 24 * scale };
+  const desk = { left: home.x + DESK.left * scale, foot: home.y };
+  const door = { x: home.x, y: wall + 2 * scale };
+  const top = wall + (BEHIND + 3) * guest;
+  const bottom = height - 5 * guest - label;
+  const rows = Math.max(1, 1 + Math.floor((bottom - top) / (62 * guest + label)));
+  const places = [], pairs = [];
+  for (let row = 0; row < rows; row++) {
+    const y = rows > 1 ? top + (bottom - top) * row / (rows - 1) : top;
+    // 机と持ち主の名札に頭がかかる行では、机の左だけを使う
+    const w = y - ACTOR.y * guest >= home.y + label ? width : home.x - 30 * scale;
+    const n = Math.max(0, Math.floor(w / (CELL * guest)));
+    const slack = n ? w / n - CELL * guest : 0;
+    for (let i = 0; i < n; i++) {
+      // 格子に見えないよう、余った幅の中でずらす
+      const shift = (draw(row + ":" + i + ":shift") % 100 / 100 - 0.5) * slack * 0.8;
+      places.push({ x: (i + 0.5) * w / n + shift, y, row });
+      if (i % 2) pairs.push([places.length - 2, places.length - 1]);
+    }
+  }
+  return { width, height, wall, font, scale, guest, home, desk, door, places, pairs };
 }
 
-// order は席の順のマシン ID、boxes は seatLayout の結果、plan は activities の結果、elapsed は区間に入ってからの秒。
-// 返すのは ID ごとの行き先 {x, y (床の中の足元), face (1 は右), speed, hop, mark, low, hold}。
-export function roaming(order, boxes, plan, round, elapsed) {
-  const index = new Map(order.map((id, i) => [id, i]));
-  const walkers = order.filter(id => plan.get(id)?.action === "walk").sort();
-  const places = stops(boxes, new Set(walkers.map(id => index.get(id))));
-  const stride = places.length > 3 ? 3 : 1;
+// 立ち止まる場所の割り当て。区間ごとに変わり、1 匹抜けてもほかの子はなるべく動かない。
+function assign(ids, owner, room, actions, round) {
+  const { places, pairs } = room;
+  const free = new Set(places.keys());
+  const spots = new Map(), tracks = new Map();
+  const best = (key, list) => list.reduce((a, b) => a && draw(a + key) <= draw(b + key) ? a : b, undefined);
+  const action = id => actions.get(id)?.action;
+
+  const leaders = ids.filter(id => {
+    const { partner } = actions.get(id) ?? {};
+    return partner !== undefined && ids.includes(partner) && id < partner;
+  });
+  for (const id of leaders) {
+    const slot = best(":" + id + ":" + round, pairs.filter(([a, b]) => free.has(a) && free.has(b)));
+    if (!slot) continue;
+    slot.forEach(i => free.delete(i));
+    spots.set(id, slot);
+  }
+  for (const id of ids) {
+    if (id === owner || !["nap", "desk"].includes(action(id))) continue;
+    const i = best(":" + id + ":" + round, [...free].map(String));
+    free.delete(Number(i));
+    spots.set(id, places[i]);
+  }
+  // 追いかけっこは、散歩の場所を残したうえで、空いている隣まで広げて走る
+  let spare = free.size - ids.filter(id => action(id) === "walk").length - 1;
+  for (const id of leaders) {
+    if (action(id) !== "chase" || !spots.has(id)) continue;
+    let [from, to] = spots.get(id);
+    const open = i => spare > 0 && free.has(i) && places[i].row === places[from].row;
+    const take = i => { free.delete(i); spare--; return i; };
+    while (open(to + 1)) to = take(to + 1);
+    while (open(from - 1)) from = take(from - 1);
+    tracks.set(id, [places[from], places[to]]);
+  }
+  return { spots, tracks, rest: [...free].sort((a, b) => a - b).map(i => places[i]) };
+}
+
+// 追いかけっこの道: 手前を右へ、少し奥を左へ戻る
+function along([from, to], guest, distance) {
+  const length = to.x - from.x;
+  const d = length > 0 ? ((distance % (2 * length)) + 2 * length) % (2 * length) : 0;
+  return d < length ? { x: from.x + d, y: from.y } : { x: to.x - (d - length), y: from.y - BEHIND * guest };
+}
+
+// views は seatView の列、owner は部屋の持ち主の ID、actions は activities の結果、elapsed は区間に入ってからの秒。
+// 返すのは ID ごとの行き先 {x, y (足元), face (1 は右), speed, hop, mark, low, out (戸口から帰る), hold (動かない)}。
+export function roaming(views, owner, room, actions, round, elapsed) {
+  // 遊びに来ている仲間。仕事が無ければ、終わった直後の喜びや設定の失敗も部屋の中で見せる
+  const here = new Set(views.filter(v => v.id === owner || v.connected && v.state !== "offline" && v.jobs === 0).map(v => v.id));
+  const ids = [...here].sort();
+  const { spots, tracks, rest } = assign(ids, owner, room, actions, round);
+  const walkers = ids.filter(id => actions.get(id)?.action === "walk");
+  const stride = rest.length > 3 ? 3 : 1;
   const leg = draw("stroll:" + round) + Math.floor(elapsed / LEG_SECONDS) * stride;
 
-  return new Map(order.map((id, i) => {
-    const { action, partner } = plan.get(id) ?? { action: "away" };
-    const { foot, scale } = boxes[i];
-    const goal = (at, speed, extra) =>
-      [id, { x: at.x, y: at.y, face: 1, speed: speed * scale, hop: 2, mark: null, low: false, hold: false, ...extra }];
+  return new Map(views.map(({ id }) => {
+    const scale = id === owner ? room.scale : room.guest;
+    const goal = (at, speed, extra) => [id, {
+      x: at.x, y: at.y, face: 1, speed: speed * scale, hop: 2, mark: null, low: false, out: false, hold: false, ...extra,
+    }];
+    // 舞台ごと画面に収める
+    const inside = at => ({ x: clamp(at.x, ACTOR.x * scale, Math.max(ACTOR.x * scale, room.width - ACTOR.x * scale)), y: at.y });
+    if (!here.has(id)) return goal(room.door, RETURN, { hop: 3, out: true });
 
+    const { action, partner } = actions.get(id) ?? { action: "away" };
     if (action === "walk") {
       // 全員が同じ数だけずれるので、立ち寄る場所は重ならない
       const n = walkers.indexOf(id);
-      const at = places[(Math.floor(n * places.length / walkers.length) + leg) % places.length];
-      return goal(at, STROLL, { face: Math.floor(elapsed / TALK_SECONDS + n) % 2 ? -1 : 1 });
+      const at = rest[(Math.floor(n * rest.length / walkers.length) + leg) % rest.length] ?? room.home;
+      return goal(inside(at), STROLL, { face: Math.floor(elapsed / TALK_SECONDS + n) % 2 ? -1 : 1 });
     }
-    if (action === "nap") return goal(foot, TROT, { mark: "nap", low: true });
-    if (partner !== undefined && index.has(partner)) {
-      // 区間ごとに、どちらの席で遊ぶかを入れ替える
-      const host = [id, partner].sort()[round % 2];
-      const mine = host === id;
-      const home = boxes[index.get(host)];
-      if (action === "chat") {
-        const at = mine ? home.foot : { x: home.foot.x + FRONT * scale, y: home.foot.y };
-        const talking = (Math.floor(elapsed / TALK_SECONDS) % 2 === 0) === mine;
-        return goal(at, TROT, { face: mine ? 1 : -1, mark: talking ? "chat" : null });
-      }
-      const path = track(boxes, index.get(host), index.get(mine ? partner : id));
-      const gap = mine ? 0 : Math.min(45 * scale, path.length * 0.7);
-      return goal(path.at(elapsed * TROT * scale - gap), RUN, { hop: 3, mark: mine ? "run" : "chase" });
+    const leader = partner !== undefined && partner < id ? partner : id;
+    const first = leader === id;
+    if (action === "chat" && spots.has(leader)) {
+      const [a, b] = spots.get(leader).map(i => room.places[i]);
+      const larger = [id, partner].includes(owner) ? room.scale : room.guest;
+      const half = BODY / 4 * (larger + room.guest);
+      const edge = half + ACTOR.x * larger;
+      const x = clamp((a.x + b.x) / 2, edge, Math.max(edge, room.width - edge));
+      const talking = (Math.floor(elapsed / TALK_SECONDS) % 2 === 0) === first;
+      return goal({ x: first ? x - half : x + half, y: a.y }, TROT, { face: first ? 1 : -1, mark: talking ? "chat" : null });
     }
-    // 席にいる子と、切断した子。切断した子はいまいる場所から動かさない
-    return goal(foot, RETURN, { hop: 3, hold: action === "away" });
+    if (action === "chase" && tracks.has(leader)) {
+      const track = tracks.get(leader);
+      // 追う側と逃げる側は、区間ごとに入れ替える
+      const runs = first === (round % 2 === 0);
+      const gap = runs ? 0 : Math.min(BODY * room.guest, (track[1].x - track[0].x) * 0.7);
+      const at = along(track, room.guest, elapsed * TROT * room.guest - gap);
+      return goal(inside(at), RUN, { hop: 3, mark: runs ? "run" : "chase" });
+    }
+    const nap = action === "nap" ? { mark: "nap", low: true } : {};
+    if (id !== owner) return goal(inside(spots.get(id) ?? room.door), TROT, nap);
+    return action === "nap" ? goal(room.home, TROT, nap) : goal(room.home, RETURN, { hop: 3, hold: action === "away" });
   }));
 }
 
-// at は前回の advance の結果 (最初は席の足元 {x, y, face})。dt は前回からの秒、t は足踏みをそろえるための秒。
+// 机の裏を突き抜けずに、手前の角を回る
+function around(at, goal, desk) {
+  const { left, foot } = desk;
+  if ((at.x - left) * (goal.x - left) >= 0) return goal;
+  const y = at.y + (goal.y - at.y) * (left - at.x) / (goal.x - at.x);
+  return y < foot ? { x: left, y: foot + 1 } : goal;
+}
+
+// at は前回の advance の結果 (最初は {x, y, face})。dt は前回からの秒、t は足踏みをそろえるための秒。
 // 印と低い姿勢は着いてから出す。hop は足踏みで跳ねている高さ (絵のドット)。
-export function advance(at, goal, dt, t) {
+export function advance(at, goal, dt, t, desk) {
   if (goal.hold) return { x: at.x, y: at.y, face: at.face, low: at.low, hop: 0, mark: null, arrived: false };
-  const dx = goal.x - at.x, dy = goal.y - at.y;
+  const next = around(at, goal, desk);
+  const dx = next.x - at.x, dy = next.y - at.y;
   const distance = Math.hypot(dx, dy);
   const reach = goal.speed * dt;
-  const arrived = distance <= reach;
-  const moved = arrived ? 1 : reach / distance;
+  const close = distance <= reach;
+  const arrived = close && next === goal;
+  const moved = close ? 1 : reach / distance;
   return {
-    x: arrived ? goal.x : at.x + dx * moved,
-    y: arrived ? goal.y : at.y + dy * moved,
+    x: close ? next.x : at.x + dx * moved,
+    y: close ? next.y : at.y + dy * moved,
     face: Math.abs(dx) > 0.5 ? Math.sign(dx) : arrived ? goal.face : at.face,
     hop: distance > 0.5 && Math.floor(t * 5) % 2 ? goal.hop : 0,
     mark: arrived ? goal.mark : null,
