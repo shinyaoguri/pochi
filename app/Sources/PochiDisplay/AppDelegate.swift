@@ -10,9 +10,10 @@ let logger = Logger(subsystem: "io.github.shinyaoguri.pochi.display", category: 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let mode: LaunchMode
+    private let version: AppVersion
     private let settings = DisplaySettings(defaults: .standard)
     private let loginItem = LoginItem()
-    private lazy var fullscreen = FullscreenController(settings: settings, mode: mode)
+    private lazy var fullscreen = FullscreenController(settings: settings, mode: mode, version: version)
     private let maintenance = Maintenance()
     private var statusItem: NSStatusItem?
     private var runners: RunnerMenu = .checking
@@ -20,8 +21,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// ログアウト・再起動・電源断の途中か、保守でログアウトを頼んだあと。キオスクでも終了を通す
     private var sessionEnding = false
 
-    init(mode: LaunchMode) {
+    init(mode: LaunchMode, version: AppVersion = .current) {
         self.mode = mode
+        self.version = version
         super.init()
     }
 
@@ -154,6 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         menu.addItem(.separator())
+        menu.addItem(.info(title: version.title))
         menu.addItem(NSMenuItem(title: "pochi を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     }
 

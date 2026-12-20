@@ -4,17 +4,22 @@ import PochiDisplayCore
 @MainActor
 extension RunnerMenu {
     func addItems(to menu: NSMenu) {
-        menu.addItem(infoItem(title: summary, name: heading, details: details, heading: true))
+        menu.addItem(.info(title: summary, name: heading, details: details, heading: true))
         for row in rows {
-            menu.addItem(infoItem(title: row.title, name: row.name, details: [row.status], heading: false))
+            menu.addItem(.info(title: row.title, name: row.name, details: [row.status]))
         }
     }
+}
 
+@MainActor
+extension NSMenuItem {
     /// 操作のない NSMenuItem は標準の描画だと文字が薄くなる。操作は付けず、
     /// 読み上げ用の全文を残して、見た目だけをラベルで組み立てる。
-    private func infoItem(title: String, name: String, details: [Detail], heading: Bool) -> NSMenuItem {
+    static func info(
+        title: String, name: String? = nil, details: [RunnerMenu.Detail] = [], heading: Bool = false
+    ) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        let label = NSTextField(labelWithString: name)
+        let label = NSTextField(labelWithString: name ?? title)
         label.font = .systemFont(ofSize: NSFont.systemFontSize, weight: heading ? .semibold : .regular)
         label.textColor = .labelColor
         label.lineBreakMode = .byTruncatingMiddle
