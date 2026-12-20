@@ -6,12 +6,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os/user"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
-	"github.com/shinyaoguri/pochi/internal/dist"
 	"github.com/shinyaoguri/pochi/internal/ghauth"
 	"github.com/shinyaoguri/pochi/internal/machine"
 	"github.com/shinyaoguri/pochi/internal/protocol"
@@ -23,9 +21,9 @@ import (
 // どれも設定を読むだけで、管理者権限は要らない。
 const (
 	fdesetupPath  = "/usr/bin/fdesetup"
+	plutilPath    = "/usr/bin/plutil"
 	launchctlPath = "/bin/launchctl"
 	firewallPath  = "/usr/libexec/ApplicationFirewall/socketfilterfw"
-	plutilPath    = "/usr/bin/plutil"
 	envPath       = "/usr/bin/env"
 	xcodeSelPath  = "/usr/bin/xcode-select"
 )
@@ -533,44 +531,6 @@ func (c *Checker) checkUpdateHeld(ctx context.Context) finding {
 		return ok("v%s へ向かっている (%s)", *u.Target, u.Status)
 	}
 	return ok("適用する版をまだ調べている (%s)", u.Status)
-}
-
-// checkDisplayAppVersion は、表示専用ユーザーを使う Mac で、pochi が置いた表示アプリが pochi と同じ版かを調べる (docs/decisions/0047)。
-// 表示アプリを置けなくても本体の更新は戻さないので、食い違いはここで気付く。
-func (c *Checker) checkDisplayAppVersion(ctx context.Context) finding {
-	m, err := machine.Load(c.Layout.MachineFile)
-	switch {
-	case errors.Is(err, machine.ErrNotInitialized):
-		return unknown(hintInit, "この Mac はまだ初期設定されていない")
-	case err != nil:
-		return unknown("", "マシン側の設定を読めない: %s", message(err))
-	case !m.DisplayUser:
-		return ok("表示専用ユーザーを使っていない (pochi は表示アプリを置かない)")
-	}
-	const fix = "sudo pochi setup で、pochi と同じ版の表示アプリを置き直す"
-	bin := c.Layout.DisplayAppBinary()
-	if _, err := c.lstat(bin); errors.Is(err, fs.ErrNotExist) {
-		return warning(fix, "表示専用ユーザーを使うのに、表示アプリ %s が無い", c.Layout.DisplayApp)
-	} else if err != nil {
-		return unknown("", "表示アプリを確かめられない: %s", message(err))
-	}
-	info := filepath.Join(c.Layout.DisplayApp, "Contents", "Info.plist")
-	out, err := c.Cmd.Run(ctx, []string{plutilPath, "-extract", "CFBundleShortVersionString", "raw", "-o", "-", info})
-	var exitErr *service.ExitError
-	switch {
-	case errors.As(err, &exitErr):
-		return warning(fix, "表示アプリの版を読めない (%s)", strings.TrimSpace(exitErr.Output))
-	case err != nil:
-		return unknown("", "plutil を実行できない: %s", message(err))
-	}
-	got := strings.TrimSpace(string(out))
-	switch {
-	case !dist.IsRelease(c.Version):
-		return ok("手元でビルドした pochi なので、版は比べない (表示アプリは v%s)", got)
-	case got != c.Version:
-		return warning(fix, "表示アプリが v%s で、pochi の v%s と違う", got, c.Version)
-	}
-	return ok("v%s (pochi と同じ)", got)
 }
 
 // checkForkPRApproval は、確かめる画面を案内する。

@@ -61,7 +61,7 @@ type updateDeps struct {
 	removeAll   func(path string) error
 	// output は argv を実行し、標準出力を返す (取り出した版の --version と update --help)。
 	output func(ctx context.Context, argv []string) (string, error)
-	// runStep は argv を実行し、出力を stdout・stderr へつなぐ (install --dry-run・install と、置いた版の display-user refresh)。
+	// runStep は argv を実行し、出力を stdout・stderr へつなぐ (install --dry-run・install)。
 	runStep func(ctx context.Context, argv []string, stdout, stderr io.Writer) error
 	// kickstart は、更新ジョブの LaunchDaemon を起こす (動いていれば何もしない)。
 	kickstart func(ctx context.Context) error
@@ -339,9 +339,6 @@ func updateRun(ctx context.Context, deps updateDeps, stdout, stderr io.Writer) i
 	switch outcome {
 	case selfupdate.Applied:
 		fmt.Fprintf(stdout, "v%s が動いています\n", req.Version)
-		if req.Version != deps.version {
-			refreshDisplayApp(ctx, deps, stdout, stderr)
-		}
 		return exitOK
 	case selfupdate.Deferred:
 		fmt.Fprintf(stdout, "見送りました (%s): %s\n", reason, res.Detail)
@@ -349,21 +346,6 @@ func updateRun(ctx context.Context, deps updateDeps, stdout, stderr io.Writer) i
 	}
 	fmt.Fprintf(stderr, "更新できませんでした (%s): %s\n", reason, res.Detail)
 	return exitError
-}
-
-// displayRefreshTimeout は、更新ジョブが表示アプリを揃えるのを待つ上限。取得が止まっても、次の更新を塞がない。
-const displayRefreshTimeout = 10 * time.Minute
-
-// refreshDisplayApp は、本体を置いたあとに、置いた版の pochi で表示専用ユーザーの表示アプリを同じ版に揃える (docs/decisions/0047)。
-// 置き方は置いた版のコードが決める。表示専用ユーザーを使っていなければ、置いた版の refresh が何もせずに終わる。
-// 揃えられなくても本体の更新は戻さず、結果のファイルも変えない (ログに残し、pochi doctor の display-app-version で気付く)。
-func refreshDisplayApp(ctx context.Context, deps updateDeps, stdout, stderr io.Writer) {
-	ctx, cancel := context.WithTimeout(ctx, displayRefreshTimeout)
-	defer cancel()
-	fmt.Fprintln(stdout, "\n表示専用ユーザーの表示アプリを、置いた版に揃えます")
-	if err := deps.runStep(ctx, []string{deps.layout.BinPath, "display-user", "refresh"}, stdout, stderr); err != nil {
-		fmt.Fprintf(stderr, "表示アプリを揃えられませんでした (本体の更新はそのままです。sudo pochi setup で揃えます): %v\n", err)
-	}
 }
 
 // applyUpdate は、target を取得して確かめ、置く。何を返しても、置かなかったか戻したなら、動いている版は変わっていない。

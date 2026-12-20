@@ -168,69 +168,21 @@ Apple の公証が無いので、ブラウザや AirDrop で受け取ったも�
 open /Applications/pochi.app --args -mock demo
 ```
 
-## 表示専用ユーザーで常時表示する
+## 旧版の表示専用ユーザーから移行する
 
-ランナーの Mac を誰でも触れる場所に置くときは、管理者でない表示専用ユーザー `pochi-display` のセッションでだけ、
-閉じられない全画面にできます ([ADR-0046](../decisions/0046-display-user-kiosk.md))。ほかのユーザーでは、ここまでの動き (Esc で終わる) のままです。
-
-### 使う
-
-この Mac を `pochi setup` で導入してから行います。表示アプリを自分で置く必要はありません。
+この Mac で [ブラウザ表示](http://127.0.0.1:27624/) を確認します。旧版の表示アプリは更新されません。
+`pochi setup` や自動更新だけで閉じることはありません。ログイン中に表示を止めるとデスクトップが見えるため、
+**専用ユーザーからログアウトしてから**、管理者のセッションで次を実行します。自動ログインを手で設定した場合は先に解除してください。
 
 ```bash
-sudo pochi display-user on
-```
-
-次のことを行います ([ADR-0047](../decisions/0047-managed-display-app.md))。
-
-- 表示アプリを、この pochi と同じ版のリリースから取り、署名と `SHA256SUMS` で確かめて `/Library/Application Support/pochi/pochi.app` に置きます
-  (root の所有で、`pochi-display` には書き換えられません)。「入れる」で `/Applications` に置いたものには触りません
-- 管理者でないアカウント `pochi-display` を作ります (パスワードを聞かれます。pochi は受け取りも保存もしません)
-- ログインのたびに表示アプリを起こす LaunchAgent (`/Library/LaunchAgents/io.github.shinyaoguri.pochi.display-user.plist`) を置きます
-
-`--dry-run` を付けると、行う操作を表示するだけです (取得もしません)。もう一度打っても、済んでいるものは変えません。`sudo pochi setup` も、使っている間は同じ段を確かめ直します。
-手元でビルドした pochi は表示アプリを取りに行きません。`./scripts/build-app.sh` で作った `app/build/pochi.app` を、
-`sudo mkdir -p "/Library/Application Support/pochi" && sudo ditto app/build/pochi.app "/Library/Application Support/pochi/pochi.app"` で置いてから打ちます。
-
-- 同じ名前の、pochi が作っていないアカウントがあれば、何も変えずに止まります
-- 誰を自動ログインにするかは変えません。起動したら表示させたいときは、システム設定の「ユーザとグループ」で `pochi-display` を自動ログインにします
-  (FileVault が有効な Mac では、macOS が自動ログインを使わせません。起動のたびに誰かがロックを解除してから `pochi-display` でログインします)
-- 様子は `pochi display-user status` で見られます (置いた表示アプリと pochi の版も出ます)
-
-### 表示アプリの更新
-
-表示専用ユーザーの表示アプリは、pochi 本体と同じ版に揃います。人が入れ替える必要はありません。
-
-- `sudo pochi setup` で本体の版を変えると、表示アプリも同じ版を取り直して置きます
-- 設定リポジトリで選んだ版へ本体が自動で更新されると ([update.md](update.md))、そのあとで表示アプリも同じ版に揃えます
-- `pochi-display` がログイン中なら、入れ替えたあとに表示アプリを起こし直します (全画面が 10 秒ほど途切れます)
-- 表示アプリを置けなくても、本体の更新は戻しません。揃っていなければ `pochi doctor` の「表示専用ユーザーの表示アプリの版」が警告になり (`pochi display-user status` でも版の違いが分かります)、`sudo pochi setup` で揃えます
-
-### 専用ユーザーのセッションでの動き
-
-専用ユーザーのセッションでは、次のように動きます。
-
-- ログインすると、アプリを開かなくても全画面表示が始まります。落ちても 10 秒ほどで戻ります
-- Esc・⌘Q・⌘Tab・⌥⌘Esc ではデスクトップに戻りません。メニューバーの足あとのアイコンも出ません
-- 保守のときは Esc を押し、管理者の名前とパスワードを入れると、このセッションからログアウトします。取り消すと全画面に戻ります。
-  ジョブと監視はログアウトしても続きます
-- 画面のロック (⌃⌘Q) と、ロック画面からほかのユーザーへの切り替えは止められません (ADR-0046 の「macOS で止められないもの」)
-
-### やめる
-
-```bash
+pochi display-user status
+sudo pochi display-user off --dry-run
 sudo pochi display-user off
 ```
 
-LaunchAgent を外し (`pochi-display` がログイン中なら、その表示アプリも止めます)、pochi が置いた表示アプリ (`/Library/Application Support/pochi`) を消し、マシン側の設定を戻します。
-アカウントはホームごと消すことになるので消しません。要らなければ `sudo sysadminctl -deleteUser pochi-display` で消します。
-`sudo pochi uninstall` も LaunchAgent と pochi が置いた表示アプリを外し、アカウントは残します。
-
-### 落ち続けるとき
-
-表示アプリが起動直後に落ち続けると、launchd が 10 秒おきに起こし直す間、`pochi-display` のデスクトップが見えます
-(管理者ではないので、管理者の操作はできません)。ほかのユーザーでログインするか SSH から `sudo pochi display-user off` で止め、
-`log show` (「うまくいかないとき」) で理由を確かめます。
+旧設定、LaunchAgent と管理対象の置き場 `/Library/Application Support/pochi` を外します。
+途中で止まったら、原因を直して同じコマンドを再実行できます。アカウントとホームは残します。
+手動で置いた `/Applications/pochi.app` は自動では消えません。
 
 ## 更新する・取り除く
 

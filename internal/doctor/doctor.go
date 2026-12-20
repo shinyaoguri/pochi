@@ -42,7 +42,6 @@ const (
 	Sudoers          ID = "sudoers"
 	RunnerVersion    ID = "runner-version"
 	UpdateHeld       ID = "update-held"
-	DisplayAppVer    ID = "display-app-version"
 	ForkPRApproval   ID = "fork-pr-approval"
 	// RunnerGroupAccess は runner group の利用範囲 (docs/decisions/0050)。
 	RunnerGroupAccess ID = "runner-group-access"
@@ -111,8 +110,6 @@ type Checker struct {
 	// Update は、エージェントの状態の配信の agent.update (pochi 本体の更新の様子。docs/decisions/0045) を読む。
 	// エージェントが更新を扱っていなければ nil で、誤りも nil。nil の関数なら、その項目は「調べられない」。
 	Update func(ctx context.Context) (*protocol.Update, error)
-	// Version は、調べる pochi の版 (main.version)。表示専用ユーザーの表示アプリの版と比べる (docs/decisions/0047)。
-	Version string
 	// OpenGitHub は、マシン側の設定 m の organization を、この Mac の GitHub App のトークンで読む口を開く (runner-group-access)。
 	// nil なら、その項目は「調べられない」。
 	OpenGitHub func(ctx context.Context, m machine.Machine) (GitHub, error)
@@ -224,7 +221,6 @@ func (c *Checker) items() []item {
 		{Sudoers, "エージェントに許した sudo", c.checkSudoers},
 		{RunnerVersion, "ランナーの版", c.checkRunnerVersion},
 		{UpdateHeld, "設定で選んだ pochi の版", c.checkUpdateHeld},
-		{DisplayAppVer, "表示専用ユーザーの表示アプリの版", c.checkDisplayAppVersion},
 		{ForkPRApproval, "fork からの PR の承認設定", c.checkForkPRApproval},
 		{RunnerGroupAccess, "runner group の利用範囲", c.checkRunnerGroupAccess},
 		{Maintenance, "保守のための休止", c.checkMaintenance},

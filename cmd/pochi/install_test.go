@@ -550,7 +550,7 @@ func TestUninstallRemovesDisplayAgentAndKeepsAccount(t *testing.T) {
 	f := newInstallFixture(t)
 	f.initialized(t)
 	f.cmd.displayUser = true
-	if err := os.WriteFile(f.layout.DisplayAgentPath(), f.layout.DisplayAgentPlist(), 0o644); err != nil {
+	if err := os.WriteFile(f.layout.DisplayAgentPath(), []byte("legacy"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// 取得の途中で止まって残った一時ディレクトリも一緒に消す
