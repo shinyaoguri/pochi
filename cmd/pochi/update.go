@@ -25,7 +25,7 @@ import (
 
 // 設定リポジトリから pochi 本体を更新する仕組みの root の側 (docs/decisions/0045)。
 //
-//   - `pochi update start v<版>`: エージェントが sudoers の規則で root として呼ぶ。要求を書いて更新ジョブを kickstart するだけ
+//   - `pochi update start v<版>`: エージェントが sudoers の規則で root として呼ぶ。要求を書いて更新ジョブの開始まで確かめる
 //   - `pochi update run`: 更新ジョブ (root の LaunchDaemon) の中身。取得・署名と照合の確認・install --dry-run・
 //     (ジョブの実行中に入れてよい版でなければ) busy の確認・install
 //   - `pochi update status`: 最後の結果を表示する。sudo は要らない
@@ -65,6 +65,7 @@ type updateDeps struct {
 	runStep func(ctx context.Context, argv []string, stdout, stderr io.Writer) error
 	// kickstart は、更新ジョブの LaunchDaemon を起こす (動いていれば何もしない)。
 	kickstart func(ctx context.Context) error
+	jobStatus func(ctx context.Context) (service.Status, error)
 	// lock は、更新ジョブが重ならないよう握る。握れなければ ok が false。
 	lock func(path string) (unlock func(), ok bool, err error)
 	// exists は、path にファイルがあるかを返す (更新中の印)。
@@ -78,10 +79,11 @@ type updateDeps struct {
 }
 
 func newUpdateDeps() updateDeps {
+	manager := service.Manager{Layout: service.DefaultLayout(), Cmd: service.ExecCommander{}}
 	return updateDeps{
 		goos:        runtime.GOOS,
 		euid:        os.Geteuid(),
-		layout:      service.DefaultLayout(),
+		layout:      manager.Layout,
 		version:     version,
 		now:         time.Now,
 		releases:    &dist.Client{},
@@ -103,6 +105,9 @@ func newUpdateDeps() updateDeps {
 				return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 			}
 			return nil
+		},
+		jobStatus: func(ctx context.Context) (service.Status, error) {
+			return manager.Status(ctx, service.UpdateLabel())
 		},
 		compat:      selfCompat(),
 		lock:        flockFile,
@@ -202,7 +207,7 @@ func parseStartVersion(s string) (string, error) {
 	return v, nil
 }
 
-// updateStart は、要求を書いて更新ジョブを起こし、すぐ返る。取得も検証もしない (更新ジョブが行う)。
+// updateStart は、要求を書いて更新ジョブの開始まで確かめる。取得も検証もしない (更新ジョブが行う)。
 func updateStart(ctx context.Context, deps updateDeps, arg string, stdout, stderr io.Writer) int {
 	target, err := parseStartVersion(arg)
 	if err != nil {
@@ -226,8 +231,53 @@ func updateStart(ctx context.Context, deps updateDeps, arg string, stdout, stder
 		fmt.Fprintf(stderr, "pochi update start: 更新ジョブ (%s) を起こせません: %v\n更新ジョブが入っていなければ、sudo pochi setup で入れ直してください\n", service.UpdateLabel(), err)
 		return exitError
 	}
-	fmt.Fprintf(stdout, "v%s への更新を要求しました。結果は pochi update status で確かめられます\n", target)
+	if err := waitUpdateStart(ctx, deps.layout.UpdateResultPath(), req); err != nil {
+		fmt.Fprintf(stderr, "pochi update start: v%s の更新ジョブの開始を確認できません: %v\n", target, err)
+		if ctx.Err() == nil {
+			showUpdateLaunchHint(ctx, deps, stderr)
+		}
+		fmt.Fprintln(stderr, "遅れて始まることがあります。pochi update status で今回の要求と最後の結果を確かめてください")
+		return exitError
+	}
+	fmt.Fprintf(stdout, "v%s への更新ジョブが始まりました。結果は pochi update status で確かめられます\n", target)
 	return exitOK
+}
+
+const updateStartTimeout = 5 * time.Second
+
+// kickstart が成功しても、macOS が実行前に起動を拒むことがある (#372)。
+// running を見逃すほど早く終わっても、今回の要求を読んだ記録があればよい。
+func waitUpdateStart(ctx context.Context, path string, req selfupdate.Request) error {
+	deadline := time.Now().Add(updateStartTimeout)
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		res, ok, err := selfupdate.ReadResult(path)
+		if err == nil && ok && !res.RequestedAt.IsZero() && res.Started(req) {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("%s 以内に今回の開始記録がありません", updateStartTimeout)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+		}
+	}
+}
+
+// 前回の終了理由は今回の要求と結び付けられないので、診断の補助にだけ使う。
+func showUpdateLaunchHint(ctx context.Context, deps updateDeps, w io.Writer) {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	st, err := deps.jobStatus(ctx)
+	if err == nil && st.SpawnFailure == "OS_REASON_CODESIGNING" {
+		fmt.Fprintf(w, "  launchd の前回の起動失敗: OS_REASON_CODESIGNING (コード署名・起動制約)。今回の原因とは限りません。codesign --verify --strict %s と要求時刻のシステムログを確認してください\n", deps.layout.BinPath)
+	}
 }
 
 // updateRun は更新ジョブの中身 (docs/decisions/0045 の「更新ジョブが行うこと」)。
@@ -259,7 +309,10 @@ func updateRun(ctx context.Context, deps updateDeps, stdout, stderr io.Writer) i
 		// 壊れた結果は、無いものとして上書きする (回数は数え直しになる)
 		fmt.Fprintf(stderr, "pochi update run: 前の結果を読めません (上書きします): %v\n", err)
 	}
-	res := selfupdate.Result{Target: req.Version, From: deps.version, Outcome: selfupdate.Running, StartedAt: deps.now().UTC()}
+	res := selfupdate.Result{
+		Target: req.Version, From: deps.version, Outcome: selfupdate.Running,
+		RequestedAt: req.RequestedAt, StartedAt: deps.now().UTC(),
+	}
 	write := func() {
 		if err := selfupdate.WriteResult(l.UpdateResultPath(), res); err != nil {
 			fmt.Fprintf(stderr, "pochi update run: 結果を書けません: %v\n", err)
@@ -450,8 +503,11 @@ func updateStatus(ctx context.Context, deps updateDeps, stdout, stderr io.Writer
 		fmt.Fprintf(stderr, "pochi update status: %v\n", err)
 		return exitError
 	}
-	if req, err := selfupdate.ReadRequest(l.UpdateRequestPath()); err == nil && (!ok || req.RequestedAt.After(res.StartedAt)) {
+	if req, err := selfupdate.ReadRequest(l.UpdateRequestPath()); err == nil && (!ok || !res.Started(req)) {
 		fmt.Fprintf(stdout, "要求: v%s (%s。更新ジョブがまだ結果を書いていない)\n", req.Version, req.RequestedAt.Local().Format(time.DateTime))
+		if deps.now().Sub(req.RequestedAt) >= updateStartTimeout {
+			showUpdateLaunchHint(ctx, deps, stdout)
+		}
 	}
 	if !ok {
 		fmt.Fprintln(stdout, "結果: まだ更新したことがありません (設定リポジトリの pochi.yaml の update.version で版を選ぶ)")

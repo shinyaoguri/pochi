@@ -32,6 +32,27 @@ func TestRequestRoundTrip(t *testing.T) {
 	}
 }
 
+func TestResultStarted(t *testing.T) {
+	at := time.Now()
+	req := Request{Version: "0.3.1", RequestedAt: at}
+	res := Result{Target: req.Version, StartedAt: at.Add(time.Second)}
+	if !res.Started(req) {
+		t.Error("要求時刻を持たない旧版の結果を読めない")
+	}
+	res.RequestedAt = at.Add(-time.Second)
+	if res.Started(req) {
+		t.Error("前の要求を遅れて処理した結果を今回のものと見なした")
+	}
+	res.RequestedAt = at
+	if !res.Started(req) {
+		t.Error("版と要求時刻が一致する結果を見落とした")
+	}
+	res.Target = "0.3.2"
+	if res.Started(req) {
+		t.Error("別の版の結果を拾った")
+	}
+}
+
 // 要求と結果は、通常のファイルだけを、上限までしか読まない (リンクの先を root が読まない)。
 func TestReadRejectsUnusualFiles(t *testing.T) {
 	dir := t.TempDir()

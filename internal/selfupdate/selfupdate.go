@@ -74,9 +74,11 @@ type Result struct {
 	// Detail は人が読む 1 行 (最後の誤り)。秘密は含まない。状態プロトコルには載せない。
 	Detail string `json:"detail,omitempty"`
 	// Attempts は、同じ Target で続けて Failed・Deferred になった回数 (Applied なら 0)。
-	Attempts   int       `json:"attempts"`
-	StartedAt  time.Time `json:"startedAt"`
-	FinishedAt time.Time `json:"finishedAt,omitzero"`
+	Attempts int `json:"attempts"`
+	// RequestedAt は読み取った要求の時刻。同じ版への別の要求と区別する (#372)。
+	RequestedAt time.Time `json:"requestedAt,omitzero"`
+	StartedAt   time.Time `json:"startedAt"`
+	FinishedAt  time.Time `json:"finishedAt,omitzero"`
 }
 
 // Request は、`pochi update start` が書き、更新ジョブが読む要求 (service.Layout.UpdateRequestPath)。
@@ -84,6 +86,18 @@ type Request struct {
 	// Version は要求の版 (先頭の v は付けない)。
 	Version     string    `json:"version"`
 	RequestedAt time.Time `json:"requestedAt"`
+}
+
+// Started は、この要求を受けた更新ジョブの記録かを返す。
+// 要求時刻を記録しない旧版の結果だけは、従来どおり開始時刻で見分ける。
+func (r Result) Started(req Request) bool {
+	if r.Target != req.Version || r.StartedAt.IsZero() {
+		return false
+	}
+	if r.RequestedAt.IsZero() {
+		return !r.StartedAt.Before(req.RequestedAt)
+	}
+	return r.RequestedAt.Equal(req.RequestedAt)
 }
 
 // versionRE は、要求に書ける版の形 (internal/dist の版と同じ)。

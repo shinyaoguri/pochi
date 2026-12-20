@@ -117,7 +117,7 @@ cd website && npm ci && npm test && npm run build && npm run check
   失敗は `ErrUnavailable`・`ErrNotFound`・`ErrBroken` で見分ける。配布物の名前は `scripts/build-release.sh` と一致させる。
   `SHA256SUMS` の署名 (`SHA256SUMS.sig`) を、埋め込んだ公開鍵 (`allowed_signers`) で確かめてから使う (`sshsig.go`。[0045](docs/decisions/0045-managed-update.md))。名前空間は `scripts/sign-release.sh` と一致させる
 - `cmd/pochi/update.go` — `pochi update start|run|status` ([0045](docs/decisions/0045-managed-update.md))。`start` はエージェントが sudoers の規則で root として呼び、要求を書いて更新ジョブ
-  (`service.UpdateJob`。root で動く唯一の LaunchDaemon) を kickstart するだけ。`run` が取得・署名と照合の確認・取り出した版の `install --dry-run`・busy の確認・`install` を行い、
+  (`service.UpdateJob`。root で動く唯一の LaunchDaemon) を kickstart し、今回の版と要求時刻に対応する開始記録まで確かめる。`run` が取得・署名と照合の確認・取り出した版の `install --dry-run`・busy の確認・`install` を行い、
   結果を `internal/selfupdate` の形で `/Library/Logs/pochi/update-result.json` に書く。更新ジョブの中の `install` は、更新ジョブ自身の LaunchDaemon を入れ直さない。
   本体の版が変わったら、結果を書いたあとで置いた版の `display-user refresh` を起こす。失敗しても結果は変えない ([0047](docs/decisions/0047-managed-display-app.md))。
   取り出した版の隠しの `update compat` が、いまの版の受け付ける hook の呼び出しの形 (`jobhook.AcceptedContracts`) を全部含めば、busy の確認を飛ばす

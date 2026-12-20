@@ -117,7 +117,7 @@ func Decide(in Input) Decision {
 	}
 	// 要求してから、更新ジョブがまだ結果を書き始めていない
 	if req := in.Request; req != nil && req.Version == d.Target && in.Now.Sub(req.RequestedAt) < RequestGrace &&
-		(res == nil || res.StartedAt.Before(req.RequestedAt)) {
+		(res == nil || !res.Started(*req)) {
 		d.Status, d.Why = StatusApplying, "要求した。更新ジョブが始まるのを待っている"
 		return d
 	}

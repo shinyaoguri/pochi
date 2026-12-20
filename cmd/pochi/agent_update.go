@@ -165,6 +165,10 @@ func (u *selfUpdater) tick(ctx context.Context) {
 	req, reqErr := u.deps.pending()
 	u.fileProblems.report(errors.Join(resErr, reqErr))
 	in.Result, in.Request = res, req
+	if now.Before(u.requestRetry) {
+		// 失敗した要求のファイルだけで「更新中」に戻さない。遅れて届いた結果は使う。
+		in.Request = nil
+	}
 
 	d := selfupdate.Decide(in)
 	filesOK := resErr == nil && reqErr == nil
