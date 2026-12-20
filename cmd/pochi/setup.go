@@ -32,7 +32,6 @@ const setupVerifyTimeout = 5 * time.Minute
 
 // setupDeps は `pochi setup` がマシンに触るところ。テストで差し替える。
 type setupDeps struct {
-	app    *appSetup // 通常の CLI では nil
 	goos   string
 	goarch string
 	// hostSupported は、この pochi が負荷を取れるビルドか (host.Supported)。
@@ -73,10 +72,6 @@ type setupDeps struct {
 
 // runSetup は `pochi setup` の入口。
 func runSetup(args []string, stdout, stderr io.Writer) int {
-	return setupEntry(args, stdout, stderr, false)
-}
-
-func setupEntry(args []string, stdout, stderr io.Writer, fromApp bool) int {
 	layout := service.DefaultLayout()
 	runAs := execAs(layout)
 	checker := doctor.New(layout)
@@ -128,9 +123,6 @@ func setupEntry(args []string, stdout, stderr io.Writer, fromApp bool) int {
 	// init の段は、止められたときにランナーの受付を元に戻す。先に終わって、それを途中で打ち切らない (runInteractive)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	if fromApp {
-		return runAppSetup(ctx, deps, args, stdout)
-	}
 	return setupMain(ctx, deps, args, stdout, stderr)
 }
 
@@ -282,7 +274,6 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 		if *org == "" {
 			*org = saved.Org
 		} else if !strings.EqualFold(*org, saved.Org) {
-			deps.app.event("invalid")
 			fmt.Fprintf(stderr, `pochi setup: このマシンは organization %s で初期設定されています (指定は %s)。何も変えていません。
 直す・更新するなら --org を省いてください。別の organization に移すなら、先に sudo pochi uninstall で取り除いてください
 `, saved.Org, *org)
@@ -332,7 +323,6 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 	// 同じ Mac の setup を重ねない (Homebrew の導入や brew install を二重に走らせない)。init は自分の鍵を持つので、別の鍵にする
 	release, err := deps.lock(layout.SetupLockFile)
 	if errors.Is(err, errInitBusy) {
-		deps.app.event("busy")
 		fmt.Fprintf(stderr, `pochi setup: この Mac で、ほかの pochi setup が動いています (%s の鍵を持っています)。何もせずに止めます。
 先の setup が終わってから、同じコマンドをやり直してください (済んだ段は飛ばします)
 `, layout.SetupLockFile)
@@ -343,30 +333,18 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 	}
 	defer release()
 
-	if deps.app != nil && !deps.app.compatible() {
-		deps.app.event("conflict")
-		return exitError
-	}
-	deps.app.event("install")
-
 	fmt.Fprintf(stdout, "== setup 1/4. pochi を %s に置く\n", layout.BinPath)
 	if code := deps.install(ctx, nil, stdout, stderr); code != exitOK {
 		fmt.Fprintln(stderr, "\npochi setup: 置く段で止まりました。上の表示に従って直してから、同じコマンドをやり直してください")
 		return code
 	}
 
-	deps.app.event("environment")
 	fmt.Fprintln(stdout, "\n== setup 2/4. ランナーの標準環境を揃える")
 	if err := deps.environ(ctx, envReq, stdout); err != nil {
 		fmt.Fprint(stderr, envIncompleteMessage(err))
 		return exitError
 	}
 
-	if deps.app != nil && !deps.app.authenticated(ctx) {
-		deps.app.event("login")
-		return exitError
-	}
-	deps.app.event("github")
 	fmt.Fprintf(stdout, "\n== setup 3/4. 初期設定 (%s %s)\n", layout.BinPath, strings.Join(initArgs, " "))
 	if err := deps.runBinary(ctx, append([]string{layout.BinPath}, initArgs...), stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "\npochi setup: 初期設定の段で止まりました (%v)。上の表示に従って直してから、同じコマンドをやり直してください (済んだ段は飛ばします)\n", err)
@@ -382,7 +360,7 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 
 	// 表示専用ユーザーを使っている Mac では、アカウントと LaunchAgent も確かめ直す (docs/decisions/0046)。
 	// 使うかどうかは sudo pochi display-user on|off で選ぶので、setup は選ばない
-	if saved, err := deps.loadMachine(layout.MachineFile); err == nil && saved.DisplayUser && deps.app == nil {
+	if saved, err := deps.loadMachine(layout.MachineFile); err == nil && saved.DisplayUser {
 		fmt.Fprintln(stdout, "\n== 表示専用ユーザーを確かめる (sudo pochi display-user on で使うことにしている)")
 		if err := deps.runBinary(ctx, []string{layout.BinPath, "display-user", "on"}, stdout, stderr); err != nil {
 			fmt.Fprintf(stderr, "\npochi setup: 表示専用ユーザーの段で止まりました (%v)。上の表示に従って直してから、同じコマンドをやり直してください。"+
@@ -391,7 +369,6 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 		}
 	}
 
-	deps.app.event("verify")
 	fmt.Fprintln(stdout, "\n== setup 4/4. 動作を確かめる\nランナーの環境診断")
 	results := deps.diagnose(ctx)
 	if ctx.Err() != nil {
