@@ -476,7 +476,7 @@ func TestTooManyEventStreams(t *testing.T) {
 
 // 完了条件: CORS。許可するオリジンは既定では無く、`*` は返さない。
 func TestCORS(t *testing.T) {
-	const app = "pochi://app"
+	const app = "http://localhost:8080"
 	tests := []struct {
 		name       string
 		allowed    []string
@@ -527,12 +527,12 @@ func TestCORS(t *testing.T) {
 }
 
 func TestCORSPreflight(t *testing.T) {
-	r := start(t, Options{AllowedOrigins: []string{"pochi://app"}})
-	resp := r.request(http.MethodOptions, statePath, map[string]string{"Origin": "pochi://app", "Access-Control-Request-Method": "GET"})
+	r := start(t, Options{AllowedOrigins: []string{"http://localhost:8080"}})
+	resp := r.request(http.MethodOptions, statePath, map[string]string{"Origin": "http://localhost:8080", "Access-Control-Request-Method": "GET"})
 	if resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
-	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "pochi://app" {
+	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "http://localhost:8080" {
 		t.Errorf("Access-Control-Allow-Origin = %q", got)
 	}
 	if got := resp.Header.Get("Access-Control-Allow-Methods"); got != "GET, HEAD" {

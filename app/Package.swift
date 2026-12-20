@@ -3,17 +3,16 @@
 
 import PackageDescription
 
-// 表示アプリの殻 (docs/decisions/0029)。依存は持たない。
-// .app への組み立ては scripts/build-app.sh が行う。
+// ブラウザと独立したメニューバー。依存は持たない (ADR-0386)。
 let package = Package(
     name: "PochiDisplay",
     platforms: [
-        .macOS(.v15)
+        .macOS(.v13)
     ],
     targets: [
         // 画面を出さずにテストできる部分
         .target(name: "PochiDisplayCore"),
-        // AppKit・WebKit・IOKit に触る薄い部分
+        // AppKit を使うメニューバー
         .executableTarget(
             name: "PochiDisplay",
             dependencies: ["PochiDisplayCore"]

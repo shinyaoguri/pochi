@@ -1,5 +1,7 @@
 # 0029. 表示アプリの殻は Swift (AppKit) + WKWebView で作り、renderer を `pochi://app/` で同梱する
 
+> [0386](0386-standalone-menubar.md) で一部変更。全画面アプリを廃止し、ブラウザ表示と単体のメニューバーに移行。
+
 ## 状態
 
 採用 (2026-12-12)。#16。表示専用ユーザーのセッションでは、全画面を終えず、Esc を保守の出口にする ([0046](0046-display-user-kiosk.md))

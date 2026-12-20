@@ -5,15 +5,14 @@ import Testing
 
 @MainActor
 @Suite struct AppVersionTests {
-    @Test func windowAndMenuShowTheSameVersion() throws {
+    @Test func menuOpensBrowserAndShowsVersion() throws {
         let version = AppVersion("1.2.3")
-        let window = FullscreenWindow(style: .windowed, version: version)
-        #expect(window.title == "pochi v1.2.3 (開発用のウィンドウ表示)")
-
-        let delegate = AppDelegate(mode: .normal, version: version)
+        let delegate = AppDelegate(version: version)
         let menu = NSMenu()
         delegate.menuNeedsUpdate(menu)
         delegate.menuNeedsUpdate(menu)
+        let actions = menu.items.filter { $0.action != nil }
+        #expect(actions.map(\.title) == ["ブラウザで開く", "メニューバーを終了"])
         let item = try #require(menu.items.dropLast().last)
         #expect(item.title == "pochi v1.2.3")
         #expect(item.accessibilityLabel() == item.title)

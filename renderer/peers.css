@@ -49,7 +49,7 @@
   display: none;
 }
 
-/* focus (表示アプリ): この Mac を大きく、仲間を帯に小さく並べる。置き場所と大きさは runtime/peers-page.js の focusLayout が決める */
+/* focus (ローカル表示): この Mac を大きく、仲間を帯に小さく並べる。置き場所と大きさは runtime/peers-page.js の focusLayout が決める */
 #peers[data-focus] {
   display: block;
 }

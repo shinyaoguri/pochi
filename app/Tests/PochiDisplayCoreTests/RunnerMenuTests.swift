@@ -55,9 +55,8 @@ import Testing
         }
     }
 
-    @Test func usesRendererBaseURL() {
-        #expect(RunnerMenu.endpoint(nil).absoluteString == "http://127.0.0.1:27624/v1/state")
-        #expect(RunnerMenu.endpoint("http://localhost:9191/base/").absoluteString == "http://localhost:9191/base/v1/state")
-        #expect(RunnerMenu.endpoint("file:///etc/") == RunnerMenu.endpoint(nil))
+    @Test func usesLocalBrowserAndState() {
+        #expect(RunnerMenu.browserURL.absoluteString == "http://127.0.0.1:27624/")
+        #expect(RunnerMenu.endpoint.absoluteString == "http://127.0.0.1:27624/v1/state")
     }
 }

@@ -1,28 +1,27 @@
-// 表示アプリの検査 (CI の `app` ジョブ) を走らせるかの判定と、必須に登録するゲート (`app-required`) の判定 (#268・docs/decisions/0053)。
+// メニューバーの検査 (CI の `app` ジョブ) を走らせるかの判定と、必須に登録するゲート (`app-required`) の判定 (#268・docs/decisions/0053)。
 // 依存は持たない。
 //
 //   node scripts/app-affected.mjs changes --event <イベント名> [--head-sha <PR の head>]
-//       この変更が表示アプリに関わるかを、`affected=true|false` と `reason=<理由>` の 2 行で標準出力に出す ($GITHUB_OUTPUT へ足す形)。
+//       この変更がメニューバーに関わるかを、`affected=true|false` と `reason=<理由>` の 2 行で標準出力に出す ($GITHUB_OUTPUT へ足す形)。
 //       PR では、チェックアウトした merge commit (HEAD) と 1 つ目の親 (base ブランチの先端) の差分を git で取る。
 //       PR 以外 (main への push) はいつも true。差分を取れない・確かめられないときも true にする (走らせて確かめる)
 //   node scripts/app-affected.mjs gate --changes <app-changes の結果> --affected <affected> --app <app の結果>
 //       必須に登録するゲートの判定。通すときは 0、止めるときは 1 で終わり、理由を 1 行出す
 //
-// 対象の一覧 (APP_INPUTS) は、scripts/build-app.sh が .app に入れるものと、Swift のテストが読むリポジトリのファイルを含む。
-// ずれはテスト (scripts/test/app-affected.test.mjs) が、build-app.sh と app/Tests の中身と突き合わせて確かめる。
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
-// 表示アプリの検査に関わるパス。末尾が / のものはその下すべて、それ以外はそのファイルだけ
+// メニューバーの検査に関わるパス。末尾が / のものはその下すべて、それ以外はそのファイルだけ
 export const APP_INPUTS = [
-  // 表示アプリの殻 (Swift Package・Info.plist)
   "app/",
-  // .app に同梱する renderer。Swift のテスト (RendererBundleTests) は renderer/ の下をすべて読むので、test/ も含める
-  "renderer/",
-  // .app の組み立て
-  "scripts/build-app.sh",
-  // Swift のテストが、renderer のオリジン (displayAppOrigin) を突き合わせる
-  "cmd/pochi/agent.go",
+  "cmd/pochi/menubar.go",
+  "cmd/pochi/menubar_binary_darwin.go",
+  "cmd/pochi/menubar_stub.go",
+  "cmd/pochi/main.go",
+  "scripts/build-menubar.sh",
+  "scripts/build-release.sh",
+  "scripts/verify-release.sh",
+  "scripts/sign-release.sh",
   // 判定そのもの: CI の定義と、この判定のスクリプト
   ".github/workflows/ci.yml",
   "scripts/app-affected.mjs",
@@ -53,9 +52,9 @@ export function parseNameStatus(text) {
 // decideAffected は変更されたパスの一覧から判定する。理由には対象に当たったパスを 3 つまで出す
 export function decideAffected(paths) {
   const hits = paths.filter(isAppInput);
-  if (hits.length === 0) return { affected: false, reason: `表示アプリに関わる変更が無い (変更 ${paths.length} 件)` };
+  if (hits.length === 0) return { affected: false, reason: `メニューバーに関わる変更が無い (変更 ${paths.length} 件)` };
   const shown = hits.slice(0, 3).join("・") + (hits.length > 3 ? ` ほか ${hits.length - 3} 件` : "");
-  return { affected: true, reason: `表示アプリに関わる変更がある: ${shown}` };
+  return { affected: true, reason: `メニューバーに関わる変更がある: ${shown}` };
 }
 
 // changes は CI の app-changes ジョブの判定。git は差し替えられる (テスト用)。
@@ -85,14 +84,14 @@ function runGit(args) {
 // 対象のときは app の成功だけを通す。対象でないときは、app が飛ばされた (か、成功した) ときだけ通す。
 // 判定が分からない (app-changes が成功していない・affected が true でも false でもない) ときは止める
 export function gate({ changes: changesResult, affected, app }) {
-  if (changesResult !== "success") return { ok: false, reason: `app-changes が ${changesResult || "(結果なし)"} で、表示アプリに関わるかが分からない` };
+  if (changesResult !== "success") return { ok: false, reason: `app-changes が ${changesResult || "(結果なし)"} で、メニューバーに関わるかが分からない` };
   if (affected === "true") {
-    if (app === "success") return { ok: true, reason: "表示アプリに関わる変更で、app が通った" };
-    return { ok: false, reason: `表示アプリに関わる変更なのに、app が ${app || "(結果なし)"}` };
+    if (app === "success") return { ok: true, reason: "メニューバーに関わる変更で、app が通った" };
+    return { ok: false, reason: `メニューバーに関わる変更なのに、app が ${app || "(結果なし)"}` };
   }
   if (affected === "false") {
-    if (app === "skipped" || app === "success") return { ok: true, reason: `表示アプリに関わる変更が無い (app は ${app})` };
-    return { ok: false, reason: `表示アプリに関わる変更は無いが、app が ${app || "(結果なし)"}` };
+    if (app === "skipped" || app === "success") return { ok: true, reason: `メニューバーに関わる変更が無い (app は ${app})` };
+    return { ok: false, reason: `メニューバーに関わる変更は無いが、app が ${app || "(結果なし)"}` };
   }
   return { ok: false, reason: `affected が想定外の値: ${JSON.stringify(affected)}` };
 }

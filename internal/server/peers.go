@@ -18,7 +18,7 @@ import (
 // 仲間 (閲覧のトークンを共有する、同じネットワークの pochi。docs/decisions/0064)。
 //
 // 名簿 (/v1/peers) と名乗りは、別の端末向けの待ち受けだけが扱う。仲間の状態の SSE (/v1/peers/events) と display/ の中継は、
-// この Mac の中の待ち受け (表示アプリが読む) にもあり、そちらでは仲間の snapshot を要約して出す (summarizePeer。docs/decisions/0065)。
+// この Mac の中の待ち受け (ローカル表示が読む) にもあり、そちらでは仲間の snapshot を要約して出す (summarizePeer。docs/decisions/0065)。
 
 // MaxPeerEventClients は、仲間を名乗る SSE の接続の数の上限。ブラウザ向けの上限 (DefaultMaxEventClients) とは別に数え、
 // ブラウザの接続が仲間に押し出されないようにする。仲間は 15 台までなので、つなぎ直しの重なりに 1 本を足してある。
@@ -115,7 +115,7 @@ func (s *Server) servePeers(w http.ResponseWriter, r *http.Request) {
 // servePeerEvents は、一覧のページ (renderer/peers.html) に、この Mac と仲間の全員の状態を 1 本の SSE で送る。
 //
 // 最初に並べるマシンの一覧 (protocol.EventPeers) と 1 台ずつの状態 (protocol.EventPeer) を送り、以降は変わったものだけを送る。
-// ブラウザ (と表示アプリ) が読むものなので、ブラウザの枠で数える。名簿を持たない (Peers が無い) ときは、この Mac だけを送る。
+// ブラウザ が読むものなので、ブラウザの枠で数える。名簿を持たない (Peers が無い) ときは、この Mac だけを送る。
 func (s *Server) servePeerEvents(w http.ResponseWriter, r *http.Request, alive func() bool) {
 	if !s.events.acquire() {
 		http.Error(w, "too many event streams", http.StatusServiceUnavailable)

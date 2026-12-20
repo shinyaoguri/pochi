@@ -1,9 +1,7 @@
 import Foundation
 
-/// 画面右上のエージェントとは別に、起動中の表示アプリの版を示す。
+/// 起動元の pochi と同じ版を示す。
 struct AppVersion {
-    static let current = AppVersion(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
-
     let title: String
 
     init(_ version: String?) {

@@ -108,7 +108,7 @@ if (mock) {
 if (loader.wanted === undefined) await loader.want(null);
 
 
-// ?fps= があれば描く回数を落とす。表示アプリの一覧のページが、仲間の帯の枠に付ける (docs/decisions/0065)。
+// ?fps= があれば描く回数を落とす。ローカル表示の一覧のページが、仲間の帯の枠に付ける (docs/decisions/0065)。
 // 無ければ毎フレーム描く (自分の枠・1 台分の表示・別の端末向けの一覧のページ・モック)
 const pace = createPacer({ minIntervalMs: frameInterval(params.get("fps")), start: performance.now() });
 function frame(t) {

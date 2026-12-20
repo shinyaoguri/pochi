@@ -87,6 +87,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runStats(fs.Args()[1:], stdout, stderr)
 	case "lan":
 		return runLAN(fs.Args()[1:], stdout, stderr)
+	case "menubar":
+		return runMenubar(fs.Args()[1:], stdout, stderr)
 	case "display-user":
 		return runDisplayUser(fs.Args()[1:], stdout, stderr)
 	case "maintenance":
@@ -139,6 +141,7 @@ func usage(w io.Writer, fs *flag.FlagSet) {
   doctor    この Mac の設定の抜けを調べる (警告だけで、何も変えない。--workflows で移す前のワークフローを診断する)
   stats     ジョブの処理件数・実行時間・ランナーの稼働率・負荷を期間ごとに見る (pochi stats --help)
   lan       同じネットワークの別の端末のブラウザから見られるようにする (pochi lan --help)
+  menubar   足あととランナー一覧をメニューバーに表示する (pochi menubar --help)
   display-user  旧表示アプリの確認・撤去 (pochi display-user --help)
   maintenance   保守の前に、実行中のジョブを完走させてからランナーを止める (pochi maintenance --help)
   app       このマシン専用の GitHub App を作る (pochi app create)

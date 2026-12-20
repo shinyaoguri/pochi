@@ -521,20 +521,20 @@ func TestSummarizePeer(t *testing.T) {
 	}
 }
 
-// この Mac の中の待ち受け (表示アプリが読む) も、この Mac と仲間の状態を 1 本の SSE で送る。
+// この Mac の中の待ち受け (ローカル表示が読む) も、この Mac と仲間の状態を 1 本の SSE で送る。
 // 仲間は要約し、この Mac は /v1/events と同じものを送る。CORS とオリジンの検査は、ほかのパスと同じ。
 func TestLocalPeerEvents(t *testing.T) {
 	peers := newFakePeers()
 	peers.setStates(peerState("mac-mini-3", true, fullPeerSnapshot), peerState("mac-mini-4", false, ""))
-	r := start(t, Options{Peers: peers, AllowedOrigins: []string{"pochi://app"}})
+	r := start(t, Options{Peers: peers, AllowedOrigins: []string{"http://localhost:8080"}})
 	r.model.SetMachine("mac-mini-2", "ぽち 2 号")
 	r.model.ApplyHookEvents([]jobhook.Event{started("mac-mini-2-a", 1, t0)})
 
 	if resp, _ := r.get(protocol.PeerEventsPath, map[string]string{"Origin": "https://evil.example"}); resp.StatusCode != http.StatusForbidden {
 		t.Errorf("許していないオリジン = %d", resp.StatusCode)
 	}
-	s := r.eventsAt(protocol.PeerEventsPath, map[string]string{"Origin": "pochi://app"})
-	if s.resp.Header.Get("Access-Control-Allow-Origin") != "pochi://app" || s.resp.Header.Get("Content-Type") != "text/event-stream" {
+	s := r.eventsAt(protocol.PeerEventsPath, map[string]string{"Origin": "http://localhost:8080"})
+	if s.resp.Header.Get("Access-Control-Allow-Origin") != "http://localhost:8080" || s.resp.Header.Get("Content-Type") != "text/event-stream" {
 		t.Errorf("ヘッダー = %v", s.resp.Header)
 	}
 	want := []protocol.PeerMachine{{ID: "mac-mini-2", Self: true}, {ID: "mac-mini-3"}, {ID: "mac-mini-4"}}
@@ -578,7 +578,7 @@ func TestLocalPeerEvents(t *testing.T) {
 func TestLocalPeerDisplay(t *testing.T) {
 	peers := newFakePeers(protocol.PeerEntry{ID: "mac-mini-3", URL: "http://192.0.2.13:27625/", Connected: true})
 	peers.files["mac-mini-3/display.json"] = fakeFile{status: http.StatusOK, body: `{"version":1}`, header: map[string]string{"Content-Type": "application/json"}}
-	r := start(t, Options{Peers: peers, AllowedOrigins: []string{"pochi://app"}})
+	r := start(t, Options{Peers: peers, AllowedOrigins: []string{"http://localhost:8080"}})
 	opened := func() string {
 		t.Helper()
 		select {
@@ -589,9 +589,9 @@ func TestLocalPeerDisplay(t *testing.T) {
 		}
 	}
 
-	resp, body := r.get("/peers/mac-mini-3/v1/display/display.json", map[string]string{"Origin": "pochi://app"})
+	resp, body := r.get("/peers/mac-mini-3/v1/display/display.json", map[string]string{"Origin": "http://localhost:8080"})
 	h := resp.Header
-	if resp.StatusCode != http.StatusOK || body != `{"version":1}` || h.Get("Access-Control-Allow-Origin") != "pochi://app" ||
+	if resp.StatusCode != http.StatusOK || body != `{"version":1}` || h.Get("Access-Control-Allow-Origin") != "http://localhost:8080" ||
 		h.Get("Content-Security-Policy") != "sandbox; default-src 'none'" || h.Get("Cache-Control") != "no-cache" || h.Get("X-Content-Type-Options") != "nosniff" {
 		t.Errorf("中継 = %d %q %v", resp.StatusCode, body, h)
 	}

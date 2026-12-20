@@ -1,17 +1,15 @@
 #!/bin/sh
-# 仲間が多いときの表示アプリの負荷を手元で測るために、127.0.0.1 にエージェントを並べる (#80・ADR-0065)。
+# 仲間が多いときのブラウザの負荷を手元で測るために、127.0.0.1 にエージェントを並べる (#80・ADR-0065)。
 #
 #   ./scripts/peers-load.sh [仲間の台数 (既定 16)] [idle|busy (既定 idle)] [builtin|lottie (既定 builtin)]
 #
-# 1 号 (load-00) が表示アプリの読み先で、ほかの台はその仲間になる。台ごとに一時ディレクトリへ
+# 1 号 (load-00) がブラウザの読み先で、ほかの台はその仲間になる。台ごとに一時ディレクトリへ
 # 設定 (--config-dir)・hook の受け口・名簿を作り、閲覧のトークンは全台で共有する。名簿の種は 1 号だけで、
 # つなぎ返しで全員に広がる。busy なら各台でジョブを 1 つ始めた hook を書く。lottie なら仲間の display/ を
 # renderer/dev/displays/lottie/ にする (1 号は標準素材のまま)。
 #
 # 待ち受けは 127.0.0.1 だけ。Ctrl-C で全台を止め、一時ディレクトリを消す。
-# 表示アプリは別の端末から次のように起こす (止めるときは Esc)。負荷は描く面積で変わるので、測るときは全画面にする。
-# 動きを見るだけなら -windowed YES を足すと、画面を覆わないウィンドウで出る (#364):
-#   open -n app/build/pochi.app --args -agentURL http://127.0.0.1:<表示されたポート>/
+# 表示された URL をブラウザで開く。描く面積で負荷が変わるので、測るときは全画面にする。
 set -eu
 
 peers=${1:-16}
@@ -87,7 +85,7 @@ EOF
 done
 
 echo "エージェント $((peers + 1)) 台を起こしました (仲間 $peers 台・${mode}・${look})。作業場所: $work"
-echo "表示アプリ: open -n app/build/pochi.app --args -agentURL http://127.0.0.1:$base/"
+echo "ブラウザで開く: http://127.0.0.1:$base/"
 echo "  画面を覆わずに見るなら、後ろに -windowed YES を足す"
 echo "名簿の確かめ: curl -s http://127.0.0.1:$base/v1/peers/events (この Mac の中の待ち受け)"
 echo "止めるときは Ctrl-C"

@@ -17,7 +17,7 @@ v1 として確定しています。実装は `internal/protocol` (型)・`inter
 | `GET /v1/display/...` | 設定リポジトリの `display/` 配下のファイル (エージェントは中身を解釈せずに配る。書式は [character-pack.md](character-pack.md)) |
 | `GET /v1/agent/activity?runner=<名前>` | ランナーがジョブを実行中かのエージェントの判定 (下記)。renderer は使わない |
 | `GET /v1/agent/stats?from=<時刻>&to=<時刻>` | ジョブの処理件数・実行時間・稼働率の期間ごとの集計 (`pochi stats` と標準 renderer の `stats` レイヤーが使う。[ADR-0052](../decisions/0052-job-stats.md))。この Mac の中の待ち受けだけで答え、別の端末向けの待ち受けでは `404`。形は `internal/jobstats` の `Summary` が正本 |
-| `GET /v1/peers/events` | この Mac と、閲覧のトークンを共有する仲間の Mac の状態を 1 本で送る SSE (表示アプリが仲間を並べるのに読む)。形は[別の端末からの閲覧](#別の端末からの閲覧)の表と同じで、**仲間の `snapshot` は[要約](#この-mac-の中に出す仲間の要約)したもの**。仲間がいなければこの Mac だけ ([ADR-0065](../decisions/0065-display-app-peers.md)) |
+| `GET /v1/peers/events` | この Mac と、閲覧のトークンを共有する仲間の Mac の状態を 1 本で送る SSE (ローカル表示が仲間を並べるのに読む)。形は[別の端末からの閲覧](#別の端末からの閲覧)の表と同じで、**仲間の `snapshot` は[要約](#この-mac-の中に出す仲間の要約)したもの**。仲間がいなければこの Mac だけ ([ADR-0065](../decisions/0065-display-app-peers.md)) |
 | `GET /peers/<マシン ID>/v1/display/<パス>` | 仲間の `display/` の中継。別の端末向けの待ち受けのものと同じ |
 
 この Mac で `http://127.0.0.1:27624/` を開くと `/local/peers.html` に移ります。
@@ -74,7 +74,7 @@ v1 として確定しています。実装は `internal/protocol` (型)・`inter
 - **`Origin` ヘッダー (CORS)**: 許可したオリジンにだけ `Access-Control-Allow-Origin: <そのオリジン>` を返す。`*` は返さない。
   許可していないオリジンを名乗るリクエストは 403 にする
 
-同一オリジンからの読み取りを許可します。移行中は旧表示アプリの `pochi://app` にも対応します ([ADR-0029](../decisions/0029-display-app-shell.md))。アプリの中だけのスキームなので、Web サイトのページからは名乗れません。
+同一オリジンからの読み取りを許可します。ローカル画面の入口は `http://127.0.0.1:27624/` です。
 ほかに読ませるオリジンは `pochi agent --allow-origin <オリジン>` で足します (繰り返し指定できる。例: 開発サーバーの `http://localhost:5173`)。
 
 - `Origin` を送らないクライアント (`curl`、ブラウザのアドレスバーに直接打ったとき) は、オリジンの許可が無くても読める。
@@ -88,7 +88,7 @@ v1 として確定しています。実装は `internal/protocol` (型)・`inter
 
 ### この Mac の中に出す仲間の要約
 
-この Mac の中の待ち受けには認証が無く、この Mac にログインできる人・表示専用ユーザー・ジョブ (`_pochirunner`) も読めます。
+この Mac の中の待ち受けには認証が無く、この Mac にログインできる人・ジョブ (`_pochirunner`) も読めます。
 そこで仲間の `snapshot` は、次の項目だけを残した要約にして出します ([ADR-0065](../decisions/0065-display-app-peers.md))。この Mac の `snapshot` は `/v1/events` と同じものです。
 
 | 残す | 落とす (要約での値) |
@@ -97,7 +97,7 @@ v1 として確定しています。実装は `internal/protocol` (型)・`inter
 
 - 要約も `snapshot` として正しい形です (`job` が `null` の `busy` と、空の `recent`)。renderer はジョブのカードと、ジョブの名前を差し込む台詞を出しません
 - 残す項目は許すものを並べた形で決めます。仲間が新しい版で項目を足しても、要約に足すまでは出ません。`state` は、この版の知らない値もそのまま通します
-- [#29](https://github.com/shinyaoguri/pochi/issues/29) のキャラクター同士の連携 (`ctx.peers`) も、表示アプリではこの要約を元にします
+- [#29](https://github.com/shinyaoguri/pochi/issues/29) のキャラクター同士の連携 (`ctx.peers`) も、ローカル表示ではこの要約を元にします
 
 ### 別の端末からの閲覧
 

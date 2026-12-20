@@ -27,7 +27,6 @@ public struct RunnerMenu: Equatable, Sendable {
 
     public static let checking = RunnerMenu(icon: .unknown, heading: "ランナーを確認中…", rows: [], details: [])
     public static let unavailable = RunnerMenu(icon: .unknown, heading: "エージェントから状態を取得できません", rows: [], details: [])
-    public static let mock = RunnerMenu(icon: .unknown, heading: "モック表示中（ランナーの確認は停止中）", rows: [], details: [])
 
     private struct Snapshot: Decodable {
         struct Runner: Decodable {
@@ -90,11 +89,8 @@ public struct RunnerMenu: Equatable, Sendable {
         return Self(icon: icon, heading: "ランナー \(rows.count) 台", rows: rows, details: details)
     }
 
-    /// renderer と同じ基準 URL から v1/state を解決する。
-    public static func endpoint(_ agentURL: String?) -> URL {
-        let base = agentURL.flatMap(RendererURL.webURL) ?? RendererURL.defaultAgent
-        return URL(string: "v1/state", relativeTo: base)!.absoluteURL
-    }
+    public static let browserURL = URL(string: "http://127.0.0.1:27624/")!
+    public static let endpoint = browserURL.appending(path: "v1/state")
 
     public static func read(
         from url: URL, fetch: @Sendable (URLRequest) async throws -> (Data, URLResponse)

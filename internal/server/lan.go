@@ -102,7 +102,7 @@ type staticFile struct {
 }
 
 // contentTypes は拡張子ごとの Content-Type。OS の設定で変わる mime.TypeByExtension には頼らない
-// (nosniff を付けるので、型が違うと module script が動かない)。app/ の RendererBundle と同じ顔ぶれにする。
+// (nosniff を付けるので、型が違うと module script が動かない)。
 var contentTypes = map[string]string{
 	".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
 	".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".wasm": "application/wasm",

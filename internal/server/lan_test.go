@@ -210,7 +210,7 @@ func TestLANLogin(t *testing.T) {
 		{"よそのサイトから", good, map[string]string{"Origin": "http://evil.example"}, http.StatusForbidden},
 		{"sandbox の iframe から", good, map[string]string{"Origin": "null"}, http.StatusForbidden},
 		{"同じホストの別のポートから", good, map[string]string{"Origin": "http://127.0.0.1:8080"}, http.StatusForbidden},
-		{"表示アプリの名乗り", good, map[string]string{"Origin": "pochi://app"}, http.StatusForbidden},
+		{"別のオリジン", good, map[string]string{"Origin": "http://localhost:8080"}, http.StatusForbidden},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -319,14 +319,14 @@ func TestLANRevokedStreamClosesOnKeepAlive(t *testing.T) {
 
 // よそのオリジンのページからは、Cookie が付いていても読ませない。同じオリジンは、名乗られても断らない。
 func TestLANOrigin(t *testing.T) {
-	f := startLAN(t, Options{AllowedOrigins: []string{"pochi://app", "http://localhost:5173"}})
+	f := startLAN(t, Options{AllowedOrigins: []string{"http://localhost:8080", "http://localhost:5173"}})
 	cookie := f.cookie()
 	for origin, want := range map[string]int{
 		"http://" + f.addr:      http.StatusOK,
 		"https://" + f.addr:     http.StatusForbidden,
 		"http://127.0.0.1:8080": http.StatusForbidden,
 		"http://localhost:5173": http.StatusForbidden,
-		"pochi://app":           http.StatusForbidden,
+		"http://localhost:8080": http.StatusForbidden,
 		"null":                  http.StatusForbidden,
 	} {
 		resp, _ := f.get("/v1/state", map[string]string{"Cookie": cookie, "Origin": origin})

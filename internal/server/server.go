@@ -3,7 +3,7 @@
 //   - GET /v1/state — 現在の snapshot
 //   - GET /v1/events — Server-Sent Events。接続直後と、変わるたびに snapshot
 //   - GET /v1/display/... — 設定リポジトリの display/ のファイル (中身は解釈しない)
-//   - GET /v1/peers/events — この Mac と仲間の状態を 1 本で送る SSE (一覧のページと表示アプリが読む。peers.go)
+//   - GET /v1/peers/events — この Mac と仲間の状態を 1 本で送る SSE (一覧のページが読む。peers.go)
 //   - GET /peers/<マシン ID>/v1/display/... — 仲間の display/ の中継 (peers.go)
 //
 // 読み取り専用で、操作の入口は無い。誰に読ませるかは次の 3 つで絞る (docs/decisions/0023)。
@@ -47,11 +47,11 @@ const (
 	StatsPath = "/v1/agent/stats"
 
 	// DefaultKeepAlive は、SSE の接続に何も送らないまま過ぎたらコメント行を送る間隔。
-	// 途中の機器や WKWebView が、黙った接続を切らないようにする。
+	// 途中の機器や ブラウザ が、黙った接続を切らないようにする。
 	DefaultKeepAlive = 15 * time.Second
 	// DefaultWriteTimeout は、1 回の書き込みを待つ上限。読まないクライアントの接続は、これで切る。
 	DefaultWriteTimeout = 10 * time.Second
-	// DefaultMaxEventClients は、同時に張れる SSE の接続の数。表示アプリは 1 つなので、これを超えるのは異常。
+	// DefaultMaxEventClients は、同時に張れる SSE の接続の数。タブを開くごとに接続を使う。
 	DefaultMaxEventClients = 32
 
 	// displayWriteTimeout は display/ のファイル 1 つを送り切るまでの上限 (1 ファイルは 16 MiB まで — docs/decisions/0021)。
@@ -82,7 +82,7 @@ type Source interface {
 type Options struct {
 	// Source は snapshot の出どころ。必須。
 	Source Source
-	// AllowedOrigins は CORS で読ませるオリジン (例: "http://localhost:5173"・"pochi://app")。
+	// AllowedOrigins は CORS で読ませるオリジン (例: "http://localhost:5173")。
 	// 空なら、ブラウザのほかのオリジンのページからは読めない (Origin を送らない curl などは読める)。
 	// "*" は書けない。"null" (file:// のページや sandbox の iframe が名乗る) は書けるが、
 	// どのサイトからでも名乗れるので、開発のときだけにする。

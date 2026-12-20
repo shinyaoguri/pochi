@@ -19,13 +19,13 @@ renderer 全体の契約 (使ってよいのは状態プロトコルと `display
 ## 置き場
 
 ビルド不要の静的なファイルで、リポジトリの `renderer/` に置きます ([ADR-0014](../decisions/0014-repository-layout.md))。npm の依存は持ちません。
-表示アプリに同梱するほか、別の端末に見せるために pochi のバイナリにも埋め込みます (`renderer.go`。[ADR-0033](../decisions/0033-lan-view.md))。
+この Mac と別の端末で同じ画面を開けるよう、pochi のバイナリに埋め込みます (`renderer.go`。[ADR-0033](../decisions/0033-lan-view.md))。
 根にファイルやディレクトリを足したら、そちらにも足します (忘れると `go test` が落ちます)。
 
 ```
 renderer/
 ├── index.html          入口
-├── peers.html          一覧のページ (別の端末向けの待ち受けと表示アプリの入口。複数台なら共通の仕事部屋を描く)
+├── peers.html          一覧のページ (別の端末向けとローカル表示の入口。複数台なら共通の仕事部屋を描く)
 ├── runtime/            ホスト (依存ゼロ)
 ├── plugins/
 │   ├── registry.js     読み込んでよいプラグインの登録表
@@ -50,13 +50,13 @@ renderer/
 
 ### 一覧のページ
 
-別の端末向けの待ち受けの `/` は `peers.html` へ送ります。表示アプリも同梱の同じページを開きます。
+別の端末向けの待ち受けの `/` は `peers.html` へ送ります。この Mac の中の待ち受けの `/` は `/local/peers.html` へ送ります。
 1 台なら従来の単独表示、2〜16 台なら [共通の仕事部屋](../decisions/0069-shared-workroom.md) です。
 
 | クエリ | 意味 |
 |---|---|
-| `?agent=<URL>` | `/v1/peers/events` と `/v1/state` を読むエージェント。省略すると `/` (同じオリジン)。表示アプリは `agentURL` の設定 (既定 `http://127.0.0.1:27624/`) を渡す |
-| `?focus=self` | 表示アプリが付ける。自分のジョブの吹き出しと、設定の警告の印を出す。一覧の SSE が切れたら自分の単独表示に戻る |
+| `?agent=<URL>` | `/v1/peers/events` と `/v1/state` を読むエージェント。省略すると `/` (同じオリジン) |
+| `?focus=self` | ローカル表示では既定で有効。自分のジョブの吹き出しと、設定の警告の印を出す。一覧の SSE が切れたら自分の単独表示に戻る |
 | `?layout=classic` | 従来の格子を使う。`?focus=self&layout=classic` なら従来の帯 |
 
 `runtime/peers-display.js` が名簿に合わせて表示を切り替え、直近の状態を引き継ぎます。
@@ -74,7 +74,7 @@ renderer/
   iframe は読み込んだら親へ `pochi:ready` を送り、親はそれを受けてから最新の状態 (`pochi:state`) を送ります。どちらも同じオリジンのものだけを受け取ります
 - 列数は、1 台分の枠に収まる 16:9 の大きさが最も大きくなるものを選びます。同じなら枠が正方形に近いほう
 - 2 台以上なら、左上に名前 (`displayName`) の札を付け、読めない仲間には「つながりません」を添えます。1 台なら札を付けず、今までの 1 台分の画面と同じに見えます
-- 一覧のページの SSE が 401 で切れたら `/login` へ移ります。`?agent=` が別のオリジンのとき (表示アプリ) は移らず、つなぎ直します
+- 一覧のページの SSE が 401 で切れたら `/login` へ移ります。ローカル表示や `?agent=` が別のオリジンのときは移らず、つなぎ直します
 
 ##### 自分を大きく (`?focus=self&layout=classic`)
 
@@ -82,7 +82,7 @@ renderer/
   帯の中の列数は、上と同じ決め方を帯の大きさで使います (`focusLayout`)。仲間がいなければ、自分を全面に出します
 - 自分の枠は最初から作り、今までの 1 台分の renderer (`index.html?agent=<agent>`) をそのまま開きます。`?source=parent` にしないので集計も出て、
   `/v1/peers/events` が読めない (古いエージェント) ときも自分は出ます。名前の札は仲間の枠にだけ付けます
-- 表示アプリが読むこの Mac の中の待ち受けは、仲間の snapshot を要約して渡します ([state-protocol.md](state-protocol.md#この-mac-の中に出す仲間の要約))。
+- この Mac の中の待ち受けは、仲間の snapshot を要約して渡します ([state-protocol.md](state-protocol.md#この-mac-の中に出す仲間の要約))。
   仲間の枠は、ジョブの中身が無いのでカードを出しません (キャラクター・ジョブの数・負荷は出ます)
 - 仲間の枠は `?fps=10` で開き、描く回数を毎秒 10 回までに落とします (`BAND_FPS`)。帯の枠は小さく、台数分の renderer がランナーの Mac で常時動くためです。
   自分の枠と、別の端末向けの一覧のページ (`focus` なし) は毎フレーム `update` を呼びます。測った負荷は [ADR-0065](../decisions/0065-display-app-peers.md#仲間が多いときの負荷)
@@ -279,20 +279,9 @@ export default {
   pochi agent --hook-inbox ./tmp/inbox --config-dir ../pochi-config --lan-listen 127.0.0.1:27625 --lan-token-file ./tmp/lan-token
   ```
 
-- 仲間が多いときの一覧のページ (表示アプリの既定の入口) は、`./scripts/peers-load.sh [仲間の台数] [idle|busy] [builtin|lottie]` で、
+- 仲間が多いときの一覧のページ (ローカル表示の入口) は、`./scripts/peers-load.sh [仲間の台数] [idle|busy] [builtin|lottie]` で、
   127.0.0.1 にエージェントを並べて試せる (自分を含む 16 台の確認には仲間 15 台を指定。閲覧のトークンと名簿は一時ディレクトリに作り、Ctrl-C で全台を止めて消す)。
-  表示アプリは表示されたポートを `-agentURL` に渡して起こす (負荷は描く面積で変わるので、測るときは全画面にする)。従来の帯で測った負荷と条件は [ADR-0065](../decisions/0065-display-app-peers.md)
-- 表示アプリに載せて見るなら、`./scripts/build-app.sh` で同梱し直し、画面を覆わないウィンドウ表示で起こす ([表示アプリ](../guide/display-app.md#メニューに無い設定))。
-  前面を奪わず、Esc か閉じるボタンで閉じる。アプリはメニューバーに残るので、「pochi を終了」で終わらせる
-
-  ```bash
-  open -n -g app/build/pochi.app --args -windowed YES -mock demo
-  ```
-
-  - `-g` は前面に出さない指定、`-n` は別に起こす指定。`-n` が無いと、既に動いている pochi が開き直され、引数が渡らずに全画面が始まる
-  - ほかのウィンドウに完全に隠れると、WebKit が描画を止めることがある。動きを見る間は一部を見せておく
-  - 開発サーバーの renderer を殻に読み込ませるなら、`-mock demo` の代わりに `-rendererURL 'http://localhost:5173/?mock=demo'`
-  - メニューバーと Dock を覆うことと、全画面での負荷は、`-windowed YES` を外して確かめる
+  表示された URL をブラウザで開く。負荷は描く面積で変わるので、測るときは全画面にする。従来の帯で測った条件は [ADR-0065](../decisions/0065-display-app-peers.md)
 - パックの書式と、参照するファイルがそろっているかは `pochi validate ../pochi-config` で確かめられる。
   書式を変えるときは、`runtime/packs.js`・`conditions.js` と一緒に、JSON Schema・例・Go の検査も直す ([書式の検査](character-pack.md#書式の検査))。
   標準プラグインの `with` を変えるときも、`with.schema.json`・`test/plugin-cases/`・Go の検査を一緒に直す ([プラグインを足す](#プラグインを足す))

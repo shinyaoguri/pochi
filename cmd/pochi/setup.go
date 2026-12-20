@@ -386,6 +386,7 @@ pochi setup: ランナーがジョブを受け取れる環境か確かめられ�
 		return exitError
 	}
 	fmt.Fprintf(stdout, "\nセットアップが終わりました。環境診断は警告 %d 件、未確認 %d 件です。\n", count[doctor.Warning], count[doctor.Unknown])
+	fmt.Fprintf(stdout, "この Mac のブラウザで見る: http://%s/\n", defaultListen)
 	if count[doctor.Warning]+count[doctor.Unknown] > 0 {
 		fmt.Fprintln(stdout, "  環境を調べ直す:  sudo pochi doctor")
 	}

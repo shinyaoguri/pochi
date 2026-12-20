@@ -23,7 +23,15 @@ function steps(job) {
     .slice(1);
 }
 
-const goJobs = [...jobs(read(".github/workflows/ci.yml"))].filter(([, body]) => body.includes("actions/setup-go@"));
+const setupGo = [...jobs(read(".github/workflows/ci.yml"))].filter(([, body]) => body.includes("actions/setup-go@"));
+const goJobs = setupGo.filter(([name]) => name !== "app");
+
+test("メニューの配布物の検査は release.yml と同じく Go キャッシュを共有しない", () => {
+  const [, body] = setupGo.find(([name]) => name === "app");
+  assert.match(body, /^          cache: false$/m);
+  assert.doesNotMatch(body, /actions\/cache/);
+  assert.match(body, /\.\/scripts\/build-release\.sh/);
+});
 
 test("ci.yml の Go のジョブが揃っている", () => {
   assert.deepEqual(goJobs.map(([name]) => name).sort(), ["go-coverage", "go-linux", "go-macos", "go-race"]);
