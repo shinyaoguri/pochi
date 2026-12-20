@@ -12,6 +12,7 @@ final class FullscreenController: NSObject, NSWindowDelegate {
 
     private let settings: DisplaySettings
     private let mode: LaunchMode
+    private let version: AppVersion
     let style: WindowStyle
     private let sleepBlocker = SleepBlocker()
     private var window: FullscreenWindow?
@@ -21,9 +22,10 @@ final class FullscreenController: NSObject, NSWindowDelegate {
     /// Esc が押されたとき。ふつうは全画面を終え、表示専用ユーザーのセッションでは保守の出口になる (docs/decisions/0046)。
     var onEscape: () -> Void = {}
 
-    init(settings: DisplaySettings, mode: LaunchMode) {
+    init(settings: DisplaySettings, mode: LaunchMode, version: AppVersion) {
         self.settings = settings
         self.mode = mode
+        self.version = version
         style = mode.windowStyle(windowed: settings.windowed)
         super.init()
         NotificationCenter.default.addObserver(
@@ -77,7 +79,7 @@ final class FullscreenController: NSObject, NSWindowDelegate {
     }
 
     private func openWindow() {
-        let window = FullscreenWindow(style: style)
+        let window = FullscreenWindow(style: style, version: version)
         window.delegate = self
         window.onExit = { [weak self] in self?.onEscape() }
         window.onMouseMoved = { [weak self] in self?.hideCursorLater() }
@@ -150,7 +152,7 @@ final class FullscreenWindow: NSWindow {
 
     private let style: WindowStyle
 
-    init(style: WindowStyle = .covering) {
+    init(style: WindowStyle = .covering, version: AppVersion = .current) {
         self.style = style
         super.init(
             contentRect: .zero,
@@ -165,7 +167,7 @@ final class FullscreenWindow: NSWindow {
             level = Self.coveringLevel
             collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         case .windowed:
-            title = "pochi (開発用のウィンドウ表示)"
+            title = "\(version.title) (開発用のウィンドウ表示)"
         }
     }
 
