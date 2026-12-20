@@ -76,8 +76,6 @@ type updateFixture struct {
 	kicked     int
 	kickErr    error
 	locked     bool
-	// refreshErr は、置いた版の display-user refresh の結果。
-	refreshErr error
 }
 
 const updateCurrent = "0.3.0"
@@ -120,15 +118,6 @@ func newUpdateFixture(t *testing.T) *updateFixture {
 		},
 		runStep: func(_ context.Context, argv []string, stdout, stderr io.Writer) error {
 			f.calls = append(f.calls, strings.Join(argv[1:], " "))
-			if argv[1] == "display-user" {
-				if argv[0] != layout.BinPath {
-					t.Errorf("表示アプリを、置いた版でない pochi で揃えた: %s", argv[0])
-				}
-				if f.refreshErr != nil {
-					fmt.Fprintln(stderr, "pochi display-user refresh: 表示アプリ v0.3.1 を取得できません")
-				}
-				return f.refreshErr
-			}
 			if len(argv) > 2 && argv[2] == "--dry-run" {
 				if f.dryRunErr != nil {
 					fmt.Fprintln(stderr, "pochi install: 古い置き方です")
@@ -202,51 +191,12 @@ func TestUpdateRunApplies(t *testing.T) {
 	if code != exitOK || res.Outcome != selfupdate.Applied || res.Target != "0.3.1" || res.From != updateCurrent || res.Attempts != 0 || res.FinishedAt.IsZero() {
 		t.Fatalf("code %d, 結果 %+v\n%s", code, res, out)
 	}
-	want := []string{"--version", "update --help", "install --dry-run", "update compat", "install", "--version", "display-user refresh"}
+	want := []string{"--version", "update --help", "install --dry-run", "update compat", "install", "--version"}
 	if !slices.Equal(f.calls, want) {
 		t.Errorf("手順 = %q (期待は %q)", f.calls, want)
 	}
 	if !slices.Equal(f.rel.fetched, []string{"0.3.1"}) {
 		t.Errorf("取得 = %q", f.rel.fetched)
-	}
-}
-
-// 表示アプリを揃えられなくても、本体の更新は適用済みのまま (docs/decisions/0047)。
-func TestUpdateRunKeepsAppliedWhenDisplayAppFails(t *testing.T) {
-	f := newUpdateFixture(t)
-	f.request("0.3.1")
-	f.installTo = "0.3.1"
-	f.refreshErr = errors.New("exit status 1")
-	code, res, out := f.run()
-	if code != exitOK || res.Outcome != selfupdate.Applied || res.Reason != "" || res.Detail != "" {
-		t.Fatalf("code %d, 結果 %+v\n%s", code, res, out)
-	}
-	if !strings.Contains(out, "表示アプリを揃えられませんでした (本体の更新はそのままです") {
-		t.Errorf("ログに残していない:\n%s", out)
-	}
-}
-
-// 本体の版が変わらなかったとき (もともとその版・見送り・失敗して戻した) は、表示アプリに触らない。
-func TestUpdateRunRefreshesDisplayAppOnlyAfterChange(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		prep func(f *updateFixture)
-	}{
-		{"もともとその版", func(f *updateFixture) { f.request(updateCurrent) }},
-		{"ジョブ中で見送り", func(f *updateFixture) { f.request("0.3.1"); f.busy = []string{"mac-1-1"} }},
-		{"起動せず戻した", func(f *updateFixture) {
-			f.request("0.3.1")
-			f.installErr = errors.New("exit status 1")
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newUpdateFixture(t)
-			tc.prep(f)
-			_, _, out := f.run()
-			if slices.Contains(f.calls, "display-user refresh") {
-				t.Errorf("本体の版が変わらないのに表示アプリを揃えた: %q\n%s", f.calls, out)
-			}
-		})
 	}
 }
 

@@ -139,7 +139,7 @@ func usage(w io.Writer, fs *flag.FlagSet) {
   doctor    この Mac の設定の抜けを調べる (警告だけで、何も変えない。--workflows で移す前のワークフローを診断する)
   stats     ジョブの処理件数・実行時間・ランナーの稼働率・負荷を期間ごとに見る (pochi stats --help)
   lan       同じネットワークの別の端末のブラウザから見られるようにする (pochi lan --help)
-  display-user  表示専用ユーザーのセッションで、閉じられない全画面で表示する (pochi display-user --help)
+  display-user  旧表示アプリの確認・撤去 (pochi display-user --help)
   maintenance   保守の前に、実行中のジョブを完走させてからランナーを止める (pochi maintenance --help)
   app       このマシン専用の GitHub App を作る (pochi app create)
   service   ランナーとエージェントを LaunchDaemon として登録・操作する

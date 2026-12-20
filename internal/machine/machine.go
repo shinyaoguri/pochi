@@ -65,7 +65,7 @@ type Machine struct {
 	// Tools は、管理者が `pochi setup --tools` で選んだ道具 (internal/runnerenv の ID。docs/decisions/0044)。
 	// setup がこれを揃え、ジョブのユーザーで起動を確かめる。どの ID が選べるかは setup が確かめ、ここでは形だけを見る。
 	Tools []string
-	// DisplayUser は、表示専用ユーザー (docs/decisions/0046) を使うか。`pochi display-user on` が書き、`off` が戻す。
+	// DisplayUser は、旧版との互換用。旧設定を読み、明示的な撤去でだけ外す (ADR-0382)。
 	// pochi setup は、これが true ならアカウントと LaunchAgent を確かめ直す。
 	DisplayUser bool
 }

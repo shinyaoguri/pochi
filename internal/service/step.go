@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -66,10 +65,6 @@ const (
 	StepRemoveFile
 	// StepInstallSudoers は Data を visudo で検査し、通ったら Path (sudoers の drop-in) に 0440 で置く。
 	StepInstallSudoers
-	// StepRunInteractive は Argv を、端末の入出力につないで実行する (パスワードを聞くコマンド。Manager.Interactive)。
-	StepRunInteractive
-	// StepReplaceDir は、From のディレクトリを Path に置く。Path にあったものは退けてから消す (同じボリュームの rename)。
-	StepReplaceDir
 	// StepRemoveAll は Path を中身ごと消す。
 	StepRemoveAll
 )
@@ -84,8 +79,6 @@ type Step struct {
 	// Path と Data は StepWriteFile・StepRemoveFile の対象。
 	Path string
 	Data []byte
-	// From は StepReplaceDir で置くもの。
-	From string
 }
 
 // String は実行する内容を 1 行で返す。コマンドはシェルにそのまま貼れる形にする。
@@ -99,10 +92,6 @@ func (s Step) String() string {
 		return s.Path + " を削除する"
 	case StepInstallSudoers:
 		return fmt.Sprintf("%s へ書き込む (%d バイト、0440。先に %s -cf で検査する)", s.Path, len(s.Data), visudoPath)
-	case StepRunInteractive:
-		return Quote(s.Argv) + "  (端末で入力を求めます)"
-	case StepReplaceDir:
-		return Quote([]string{s.From}) + " を " + Quote([]string{s.Path}) + " に置く (あれば入れ替える)"
 	case StepRemoveAll:
 		return Quote([]string{s.Path}) + " を中身ごと削除する"
 	default:
@@ -189,43 +178,11 @@ func (m *Manager) applyStep(ctx context.Context, step Step) error {
 		return err
 	case StepInstallSudoers:
 		return m.installSudoers(ctx, step.Path, step.Data)
-	case StepRunInteractive:
-		if m.Interactive == nil {
-			return errors.New("端末での入力が要る操作は、ここでは実行できない")
-		}
-		return m.Interactive(ctx, step.Argv)
-	case StepReplaceDir:
-		return replaceDir(step.From, step.Path)
 	case StepRemoveAll:
 		return os.RemoveAll(step.Path)
 	default:
 		return fmt.Errorf("未知の操作 %d", step.Kind)
 	}
-}
-
-// replaceDir は from を to に置く。to にあったものは、隣の印付きの名前へ退けてから消す。
-// 置けなければ、退けたものを戻す。from と to は同じボリュームに置く (rename で移すため)。
-func replaceDir(from, to string) error {
-	old := filepath.Join(filepath.Dir(to), "."+filepath.Base(to)+".old")
-	if err := os.RemoveAll(old); err != nil {
-		return err
-	}
-	moved := false
-	switch err := os.Rename(to, old); {
-	case err == nil:
-		moved = true
-	case !errors.Is(err, os.ErrNotExist):
-		return err
-	}
-	if err := os.Rename(from, to); err != nil {
-		if moved {
-			if rerr := os.Rename(old, to); rerr != nil {
-				return fmt.Errorf("%w (退けた %s を戻せない: %v)", err, old, rerr)
-			}
-		}
-		return err
-	}
-	return os.RemoveAll(old)
 }
 
 func (m *Manager) sleep(d time.Duration) {

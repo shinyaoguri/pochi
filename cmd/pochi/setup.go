@@ -358,15 +358,9 @@ func setupMain(ctx context.Context, deps setupDeps, args []string, stdout, stder
 		}
 	}
 
-	// 表示専用ユーザーを使っている Mac では、アカウントと LaunchAgent も確かめ直す (docs/decisions/0046)。
-	// 使うかどうかは sudo pochi display-user on|off で選ぶので、setup は選ばない
-	if saved, err := deps.loadMachine(layout.MachineFile); err == nil && saved.DisplayUser {
-		fmt.Fprintln(stdout, "\n== 表示専用ユーザーを確かめる (sudo pochi display-user on で使うことにしている)")
-		if err := deps.runBinary(ctx, []string{layout.BinPath, "display-user", "on"}, stdout, stderr); err != nil {
-			fmt.Fprintf(stderr, "\npochi setup: 表示専用ユーザーの段で止まりました (%v)。上の表示に従って直してから、同じコマンドをやり直してください。"+
-				"使うのをやめるなら sudo pochi display-user off\n", err)
-			return exitError
-		}
+	// 旧キオスクを自動で外すと、ログイン中のデスクトップが露出する (ADR-0382)。
+	if saved.DisplayUser {
+		fmt.Fprintln(stdout, "旧表示アプリは更新されません。専用ユーザーからログアウト後、sudo pochi display-user off で撤去できます。")
 	}
 
 	fmt.Fprintln(stdout, "\n== setup 4/4. 動作を確かめる\nランナーの環境診断")
