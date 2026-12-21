@@ -280,6 +280,7 @@ cd website && npm ci && npm test && npm run build && npm run check
   検知結果は label:freshness の Issue に起票される。`templates/config/` を変えたら template リポジトリへ写す。
   検査のジョブ (`check`) は読み取り権限だけで動き、本文まで組み立てて (`scripts/freshness-report.sh`。テストは `scripts/test/`) artifact で渡す。
   `issues: write` を持つのは書き込みのジョブ (`report`) だけで、checkout せず、受け取った本文を実行しない。検査の失敗・結果の欠けは「差分なし」にせず、別のタイトルで報告する (#275)
-- `.github/workflows/website.yml` — 公式サイトのビルド・検査 (PR・main・毎日) と GitHub Pages への公開。公開はリポジトリ変数 `WEBSITE_DEPLOY` が `true` のときだけ。
-  新しいリリースは毎日の schedule で取り込む
+- `.github/workflows/website.yml` — 公式サイトのビルド・検査 (対象の PR・main・正式リリース後・手動) と GitHub Pages への公開。
+  Release の完了時は同じ試行の `publish` ジョブの成功まで確かめる ([0392](docs/decisions/0392-website-after-release.md))。
+  公開は main でリポジトリ変数 `WEBSITE_DEPLOY` が `true` のときだけ。再公開は CONTRIBUTING.md の「公式サイトの更新」
 - `.github/workflows/issue-labels.yml` — Issue が閉じたら、着手中の目印 `status: in progress` を外す (#261)。開いたまま中断した Issue からは手で外す
