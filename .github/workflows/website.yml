@@ -1,6 +1,6 @@
 # 公式サイト (website/) のビルド・検査と、GitHub Pages への公開 (docs/decisions/0043)。
 # 導入コマンドとガイドの一覧は公開中の最新版のタグから読むので、新しいリリースが出たら、サイトに変更が無くても作り直す。
-# リリースは GITHUB_TOKEN で公開されて release イベントが立たないため、毎日の schedule で拾う。
+# GITHUB_TOKEN による公開は release イベントで別の実行を起こせないため、Release の完了を受ける (ADR-0392)。
 #
 # 公開 (deploy) は、人が Settings > Pages の Source を GitHub Actions にし、リポジトリ変数 WEBSITE_DEPLOY を true にしてから動く。
 # それまでは build (検査) だけが動き、main を赤くしない。
@@ -18,16 +18,14 @@ on:
       - website/**
       - renderer/**
       - .github/workflows/website.yml
-  schedule:
-    - cron: '30 0 * * *' # 毎日 09:30 JST
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: website-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -35,7 +33,48 @@ defaults:
     working-directory: website
 
 jobs:
+  release:
+    # dry_run も全体は成功する。今回の試行で実際に公開したかを、コードを取得せずに調べる。
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'workflow_dispatch' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    # ジョブ一覧の照会 1 回だけ。Release の plan (最大実績 18 秒) と同じ余裕を取る
+    timeout-minutes: 10
+    permissions:
+      actions: read
+    outputs:
+      published: ${{ steps.check.outputs.published }}
+    steps:
+      - name: この実行で公開まで済んだか
+        id: check
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" \
+            --jq '.jobs[] | select(.name == "publish") | .conclusion')
+          case "$status" in
+            success) echo "published=true" >> "$GITHUB_OUTPUT" ;;
+            skipped) echo "published=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Release の publish ジョブの結果を確認できません"; exit 1 ;;
+          esac
+
   build:
+    needs: release
+    # PR・push・手動実行では release を飛ばしてビルドする。
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'workflow_run' ||
+      (needs.release.result == 'success' && needs.release.outputs.published == 'true'))
+    # 公開しない試行が、待機中の正式公開のビルドを押し出さないよう、判定後に並べる。
+    concurrency:
+      group: website-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     # 実績の最大 31 秒 (P90 27 秒)。npm のキャッシュが空のときと、検査が GitHub API を待つ分を見込む (根拠の表は docs/decisions/0056)
     timeout-minutes: 10
@@ -68,7 +107,10 @@ jobs:
 
   deploy:
     needs: build
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.WEBSITE_DEPLOY == 'true'
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request' && vars.WEBSITE_DEPLOY == 'true'
     runs-on: ubuntu-latest
     # deploy-pages は 10 分 (既定の timeout) で自分で公開を取り消して落ちるので、それより長くする。実績の最大 68 秒
     timeout-minutes: 15

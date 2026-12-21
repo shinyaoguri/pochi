@@ -165,6 +165,22 @@ gh workflow run release.yml -f bump=minor -f dry_run=false
 - 配布物の組み立ては手元の Mac でも試せる: `./scripts/build-release.sh 0.0.1`、`./scripts/sign-release.sh --ephemeral` (使い捨ての鍵で署名)、
   続けて `./scripts/verify-release.sh 0.0.1 <sign-release.sh が示した allowed_signers>` (`dist/` にできる)
 
+### 公式サイトの更新
+
+正式リリースに成功すると、Website が公開タグから導入コマンドとガイドのリンクを取り直し、検査して GitHub Pages に反映する
+([ADR-0392](docs/decisions/0392-website-after-release.md))。Release の `dry_run` でも Website の実行履歴はできるが、判定だけで終わり、ビルドと公開は行わない。
+
+公開した版がサイトに反映されないときは、[Website の実行履歴](https://github.com/shinyaoguri/pochi/actions/workflows/website.yml) で
+`release`・`build`・`deploy` の結果を確認する。公開にはリポジトリ変数 `WEBSITE_DEPLOY=true` が必要。
+Release の公開後に検査が失敗したときは、先に下の「途中で止まったとき」でタグと配布物を確認する。
+公開済みの版に問題がなく、サイトだけを更新し直す場合は、原因を解消して次を実行する。
+
+```bash
+gh workflow run website.yml --ref main
+```
+
+手動実行では `release` の判定を飛ばす。完了後に[公式サイト](https://shinyaoguri.github.io/pochi/)の導入コマンドとガイドが最新版を指すことを確認する。
+
 ### 途中で止まったとき
 
 ジョブが落ちた・取り消した・上限 (`timeout-minutes`。[ADR-0056](docs/decisions/0056-job-timeouts.md)) に当たったときは、run の画面で止まった段を見てから、次を確かめる。
