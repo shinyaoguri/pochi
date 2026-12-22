@@ -802,6 +802,24 @@ func TestAgentWiredFollowsSignals(t *testing.T) {
 	a.stopped()
 }
 
+// clearListedRunner は、登録した1台が一覧に載り、消したあとの一覧も届いてから、消した時刻を返す。
+// synced だけでは登録前の空の一覧が残り得る (#380)。消す前の idle も、作り直した結果と取り違えないよう読み切る。
+func (f *wiredFixture) clearListedRunner(s *eventStream) time.Time {
+	f.t.Helper()
+	f.clock.Advance(time.Minute)
+	s.until("登録したランナーが一覧に載る", func(snap protocol.Snapshot) bool {
+		return len(snap.Runners) == 1 && snap.Runners[0].Status == protocol.RunnerIdle
+	})
+	cleared := f.clock.Now()
+	f.gh.set(func() { f.gh.runners = nil })
+	f.clock.Advance(time.Minute)
+	s.until("ランナーが一覧から消えて猶予に入る", func(snap protocol.Snapshot) bool {
+		return len(snap.Runners) == 1 && snap.Runners[0].Status == protocol.RunnerUnknown &&
+			snap.RunnerList != nil && snap.RunnerList.CheckedAt != nil && snap.RunnerList.CheckedAt.After(cleared)
+	})
+	return cleared
+}
+
 // GitHub の一覧から消えたランナー (14 日つながらなかった、など) は、猶予のあと、登録を解除せずに片付けて
 // 同じ名前で登録し直す (docs/decisions/0035)。
 func TestAgentWiredRecreatesRunnerMissingFromGitHub(t *testing.T) {
@@ -811,8 +829,7 @@ func TestAgentWiredRecreatesRunnerMissingFromGitHub(t *testing.T) {
 	s := a.events()
 	s.until("同期して構成が揃う", synced(commitSHA("a"), 1))
 
-	cleared := f.clock.Now()
-	f.gh.set(func() { f.gh.runners = nil })
+	cleared := f.clearListedRunner(s)
 	// 猶予 (10 分) は、時計を飛ばして過ぎる
 	stop := f.fastForward(a)
 	recreated := s.until("作り直して一覧に戻る", func(snap protocol.Snapshot) bool {
@@ -840,8 +857,7 @@ func TestAgentWiredShowsMissingRunnerOffline(t *testing.T) {
 	s.until("同期して構成が揃う", synced(commitSHA("a"), 1))
 
 	f.services.setErr(fmt.Errorf("sudo が許していない: %w", reconcile.ErrNeedsAdmin))
-	cleared := f.clock.Now()
-	f.gh.set(func() { f.gh.runners = nil })
+	cleared := f.clearListedRunner(s)
 	// 猶予 (10 分) は、時計を飛ばして過ぎる
 	stop := f.fastForward(a)
 	snap := s.until("消えたランナーが offline になる", func(snap protocol.Snapshot) bool {

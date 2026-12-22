@@ -642,6 +642,38 @@ func TestMissingRunnerIsRecreatedAfterGrace(t *testing.T) {
 	wantState(t, f, StateOK)
 }
 
+// 登録直後の再観測で、登録前に読んだ空の一覧を不在の起点にしない (#380)。
+func TestMissingGraceStartsWithFirstListingAfterRegistration(t *testing.T) {
+	f := newFixture(t, cfgOf(lab(1)))
+	f.setListing()
+	f.clock.advance(30 * time.Second)
+	wantCalls(t, f.pass(), "register mac-1 org:lab/Default[]", "install mac-1")
+	f.m.activity["mac-1"] = ActivityIdle
+
+	// 登録の30秒後に初めて一覧を読み直す。登録前の一覧から10分でも、登録からはまだ9分30秒。
+	f.clock.advance(30 * time.Second)
+	f.setListing()
+	wantCalls(t, f.pass())
+	f.clock.advance(9 * time.Minute)
+	f.setListing()
+	wantCalls(t, f.pass())
+	wantState(t, f, StateOK)
+
+	// 登録後の最初の一覧から10分ちょうどで作り直す。
+	f.clock.advance(time.Minute - time.Second)
+	f.setListing()
+	wantCalls(t, f.pass())
+	f.clock.advance(time.Second)
+	f.setListing()
+	wantCalls(t, f.pass(), "uninstall mac-1", "forget mac-1", "register mac-1 org:lab/Default[]", "install mac-1")
+
+	// 作り直しの根拠にした一覧は、同じ時刻に再登録したランナーの不在を示さない。
+	f.clock.advance(DefaultMissingAfter)
+	f.setListing()
+	wantCalls(t, f.pass())
+	wantState(t, f, StateOK)
+}
+
 // 一覧が無い・古い (読めない間) なら、どれだけ見えなくても作り直さない。
 func TestMissingNeedsFreshListing(t *testing.T) {
 	t.Run("一覧を渡さない", func(t *testing.T) {

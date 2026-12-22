@@ -82,6 +82,7 @@ func (r *Reconciler) add(ctx context.Context, spec runner.Spec) *Failure {
 	if err != nil {
 		return &Failure{Step: StepRegister, Message: err.Error()}
 	}
+	r.history[inst.Name] = listingHistory{registeredAt: r.opts.Now()}
 	r.opts.Logf("ランナー %s を登録しました (%s・group %s)", inst.Name, inst.Scope, inst.Group)
 	if r.opts.Paused() {
 		// 登録している間に休止が始まった。起動しなければジョブは来ない。再開したあとの周期が KindStart で起こす
@@ -144,7 +145,7 @@ func (r *Reconciler) remove(ctx context.Context, name string, reason Reason) (re
 		return false, &Failure{Step: StepUnregister, Name: name, Message: err.Error()}
 	}
 	// 同じ名前で作り直したランナーを、作り直す前の一覧で「また消えた」と数えない
-	delete(r.absentSince, name)
+	delete(r.history, name)
 	r.opts.Logf("ランナー %s を削除しました (%s)", name, reason)
 	return true, nil
 }
