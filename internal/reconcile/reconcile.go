@@ -238,6 +238,12 @@ type Listing struct {
 	CheckedAt time.Time
 }
 
+// listingHistory は、同じ名前でも登録し直すたびに数え直す。
+type listingHistory struct {
+	registeredAt time.Time // このプロセスで登録を終えた時刻。起動前からあるランナーはゼロ値
+	absentSince  time.Time // 登録後に初めて名前が見えなかった一覧の時刻
+}
+
 // Reconciler はランナーの構成を設定どおりに保つ。メソッドは並行に呼んでよい。
 type Reconciler struct {
 	opts Options
@@ -248,9 +254,9 @@ type Reconciler struct {
 	logged []Failure
 	// loggedHolds は直前の周期で記録した保留 (KindHold)。Reconcile だけが触る (passMu で守る)。
 	loggedHolds []Action
-	// absentSince は、GitHub の一覧に見えなくなったランナーの名前と、見えなかった最初の一覧の時刻。
+	// history はランナーの名前ごとの登録と不在の記録。
 	// Reconcile だけが触る (passMu で守る)。メモリにだけ持つので、エージェントが起き直したら数え直す (作り直しが遅れる側に倒れる)。
-	absentSince map[string]time.Time
+	history map[string]listingHistory
 
 	mu       sync.Mutex
 	state    State
@@ -315,11 +321,11 @@ func New(opts Options) (*Reconciler, error) {
 		opts.Logf = func(string, ...any) {}
 	}
 	return &Reconciler{
-		opts:        opts,
-		absentSince: map[string]time.Time{},
-		state:       StateOK,
-		subs:        make(map[chan struct{}]struct{}),
-		wake:        make(chan struct{}, 1),
+		opts:    opts,
+		history: map[string]listingHistory{},
+		state:   StateOK,
+		subs:    make(map[chan struct{}]struct{}),
+		wake:    make(chan struct{}, 1),
 	}, nil
 }
 
@@ -620,20 +626,24 @@ func (r *Reconciler) markMissing(runners []Runner) {
 		if !fresh {
 			continue // 読めない間は、数えたぶんを残したまま決めない
 		}
-		if listed[ri.Name] {
-			delete(r.absentSince, ri.Name)
+		h := r.history[ri.Name]
+		// 登録直後の再観測でも、一覧は登録前のものが残っていることがある (#380)。
+		if !l.CheckedAt.After(h.registeredAt) {
 			continue
 		}
-		since, ok := r.absentSince[ri.Name]
-		if !ok {
-			since = l.CheckedAt
-			r.absentSince[ri.Name] = since
+		if listed[ri.Name] {
+			delete(r.history, ri.Name)
+			continue
 		}
-		ri.Missing = l.CheckedAt.Sub(since) >= r.opts.MissingAfter
+		if h.absentSince.IsZero() {
+			h.absentSince = l.CheckedAt
+			r.history[ri.Name] = h
+		}
+		ri.Missing = l.CheckedAt.Sub(h.absentSince) >= r.opts.MissingAfter
 	}
-	for name := range r.absentSince {
+	for name := range r.history {
 		if !judged[name] {
-			delete(r.absentSince, name)
+			delete(r.history, name)
 		}
 	}
 }

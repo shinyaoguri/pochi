@@ -61,8 +61,7 @@ func TestAgentWiredRecreatesRunnerAfterPowerLoss(t *testing.T) {
 		t.Errorf("起動より前に始まったジョブは、起動時刻に終わったことにするはず: runners %+v、recent %+v", first.Runners, first.Recent)
 	}
 
-	cleared := f.clock.Now()
-	f.gh.set(func() { f.gh.runners = nil })
+	cleared := f.clearListedRunner(s)
 	stop := f.fastForward(a)
 	recreated := s.until("作り直して一覧に戻る", func(snap protocol.Snapshot) bool {
 		return synced(commitSHA("a"), 1)(snap) && len(f.runners.addedSpecs()) == 2 && snap.Runners[0].Status == protocol.RunnerIdle
