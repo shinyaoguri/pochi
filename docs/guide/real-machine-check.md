@@ -236,6 +236,15 @@ curl -sN http://127.0.0.1:27624/v1/events
 - [ ] 同じ枠の次の run で `probe.yml` が前の run の印を調べ、`clean` で成功する
 - [ ] 期限内に両 run の開始・終了の記録、版と同期を確認し、管理側で `judge.mjs --job` が `ok` を返す
 
+### 更新前後の検査
+
+[手順](../../templates/update-probe/README.md#観測を集める) に沿って、次の版を公開する前に更新前の組を、更新したあとに更新後の組を流す。通常のジョブが混んでいるときと保守中は見送る。
+
+- [ ] `collect.mjs run before` が 2 つの検査を起こして終わり、対象の Mac で `observe.sh` が 1 行を返し、`add before` が `ok` になる `[0330]`
+- [ ] `observe.sh` の出力に、リポジトリ名・ランナー名・照合用のハッシュが無い `[0330]`
+- [ ] 更新したあとの `run after`・`add after` も `ok` になり、`evidence.mjs` が `verified` の 4 項目を返す `[0330]` `[0070]`
+- [ ] 検査時間 (`seconds`) と枠の占有時間 (`busy`) を記録する。未確認になったら、その理由と回数も記録する `[0330]`
+
 ### checkout と Git
 
 試験用のリポジトリに次のワークフローを置いて起こす。ランナーが Git の実体を使えないと、`actions/checkout` は REST API でファイルだけを取り、

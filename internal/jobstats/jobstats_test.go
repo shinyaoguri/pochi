@@ -808,3 +808,13 @@ func TestClosedRecorderIgnoresWrites(t *testing.T) {
 		t.Errorf("Runners = %+v, start %d rev %d", s.Runners, e.lines(kindStart), e.lines(kindRev))
 	}
 }
+
+// templates/update-probe/observe.sh は、同じ式をシェルで計算して hook の記録を探す。値は
+// scripts/test/probe-collect.test.mjs と揃えてあり、式を変えるとどちらかが落ちる (#330)。
+func TestJobHashFixed(t *testing.T) {
+	for run, want := range map[int64]string{11: "82033f9a9ad4", 12: "45b9af44a8ac"} {
+		if got := JobHash("example/probe", run, 1); got != want {
+			t.Errorf("JobHash(run %d) = %s、期待は %s", run, got, want)
+		}
+	}
+}

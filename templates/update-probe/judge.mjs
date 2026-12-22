@@ -9,7 +9,8 @@ const validTime = n => Number.isSafeInteger(n) && n > 0;
 const identifier = s => typeof s === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(s);
 const version = s => typeof s === "string" && /^\d+\.\d+\.\d+$/.test(s) && s !== "0.0.0";
 
-function checkPair(pair, target, seen, expectedMark = "marked") {
+// 1 組だけを判定する。前後を比べるのは judge。
+export function checkPair(pair, target, seen, expectedMark = "marked") {
   const { openedAt, deadline, observedAt, machine, expected, ready, sync, mark, check } = pair;
   if (![openedAt, deadline, observedAt].every(validTime) || deadline <= openedAt || observedAt < openedAt) {
     return unknown("window");
