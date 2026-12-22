@@ -32,6 +32,14 @@ test("全部合った観測だけを、正常でも異常でも 4 項目にし�
   assert.deepEqual(canary(expected(), e, now), { event: event("hooks"), reason: "hooks" });
 });
 
+test("対象コミットは SHA-256 形式の 64 桁でも照合できる", () => {
+  for (const [length, reason] of [[64, "verified"], [40, "verified"], [41, "expected"], [63, "expected"]]) {
+    const [e, seen] = [expected(), evidence()];
+    e.commit = seen.commit = "a".repeat(length);
+    assert.equal(canary(e, seen, now).reason, reason, String(length));
+  }
+});
+
 // どの食い違いも、異常の観測を異常に数えず、正常の観測を正常に数えない。
 for (const [name, change, reason] of [
   ["別コミット", e => e.commit = "c".repeat(40), "artifact"],

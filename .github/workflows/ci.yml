@@ -45,7 +45,7 @@ jobs:
           node scripts/check-action-pins.mjs --remote
           node scripts/check-action-pins.mjs --remote templates/update-probe/*.yml
       - name: シェルスクリプトの静的検査 (shellcheck)
-        run: shellcheck scripts/*.sh internal/jobhook/*.sh
+        run: shellcheck scripts/*.sh internal/jobhook/*.sh templates/update-probe/*.sh
 
   pr-policy:
     if: github.event_name == 'pull_request'

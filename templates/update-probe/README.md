@@ -4,7 +4,7 @@
 
 更新の影響を比べる場合は、管理者が選んだ 1 台で、更新前と更新後に同じ検査を行います。各回は 2 ジョブで、同じランナーが新たな仕事を受け、前の仕事の印が HOME から消え、エージェントに両方の開始・終了が届くかを確かめます。
 
-この雛形は手動で使うものです。対象の選択、実機の観測結果の収集、時計の管理、版の変更は行いません。実機での所要時間や誤判定はまだ検証していません。結果だけで自動配信しないでください。
+この雛形は手動で使うものです。run の起動・期限の管理・観測の組み立ては [観測を集める](#観測を集める) の道具で行えます。対象の選択と版の変更は行いません。実機での所要時間や誤判定はまだ検証していません。結果だけで自動配信しないでください。
 
 ## 手元で試す
 
@@ -12,7 +12,7 @@
 
 ```sh
 node templates/update-probe/judge.mjs < templates/update-probe/example.json
-node --test scripts/test/update-probe.test.mjs scripts/test/runner-job.test.mjs
+node --test scripts/test/update-probe.test.mjs scripts/test/runner-job.test.mjs scripts/test/probe-collect.test.mjs
 ```
 
 最初のコマンドは `{"status":"ok","reason":"verified"}` を出力します。テストでは一時ディレクトリを HOME にして雛形のシェル処理も実行します（clang と shasum が必要です）。
@@ -29,6 +29,66 @@ node --test scripts/test/update-probe.test.mjs scripts/test/runner-job.test.mjs
 2. 管理側で対象の Mac、ランナー、期待する版、開始時刻と期限を決めます。通常ジョブが混んでいるときや保守中は見送ります。以下の検査を更新前に 1 組、更新後に 1 組だけ行い、重ねて起動しません。既定ブランチ上の同じ検査定義を使います。
 3. `workflow_dispatch` で `mark_run` を空にして起動し、`marked` と成功を確認します。続いて **別の run** として、最初の run ID を `mark_run` に入れて起動します。印が消えていれば `clean`、残っていれば `residue` です。再実行は使いません。別ジョブが間に入るなど、同じ作業領域での比較を確認できないときは未確認とします。
 4. 期限は対象外の端末でキュー待ちも含めて管理します。例では 1 組 5 分、各ジョブの実行上限は 2 分です。期限に達したらその時点で未完の検査を判定し、キューに残る検査だけを取り消します。利用者のジョブには触れません。
+
+## 観測を集める
+
+更新前後の検査は、管理側の端末 (対象の Mac 以外) の `collect.mjs` と、対象の Mac の `observe.sh` で進めます。決めた理由は [ADR-0330](../../docs/decisions/0330-probe-collection.md) にあります。
+
+用意するもの: [実機で使うときの準備](#実機で使うときの準備) の 1 を済ませた非公開リポジトリ、管理側の端末の Node.js 24 と `gh` (そのリポジトリを操作できること)、対象の Mac の `/usr/bin/jq` (macOS に同梱)。
+以下の名前と版は架空の値です。コマンドはこのリポジトリの根で打ちます。
+
+1. 管理側で、リポジトリの外に本人だけが読める置き場を作り、対象を決めます。リポジトリ名の大文字と小文字は GitHub の表記に合わせます。
+
+   ```sh
+   export POCHI_PROBE_DIR="$HOME/pochi-probe-0.5.0" && mkdir -m 700 "$POCHI_PROBE_DIR"
+   node templates/update-probe/collect.mjs init example/probe mac-mini-1 mac-mini-1-2 0.4.0 0.5.0
+   ```
+
+   引数は順に、検査用リポジトリ・マシン ID・ランナー名・更新前の版・更新後の版です。
+2. [observe.sh](observe.sh) を対象の Mac に写し、中身を確かめてから `_pochi` が読める場所 (例: `/tmp`) に置きます。
+3. **新しい版を公開する前に**、更新前の組を流します。`latest` に追従する Mac は、公開すると自動で上がるためです。
+
+   ```sh
+   node templates/update-probe/collect.mjs run before
+   ```
+
+   検査を 2 回、別の run として起こし、15 分の期限まで待ちます (後ろに分の数を付けると 1〜60 分に変えられます)。終わると、対象の Mac で打つコマンドが 1 行出ます。
+   期限は実機での観測までを含みます。期限が来たら、起こした検査だけを取り消します。
+4. 対象の Mac で、`observe.sh` を置いたディレクトリからその 1 行を打ちます。出るのは決めた項目だけの 1 行の JSON です。それを管理側の標準入力へ渡します。
+
+   ```sh
+   pbpaste | node templates/update-probe/collect.mjs add before
+   ```
+
+   `{"status":"ok","reason":"verified","seconds":95,"busy":18}` のように、その組の判定、検査時間、枠の占有時間 (秒) が出ます。`sync` で未確認なら、期限までは 4 を繰り返せます。
+5. 更新前が `ok` のときだけ先へ進めます。対象の Mac を新しい版へ上げ、`run after`・`observe.sh`・`add after` を同じように行います。`run after` は検査の前に、リリースの署名と配布物のハッシュを確かめます。
+6. 照合します。
+
+   ```sh
+   node templates/update-probe/collect.mjs evidence |
+     node templates/update-probe/evidence.mjs "$POCHI_PROBE_DIR/expected.json"
+   ```
+
+   4 項目の JSON が出れば確認できています。`null` なら未確認で、理由は [先行検査の異常を記録する](#先行検査の異常を記録する) の表のとおりです。台帳を使うなら、出力をそのまま `ledger.mjs record --canary` へ渡します。
+
+止まったときは `probe collect <理由>` か `probe observe <理由>` が出て、終了コード 2 で終わります。
+
+| `collect` の理由 | 意味 |
+|---|---|
+| `directory` | `POCHI_PROBE_DIR` が無い・リンク・リポジトリの中・ほかの人も読める |
+| `arguments` | 引数が違う |
+| `exists`・`started` | その置き場や組は始めてある。**やり直すときは新しい置き場で更新前から** |
+| `order`・`baseline` | 前の段が終わっていない・更新前が正常でない |
+| `repository` | 非公開でない・名前が GitHub の表記と違う・変数 `POCHI_PROBE_RUNNER` がランナー名と違う・`gh` で読めない |
+| `artifact` | 更新後の版のリリースか署名を確かめられない。検査は始めていないので、やり直せる |
+| `dispatch` | 起こせないか、起こした run を特定できない。GitHub の画面で残った run を確かめる |
+| `mark` | 1 回目が別のランナーで走ったか、印を作れなかった |
+| `timeout` | 期限までに終わらなかった |
+| `run` | run の中のジョブが 1 つでない |
+| `observation` | `observe.sh` の出力でないか、時刻がこの端末の時計より先 |
+
+`observe` の理由は、`root` (root で起こした)・`arguments`・`jq` (`/usr/bin/jq` が無い)・`state` (エージェントが応答しない) です。
+実データは `POCHI_PROBE_DIR` だけに残ります。記録に要る値を控えたら消してください。
 
 ## 導入後の実ジョブの確認
 
@@ -64,7 +124,7 @@ node --test scripts/test/update-probe.test.mjs scripts/test/runner-job.test.mjs
 
 ## 観測結果を判定する
 
-更新前後を比べる場合は、管理者が [例](example.json) と同じ形の JSON を作り、対象外の端末で `judge.mjs` の標準入力へ渡します。実データはリポジトリに保存しません。入力は管理者が確認した値を想定し、判定処理は出所の認証を行いません。
+導入後の確認と、[観測を集める](#観測を集める) の道具を使えないときは、手で入力を作ります。更新前後を比べる場合は、管理者が [例](example.json) と同じ形の JSON を作り、対象外の端末で `judge.mjs` の標準入力へ渡します。実データはリポジトリに保存しません。入力は管理者が確認した値を想定し、判定処理は出所の認証を行いません。
 
 - `machine` と `runner` は検査ごとに決める仮名です。前後を通じて実際の同一性が確かめられたときだけ同じ仮名にします。各組の `expected` は事前に決めた版、各 run の `version` は実機で観測した `agent.version` です。対象の照合には `machine.id`、ランナーの登録と実行先を使います。途中で再登録や再起動があれば確認し直します。
 - 時刻はすべて Unix 秒です。`openedAt`、`deadline`、`observedAt` は各組の開始、期限、観測時刻です。`startedAt` と `finishedAt` は各ジョブの開始と終了です。検査時間は `observedAt - openedAt`、枠の占有時間は 2 件の `finishedAt - startedAt` の合計で記録できます。
@@ -121,6 +181,7 @@ node --permission --allow-fs-read=templates/update-probe templates/update-probe/
 ```
 
 1. **検査を始める前に**、管理者が [期待値](expected-example.json) を作ります。配る版と更新前の版、対象コミット、配布物の SHA-256、Mac とランナーの仮名、更新前後の組それぞれの開始と期限です。検査の後に観測から写すと、照合になりません。リポジトリの外に置くときは、そのファイルにも `--allow-fs-read` を付けます。
+   [観測を集める](#観測を集める) の道具を使えば、期待値 (`expected.json`) と観測 (`evidence`) の両方ができます。
 2. 検査が終わったら、管理者が [観測](evidence-example.json) を作ります。`probe` は [観測結果を判定する](#観測結果を判定する) と同じ形です。`commit` と `digest` には、その Mac に適用した配布物の値を、期待値とは別に確かめて入れます。
 3. 合えば 4 項目だけを出します。合わない・欠けている・期限切れの観測は `null` になり、台帳は `skipped` として捨てます。**正常にも異常にも数えません。** 理由は標準エラーに `probe evidence unknown: window` のように出ます。
 
