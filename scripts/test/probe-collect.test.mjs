@@ -174,8 +174,10 @@ function world(t, options = {}) {
       return JSON.stringify({ total_count: 1, jobs: [{ id: Number(run.id) * 10, runner_name: w.runner, started_at: iso(run.at + 10), completed_at: iso(run.at + 20),
         conclusion: ["marked", "clean"].includes(word) ? "success" : "failure" }] });
     }
-    m = line.match(/\/actions\/jobs\/(\d+)\/logs$/);
+    m = line.match(/\/actions\/jobs\/(\d+)\/logs( --allow-escape-sequences)?$/);
     if (m) {
+      // 実物の gh は、制御文字を含む応答を、この指定が無ければ出さない。ジョブのログには色付けの制御文字が入る
+      if (!m[2]) throw new Error("the response contains terminal escape sequences");
       const run = w.runs.get(String(m[1] / 10));
       const word = w.result(run) ?? (run.mark ? "clean" : "marked");
       // 実物と同じく、実行した文そのものもログに載る
@@ -289,6 +291,20 @@ test("GitHub の応答が一時的に失敗しても、期限までは読み直�
     return ok(args);
   };
   await assert.rejects(down.c.run("before"), { message: "timeout" });
+});
+
+test("終わった run を読めないままなら、期限を待たず、取り消しもせずに止まる", async t => {
+  const w = world(t);
+  init(w);
+  const gh = w.gh;
+  w.gh = async args => {
+    if (args[1]?.endsWith("/logs")) throw new Error(SECRET);
+    return gh(args);
+  };
+  await assert.rejects(w.c.run("before", 60), { message: "read" });
+  assert.ok(w.clock < 1000 + 180, String(w.clock));
+  assert.deepEqual(w.cancelled, []);
+  assert.equal(w.dispatched.length, 1);
 });
 
 test("同期が一度失敗しても、期限内に観測し直せる", async t => {

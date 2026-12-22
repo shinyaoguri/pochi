@@ -16,6 +16,8 @@ const phases = ["before", "after"];
 // 照合と台帳に残す仮名。実際の値はこの作業ディレクトリの session.json にだけ置く。
 const MACHINE = "m1", RUNNER_ALIAS = "r1", OTHER = "other";
 const POLL = 5;
+// 終わった run の記録を読み直す長さ。GitHub への反映の遅れを待つためのもので、これを過ぎたら読めないものとして止まる。
+const SETTLE = 60;
 
 export class Refusal extends Error {}
 const refuse = reason => { throw new Refusal(reason); };
@@ -156,14 +158,16 @@ export function collector({ dir, gh, now, sleep, artifact }) {
     // 起こした run を特定できないときに、時刻の近い run で代えない
     const real = /\/actions\/runs\/([1-9]\d*)\s*$/.exec(url)?.[1] ?? refuse("dispatch");
     const base = `repos/${s.repo}/actions`;
+    let completed;
     for (;;) {
       try {
         const r = await api(`${base}/runs/${real}`);
         if (r.status === "completed") {
+          completed ??= now();
           const { jobs } = await api(`${base}/runs/${real}/attempts/1/jobs`);
           if (jobs.length !== 1) refuse("run");
           const [job] = jobs;
-          const result = outcome(await gh(["api", `${base}/jobs/${job.id}/logs`]), job.conclusion);
+          const result = outcome(await gh(["api", `${base}/jobs/${job.id}/logs`, "--allow-escape-sequences"]), job.conclusion);
           return { real, id, attempt: r.run_attempt, runner: job.runner_name === s.runner ? RUNNER_ALIAS : OTHER,
             startedAt: seconds(job.started_at), finishedAt: seconds(job.completed_at),
             ...(mark && { markId: mark.id }), ...(result && { result }) };
@@ -171,6 +175,7 @@ export function collector({ dir, gh, now, sleep, artifact }) {
       } catch (e) {
         if (e instanceof Refusal) throw e; // それ以外は一時的な失敗とみて、期限まで読み直す
       }
+      if (completed !== undefined && now() + POLL > Math.min(deadline, completed + SETTLE)) refuse("read");
       if (now() + POLL > deadline) {
         await gh(["run", "cancel", real, "--repo", s.repo]).catch(() => {});
         refuse("timeout");
