@@ -34,7 +34,7 @@ node --test scripts/test/update-probe.test.mjs scripts/test/runner-job.test.mjs 
 
 更新前後の検査は、管理側の端末 (対象の Mac 以外) の `collect.mjs` と、対象の Mac の `observe.sh` で進めます。決めた理由は [ADR-0330](../../docs/decisions/0330-probe-collection.md) にあります。
 
-用意するもの: [実機で使うときの準備](#実機で使うときの準備) の 1 を済ませた非公開リポジトリ、管理側の端末の Node.js 24 と `gh` (そのリポジトリを操作できること)、対象の Mac の `/usr/bin/jq` (macOS に同梱)。
+用意するもの: [実機で使うときの準備](#実機で使うときの準備) の 1 を済ませた非公開リポジトリ、管理側の端末の Node.js 24 と `gh` 2.105 以上 (そのリポジトリを操作できること)、対象の Mac の `/usr/bin/jq` (macOS に同梱)。
 以下の名前と版は架空の値です。コマンドはこのリポジトリの根で打ちます。
 
 1. 管理側で、リポジトリの外に本人だけが読める置き場を作り、対象を決めます。リポジトリ名の大文字と小文字は GitHub の表記に合わせます。
@@ -84,6 +84,7 @@ node --test scripts/test/update-probe.test.mjs scripts/test/runner-job.test.mjs 
 | `dispatch` | 起こせないか、起こした run を特定できない。GitHub の画面で残った run を確かめる |
 | `mark` | 1 回目が別のランナーで走ったか、印を作れなかった |
 | `timeout` | 期限までに終わらなかった |
+| `read` | 検査は終わったが、ジョブの記録かログを 1 分以内に読めない。`gh` の版と、`gh api` でそのログを読めるかを確かめる |
 | `run` | run の中のジョブが 1 つでない |
 | `observation` | `observe.sh` の出力でないか、時刻がこの端末の時計より先 |
 
