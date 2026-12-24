@@ -97,6 +97,28 @@ CI の `go-coverage` ジョブは、Go の文カバレッジと比較元から�
 cd website && npm ci && npm test && npm run build && npm run check
 ```
 
+## クラウドで作業するとき
+
+クラウドのセッション (環境変数 `CLAUDE_CODE_REMOTE` が `true`) は Linux で動き、実機には触れない。上の節と食い違うところは、この節のとおりに読み替える
+([0402](docs/decisions/0402-cloud-development.md)。環境の作り方は CONTRIBUTING.md の「クラウドで開発する」)。
+
+- **動かせない検査は CI に任せる**: `swift test`・`./scripts/build-menubar.sh`・`go build -tags pochi_menubar` は `app` ジョブ、darwin の cgo は `go-macos` ジョブの結果で見る。
+  darwin のコードを変えたら、push の前に `GOOS=darwin CGO_ENABLED=0 go vet ./...` を通す (cgo を使うファイルは見ない)。
+  `node scripts/check-action-pins.mjs --remote` が外のリポジトリに届かなければ、`lint` ジョブに任せる
+- **道具**: shellcheck と actionlint は環境の setup script が入れる。無ければ `./scripts/cloud-setup.sh` を動かす。
+  Node は既定が 22 なので、JS のテストと `website/` は、`PATH=/opt/node24/bin:$PATH` を同じコマンドの前に付けて CI と同じ 24 で動かす (22 では `scripts/test/` が落ちる)
+- **GitHub の操作**: `gh pr` と `gh issue` は使えない (GraphQL が拒否される)。組み込みの GitHub のツールか、REST の `gh api repos/shinyaoguri/pochi/...` を使う
+- **マージ**: `gh pr merge --auto` の代わりに、必須チェックがすべて通ったのを見てから、確かめたコミットの SHA を付けて squash する。拒まれたら理由を読み、検査を迂回しない
+
+  ```bash
+  gh api -X PUT repos/shinyaoguri/pochi/pulls/<番号>/merge -f merge_method=squash -f sha=<確かめたコミットの SHA>
+  ```
+
+- **衝突**: main が進んで起きた衝突は通知されない。マージの前に見て、main を merge で取り込んで解く
+- **中断する前に push する**: 環境は回収されることがあり、push していない変更は消える
+- **実機の確認は人に渡す**: `pochi setup` など、Mac を変えるコマンドは動かさない。PR か Issue に、[real-machine-check.md](docs/guide/real-machine-check.md) の節・打つコマンド・期待する結果を書いて頼む。
+  結果が返るまで「確認済み」と書かず、その確認が完了の条件になっている Issue は閉じない (`Closes` ではなく `Refs` で結ぶ)
+
 ## 構成
 
 置き方の根拠は [0014](docs/decisions/0014-repository-layout.md)。
@@ -270,6 +292,7 @@ cd website && npm ci && npm test && npm run build && npm run check
   `coverage-diff.mjs` は CI の `go-coverage` が使う、Go のカバレッジの比較 (2 組の profile から増減の表を作る。依存なし。テストは `scripts/test/coverage-diff.test.mjs`)
   `app-affected.mjs` は CI の `app-changes`・`app-required` が使う、メニューバーの検査を走らせるかとゲートの判定 ([0053](docs/decisions/0053-app-check-required-via-gate.md))。
   対象の一覧 (`APP_INPUTS`) は Swift と CLI への組み込み、配布と検査のスクリプトを含む
+  `cloud-setup.sh` は、クラウドのセッションに足りない道具を入れる。環境の setup script から呼ぶ ([0402](docs/decisions/0402-cloud-development.md)。導入用の `setup.sh` とは別物)
   `check-action-pins.mjs` はワークフローの Action がコミット SHA と版のコメントで固定されていることの検査 (`--remote` で公式のリポジトリのタグとの一致も。CI の `lint`)、
   `install-actionlint.sh` は actionlint を公式リリースから取り、書いた SHA-256 と照合してから置く (CI の `lint`。版は人が上げる) ([0054](docs/decisions/0054-pin-workflow-dependencies.md))
 - `.github/workflows/` — Action は `uses: owner/repo@<40 桁の SHA> # vX.Y.Z` で固定する (Dependabot が SHA とコメントを書き換える。形が違うと `scripts/test/check-action-pins.test.mjs` が落ちる)。

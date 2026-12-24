@@ -57,6 +57,34 @@ Settings → Rules → Rulesets → `main` の Require status checks に `app-re
 cd website && npm ci && npm test && npm run build && npm run check
 ```
 
+## クラウドで開発する
+
+Claude Code のクラウドのセッションでも開発できる ([ADR-0402](docs/decisions/0402-cloud-development.md))。macOS の検査は CI、実機の確認は人が受け持つ。
+作業のしかたの違いは [AGENTS.md](AGENTS.md#クラウドで作業するとき) にある。
+
+環境は人が作る:
+
+1. [Claude の GitHub App](https://github.com/apps/claude) をリポジトリに入れる (Auto-fix に要る)
+2. [claude.ai/code](https://claude.ai/code) で環境を足す。Network access は既定 (Limited・Allow package managers) のまま、Setup script に次を貼る
+
+   ```bash
+   #!/bin/bash
+   git clone --depth 1 https://github.com/shinyaoguri/pochi /tmp/pochi-setup && /tmp/pochi-setup/scripts/cloud-setup.sh
+   rm -rf /tmp/pochi-setup
+   exit 0
+   ```
+
+3. 自分の規約やプラグインを使うなら、自分の環境に足す (手元の `~/.claude` は引き継がれない)。環境変数と setup script は、その環境を使う人が読めるので、秘密を書かない
+
+`scripts/cloud-setup.sh` を変えても、環境のキャッシュ (約 2 日) が切れるまでは前のものが使われる。急ぐときは、セッションの中で `./scripts/cloud-setup.sh` を動かす。
+
+最初のセッションでは、小さな変更を 1 つ PR まで通して、次を確かめる:
+
+- `shellcheck --version`・`actionlint -version`・`go version` が通る (GitHub Releases と Go の配布元に届く)
+- `node scripts/check-action-pins.mjs --remote` が外のリポジトリのタグを引けるか
+- コミットに署名が付き、ruleset に止められずにマージできる
+- REST での PR の作成・ラベル・コメント・マージが通る
+
 ## ワークフローの依存
 
 `.github/workflows/` の Action は、完全なコミット SHA で固定し、版をコメントに書く ([ADR-0054](docs/decisions/0054-pin-workflow-dependencies.md))。
