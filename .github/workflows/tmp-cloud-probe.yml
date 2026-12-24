@@ -24,6 +24,7 @@ jobs:
               shellcheck scripts/*.sh internal/jobhook/*.sh templates/update-probe/*.sh
               actionlint && actionlint templates/config/.github/workflows/*.yml && actionlint templates/update-probe/*.yml
               node scripts/check-action-pins.mjs --remote
+              PATH="$(echo /opt/hostedtoolcache/node/24.*/x64/bin):$PATH"; node --version
               node --test 'renderer/test/*.test.js' && node --test 'scripts/test/*.test.mjs'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
