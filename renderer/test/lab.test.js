@@ -117,3 +117,69 @@ test("終了順が逆でも直近で結果が判明した人を選び、依頼�
   snap.runners = [{ status: "busy", job: null }];
   assert.deepEqual(sheets(buildView(snap, { connected: true, now })), ["…"]);
 });
+
+import { mountLab } from "../runtime/lab/index.js";
+import { activities } from "../runtime/activities.js";
+test("性格が変わっても、いる場所から続けて歩く", () => {
+  const pup = createPup("mac-2");
+  const seen = { quiet: 0, curious: 0 };
+  let prev = pup(idle, 0.1, null, "quiet");
+  for (let i = 1; i < 3000; i++) {
+    const trait = Math.floor(i / 7) % 2 ? "curious" : "quiet";
+    const p = pup(idle, 0.1, null, trait);
+    const step = Math.hypot(p.x - prev.x, p.y - prev.y);
+    // 1 秒に進む距離は、のんびりが 36、好奇心旺盛が 46
+    assert.ok(step <= (trait === "quiet" ? 3.6 : 4.6) + 1e-6, `${trait}: ${step}`);
+    if (p.clip === "walk") seen[trait] = Math.max(seen[trait], step);
+    prev = p;
+  }
+  assert.ok(Math.abs(seen.quiet - 3.6) < 0.01 && Math.abs(seen.curious - 4.6) < 0.01, JSON.stringify(seen));
+});
+
+function stage() {
+  const drawn = [];
+  const g = new Proxy({}, {
+    get: (own, key) => own[key] ?? ((...args) => { if (key === "fillText") drawn.push(args); }),
+    set: (own, key, value) => { own[key] = value; return true; },
+  });
+  const canvas = { dataset: {}, getContext: () => g, setAttribute() {}, remove() {} };
+  const lab = mountLab({ ownerDocument: { createElement: () => canvas }, appendChild() {} }, [{}, {}]);
+  return { lab, canvas, where: name => drawn.findLast(([text]) => text === name)?.slice(1, 3) };
+}
+const mine = now => ({ ...buildView(null, { connected: true, now }), state: "idle", jobs: 0, connected: true, machine: { id: "mac-2" } });
+
+test("研究室のこの Mac の子は、指定した性格で過ごす", () => {
+  const spend = trait => {
+    const { lab, canvas } = stage();
+    return Array.from({ length: 1500 }, (_, i) => {
+      lab.update(mine(i * 100), 0.1, [], new Map([["mac-2", trait]]));
+      return canvas.dataset.action;
+    });
+  };
+  const alone = trait => {
+    const pup = createPup("mac-2");
+    return Array.from({ length: 1500 }, () => pup(idle, 0.1, null, trait).clip);
+  };
+  assert.deepEqual(spend("quiet"), alone("quiet"));
+  assert.deepEqual(spend(undefined), alone("playful"));
+  assert.notDeepEqual(spend("quiet"), spend(undefined));
+});
+
+test("研究室に来た仲間も、指定した性格で過ごす", () => {
+  const friend = { ...idle, id: "mac-5", name: "友" };
+  const seats = [{ ...idle, id: "mac-2" }, friend];
+  const of = (n, trait) => activities(seats, n, new Map([["mac-5", trait]])).get("mac-5").action;
+  const round = Array.from({ length: 1000 }, (_, n) => n).find(n => of(n) === "walk" && of(n, "quiet") === "nap");
+  assert.ok(round !== undefined, "性格で過ごし方の変わる区間が無い");
+  const places = trait => {
+    const { lab, where } = stage();
+    const seen = new Set();
+    for (let i = 0; i < 590; i++) {
+      lab.update(mine(round * 60000 + i * 100), 0.1, [friend], new Map([["mac-5", trait]]));
+      if (i > 300) seen.add(String(where("友")));
+    }
+    return seen.size;
+  };
+  assert.equal(places("quiet"), 1, "昼寝の場所から動かない");
+  assert.ok(places(undefined) > 1, "散歩で歩き回る");
+});

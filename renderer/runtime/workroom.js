@@ -155,6 +155,7 @@ export function createWorkroom({
   let walls = wallLayout(room, focus);
   let opened = null;
   let plan = { views: null, round: null, actions: new Map() };
+  const personalities = new Map(); // マシン ID → display.json の personality。指定の無い子は入れない
   let builtin;
   const fallback = () => builtin ??= load(null);
   const pace = createPacer({ minIntervalMs: 1000 / BAND_FPS });
@@ -223,6 +224,7 @@ export function createWorkroom({
     const loader = createDisplayLoader({
       load: () => load(machine),
       async apply(config, rev) {
+        choose(machine.id, config.display.personality);
         if (details) await showDetails(config);
         if (!stopped) await mount(config, false, rev);
       },
@@ -288,11 +290,20 @@ export function createWorkroom({
       destroy() {
         stopped = true;
         loader.stop();
+        choose(machine.id, undefined);
         current?.host.teardown();
         details?.teardown();
         el.remove();
       },
     };
+  }
+
+  // 性格の指定を覚える。変わったら、区間の途中でも次の描画で行動を選び直す
+  function choose(id, personality) {
+    if (personalities.get(id) === personality) return;
+    if (personality === undefined) personalities.delete(id);
+    else personalities.set(id, personality);
+    plan.views = null;
   }
 
   // 留守の仲間を壁の板に出す。誰も留守でなければ板ごと隠す
@@ -335,11 +346,11 @@ export function createWorkroom({
     if (resized) for (const seat of order) seat.resize();
   }
 
-  // 行動は、区間か誰かの状態が変わったときだけ選び直す
+  // 行動は、区間・誰かの状態・性格の指定が変わったときだけ選び直す
   function move(now, dt) {
     const { round, elapsed } = roundAt(now);
     opened ??= now;
-    if (plan.views !== views || plan.round !== round) plan = { views, round, actions: activities(views, round) };
+    if (plan.views !== views || plan.round !== round) plan = { views, round, actions: activities(views, round, personalities) };
     const goals = roaming(views, owner, room, plan.actions, round, elapsed);
     for (const seat of order) seat.move(goals.get(seat.view.id), dt, elapsed, now - opened < ARRIVING_MS);
   }
@@ -386,7 +397,7 @@ export function createWorkroom({
           roomEl.style.display = "none";
           lab = labRenderer.mountLab(root, images);
         }
-        lab.update(seats.get(owner).localView(now), dt, views);
+        lab.update(seats.get(owner).localView(now), dt, views, personalities);
         return;
       }
       if (lab) {

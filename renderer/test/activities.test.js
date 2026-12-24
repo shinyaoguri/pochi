@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { seatView } from "../runtime/workroom.js";
-import { activities, personality } from "../runtime/activities.js";
+import { readFileSync } from "node:fs";
+import { activities, personality, PERSONALITIES } from "../runtime/activities.js";
 
 const idle = id => Object.freeze({ id, state: "idle", jobs: 0, connected: true });
 const pair = [idle("a"), idle("b")];
@@ -16,6 +17,31 @@ test("同じ ID に同じ性格を割り当て、指定を外すと元に戻る"
   assert.equal(personality("a", "playful"), "playful");
   assert.equal(personality("a", "unknown"), personality("a"));
   assert.deepEqual(ids.map(id => personality(id)), original);
+});
+
+// 性格の種類を足しても、指定の無い Mac の性格は変えない (#29 の決定)。この表は書き換えない。
+test("指定の無い ID の性格は、これまでの割り当てのまま変わらない", () => {
+  const fixed = {
+    "mac-0": "quiet",
+    "mac-1": "curious",
+    "mac-2": "playful",
+    "mac-3": "quiet",
+    "mac-4": "curious",
+    "mac-5": "playful",
+    "mac-6": "quiet",
+    "mac-7": "curious",
+    "mini": "quiet",
+    "my-mac": "quiet",
+  };
+  for (const [id, trait] of Object.entries(fixed)) assert.equal(personality(id), trait, id);
+  assert.deepEqual(new Set(Object.values(fixed)), new Set(["playful", "quiet", "curious"]));
+});
+
+test("指定できる性格は、display.json のスキーマと一致する", () => {
+  const schema = JSON.parse(readFileSync(new URL("../../schema/display/v1/display.schema.json", import.meta.url)));
+  assert.deepEqual(PERSONALITIES, schema.properties.personality.enum);
+  for (const trait of PERSONALITIES) assert.equal(personality("a", trait), trait);
+  assert.equal(personality("a", "constructor"), personality("a"));
 });
 
 test("1 匹でも散歩や昼寝をし、性格によって選びやすい行動が違う", () => {

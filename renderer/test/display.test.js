@@ -84,3 +84,12 @@ test("名前のパックがどこにも無く標準で代えたものを fallbac
   assert.deepEqual(ok.fallbacks, [], "名前どおりに見つかれば何も出さない");
   assert.equal(describeFallbacks(ok.fallbacks), "");
 });
+
+test("性格の指定を渡し、性格だけを書いた display.json でも標準の研究室のまま描く", async () => {
+  const read = json => loadConfig({ fetchJSON: fetcher({ ...builtinFiles, "D/display.json": json }), displayBase: "D/", builtinBase: "B/" });
+  const quiet = await read({ version: 1, personality: "quiet" });
+  assert.equal(quiet.display.personality, "quiet");
+  assert.equal(quiet.standardLab, true);
+  assert.equal((await read({ version: 1 })).display.personality, undefined);
+  await assert.rejects(read({ version: 1, personality: "lazy" }), ConfigError);
+});

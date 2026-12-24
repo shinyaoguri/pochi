@@ -72,6 +72,7 @@ export function visits(views, actions, now) {
 }
 
 // 同じ舞台を単独表示と共有の部屋で使う。仲間から受けるのは seatView の要約だけ。
+// personalities はマシン ID ごとの性格の指定 (display.json の personality)。
 export function mountLab(root, [room, atlas]) {
   const canvas = root.ownerDocument.createElement("canvas");
   canvas.className = "lab";
@@ -90,7 +91,7 @@ export function mountLab(root, [room, atlas]) {
     destroy() {
       canvas.remove();
     },
-    update(view, dt, views = []) {
+    update(view, dt, views = [], personalities = new Map()) {
       accumulated += dt;
       if (previous && accumulated < 0.032) return;
       dt = accumulated;
@@ -100,7 +101,7 @@ export function mountLab(root, [room, atlas]) {
       const self = { id: owner, state: view.state, jobs: view.jobs, connected: view.connected };
       const peers = views.filter((v) => v.id !== owner);
       const round = Math.floor(now / 60000);
-      const actions = peers.length ? activities([self, ...peers], round) : new Map();
+      const actions = peers.length ? activities([self, ...peers], round, personalities) : new Map();
       const goals = peers.length ? visits([self, ...peers], actions, now) : new Map();
       const figures = [];
       const away = [];
@@ -121,7 +122,7 @@ export function mountLab(root, [room, atlas]) {
           : own && !action?.partner
             ? null
             : goals.get(v.id);
-        const pose = actors.get(v.id)(out ? { connected: true, jobs: 0, state: "idle" } : v, dt, social);
+        const pose = actors.get(v.id)(out ? { connected: true, jobs: 0, state: "idle" } : v, dt, social, personalities.get(v.id));
         if (out && pose.node === "exit") {
           actors.delete(v.id);
           continue;

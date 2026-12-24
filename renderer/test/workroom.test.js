@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { fakeDoc, FakeElement, silentLog } from "./fake-dom.js";
 import { createWorkroom, seatView, wallLayout, boardLayout, clockText } from "../runtime/workroom.js";
 import { roomLayout } from "../runtime/roaming.js";
+import { activities } from "../runtime/activities.js";
 import { createPeersDisplay } from "../runtime/peers-display.js";
 
 const self = { id: "a", self: true };
@@ -156,8 +157,9 @@ test("LAN 一覧は接続先の版を 1 回だけ出し、切断したら消す"
 });
 
 // 部屋の動きを、時計と部屋の大きさを決めて確かめる
-function enter({ machines = [self, peer], width = 1200, height = 800, jobs = 0, ...options } = {}) {
-  let now = new Date(2026, 11, 20, 10, 0).getTime();
+function enter({ machines = [self, peer], width = 1200, height = 800, jobs = 0,
+  start = new Date(2026, 11, 20, 10, 0).getTime(), ...options } = {}) {
+  let now = start;
   let t = 0;
   const { opts, root, seen, removed } = setup({ clock: () => now, ...options });
   const room = createWorkroom(opts);
@@ -413,4 +415,83 @@ test("Aseprite の JSON が正しくても、PNG が壊れていれば初期化�
   };
   t.after(() => { delete globalThis.Image; });
   await assert.rejects(loadAnimation({ url: path => path }, { atlas: "atlas.json" }), /PNG が不正/);
+});
+
+// 性格の指定。活発な子が散歩し、のんびりなら昼寝をする (どちらもひとりで過ごす) 区間を選び、頭の上の印で見分ける
+const lively = { id: "mac-2", self: false };
+function wanderRound() {
+  const seats = [self, lively].map(m => seatView(state(m, 0)));
+  const of = (n, ...given) => activities(seats, n, new Map(given)).get(lively.id).action;
+  for (let n = 29000000; n < 29001000; n++) if (of(n) === "walk" && of(n, [lively.id, "quiet"]) === "nap") return n;
+  throw Error("性格で過ごし方の変わる区間が無い");
+}
+
+test("性格の指定・変更・解除は同じ区間の途中で効き、読めない間は直前の指定を保つ", async (t) => {
+  let given, broken = false, rev = 0;
+  const r = enter({
+    machines: [self, lively], start: wanderRound() * 60000 + 2000,
+    load: async m => {
+      if (broken && m?.id === lively.id) throw Error("読めない");
+      const c = config(m?.id ?? "shiba");
+      return m?.id === lively.id ? { ...c, display: { ...c.display, personality: given } } : c;
+    },
+  });
+  t.after(() => r.room.destroy()); // 途中で落ちても、読み直しのタイマーを残さない
+  const sync = async () => {
+    r.room.setState(state(lively, 0, "r" + ++rev));
+    r.run(0.1); // 読み終わる前にも描く (前の性格で選んだ行動が残っている)
+    await settle();
+    r.run(10);
+    return r.part(1, "mark").textContent;
+  };
+  assert.equal(await sync(), "", "指定が無ければ散歩");
+  given = "quiet";
+  assert.equal(await sync(), "Zz", "のんびりにすると昼寝");
+  broken = true;
+  assert.equal(await sync(), "Zz", "読めなくても直前の性格のまま");
+  broken = false;
+  given = undefined;
+  assert.equal(await sync(), "", "指定を外すと元の性格に戻る");
+});
+
+test("いなくなった仲間の性格の指定は、戻ってきたときに残っていない", async (t) => {
+  let broken = false;
+  const r = enter({
+    machines: [self, lively], start: wanderRound() * 60000 + 2000,
+    load: async m => {
+      if (broken && m) throw Error("読めない");
+      const c = config(m?.id ?? "shiba");
+      return m?.id === lively.id ? { ...c, display: { ...c.display, personality: "quiet" } } : c;
+    },
+  });
+  t.after(() => r.room.destroy()); // 途中で落ちても、読み直しのタイマーを残さない
+  await settle();
+  r.run(10);
+  assert.equal(r.part(1, "mark").textContent, "Zz");
+  broken = true;
+  r.room.setMachines([self]);
+  r.room.setMachines([self, lively]);
+  r.room.setState(state(lively, 0));
+  await settle();
+  r.run(20);
+  assert.equal(r.shown(1), true);
+  assert.equal(r.part(1, "mark").textContent, "");
+});
+
+test("研究室には、この Mac と仲間の性格の指定を ID ごとに渡す", async () => {
+  const given = { a: "curious", b: "quiet" };
+  const calls = [];
+  const { opts } = setup({
+    load: async m => ({ ...config(m.id), standardLab: true, display: { ...config(m.id).display, personality: given[m.id] } }),
+    labRenderer: { loadLab: async () => ({}), mountLab: () => ({ update: (...args) => calls.push(args), destroy() {} }) },
+  });
+  const room = createWorkroom(opts);
+  const c = { id: "c", self: false };
+  room.setMachines([self, peer, c]);
+  for (const m of [self, peer, c]) room.setState(state(m, 0));
+  await settle();
+  room.update(1000);
+  const traits = calls.at(-1)[3];
+  assert.deepEqual([self, peer, c].map(m => traits.get(m.id)), ["curious", "quiet", undefined]);
+  room.destroy();
 });
