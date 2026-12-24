@@ -14,6 +14,6 @@
     "test": "node --test 'scripts/test/*.test.mjs'"
   },
   "dependencies": {
-    "astro": "7.5.1"
+    "astro": "7.5.2"
   }
 }
