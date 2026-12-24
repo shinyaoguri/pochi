@@ -80,7 +80,7 @@ const rests = {
 };
 
 export function createPup(id, initial = "door") {
-  const trait = personality(id);
+  let trait;
   let node = initial,
     [x, y] = points[node],
     face = 1;
@@ -119,7 +119,9 @@ export function createPup(id, initial = "door") {
     program = [...rests[visit]];
     go(visit);
   }
-  return (view, dt, social = null) => {
+  // override は性格の指定。途中で変わっても、いる場所と向かう先はそのまま続ける
+  return (view, dt, social = null, override) => {
+    trait = personality(id, override);
     const state = view.connected ? view.state : "offline";
     const busy = view.jobs > 0 || state === "working" || state === "picking_up";
     if (state !== lastState) {

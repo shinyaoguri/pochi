@@ -5,6 +5,9 @@ const traits = {
   quiet:   { social: 25, walk: 20 },
   curious: { social: 50, walk: 65 },
 };
+// display.json の personality に書ける性格。足すときは schema/display/v1/ と internal/displaypack も直す。
+export const PERSONALITIES = Object.keys(traits);
+// 指定の無いときに ID で割り当てる性格。種類を足しても既にある Mac の性格が変わらないよう、この 3 つと並びは変えない (ADR-0071)。
 const defaults = ["playful", "quiet", "curious"];
 
 // 端末ごとの乱数や表示名を使わず、ID と用途ごとに安定した値を取る。
@@ -17,7 +20,7 @@ export function draw(key) {
 }
 
 export function personality(id, override) {
-  if (defaults.includes(override)) return override;
+  if (PERSONALITIES.includes(override)) return override;
   return defaults[draw(id) % defaults.length];
 }
 

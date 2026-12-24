@@ -241,6 +241,13 @@ func TestSchemaVocabulary(t *testing.T) {
 			t.Errorf("%s の状態の語彙 = %v, want %v", name, got, wantStates)
 		}
 	}
+	wantPersonalities := map[string]bool{}
+	for _, p := range personalities {
+		wantPersonalities[p] = true
+	}
+	if got := toSet(dig(read("display.schema.json"), "properties", "personality", "enum").([]any)); !reflect.DeepEqual(got, wantPersonalities) {
+		t.Errorf("personality の語彙 = %v, want %v", got, wantPersonalities)
+	}
 	if got := toSet(dig(common, "$defs", "condition", "properties", "thermal", "items", "enum").([]any)); !reflect.DeepEqual(got, wantThermals) {
 		t.Errorf("thermal の語彙 = %v, want %v", got, wantThermals)
 	}

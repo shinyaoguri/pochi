@@ -32,6 +32,8 @@ var (
 	metrics    = []string{"cpu", "mem", "jobs"}
 	states     = vocabulary(protocol.MachineStates())
 	thermals   = vocabulary(protocol.Thermals())
+	// renderer/runtime/activities.js の PERSONALITIES と同じ
+	personalities = []string{"playful", "quiet", "curious"}
 )
 
 func vocabulary[T ~string](values []T) []string {
@@ -233,7 +235,7 @@ const nameRule = "英小文字・数字・_・- で 64 文字まで。先頭は�
 
 // display は display.json を検査する。
 func (c *checker) display(n *node) {
-	o := c.object(n, "", []string{"$schema", "version", "scene", "character", "layers"})
+	o := c.object(n, "", []string{"$schema", "version", "scene", "character", "personality", "layers"})
 	if o == nil {
 		return
 	}
@@ -248,6 +250,7 @@ func (c *checker) display(n *node) {
 			c.defaultCharacter = name
 		}
 	}
+	o.member("", "personality", func(n *node, field string) { c.oneOf(n, field, personalities) })
 	o.member("", "layers", func(n *node, field string) {
 		for i, layer := range c.list(n, field) {
 			c.layer(layer, index(field, i))

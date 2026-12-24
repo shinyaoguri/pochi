@@ -5,6 +5,7 @@
 // 同じ例 (schema/display/v1/cases/) でテストし、判定をそろえる。違うのは、知らないキーを読み飛ばすことだけ
 // (新しい書式のパックも、分かる範囲で描く。docs/decisions/0030)。
 
+import { PERSONALITIES } from "./activities.js";
 import { METRICS, validateWhen } from "./conditions.js";
 import { LINE_FIELDS } from "./view.js";
 import { STATES } from "./vocab.js";
@@ -50,6 +51,9 @@ export function normalizeDisplay(json) {
   for (const k of ["scene", "character"]) {
     if (k in json) errs.push(...validateName(json[k], `${f}: ${k}`));
   }
+  if ("personality" in json && !PERSONALITIES.includes(json.personality)) {
+    errs.push(`${f}: personality: ${PERSONALITIES.join(" / ")} のどれかです`);
+  }
   let layers = defaultLayers();
   if ("layers" in json) {
     if (!Array.isArray(json.layers)) {
@@ -60,7 +64,11 @@ export function normalizeDisplay(json) {
     }
   }
   if (errs.length > 0) return { errors: errs };
-  return { errors: [], display: { scene: json.scene ?? DEFAULT_SCENE, character: json.character ?? DEFAULT_CHARACTER, layers } };
+  return { errors: [], display: {
+    scene: json.scene ?? DEFAULT_SCENE, character: json.character ?? DEFAULT_CHARACTER,
+    personality: json.personality, // 無ければ undefined (マシン ID で決める)
+    layers,
+  } };
 }
 
 // validateLayer はレイヤー 1 枚を検査する。use の id は renderer ごとに違うので、知らない id は誤りにしない (ホストが飛ばす)。

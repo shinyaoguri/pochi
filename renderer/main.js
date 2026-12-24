@@ -33,7 +33,9 @@ if (debug) debug.hidden = false;
 
 const host = new Host({ root: document.getElementById("stage"), registry });
 let lab;
+let personality; // display.json の指定。無ければ undefined (マシン ID で決める)
 async function show(config) {
+  personality = config.display.personality;
   if (config.standardLab && params.get("layout") !== "classic") {
     if (lab) return;
     try {
@@ -119,7 +121,7 @@ function frame(t) {
   }
   const view = buildView(snapshot, { connected, now: Date.now() });
   view.stats = readStats?.(view.now, view.connected && host.layers.some((l) => l.spec.use === "stats" && !l.failed)) ?? null;
-  if (lab) lab.update(view, dt);
+  if (lab) lab.update(view, dt, [], new Map([[view.machine?.id, personality]]));
   else host.update(view, dt);
   if (debug) debug.textContent = `${view.state}  jobs=${view.jobs}  cpu=${view.host?.cpu ?? "-"}  rev=${loader.loaded}${fallbackNote ? `  fallback: ${fallbackNote}` : ""}`;
   requestAnimationFrame(frame);

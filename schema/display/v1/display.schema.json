@@ -10,6 +10,10 @@
     "version": { "const": 1 },
     "scene": { "$ref": "common.schema.json#/$defs/packName" },
     "character": { "$ref": "common.schema.json#/$defs/packName" },
+    "personality": {
+      "description": "仕事の無いときの過ごし方。省略するとマシン ID で決まる",
+      "enum": ["playful", "quiet", "curious"]
+    },
     "layers": {
       "description": "先に書いたものが下になる。省略すると標準の重ね方",
       "type": "array",
