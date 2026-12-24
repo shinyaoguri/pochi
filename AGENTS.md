@@ -105,7 +105,8 @@ cd website && npm ci && npm test && npm run build && npm run check
 - **動かせない検査は CI に任せる**: `swift test`・`./scripts/build-menubar.sh`・`go build -tags pochi_menubar` は `app` ジョブ、darwin の cgo は `go-macos` ジョブの結果で見る。
   darwin のコードを変えたら、push の前に `GOOS=darwin CGO_ENABLED=0 go vet ./...` を通す (cgo を使うファイルは見ない)。
   `node scripts/check-action-pins.mjs --remote` が外のリポジトリに届かなければ、`lint` ジョブに任せる
-- **道具**: shellcheck と actionlint は環境の setup script が入れる。無ければ `./scripts/cloud-setup.sh` を動かす。`website/` は Node 24 が要るので、`PATH=/opt/node24/bin:$PATH` を同じコマンドの前に付ける
+- **道具**: shellcheck と actionlint は環境の setup script が入れる。無ければ `./scripts/cloud-setup.sh` を動かす。
+  Node は既定が 22 なので、JS のテストと `website/` は、`PATH=/opt/node24/bin:$PATH` を同じコマンドの前に付けて CI と同じ 24 で動かす (22 では `scripts/test/` が落ちる)
 - **GitHub の操作**: `gh pr` と `gh issue` は使えない (GraphQL が拒否される)。組み込みの GitHub のツールか、REST の `gh api repos/shinyaoguri/pochi/...` を使う
 - **マージ**: `gh pr merge --auto` の代わりに、必須チェックがすべて通ったのを見てから、確かめたコミットの SHA を付けて squash する。拒まれたら理由を読み、検査を迂回しない
 
