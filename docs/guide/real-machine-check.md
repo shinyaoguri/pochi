@@ -612,6 +612,8 @@ sudo pochi setup
 - [ ] `sudo -u _pochi sudo -n -l /usr/local/bin/pochi update start v9.9.9` が許され (終了コード 0。`-l` なので実行はしない)、`update start latest`・`update run`・`update start v1.2.3 x` は断られる `[0045]`
 - [ ] ほかの更新が進んでいないときに、`sudo /usr/local/bin/pochi update start vX.Y.Z` (いまのリリース版を指定) が開始を知らせる。
   `pochi update status` で今回の時刻の「適用済み」「もともとその版」を確認する。前回の終了理由が残っていても起動失敗と表示しない `[0045]`
+- [ ] `pochi` が置き換わったあとの次の更新で、macOS が更新ジョブの起動を拒んでも、30 分待たずに始まる。拒まれたときは `launchctl print` の
+  `last exit code` が 78 から 0 に変わり、`needs LWCR update` が消える (#427) `[0045]`
 - [ ] 設定の `update.version` を新しい版にすると、1〜2 分で `pochi update status` が「適用済み」になり、`pochi --version` と `/v1/state` の `agent.version` がその版になる。
   `agent.update` が `pinned`・その版・`idle` になる。`/Library/Logs/pochi/update.log` に取得から確かめるまでが残る `[0045]`
 - [ ] 更新ジョブの中の `pochi install` がエージェントを起こし直しても、更新ジョブ自身は止まらずに結果を書き終える (`update-result.json` が `applied` で、`finishedAt` がある) `[0045]`

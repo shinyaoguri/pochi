@@ -135,6 +135,7 @@ func newUpdateFixture(t *testing.T) *updateFixture {
 		},
 		kickstart:   func(context.Context) error { f.kicked++; return f.kickErr },
 		jobStatus:   func(context.Context) (service.Status, error) { return service.Status{}, nil },
+		reregister:  func(context.Context) error { t.Error("登録を作り直した"); return nil },
 		agentUpdate: func(context.Context) (*protocol.Update, error) { return f.agentUpdate, f.agentErr },
 		lock: func(string) (func(), bool, error) {
 			if f.locked {
@@ -428,8 +429,9 @@ func TestUpdateStartWithoutReceipt(t *testing.T) {
 		f := newUpdateFixture(t)
 		f.deps.now = time.Now
 		f.deps.jobStatus = func(context.Context) (service.Status, error) {
-			return service.Status{SpawnFailure: "OS_REASON_CODESIGNING"}, nil
+			return service.Status{SpawnFailed: true, SpawnFailure: "OS_REASON_CODESIGNING"}, nil
 		}
+		f.deps.reregister = func(context.Context) error { return nil }
 		f.request(updateCurrent)
 		_, before, _ := f.run()
 		time.Sleep(time.Second)
@@ -451,25 +453,39 @@ func TestUpdateStartWithoutReceipt(t *testing.T) {
 	})
 }
 
-// pochi を置き換えたあとの最初の起動は、launchd が覚えた前の版の起動制約で拒まれ、次の起動は通る (#404)。
-func TestUpdateStartRetriesLaunchConstraint(t *testing.T) {
+// pochi を置き換えたあとの起動は、launchd が覚えた前の版の起動制約で拒まれ (#404)、起こし直しても直らないことがある (#427)。
+// 登録を作り直すまで始まらない launchd を模す。
+func TestUpdateStartReregisters(t *testing.T) {
+	constraint := service.Status{State: service.StateWaiting, SpawnFailed: true, SpawnFailure: "OS_REASON_CODESIGNING"}
+	noReason := service.Status{State: service.StateWaiting, SpawnFailed: true}
 	for _, tc := range []struct {
-		name    string
-		failure string
-		kicks   int
-		code    int
+		name          string
+		status        service.Status
+		statusErr     error
+		kickErr       error // 登録を作り直すまでの kickstart の誤り
+		reregisterErr error
+		locked        bool
+		kicks, regs   int
+		code          int
 	}{
-		{"起動制約で拒まれたら 1 回だけ起こし直す", "OS_REASON_CODESIGNING", 2, exitOK},
-		{"ほかの理由なら起こし直さない", "OS_REASON_EXEC", 1, exitError},
-		{"失敗が見えなければ起こし直さない", "", 1, exitError},
+		{name: "起動制約で拒まれた", status: constraint, kicks: 2, regs: 1, code: exitOK},
+		{name: "launchd が理由を残さずに起こせなかった", status: noReason, kicks: 2, regs: 1, code: exitOK},
+		{name: "登録が外れたまま", status: service.Status{State: service.StateNotStarted}, kickErr: errors.New("not found"), kicks: 2, regs: 1, code: exitOK},
+		{name: "登録し直せない", status: constraint, reregisterErr: errors.New("input/output error"), kicks: 1, regs: 1, code: exitError},
+		{name: "遅れて始まった更新が動いている", status: constraint, locked: true, kicks: 1, code: exitError},
+		{name: "動いている", status: service.Status{State: service.StateRunning, PID: 42}, kicks: 1, code: exitError},
+		{name: "起こせなかったのではない", status: service.Status{State: service.StateWaiting}, kicks: 1, code: exitError},
+		{name: "管理者が止めた", status: service.Status{State: service.StateStopped}, kickErr: errors.New("not found"), kicks: 1, code: exitError},
+		{name: "状態が分からない", status: constraint, statusErr: errors.New("timeout"), kicks: 1, code: exitError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := newUpdateFixture(t)
 				f.deps.now = time.Now
-				f.deps.jobStatus = func(context.Context) (service.Status, error) {
-					return service.Status{SpawnFailure: tc.failure}, nil
-				}
+				f.locked = tc.locked
+				f.deps.jobStatus = func(context.Context) (service.Status, error) { return tc.status, tc.statusErr }
+				regs := 0
+				f.deps.reregister = func(context.Context) error { regs++; return tc.reregisterErr }
 				var requests []selfupdate.Request
 				f.deps.kickstart = func(ctx context.Context) error {
 					f.kicked++
@@ -478,15 +494,15 @@ func TestUpdateStartRetriesLaunchConstraint(t *testing.T) {
 						return err
 					}
 					requests = append(requests, req)
-					if f.kicked == 1 {
-						return nil // launchctl は 0 で返るが、更新ジョブは始まらない
+					if regs == 0 {
+						return tc.kickErr // nil なら、launchctl は 0 で返るが更新ジョブは始まらない
 					}
 					updateRun(ctx, f.deps, io.Discard, io.Discard)
 					return nil
 				}
 				var out, diag bytes.Buffer
-				if code := updateStart(t.Context(), f.deps, "v"+updateCurrent, &out, &diag); code != tc.code || f.kicked != tc.kicks {
-					t.Fatalf("code %d, kickstart %d 回: %s", code, f.kicked, diag.String())
+				if code := updateStart(t.Context(), f.deps, "v"+updateCurrent, &out, &diag); code != tc.code || f.kicked != tc.kicks || regs != tc.regs {
+					t.Fatalf("code %d, kickstart %d 回, 登録 %d 回: %s", code, f.kicked, regs, diag.String())
 				}
 				if len(requests) == 2 && requests[0] != requests[1] {
 					t.Errorf("要求を書き直した: %+v", requests)

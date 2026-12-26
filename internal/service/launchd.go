@@ -273,6 +273,27 @@ func (m *Manager) PlanStart(ctx context.Context, label string) ([]Step, error) {
 	return m.bootstrapSteps(label), nil
 }
 
+// PlanReregister は、置いてある plist のまま launchd の登録を作り直す操作を返す。動いていれば止まる。
+// 止めてあるサービス (無効の印) も動くようになるので、呼ぶ側が先に状態を確かめる。
+func (m *Manager) PlanReregister(ctx context.Context, label string) ([]Step, error) {
+	hasPlist, err := m.installed(label)
+	if err != nil {
+		return nil, err
+	}
+	if !hasPlist {
+		return nil, fmt.Errorf("%w: %s", ErrNotInstalled, Target(label))
+	}
+	isLoaded, _, err := m.loaded(ctx, label)
+	if err != nil {
+		return nil, err
+	}
+	var steps []Step
+	if isLoaded {
+		steps = bootoutSteps(label)
+	}
+	return append(steps, m.bootstrapSteps(label)...), nil
+}
+
 // PlanStop はサービスを止める操作を返す。KeepAlive のサービスは kill しても起こされるので、
 // launchd から外す。再起動しても止まったままにするため、無効の印も付ける (PlanStart が外す)。
 func (m *Manager) PlanStop(ctx context.Context, label string) ([]Step, error) {
@@ -324,7 +345,9 @@ type Status struct {
 	PID int
 	// LastExit は launchd が覚えている、前回の終わり方 (`0`・`(never exited)` など)。分からなければ空。
 	LastExit string
-	// SpawnFailure は停止中で job state が spawn failed のときの前回の終了理由。
+	// SpawnFailed は、停止中で job state が spawn failed か (launchd が、前回プロセスを起こせなかった)。
+	SpawnFailed bool
+	// SpawnFailure は停止中で job state が spawn failed のときの前回の終了理由。launchd が理由を残していなければ空。
 	SpawnFailure string
 	// Log はログファイルの様子。plist が置かれているときだけ調べる。調べられなければ LogFileOK のまま
 	// (表示の補助なので、状態そのものを誤りにはしない。確かめるのは pochi doctor の log-files)。
@@ -459,7 +482,7 @@ func parsePrint(out []byte) Status {
 	}
 	// 起動途中 (xpcproxy) にも前回の失敗が残る。
 	if stopped && st.PID == 0 && spawnFailed {
-		st.SpawnFailure = reason
+		st.SpawnFailed, st.SpawnFailure = true, reason
 	}
 	return st
 }

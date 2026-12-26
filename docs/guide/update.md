@@ -107,11 +107,17 @@ pochi update status
 ### 要求だけが残り、今回の開始記録がない
 
 `pochi update status` の「要求」の時刻と版を確認してください。「最後の結果」には以前の試行が残ることがあります。
-`pochi` を置き換えたあとの最初の起動を macOS が拒むことがあるので、`pochi update start` は 1 回だけ起こし直します。
+`pochi` を置き換えたあとの起動を macOS が拒むことがあるので、`pochi update start` は更新ジョブを launchd に登録し直し、1 回だけ起こし直します。
 それでも開始を確認できなかったとき、エージェントは自分が出した要求を 30 分後に再評価します。遅れて開始した場合も結果を読み取ります。
 
 `OS_REASON_CODESIGNING` は launchd が覚えている前回の起動失敗の理由です。今回も同じ原因かは、要求した時刻のシステムログで
 `Launch Constraint Violation` が出ているか確かめます。`codesign --verify --strict /usr/local/bin/pochi` で署名が正常でも起動制約にかかることがあります。
+v0.11.0 までは起こし直すだけなので、始まらないままになることがあります。その Mac で次を実行すると、更新ジョブだけを登録し直して更新を始めます (ランナーは止まりません)。
+
+```bash
+sudo sh -c 'launchctl bootout system/io.github.shinyaoguri.pochi.update; sleep 2; launchctl bootstrap system /Library/LaunchDaemons/io.github.shinyaoguri.pochi.update.plist && /usr/local/bin/pochi update start v<版>'
+```
+
 失敗が続く場合は、[導入手順](install.md) に沿って公式の配布物で `sudo ./pochi setup` をやり直します。
 
 ### 今回の結果がある
