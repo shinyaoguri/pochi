@@ -102,6 +102,7 @@ func decodePlist(t *testing.T, data []byte) [][2]any {
 	}
 }
 
+// want を変えると、導入済みのランナーの入れ直しが要る版になる。PR で行うことは docs/decisions/0422。
 func TestRunnerJobPlist(t *testing.T) {
 	l := DefaultLayout()
 	job, err := l.RunnerJob("mac-01", "/var/pochi/runners/mac-01")
