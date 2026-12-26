@@ -384,7 +384,7 @@ func adviceReason(reason string, a jobstats.Advice) string {
 	case jobstats.ReasonNoSlots:
 		return "期間の枠数が 0 です"
 	case jobstats.ReasonConfigChanged:
-		return "期間の途中で構成が変わり、前と後の数字が混ざっています。変えたあとの期間を --from で選んでください"
+		return "期間の途中で枠数が変わり、前と後の数字が混ざっています。変えたあとの期間を --from で選んでください"
 	case jobstats.ReasonShortObservation:
 		return fmt.Sprintf("ランナーの状態を計測できたのが %s で、%s に足りません", formatSeconds(b.RunnerMeasured), hours(jobstats.AdviceMinObserved))
 	case jobstats.ReasonNoLoad:

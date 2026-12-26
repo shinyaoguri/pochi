@@ -1,6 +1,9 @@
 package jobstats
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // Advice は、期間の集計から出す枠数 (runners[].count の合計) の推奨 (docs/decisions/0062)。
 // 推奨を見せるだけで、枠数を変えるのは人 (設定リポジトリの pochi.yaml)。pochi は自動では変えない。
@@ -47,7 +50,7 @@ const (
 	ReasonSlotsUnknown = "slots_unknown"
 	// ReasonNoSlots は、枠数が 0。
 	ReasonNoSlots = "no_slots"
-	// ReasonConfigChanged は、期間の中で構成が変わった。前後の数字が混ざる。
+	// ReasonConfigChanged は、期間の中で枠数が変わった。前後の数字が混ざる。
 	ReasonConfigChanged = "config_changed"
 	// ReasonShortObservation は、ランナーの状態を計測できた長さが AdviceMinObserved に足りない。
 	ReasonShortObservation = "short_observation"
@@ -136,7 +139,7 @@ const (
 
 // Advise は集計 s から、枠数の推奨を出す (純粋な関数。決め方は docs/decisions/0062)。
 //
-//  1. 材料が足りなければ保留 (枠数が分からない・構成が混ざる・計測が短い・ジョブが少ない)
+//  1. 材料が足りなければ保留 (枠数が分からない・期間の中で枠数が変わった・計測が短い・ジョブが少ない)
 //  2. 全部の枠が busy だった間に逼迫していれば (か作業先の空きが足りなければ) 減枠。枠が 1 つなら維持
 //  3. 全部の枠が busy だった割合が半分に届かなければ維持 (空きを減らす理由にしない)
 //  4. 全部の枠が busy だった間の負荷に余力があり、作業先の空きも足りれば増枠。確かめられなければ維持
@@ -154,7 +157,8 @@ func Advise(s Summary) Advice {
 	if known {
 		a.CurrentSlots = ptr(slots)
 	}
-	if known && slots > 0 && !s.Config.Mixed {
+	mixed := slotsChanged(s.Config)
+	if known && slots > 0 && !mixed {
 		for i, secs := range s.Runners.Concurrency {
 			if i >= slots {
 				a.Basis.AllBusy += secs
@@ -174,7 +178,7 @@ func Advise(s Summary) Advice {
 	case slots <= 0:
 		holds = append(holds, ReasonNoSlots)
 	}
-	if s.Config.Mixed {
+	if mixed {
 		holds = append(holds, ReasonConfigChanged)
 	}
 	if s.Runners.Measured < AdviceMinObserved.Seconds() {
@@ -232,6 +236,19 @@ func currentSlots(c Config) (int, bool) {
 		return c.AtStart.Slots, true
 	}
 	return 0, false
+}
+
+// slotsChanged は、期間の中で枠数が変わったか。設定のリビジョンだけの変化 (更新の版の固定など) は数えない (#416)。
+// 1 つの枠数だけの期間なら、全部の枠が busy だった間を同じ数で数えられる。
+func slotsChanged(c Config) bool {
+	slots, known := currentSlots(c)
+	if !known {
+		return false
+	}
+	if c.AtStart != nil && c.AtStart.Slots != slots {
+		return true
+	}
+	return slices.ContainsFunc(c.Changes, func(st ConfigState) bool { return st.Slots != slots })
 }
 
 // pressures は逼迫の理由を並べる。全部の枠が busy だった間の負荷は、AdvicePressureMin 以上計測できたときだけ読む (短い山で減らさない)。
