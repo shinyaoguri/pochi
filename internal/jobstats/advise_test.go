@@ -71,16 +71,18 @@ func TestAdvise(t *testing.T) {
 		{"終わったジョブが 20 件ちょうど", func(s *Summary) { s.Jobs.Completed = 20 }, VerdictIncrease, 2, 3, increase},
 		{"材料が足りなければ、逼迫していても保留", func(s *Summary) {
 			s.Jobs.Completed = 5
-			full(s).SwapOutPerHour = f(10 * gib)
+			full(s).SwapOutPerHour = f(100 * gib)
 		}, VerdictHold, 2, -1, []string{ReasonFewJobs}},
 		{"全部の枠が busy だった間の負荷が 1 時間に足りない", func(s *Summary) { full(s).Measured = 3599 }, VerdictHold, 2, -1, []string{ReasonShortAllBusyLoad}},
 		{"全部の枠が busy だった間の負荷が 1 時間ちょうど", func(s *Summary) { full(s).Measured = 3600 }, VerdictIncrease, 2, 3, increase},
 		{"全部の枠が busy だった間の負荷が無い", func(s *Summary) { s.Load.ByBusy = s.Load.ByBusy[:1] }, VerdictHold, 2, -1, []string{ReasonShortAllBusyLoad}},
 
 		// 減枠: 逼迫が続いた
-		{"スワップへの書き出しが 1 GiB/時", func(s *Summary) { full(s).SwapOutPerHour = f(gib) }, VerdictDecrease, 2, 1,
+		{"スワップへの書き出しが 32 GiB/時", func(s *Summary) { full(s).SwapOutPerHour = f(32 * gib) }, VerdictDecrease, 2, 1,
 			[]string{ReasonSwapPressure, ReasonReregisters}},
-		{"スワップへの書き出しが 1 GiB/時 に少し足りない", func(s *Summary) { full(s).SwapOutPerHour = f(gib - 1) }, VerdictKeep, 2, 2,
+		{"実機でふだんのジョブが出している書き出し (2.8 GiB/時) では減らさない", func(s *Summary) { full(s).SwapOutPerHour = f(2.8 * gib) }, VerdictKeep, 2, 2,
+			[]string{ReasonSaturated, ReasonSwapActive}},
+		{"スワップへの書き出しが 32 GiB/時 に少し足りない", func(s *Summary) { full(s).SwapOutPerHour = f(32*gib - 1) }, VerdictKeep, 2, 2,
 			[]string{ReasonSaturated, ReasonSwapActive}},
 		{"熱状態が serious 以上の割合が 10%", func(s *Summary) { full(s).ThermalSerious, full(s).ThermalElevated = f(0.10), f(0.10) }, VerdictDecrease, 2, 1,
 			[]string{ReasonThermalPressure, ReasonReregisters}},
@@ -96,17 +98,17 @@ func TestAdvise(t *testing.T) {
 		{"作業先の空きが 20 GiB ちょうど", func(s *Summary) { s.Load.WorkAvailMin = u64(20 * gib) }, VerdictIncrease, 2, 3, increase},
 		{"逼迫が重なった (続く逼迫)", func(s *Summary) {
 			r := full(s)
-			r.SwapOutPerHour, r.SwapOut, r.MemHigh, r.ThermalSerious, r.ThermalElevated = f(3*gib), f(36*gib), f(0.8), f(0.4), f(0.9)
+			r.SwapOutPerHour, r.SwapOut, r.MemHigh, r.ThermalSerious, r.ThermalElevated = f(40*gib), f(480*gib), f(0.8), f(0.4), f(0.9)
 			s.Load.WorkAvailMin = u64(5 * gib)
 		}, VerdictDecrease, 2, 1, []string{ReasonSwapPressure, ReasonThermalPressure, ReasonMemoryPressure, ReasonDiskPressure, ReasonReregisters}},
 		{"枠がいっぱいでなくても、逼迫していれば減枠 (増枠より先)", func(s *Summary) {
 			s.Runners.Concurrency = []float64{70000, 10000, 6400}
-			full(s).Measured, full(s).SwapMeasured, full(s).SwapOutPerHour = 6400, 6400, f(2*gib)
+			full(s).Measured, full(s).SwapMeasured, full(s).SwapOutPerHour = 6400, 6400, f(40*gib)
 		}, VerdictDecrease, 2, 1, []string{ReasonSwapPressure, ReasonReregisters}},
 		{"枠が 1 つで逼迫している", func(s *Summary) {
 			s.Config.AtStart.Slots = 1
 			s.Runners.Concurrency = []float64{36000, 50400}
-			full(s).Busy, full(s).SwapOutPerHour = 1, f(2*gib)
+			full(s).Busy, full(s).SwapOutPerHour = 1, f(40*gib)
 		}, VerdictKeep, 1, 1, []string{ReasonSwapPressure, ReasonAtMinimum}},
 		{"枠が 1 つで作業先の空きが足りない", func(s *Summary) {
 			s.Config.AtStart.Slots = 1
@@ -119,10 +121,10 @@ func TestAdvise(t *testing.T) {
 		{"全部の枠が busy だった間の負荷が 30 分に足りなければ、山を逼迫に数えない", func(s *Summary) {
 			s.Runners.Concurrency = []float64{80000, 5000, 1400}
 			r := full(s)
-			r.Measured, r.SwapMeasured, r.SwapOutPerHour, r.ThermalSerious, r.MemHigh, r.SwapOut = 1799, 1799, f(20*gib), f(1), f(1), f(gib)
+			r.Measured, r.SwapMeasured, r.SwapOutPerHour, r.ThermalSerious, r.MemHigh, r.SwapOut = 1799, 1799, f(200*gib), f(1), f(1), f(gib)
 		}, VerdictKeep, 2, 2, []string{ReasonNotSaturated}},
 		{"スワップを計測できたのが 30 分に足りなければ、書き出しを逼迫に数えない", func(s *Summary) {
-			full(s).SwapMeasured, full(s).SwapOutPerHour = 1799, f(20*gib)
+			full(s).SwapMeasured, full(s).SwapOutPerHour = 1799, f(200*gib)
 		}, VerdictKeep, 2, 2, []string{ReasonSaturated, ReasonSwapUnmeasured}},
 
 		// 維持

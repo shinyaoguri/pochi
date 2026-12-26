@@ -121,7 +121,7 @@ const (
 	AdviceMinAllBusyLoad = time.Hour
 
 	// 減枠 (逼迫)。どれか 1 つで減らす。枠が AdviceMinSlots なら減らさない。
-	AdvicePressureSwapOut = 1 << 30  // スワップへの書き出し (バイト/時) がこれ以上
+	AdvicePressureSwapOut = 32 << 30 // スワップへの書き出し (バイト/時) がこれ以上
 	AdvicePressureThermal = 0.10     // 熱状態が serious 以上の割合がこれ以上
 	AdvicePressureMemHigh = 0.5      // メモリが HighLoad 以上の割合がこれ以上 (スワップへの書き出しもあるとき)
 	AdvicePressureWork    = 10 << 30 // 作業先の空きの最小 (バイト) がこれ未満
