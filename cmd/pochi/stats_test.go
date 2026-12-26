@@ -333,9 +333,9 @@ func TestStatsAdviceText(t *testing.T) {
 			"GitHub の Actions Performance Metrics で待ち時間を確かめてください",
 			"    - count を変えると、ランナーが登録し直されます",
 		}, []string{"--since 7d"}},
-		{"減枠", adviceSummary(func(s *jobstats.Summary) { s.Load.ByBusy[0].SwapOutPerHour = fp(3 << 30) }), "", []string{
+		{"減枠", adviceSummary(func(s *jobstats.Summary) { s.Load.ByBusy[0].SwapOutPerHour = fp(40 << 30) }), "", []string{
 			"  判断: 減枠 — 1 枠減らすことを勧めます\n  枠数: 2 → 1\n",
-			"    - 全部の枠が busy だった間、スワップへの書き出しが 1 時間あたり 3.0 GiB です (1.0 GiB 以上。メモリが足りていません)",
+			"    - 全部の枠が busy だった間、スワップへの書き出しが 1 時間あたり 40.0 GiB です (32.0 GiB 以上。メモリが足りていません)",
 		}, []string{"Actions Performance Metrics"}},
 		{"枠が 1 つで逼迫", adviceSummary(func(s *jobstats.Summary) {
 			s.Config.AtStart.Slots = 1
