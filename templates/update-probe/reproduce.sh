@@ -32,12 +32,7 @@ fi
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 work=$(mktemp -d)
 created=
-# shellcheck disable=SC2317  # trap から呼ぶ
-cleanup() {
-  rm -rf "$work"
-  if [[ -n $created ]]; then rm -rf "$root"; userdel "$user" 2>/dev/null || true; fi
-}
-trap cleanup EXIT
+trap 'rm -rf "$work"; if [[ -n $created ]]; then rm -rf "$root"; userdel "$user" 2>/dev/null || true; fi' EXIT
 
 build() { # <版> <置き先>
   local ref=$1
