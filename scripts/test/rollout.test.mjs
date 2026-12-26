@@ -37,7 +37,7 @@ function applied(plan, count) {
 
 test("1 台は候補指定なしでも検査し、成功して初めて完了する", () => {
   const plan = planRollout(candidate, fleet(1));
-  assert.deepEqual(evaluate(plan, []), { status: "next", ids: ["m0"] });
+  assert.deepEqual(evaluate(plan, []), { status: "next", step: 1, ids: ["m0"] });
   assert.equal(evaluate(plan, applied(plan, 1)).status, "complete");
 });
 
@@ -48,7 +48,7 @@ test("先行機は許可した中で低負荷の 1 台。選択後に負荷が�
   assert.deepEqual(plan.waves.map(w => w.length), [1, 2, 4, 8, 1]);
   assert.deepEqual(plan.waves[0], ["m2"]);
   for (const [i, n] of [0, 1, 3, 7, 15].entries()) {
-    assert.deepEqual(evaluate(plan, applied(plan, n)), { status: "next", ids: plan.waves[i] });
+    assert.deepEqual(evaluate(plan, applied(plan, n)), { status: "next", step: i + 1, ids: plan.waves[i] });
   }
   assert.equal(evaluate(plan, applied(plan, 16)).status, "complete");
 });

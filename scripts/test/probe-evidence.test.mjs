@@ -118,7 +118,7 @@ test("照合してから台帳に残し、異常の版を次の配信で選ば�
   const candidate = { version: x.version, commit: x.commit, digest: x.digest, verified: true, recovery: "proven" };
   const machines = [{ id: x.machine, runner: x.runner, baseline: x.baseline, ready: true }];
   const plan = planRollout(candidate, machines, ledger(path, ["blocked"], null, 100));
-  assert.deepEqual(evaluate(plan, [], ledger(path, ["blocked"], null, 100)), { status: "next", ids: ["m1"] });
+  assert.deepEqual(evaluate(plan, [], ledger(path, ["blocked"], null, 100)), { status: "next", step: 1, ids: ["m1"] });
   assert.equal(save(e), "recorded");
   const blocked = ledger(path, ["blocked"], null, 100);
   assert.deepEqual(blocked, ["0.5.0"]);
