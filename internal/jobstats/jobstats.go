@@ -132,10 +132,11 @@ type Load struct {
 	Mem float64
 	// Thermal は熱状態 (nominal・fair・serious・critical)。ほかの値は nominal として数える。
 	Thermal string
-	// SwapMeasured は、スワップを測れているか。false なら SwapUsedBytes と SwapOutBytesPerSec は使わない (0 ではなく未確認)。
+	// SwapMeasured は、スワップを測れているか。false なら SwapUsedBytes・SwapOutBytesPerSec・SwapInBytesPerSec は使わない (0 ではなく未確認)。
 	SwapMeasured       bool
 	SwapUsedBytes      uint64
 	SwapOutBytesPerSec uint64
+	SwapInBytesPerSec  uint64
 	// WorkMeasured は、ジョブの作業先の空きを測れているか。false なら WorkAvailBytes は使わない (余裕があるのではなく未確認)。
 	WorkMeasured   bool
 	WorkAvailBytes uint64
@@ -204,6 +205,10 @@ type loadBin struct {
 	// SS はスワップを測れた秒数、SO はその間にスワップへ書き出したバイト数 (1 秒あたりの書き出し × 秒)。
 	SS float64 `json:"ss,omitempty"`
 	SO float64 `json:"so,omitempty"`
+	// IS はスワップからの読み込みを測れた秒数、SI はその間に読み込んだバイト数。
+	// 読み込みを記録しない版の行には SS があって IS が無いので、読み込みが 0 だったのと見分けられる。
+	IS float64 `json:"is,omitempty"`
+	SI float64 `json:"si,omitempty"`
 	// TF・TS・TC は、熱状態が fair・serious・critical だった秒数。
 	TF float64 `json:"tf,omitempty"`
 	TS float64 `json:"ts,omitempty"`
@@ -220,6 +225,8 @@ func (b *loadBin) add(o loadBin) {
 	b.MX = max(b.MX, o.MX)
 	b.SS += o.SS
 	b.SO += o.SO
+	b.IS += o.IS
+	b.SI += o.SI
 	b.TF += o.TF
 	b.TS += o.TS
 	b.TC += o.TC
@@ -230,7 +237,7 @@ func (b loadBin) rounded() loadBin {
 	return loadBin{
 		S: roundMilli(b.S), C: roundMilli(b.C), M: roundMilli(b.M),
 		CH: roundMilli(b.CH), MH: roundMilli(b.MH), MX: round(b.MX, 4),
-		SS: roundMilli(b.SS), SO: math.Round(b.SO),
+		SS: roundMilli(b.SS), SO: math.Round(b.SO), IS: roundMilli(b.IS), SI: math.Round(b.SI),
 		TF: roundMilli(b.TF), TS: roundMilli(b.TS), TC: roundMilli(b.TC),
 	}
 }

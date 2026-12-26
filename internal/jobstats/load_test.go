@@ -51,7 +51,7 @@ func TestLoadByBusy(t *testing.T) {
 		SwapMeasured: true, SwapUsedBytes: 1 * gib, WorkMeasured: true, WorkAvailBytes: 100e9}
 	e.observe(mins(0), mins(10), idle)
 	e.load = &Load{CPU: 0.95, Mem: 0.92, Thermal: "fair",
-		SwapMeasured: true, SwapUsedBytes: 2 * gib, SwapOutBytesPerSec: 1 * mib, WorkMeasured: true, WorkAvailBytes: 90e9}
+		SwapMeasured: true, SwapUsedBytes: 2 * gib, SwapOutBytesPerSec: 1 * mib, SwapInBytesPerSec: 2 * mib, WorkMeasured: true, WorkAvailBytes: 90e9}
 	e.observe(mins(10), mins(20), one)
 	// スワップと作業先の空きは測れていない
 	e.load = &Load{CPU: 1, Mem: 0.8, Thermal: "serious"}
@@ -67,23 +67,23 @@ func TestLoadByBusy(t *testing.T) {
 	}
 	want := LoadFigures{
 		CPUMean: f(0.6833), CPUHigh: f(0.6667), MemMean: f(0.74), MemMax: f(0.92), MemHigh: f(0.3333),
-		SwapOut: f(600 * mib), SwapOutPerHour: f(600 * mib * 3),
+		SwapOut: f(600 * mib), SwapOutPerHour: f(600 * mib * 3), SwapIn: f(1200 * mib), SwapInPerHour: f(1200 * mib * 3),
 		ThermalElevated: f(0.6667), ThermalSerious: f(0.3333),
 	}
 	if !reflect.DeepEqual(l.LoadFigures, want) {
 		t.Errorf("LoadFigures = %s, want %s", showJSON(l.LoadFigures), showJSON(want))
 	}
-	if l.SwapMeasured != 1200 || !eqU64(l.SwapUsedMax, u64(2*gib)) || l.WorkMeasured != 1200 || !eqU64(l.WorkAvailMin, u64(90e9)) {
+	if l.SwapMeasured != 1200 || l.SwapInMeasured != 1200 || !eqU64(l.SwapUsedMax, u64(2*gib)) || l.WorkMeasured != 1200 || !eqU64(l.WorkAvailMin, u64(90e9)) {
 		t.Errorf("swap %v %v, work %v %v", l.SwapMeasured, l.SwapUsedMax, l.WorkMeasured, l.WorkAvailMin)
 	}
 	wantBusy := []LoadByBusy{
-		{Busy: 0, Measured: 600, SwapMeasured: 600, LoadFigures: LoadFigures{
+		{Busy: 0, Measured: 600, SwapMeasured: 600, SwapInMeasured: 600, LoadFigures: LoadFigures{
 			CPUMean: f(0.1), CPUHigh: f(0), MemMean: f(0.5), MemMax: f(0.5), MemHigh: f(0),
-			SwapOut: f(0), SwapOutPerHour: f(0), ThermalElevated: f(0), ThermalSerious: f(0)}},
-		{Busy: 1, Measured: 600, SwapMeasured: 600, LoadFigures: LoadFigures{
+			SwapOut: f(0), SwapOutPerHour: f(0), SwapIn: f(0), SwapInPerHour: f(0), ThermalElevated: f(0), ThermalSerious: f(0)}},
+		{Busy: 1, Measured: 600, SwapMeasured: 600, SwapInMeasured: 600, LoadFigures: LoadFigures{
 			CPUMean: f(0.95), CPUHigh: f(1), MemMean: f(0.92), MemMax: f(0.92), MemHigh: f(1),
-			SwapOut: f(600 * mib), SwapOutPerHour: f(600 * mib * 6), ThermalElevated: f(1), ThermalSerious: f(0)}},
-		// スワップを測れていないので、書き出しは null (0 ではない)
+			SwapOut: f(600 * mib), SwapOutPerHour: f(600 * mib * 6), SwapIn: f(1200 * mib), SwapInPerHour: f(1200 * mib * 6), ThermalElevated: f(1), ThermalSerious: f(0)}},
+		// スワップを測れていないので、書き出しと読み込みは null (0 ではない)
 		{Busy: 2, Measured: 600, LoadFigures: LoadFigures{
 			CPUMean: f(1), CPUHigh: f(1), MemMean: f(0.8), MemMax: f(0.8), MemHigh: f(0),
 			ThermalElevated: f(1), ThermalSerious: f(1)}},
@@ -109,7 +109,7 @@ func TestLoadByBusy(t *testing.T) {
 	if got := lines[1]; !got.T.Equal(mins(10)) || len(got.L) != 2 || got.L[0] != (loadBin{}) || got.SX != 2*gib || got.WS != 600 || got.WM != 90e9 {
 		t.Errorf("10 分目の load の行 = %+v", got)
 	}
-	if got := lines[2]; got.SX != 0 || got.WS != 0 || got.WM != 0 || got.L[2].SS != 0 || got.L[2].TS != 600 {
+	if got := lines[2]; got.SX != 0 || got.WS != 0 || got.WM != 0 || got.L[2].SS != 0 || got.L[2].IS != 0 || got.L[2].TS != 600 {
 		t.Errorf("20 分目の load の行 = %+v (スワップと作業先の空きは書かない)", got)
 	}
 	// 0 の項目は書かない
@@ -138,7 +138,7 @@ func TestLoadPending(t *testing.T) {
 	if l.Measured != 300 || len(l.ByBusy) != 1 || l.ByBusy[0].Busy != 1 || !eqPtr(l.CPUMean, f(0.5)) {
 		t.Errorf("Load = %s", showJSON(l))
 	}
-	if l.SwapOut != nil || l.SwapOutPerHour != nil || l.SwapUsedMax != nil || l.WorkAvailMin != nil {
+	if l.SwapOut != nil || l.SwapOutPerHour != nil || l.SwapIn != nil || l.SwapInPerHour != nil || l.SwapUsedMax != nil || l.WorkAvailMin != nil {
 		t.Errorf("測れていないスワップと作業先の空きを出した: %s", showJSON(l))
 	}
 }
@@ -186,6 +186,29 @@ func TestLoadMissing(t *testing.T) {
 	}
 }
 
+// TestLoadSwapInOldRecords は、読み込みを記録しない版の行 (is が無い) を、読み込みが 0 ではなく未確認として読むことを確かめる。
+// 新しい版の行と混ざった期間では、1 時間あたりの読み込みを、読み込みを測れた秒だけで割る。
+func TestLoadSwapInOldRecords(t *testing.T) {
+	old := parseRecords([]byte(`{"v":1,"k":"load","t":"2026-12-01T00:00:00Z","l":[{"s":600,"c":300,"m":300,"ss":600,"so":1048576}]}` + "\n"))
+	if len(old) != 1 {
+		t.Fatalf("古い行を %d 行読んだ", len(old))
+	}
+	from := old[0].T
+	l := sumLoad(old, from, from.Add(BucketSize), BucketSize)
+	if l.SwapInMeasured != 0 || l.SwapIn != nil || l.SwapInPerHour != nil || !eqPtr(l.SwapOut, f(mib)) || l.ByBusy[0].SwapIn != nil {
+		t.Errorf("Load = %s", showJSON(l))
+	}
+	if b, _ := json.Marshal(l); !strings.Contains(string(b), `"swapInBytesPerHour":null`) {
+		t.Errorf("JSON = %s", b)
+	}
+
+	mixed := append(old, record{K: kindLoad, T: from.Add(BucketSize), L: []loadBin{{S: 600, SS: 600, IS: 600, SI: 6 * mib}}})
+	l = sumLoad(mixed, from, from.Add(2*BucketSize), 2*BucketSize)
+	if l.SwapMeasured != 1200 || l.SwapInMeasured != 600 || !eqPtr(l.SwapIn, f(6*mib)) || !eqPtr(l.SwapInPerHour, f(36*mib)) {
+		t.Errorf("Load = %s", showJSON(l))
+	}
+}
+
 // TestLoadLineSize は、負荷の行が小さいこと (記録の大きさの見積もり。docs/decisions/0052 の追記) を確かめる。
 func TestLoadLineSize(t *testing.T) {
 	e := newEnv(t)
@@ -197,7 +220,7 @@ func TestLoadLineSize(t *testing.T) {
 	}
 	for i, st := range states {
 		e.load = &Load{CPU: 0.123456 * float64(i+1), Mem: 0.654321, Thermal: "fair",
-			SwapMeasured: true, SwapUsedBytes: 3*gib + 12345, SwapOutBytesPerSec: 1234567, WorkMeasured: true, WorkAvailBytes: 123456789012}
+			SwapMeasured: true, SwapUsedBytes: 3*gib + 12345, SwapOutBytesPerSec: 1234567, SwapInBytesPerSec: 7654321, WorkMeasured: true, WorkAvailBytes: 123456789012}
 		e.observe(sec(2*i, 30), sec(2*i+2, 30), st)
 	}
 	if err := e.rec.Close(); err != nil {

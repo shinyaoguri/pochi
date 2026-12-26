@@ -396,8 +396,12 @@ func adviceReason(reason string, a jobstats.Advice) string {
 	case jobstats.ReasonShortAllBusyLoad:
 		return fmt.Sprintf("全部の枠が busy だった間に負荷を計測できたのが %s で、%s に足りません", formatSeconds(full.Measured), hours(jobstats.AdviceMinAllBusyLoad))
 	case jobstats.ReasonSwapPressure:
-		return fmt.Sprintf("全部の枠が busy だった間、スワップへの書き出しが 1 時間あたり %s です (%s 以上。メモリが足りていません)",
-			perHour(full.SwapOutPerHour), formatBytes(jobstats.AdvicePressureSwapOut))
+		limits := fmt.Sprintf("書き出し %s 以上・読み込み %s 以上", formatBytes(jobstats.AdvicePressureSwapOut), formatBytes(jobstats.AdvicePressureSwapIn))
+		if jobstats.AdvicePressureSwapOut == jobstats.AdvicePressureSwapIn {
+			limits = fmt.Sprintf("どちらも %s 以上", formatBytes(jobstats.AdvicePressureSwapOut))
+		}
+		return fmt.Sprintf("全部の枠が busy だった間、スワップへの書き出しが 1 時間あたり %s、読み込みが %s です (%s。メモリが足りず、書き出しと読み戻しを繰り返しています)",
+			perHour(full.SwapOutPerHour), perHour(full.SwapInPerHour), limits)
 	case jobstats.ReasonThermalPressure:
 		return fmt.Sprintf("全部の枠が busy だった間、熱状態が serious 以上だった時間が %s です (%s 以上。macOS が性能を絞っています)",
 			percentOrDash(full.ThermalSerious), pct(jobstats.AdvicePressureThermal))
@@ -461,8 +465,15 @@ func renderLoad(p func(string, ...any), l jobstats.LoadSummary, span float64) {
 		if l.SwapUsedMax != nil {
 			used = formatBytes(float64(*l.SwapUsedMax))
 		}
-		p("  スワップ: 書き出し %s (1 時間あたり %s)・使用の最大 %s (計測できた %s)",
-			formatBytes(*l.SwapOut), formatBytes(*l.SwapOutPerHour), used, formatSeconds(l.SwapMeasured))
+		in := "未確認"
+		if l.SwapIn != nil && l.SwapInPerHour != nil {
+			in = fmt.Sprintf("%s (1 時間あたり %s)", formatBytes(*l.SwapIn), formatBytes(*l.SwapInPerHour))
+			if l.SwapInMeasured < l.SwapMeasured {
+				in = fmt.Sprintf("%s (1 時間あたり %s。計測できた %s)", formatBytes(*l.SwapIn), formatBytes(*l.SwapInPerHour), formatSeconds(l.SwapInMeasured))
+			}
+		}
+		p("  スワップ: 書き出し %s (1 時間あたり %s)・読み込み %s・使用の最大 %s (計測できた %s)",
+			formatBytes(*l.SwapOut), formatBytes(*l.SwapOutPerHour), in, used, formatSeconds(l.SwapMeasured))
 	} else {
 		p("  スワップ: 未確認 (計測できていません)")
 	}
@@ -475,15 +486,17 @@ func renderLoad(p func(string, ...any), l jobstats.LoadSummary, span float64) {
 	if len(l.ByBusy) == 0 {
 		return
 	}
-	p("  同時に busy だった数ごと (負荷を計測できた時間・CPU・メモリ・1 時間あたりのスワップの書き出し・熱状態 fair 以上):")
-	for _, b := range l.ByBusy {
-		swap := "未確認"
-		if b.SwapOutPerHour != nil {
-			swap = formatBytes(*b.SwapOutPerHour) + "/時"
+	p("  同時に busy だった数ごと (負荷を計測できた時間・CPU・メモリ・1 時間あたりのスワップの書き出しと読み込み・熱状態 fair 以上):")
+	rate := func(v *float64) string {
+		if v == nil {
+			return "未確認"
 		}
-		p("    %d 台  %s  CPU 平均 %s・%s 以上 %s  メモリ 最大 %s・%s 以上 %s  書き出し %s  fair 以上 %s",
+		return formatBytes(*v) + "/時"
+	}
+	for _, b := range l.ByBusy {
+		p("    %d 台  %s  CPU 平均 %s・%s 以上 %s  メモリ 最大 %s・%s 以上 %s  書き出し %s・読み込み %s  fair 以上 %s",
 			b.Busy, formatSeconds(b.Measured), percentOrDash(b.CPUMean), high, percentOrDash(b.CPUHigh),
-			percentOrDash(b.MemMax), high, percentOrDash(b.MemHigh), swap, percentOrDash(b.ThermalElevated))
+			percentOrDash(b.MemMax), high, percentOrDash(b.MemHigh), rate(b.SwapOutPerHour), rate(b.SwapInPerHour), percentOrDash(b.ThermalElevated))
 	}
 }
 

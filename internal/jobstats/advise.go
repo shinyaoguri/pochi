@@ -65,7 +65,8 @@ const (
 
 	// 逼迫 (減枠の理由。枠が 1 つなら維持の理由)。
 
-	// ReasonSwapPressure は、全部の枠が busy だった間のスワップへの書き出しが、1 時間あたり AdvicePressureSwapOut 以上。
+	// ReasonSwapPressure は、全部の枠が busy だった間のスワップへの書き出しが 1 時間あたり AdvicePressureSwapOut 以上で、
+	// 読み込みも AdvicePressureSwapIn 以上。書き出しだけなら、使っていないページの 1 度だけの追い出しかもしれない。
 	ReasonSwapPressure = "swap_pressure"
 	// ReasonThermalPressure は、全部の枠が busy だった間、熱状態が serious 以上だった割合が AdvicePressureThermal 以上。
 	ReasonThermalPressure = "thermal_pressure"
@@ -114,14 +115,15 @@ const (
 	AdviceMinLoad     = 6 * time.Hour
 	// AdviceMinJobs は、終わったジョブの数の下限。足りなければ保留。
 	AdviceMinJobs = 20
-	// AdvicePressureMin は、逼迫を読むのに、全部の枠が busy だった間に負荷を (スワップの書き出しはスワップを) 計測できた長さの下限。
+	// AdvicePressureMin は、逼迫を読むのに、全部の枠が busy だった間に負荷を (スワップの書き出しと読み込みはそれぞれを) 計測できた長さの下限。
 	// 増枠でも、スワップを計測できた長さがこれに足りなければ余力とみなさない。
 	AdvicePressureMin = 30 * time.Minute
 	// AdviceMinAllBusyLoad は、増枠を判断するのに、全部の枠が busy だった間に負荷を計測できた長さの下限。
 	AdviceMinAllBusyLoad = time.Hour
 
 	// 減枠 (逼迫)。どれか 1 つで減らす。枠が AdviceMinSlots なら減らさない。
-	AdvicePressureSwapOut = 32 << 30 // スワップへの書き出し (バイト/時) がこれ以上
+	AdvicePressureSwapOut = 32 << 30 // スワップへの書き出し (バイト/時) がこれ以上 (読み込みも AdvicePressureSwapIn 以上のとき)
+	AdvicePressureSwapIn  = 32 << 30 // スワップからの読み込み (バイト/時) がこれ以上 (書き出しも AdvicePressureSwapOut 以上のとき)
 	AdvicePressureThermal = 0.10     // 熱状態が serious 以上の割合がこれ以上
 	AdvicePressureMemHigh = 0.5      // メモリが HighLoad 以上の割合がこれ以上 (スワップへの書き出しもあるとき)
 	AdvicePressureWork    = 10 << 30 // 作業先の空きの最小 (バイト) がこれ未満
@@ -255,8 +257,9 @@ func slotsChanged(c Config) bool {
 func pressures(full *LoadByBusy, workMin *uint64) []string {
 	var out []string
 	if full != nil && full.Measured >= AdvicePressureMin.Seconds() {
-		swapMeasured := full.SwapMeasured >= AdvicePressureMin.Seconds()
-		if swapMeasured && atLeast(full.SwapOutPerHour, AdvicePressureSwapOut) {
+		// 読み込みを計測できていなければ (読み込みを記録しない版の記録)、書き出しが多くても逼迫とは言わない
+		swapMeasured := min(full.SwapMeasured, full.SwapInMeasured) >= AdvicePressureMin.Seconds()
+		if swapMeasured && atLeast(full.SwapOutPerHour, AdvicePressureSwapOut) && atLeast(full.SwapInPerHour, AdvicePressureSwapIn) {
 			out = append(out, ReasonSwapPressure)
 		}
 		if atLeast(full.ThermalSerious, AdvicePressureThermal) {
@@ -304,7 +307,7 @@ func atLeast(v *float64, limit float64) bool { return v != nil && *v >= limit }
 func below(v *float64, limit float64) bool   { return v != nil && *v < limit }
 
 // mergeByBusy は、同時に busy だった数が slots 以上の負荷を 1 つに合わせる (Busy は slots)。無ければ nil。
-// 平均と割合は負荷を計測できた秒で、1 時間あたりの書き出しはスワップを計測できた秒で重みを付ける。
+// 平均と割合は負荷を計測できた秒で、1 時間あたりの書き出しと読み込みは、それぞれを計測できた秒で割る。
 func mergeByBusy(rows []LoadByBusy, slots int) *LoadByBusy {
 	var picked []LoadByBusy
 	for _, r := range rows {
@@ -321,11 +324,12 @@ func mergeByBusy(rows []LoadByBusy, slots int) *LoadByBusy {
 		return &m
 	}
 	m := LoadByBusy{Busy: slots}
-	var cpu, cpuHigh, mem, memHigh, elevated, serious, memMax, swapOut float64
-	swapSeen := false
+	var cpu, cpuHigh, mem, memHigh, elevated, serious, memMax, swapOut, swapIn float64
+	swapSeen, swapInSeen := false, false
 	for _, r := range picked {
 		m.Measured += r.Measured
 		m.SwapMeasured += r.SwapMeasured
+		m.SwapInMeasured += r.SwapInMeasured
 		cpu += deref0(r.CPUMean) * r.Measured
 		cpuHigh += deref0(r.CPUHigh) * r.Measured
 		mem += deref0(r.MemMean) * r.Measured
@@ -337,14 +341,22 @@ func mergeByBusy(rows []LoadByBusy, slots int) *LoadByBusy {
 			swapOut += *r.SwapOut
 			swapSeen = true
 		}
+		if r.SwapIn != nil {
+			swapIn += *r.SwapIn
+			swapInSeen = true
+		}
 	}
 	share := func(v float64) *float64 { return ptr(round(v/m.Measured, 4)) }
 	m.CPUMean, m.CPUHigh, m.MemMean, m.MemHigh = share(cpu), share(cpuHigh), share(mem), share(memHigh)
 	m.ThermalElevated, m.ThermalSerious, m.MemMax = share(elevated), share(serious), ptr(memMax)
-	m.Measured, m.SwapMeasured = roundMilli(m.Measured), roundMilli(m.SwapMeasured)
+	m.Measured, m.SwapMeasured, m.SwapInMeasured = roundMilli(m.Measured), roundMilli(m.SwapMeasured), roundMilli(m.SwapInMeasured)
 	if swapSeen && m.SwapMeasured > 0 {
 		m.SwapOut = ptr(swapOut)
 		m.SwapOutPerHour = ptr(round(swapOut/(m.SwapMeasured/3600), 0))
+	}
+	if swapInSeen && m.SwapInMeasured > 0 {
+		m.SwapIn = ptr(swapIn)
+		m.SwapInPerHour = ptr(round(swapIn/(m.SwapInMeasured/3600), 0))
 	}
 	return &m
 }
