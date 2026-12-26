@@ -66,6 +66,8 @@ type updateDeps struct {
 	// kickstart は、更新ジョブの LaunchDaemon を起こす (動いていれば何もしない)。
 	kickstart func(ctx context.Context) error
 	jobStatus func(ctx context.Context) (service.Status, error)
+	// reregister は、更新ジョブの LaunchDaemon を launchd に登録し直す (起こさない。動いていれば止まる)。
+	reregister func(ctx context.Context) error
 	// lock は、更新ジョブが重ならないよう握る。握れなければ ok が false。
 	lock func(path string) (unlock func(), ok bool, err error)
 	// exists は、path にファイルがあるかを返す (更新中の印)。
@@ -108,6 +110,13 @@ func newUpdateDeps() updateDeps {
 		},
 		jobStatus: func(ctx context.Context) (service.Status, error) {
 			return manager.Status(ctx, service.UpdateLabel())
+		},
+		reregister: func(ctx context.Context) error {
+			steps, err := manager.PlanReregister(ctx, service.UpdateLabel())
+			if err != nil {
+				return err
+			}
+			return manager.Apply(ctx, steps, io.Discard)
 		},
 		compat:      selfCompat(),
 		lock:        flockFile,
@@ -227,18 +236,23 @@ func updateStart(ctx context.Context, deps updateDeps, arg string, stdout, stder
 		fmt.Fprintf(stderr, "pochi update start: %v\n", err)
 		return exitError
 	}
-	if err := deps.kickstart(ctx); err != nil {
-		fmt.Fprintf(stderr, "pochi update start: 更新ジョブ (%s) を起こせません: %v\n更新ジョブが入っていなければ、sudo pochi setup で入れ直してください\n", service.UpdateLabel(), err)
-		return exitError
+	kickErr := deps.kickstart(ctx)
+	if kickErr == nil {
+		err = waitUpdateStart(ctx, deps.layout.UpdateResultPath(), req)
 	}
-	err = waitUpdateStart(ctx, deps.layout.UpdateResultPath(), req)
-	if err != nil && ctx.Err() == nil && launchConstraintRejected(ctx, deps) {
-		// pochi を置き換えたあとの最初の起動だけが拒まれ、次は通る (#404)。同じ要求のまま、1 回だけ起こし直す。
-		// 遅れて始まっていても、動いている間の kickstart は何もしない
-		fmt.Fprintln(stderr, "macOS が更新ジョブの起動を拒んだようなので、1 回だけ起こし直します")
-		if err = deps.kickstart(ctx); err == nil {
+	if (kickErr != nil || err != nil) && ctx.Err() == nil && needsReregister(ctx, deps) {
+		// launchd の登録が置き換える前の pochi を覚えていると、起動を拒まれ、起こし直すだけでは直らないことがある (#404・#427)。
+		// 同じ要求のまま、登録を作り直して 1 回だけ起こす
+		fmt.Fprintln(stderr, "更新ジョブが起動できなかったようなので、launchd に登録し直して 1 回だけ起こし直します")
+		if regErr := reregisterUpdateJob(ctx, deps); regErr != nil {
+			fmt.Fprintf(stderr, "更新ジョブを登録し直せません: %v\n", regErr)
+		} else if kickErr = deps.kickstart(ctx); kickErr == nil {
 			err = waitUpdateStart(ctx, deps.layout.UpdateResultPath(), req)
 		}
+	}
+	if kickErr != nil {
+		fmt.Fprintf(stderr, "pochi update start: 更新ジョブ (%s) を起こせません: %v\n更新ジョブが入っていなければ、sudo pochi setup で入れ直してください\n", service.UpdateLabel(), kickErr)
+		return exitError
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "pochi update start: v%s の更新ジョブの開始を確認できません: %v\n", target, err)
@@ -279,8 +293,31 @@ func waitUpdateStart(ctx context.Context, path string, req selfupdate.Request) e
 	}
 }
 
+// needsReregister は、更新ジョブの launchd の登録を作り直すかを返す。起こせずに止まっているときと、
+// 作り直しの途中で失敗して登録が外れたままのとき。動いているもの・起動の途中・管理者が止めたもの・分からないものには触らない。
+func needsReregister(ctx context.Context, deps updateDeps) bool {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	st, err := deps.jobStatus(ctx)
+	return err == nil && (st.SpawnFailed || st.State == service.StateNotStarted)
+}
+
+// reregisterUpdateJob は、更新ジョブの登録を作り直す。登録を外すと動いているジョブも止まるので、
+// その間は更新ジョブと同じ鍵を握り、遅れて始まった更新を途中で止めない。
+func reregisterUpdateJob(ctx context.Context, deps updateDeps) error {
+	unlock, ok, err := deps.lock(deps.layout.UpdateLockPath())
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("更新ジョブが動いています")
+	}
+	defer unlock()
+	return deps.reregister(ctx)
+}
+
 // launchConstraintRejected は、launchd の前回の起動失敗が起動制約 (コード署名) によるものかを返す。
-// 前回の終了理由は今回の要求と結び付けられないので、開始の判定には使わず、起こし直すかと診断の補助にだけ使う。
+// 前回の終了理由は今回の要求と結び付けられないので、診断の補助にだけ使う。
 func launchConstraintRejected(ctx context.Context, deps updateDeps) bool {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()

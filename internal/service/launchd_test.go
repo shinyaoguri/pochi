@@ -469,6 +469,9 @@ func TestPlanStartAndStop(t *testing.T) {
 	if _, err := m.PlanStart(ctx, runnerLabel); !errors.Is(err, ErrNotInstalled) {
 		t.Errorf("PlanStart の err = %v, want ErrNotInstalled", err)
 	}
+	if _, err := m.PlanReregister(ctx, runnerLabel); !errors.Is(err, ErrNotInstalled) {
+		t.Errorf("PlanReregister の err = %v, want ErrNotInstalled", err)
+	}
 	if _, err := m.PlanStop(ctx, runnerLabel); !errors.Is(err, ErrNotInstalled) {
 		t.Errorf("PlanStop の err = %v, want ErrNotInstalled", err)
 	}
@@ -488,6 +491,16 @@ func TestPlanStartAndStop(t *testing.T) {
 		}},
 		{"読み込み済みのものを start", true, m.PlanStart, []string{
 			"/bin/launchctl kickstart system/" + runnerLabel,
+		}},
+		{"読み込み済みのものを登録し直す", true, m.PlanReregister, []string{
+			"/bin/launchctl bootout system/" + runnerLabel,
+			"/bin/launchctl print system/" + runnerLabel + "  (失敗するまで繰り返す)",
+			"/bin/launchctl enable system/" + runnerLabel,
+			"/bin/launchctl bootstrap system " + path,
+		}},
+		{"登録が外れたものを登録し直す", false, m.PlanReregister, []string{
+			"/bin/launchctl enable system/" + runnerLabel,
+			"/bin/launchctl bootstrap system " + path,
 		}},
 		{"動いているものを stop", true, m.PlanStop, []string{
 			"/bin/launchctl disable system/" + runnerLabel,
@@ -536,11 +549,15 @@ const printWaiting = "system/x = {\n" +
 
 func TestParseSpawnFailure(t *testing.T) {
 	const last = "\tlast exit reason = OS_REASON_CODESIGNING\n\t\tstate = active\n\tjob state = spawn failed\n"
-	if st := parsePrint([]byte("\tstate = not running\n" + last)); st.SpawnFailure != "OS_REASON_CODESIGNING" {
+	if st := parsePrint([]byte("\tstate = not running\n" + last)); !st.SpawnFailed || st.SpawnFailure != "OS_REASON_CODESIGNING" {
 		t.Errorf("起動失敗を拾えない: %+v", st)
 	}
+	// launchd が起動制約を取り直せないと、理由の行が無い (#427 の実機の出力)
+	if st := parsePrint([]byte("\tstate = not running\n\tlast exit code = 78: EX_CONFIG\n\tjob state = spawn failed\n")); !st.SpawnFailed || st.SpawnFailure != "" {
+		t.Errorf("理由の無い起動失敗を拾えない: %+v", st)
+	}
 	for _, state := range []string{"\tstate = xpcproxy\n\tpid = 42\n", "\tstate = xpcproxy\n", "\t\tstate = not running\n"} {
-		if st := parsePrint([]byte(state + last)); st.SpawnFailure != "" {
+		if st := parsePrint([]byte(state + last)); st.SpawnFailed || st.SpawnFailure != "" {
 			t.Errorf("起動途中か状態不明で前回の失敗を拾った: %+v", st)
 		}
 	}
