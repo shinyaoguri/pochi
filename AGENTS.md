@@ -232,6 +232,7 @@ cd website && npm ci && npm test && npm run build && npm run check
   `observe.sh` は `internal/jobstats` の `JobHash` と同じ式を持つ (変えるときは一緒に直す。Go と Node のテストが同じ値を確かめる)。出す項目を足すときは ADR と、漏れてはいけない語のテストを一緒に直す。
   `report.mjs` は観測から許可した項目だけを渡し、`ledger.mjs` は管理側の非公開台帳で、繰り返す異常か先行検査の初回の異常 (`record --canary`)・調査の開始と終了・修正後の回復を追う ([0067](docs/decisions/0067-probe-incidents.md))。外部へ起票しない。
   `evidence.mjs` は検査の前に決めた期待値と観測を照合し、合ったものだけを `record --canary` へ渡す。`rollout.mjs` (段階配信の模擬判定) も同じ照合を使い、台帳の `blocked` (不良版の一覧) を必ず受け取って、その版を候補にも復旧先にも選ばない ([0070](docs/decisions/0070-staged-rollout.md))。
+  配信は台帳ごとに 1 つに絞り (`open`・`close`)、組の適用の直前に `permit` で不良版を確かめ直す。異常の記録と同じトランザクションの列に並べるので、別のファイルに分けない。
 - `templates/config/` — 設定リポジトリの雛形 (template リポジトリ `pochi-config-template` の中身の正本)。
   中のワークフローはこのリポジトリの CI としては動かない。`go test` が、雛形が `pochi validate` を通ることを確かめる
 - `internal/ghapp/` — GitHub App を manifest フローで作る (`pochi app create`。[0016](docs/decisions/0016-app-manifest-flow.md))。秘密鍵は `KeySaver` に渡すだけで、保管は持たない

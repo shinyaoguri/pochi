@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { currentHour, readInput, failure, fields, version } from "./fields.mjs";
 
 const limit = 1000;
+const serial = value => /^[1-9]\d{0,3}$/.test(value);
 // 再現できずに終わった調査がこの回数に達したら、管理者へ引き継ぐ。試行用の仮の値。
 const attempts = 3;
 
@@ -109,7 +110,7 @@ function start(db, [code, target], now) {
 
 // 番号を指定させ、応答を失った終了の再送が次の調査を閉じないようにする。
 function finish(db, [code, target, number, result], now) {
-  if (!failure(code) || !version(target) || !/^[1-9]\d{0,3}$/.test(number) ||
+  if (!failure(code) || !version(target) || !serial(number) ||
       (result !== "reproduced" && result !== "unreproduced")) throw new Error("invalid investigation");
   const item = find(db, code, target)?.investigations[number - 1];
   if (item?.result === result) return "duplicate";
@@ -130,6 +131,48 @@ function link(db, [code, target, number, fixed], now) {
   return "linked";
 }
 
+const rollouts = db => db.prepare(`
+  SELECT id AS rollout, version, step, opened, closed FROM rollouts ORDER BY id
+`).all().map(r => ({ ...r }));
+
+// 配信は台帳ごとに 1 つだけ。閉じ忘れを時間で閉じると、動いている配信と重なるので、管理者が閉じるまで待つ。
+function open(db, [target], now) {
+  if (!version(target)) throw new Error("invalid rollout");
+  const all = rollouts(db);
+  if (all.some(r => r.closed === null)) throw new Refusal("rollout running");
+  if (blocked(db).includes(target)) throw new Refusal("rollout blocked");
+  const id = all.length + 1;
+  db.prepare("INSERT INTO rollouts VALUES (?, ?, 0, ?, NULL)").run(id, target, now);
+  capped(db, "rollouts");
+  return { rollout: id };
+}
+
+function rollout(db, number) {
+  if (!serial(number)) throw new Error("invalid rollout");
+  const item = rollouts(db)[number - 1];
+  if (!item) throw new Error("no rollout");
+  return item;
+}
+
+// 適用の直前に呼ぶ。異常の記録と同じトランザクションの列に並べ、先に記録された異常を見落とさない。
+// 同じ組は二度許さない。応答を失ったときに出し直すと、二重に適用しうる。
+function permit(db, [number, step]) {
+  const item = rollout(db, number);
+  if (!serial(step)) throw new Error("invalid step");
+  if (item.closed !== null) throw new Refusal("rollout closed");
+  if (blocked(db).includes(item.version)) throw new Refusal("rollout blocked");
+  if (Number(step) !== item.step + 1) throw new Refusal("rollout step");
+  db.prepare("UPDATE rollouts SET step = ? WHERE id = ?").run(Number(step), item.rollout);
+  return { step: Number(step) };
+}
+
+function close(db, [number], now) {
+  const item = rollout(db, number);
+  if (item.closed !== null) return "duplicate";
+  db.prepare("UPDATE rollouts SET closed = ? WHERE id = ?").run(now, item.rollout);
+  return "closed";
+}
+
 export function ledger(dir, args, input, now = currentHour()) {
   if (!dir || !isAbsolute(dir)) throw new Error("disabled");
   const stat = lstatSync(dir);
@@ -140,8 +183,8 @@ export function ledger(dir, args, input, now = currentHour()) {
   const recording = command === "record" && (canary || !params.length);
   if (recording && input === null) return "skipped";
   const file = join(dir, "trial.sqlite");
-  // 場所を取り違えた空の台帳で「不良版なし」と答えない。
-  if (command === "blocked" && !existsSync(file)) throw new Refusal("missing");
+  // 場所を取り違えた空の台帳で「不良版なし」「配信中でない」と答えない。
+  if (["blocked", "open", "permit", "close", "rollouts"].includes(command) && !existsSync(file)) throw new Refusal("missing");
   const db = new DatabaseSync(file, { timeout: 5000 });
   try {
     db.exec(`
@@ -162,6 +205,9 @@ export function ledger(dir, args, input, now = currentHour()) {
         code TEXT, version TEXT, attempt INTEGER, started INTEGER, finished INTEGER, result TEXT,
         PRIMARY KEY (code, version, attempt)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS rollouts (
+        id INTEGER PRIMARY KEY, version TEXT, step INTEGER, opened INTEGER, closed INTEGER
+      ) STRICT;
     `);
     let result;
     if (recording) result = record(db, input, now, canary);
@@ -170,6 +216,10 @@ export function ledger(dir, args, input, now = currentHour()) {
     else if (command === "link" && params.length === 4) result = link(db, params, now);
     else if (command === "list" && !params.length) result = summarize(db);
     else if (command === "blocked" && !params.length) result = blocked(db);
+    else if (command === "open" && params.length === 1) result = open(db, params, now);
+    else if (command === "permit" && params.length === 2) result = permit(db, params);
+    else if (command === "close" && params.length === 1) result = close(db, params, now);
+    else if (command === "rollouts" && !params.length) result = rollouts(db);
     else throw new Error("invalid command");
     db.exec("COMMIT");
     return result;
