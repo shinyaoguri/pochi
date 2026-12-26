@@ -7,6 +7,13 @@ export class FakeElement {
     this.style = {};
     this.dataset = {};
     this.className = "";
+    this.listeners = {};
+  }
+  addEventListener(type, fn) {
+    this.listeners[type] = fn;
+  }
+  getBoundingClientRect() {
+    return { left: 0, top: 0, width: 0, height: 0 };
   }
   appendChild(c) {
     c.parent = this;

@@ -129,6 +129,19 @@ export function pup(g, image, pose, size) {
   g.restore();
 }
 
+// 触れた子の頭の上に出す印。x は中心、y は下の先端
+export function heart(g, x, y) {
+  const rows = [".## ##.", "#######", "#######", ".#####.", "..###..", "...#..."];
+  for (const [color, grow] of [["#543735", 0.7], ["#f0626e", 0]]) {
+    g.fillStyle = color;
+    rows.forEach((row, i) => {
+      for (const { 0: dots, index } of row.matchAll(/#+/g)) {
+        g.fillRect(x - 3.5 + index - grow, y - 6 + i - grow, dots.length + 2 * grow, 1 + 2 * grow);
+      }
+    });
+  }
+}
+
 export function inbox(g, queue, t) {
   const box = (x, y, w, h, c) => {
     g.fillStyle = c;

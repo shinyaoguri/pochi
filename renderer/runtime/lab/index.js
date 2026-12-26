@@ -1,6 +1,7 @@
 import { activities } from "../activities.js";
 import { createPup, sheets, caption, stepFrame } from "./behavior.js";
-import { history, monitor, laptop, pup, inbox, note, talk } from "./art.js";
+import { createGreetings } from "../greeting.js";
+import { history, monitor, laptop, pup, heart, inbox, note, talk } from "./art.js";
 
 function image(name) {
   const img = new Image();
@@ -83,6 +84,15 @@ export function mountLab(root, [room, atlas]) {
   root.appendChild(canvas);
   const record = history();
   const actors = new Map();
+  const greetings = createGreetings();
+  let figures = []; // 最後に描いた子。奥から順
+  canvas.addEventListener("click", (ev) => {
+    const box = canvas.getBoundingClientRect();
+    const x = ((ev.clientX - box.left) / box.width) * 320;
+    const y = ((ev.clientY - box.top) / box.height) * 180;
+    const hit = figures.findLast(({ pose: p, size }) => Math.abs(x - p.x) <= size / 2 && y <= p.y + 2 && y >= p.y - size);
+    if (hit) greetings.greet(hit.id, x < hit.pose.x ? -1 : 1);
+  });
   let owner = "";
   let notes = [null, null],
     previous,
@@ -103,7 +113,7 @@ export function mountLab(root, [room, atlas]) {
       const round = Math.floor(now / 60000);
       const actions = peers.length ? activities([self, ...peers], round, personalities) : new Map();
       const goals = peers.length ? visits([self, ...peers], actions, now) : new Map();
-      const figures = [];
+      figures = [];
       const away = [];
       for (const id of actors.keys()) {
         if (id !== owner && !peers.some((p) => p.id === id)) actors.delete(id);
@@ -122,7 +132,7 @@ export function mountLab(root, [room, atlas]) {
           : own && !action?.partner
             ? null
             : goals.get(v.id);
-        const pose = actors.get(v.id)(out ? { connected: true, jobs: 0, state: "idle" } : v, dt, social, personalities.get(v.id));
+        const pose = actors.get(v.id)(out ? { connected: true, jobs: 0, state: "idle" } : v, dt, social, personalities.get(v.id), greetings.step(v, dt));
         if (out && pose.node === "exit") {
           actors.delete(v.id);
           continue;
@@ -134,7 +144,7 @@ export function mountLab(root, [room, atlas]) {
             : pose.atDesk
               ? 27
               : 30;
-        figures.push({ pose, size, name: own ? "" : v.name, own });
+        figures.push({ id: v.id, pose, size, name: own ? "" : v.name, own });
       }
       const points = record(now, host);
       notes = notesFor(notes, sheets(view), now);
@@ -156,7 +166,7 @@ export function mountLab(root, [room, atlas]) {
         text,
         view.doctor?.warnings?.length,
         away.map((p) => [p.name, p.jobs]),
-        figures.map(({ pose: p, name, size }) => [name, size, p.x, p.y, p.face, stepFrame(p.clip, p.time)]),
+        figures.map(({ pose: p, name, size }) => [name, size, p.x, p.y, p.face, p.greeting, stepFrame(p.clip, p.time)]),
       ]);
       if (key === previous) return;
       previous = key;
@@ -168,6 +178,7 @@ export function mountLab(root, [room, atlas]) {
       notes.forEach((name, i) => note(g, i, name));
       for (const { pose, size, name } of figures.sort((a, b) => a.pose.y - b.pose.y)) {
         pup(g, atlas, pose, size);
+        if (pose.greeting) heart(g, pose.x, pose.y - size * 1.15);
         if (name) {
           g.font = "bold 4px sans-serif";
           g.textAlign = "center";
@@ -195,6 +206,7 @@ export function mountLab(root, [room, atlas]) {
         talk(g, body.x, Math.max(24, tail), text);
       }
       canvas.dataset.action = body.clip;
+      canvas.dataset.greeting = figures.filter((f) => f.pose.greeting).map((f) => f.id).join(" ");
       canvas.setAttribute(
         "aria-label",
         [text, ...notes.filter(Boolean), queue ? "待ち" + queue.length + "件" : "確認中"].join(" "),

@@ -90,6 +90,7 @@ export function createPup(id, initial = "door") {
     turn = 0,
     visit = "",
     lastState;
+  let greeted = 0;
   let elapsed = 0,
     clip = "",
     time = 0,
@@ -119,8 +120,9 @@ export function createPup(id, initial = "door") {
     program = [...rests[visit]];
     go(visit);
   }
-  // override は性格の指定。途中で変わっても、いる場所と向かう先はそのまま続ける
-  return (view, dt, social = null, override) => {
+  // override は性格の指定。途中で変わっても、いる場所と向かう先はそのまま続ける。
+  // look は触れた人のいる側 (1 は右)。応える間は時間を止め、終わったら続きから過ごす
+  return (view, dt, social = null, override, look) => {
     trait = personality(id, override);
     const state = view.connected ? view.state : "offline";
     const busy = view.jobs > 0 || state === "working" || state === "picking_up";
@@ -139,6 +141,11 @@ export function createPup(id, initial = "door") {
     if (state === "error" && !busy) return pose("oops", dt);
     if (results[state] && (!busy || elapsed < 2.35)) return pose(results[state], dt);
     if (state === "picking_up" && elapsed < 0.67) return pose("picking_up", dt);
+    if (look && !busy) {
+      greeted += dt * 1000;
+      return { x, y, face: look, clip: "wag", time: greeted, node, atDesk: node === "desk" && !path.length, greeting: true };
+    }
+    greeted = 0;
     if (busy) {
       if ((path.at(-1) ?? node) !== "desk") go("desk");
     } else if (social) {

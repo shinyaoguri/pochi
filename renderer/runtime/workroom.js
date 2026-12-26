@@ -9,6 +9,7 @@ import { createPacer } from "./pacer.js";
 import { buildView } from "./view.js";
 import { STATES } from "./vocab.js";
 import { activities } from "./activities.js";
+import { createGreetings } from "./greeting.js";
 import { ACTOR, advance, roaming, roomLayout, roundAt } from "./roaming.js";
 import { registry as plugins } from "../plugins/registry.js";
 
@@ -27,7 +28,7 @@ export function seatView({ id, snapshot, connected }) {
 }
 
 const ARRIVING_MS = 3000; // 開いた直後に届いた仲間は、戸口からではなく最初から部屋にいたことにする
-const MARKS = { nap: "Zz", chat: "…", run: "♪", chase: "!" };
+const MARKS = { nap: "Zz", chat: "…", run: "♪", chase: "!", greet: "♥" };
 
 // 壁に置くものと、持ち主の吹き出しの枠 (px)。吹き出しは持ち主の頭の上から上へ伸びる。
 // 時計・板・吹き出しは互いに重ならず、板と吹き出しは机のモニターにもかからない。
@@ -155,6 +156,7 @@ export function createWorkroom({
   let walls = wallLayout(room, focus);
   let opened = null;
   let plan = { views: null, round: null, actions: new Map() };
+  const greetings = createGreetings();
   const personalities = new Map(); // マシン ID → display.json の personality。指定の無い子は入れない
   let builtin;
   const fallback = () => builtin ??= load(null);
@@ -181,6 +183,10 @@ export function createWorkroom({
     let at = null;       // 部屋のどこにいるか (roaming.js の advance の結果)。留守なら null
     let replace = false; // 前の部屋の座標は使えないので、次の描画で行き先に置き直す
     write(el, "display", "none");
+    el.addEventListener("click", ev => {
+      const box = actor.getBoundingClientRect();
+      greetings.greet(machine.id, ev.clientX < box.left + box.width / 2 ? -1 : 1);
+    });
 
     // 読み終わるまで今の 1 匹を残す。離脱・設定変更の後から届いた素材は捨てる。
     async function mount(config, standard, rev) {
@@ -254,12 +260,13 @@ export function createWorkroom({
         details?.resize(room.width, room.height);
         replace = true;
       },
-      // 行き先へ 1 回分だけ動かす。手前にいる子と机ほど前に重ね、同じ奥行きなら子を机の前に出す
-      move(goal, dt, t, early) {
+      // 行き先へ 1 回分だけ動かす。look は触れた人のいる側で、応える間は足を止めて向き直る。手前にいる子と机ほど前に重ね、同じ奥行きなら子を机の前に出す
+      move(goal, dt, t, early, look) {
         if (goal.out && (!at || replace)) at = null; // 留守のまま。部屋の大きさが変わったら、帰る途中でも帰ったことにする
         else {
           const from = replace || !at && (own || early) ? goal : at ?? room.door;
-          at = advance({ face: 1, low: false, ...from }, goal, dt, t, room.desk);
+          at = advance({ face: 1, low: false, ...from }, look ? { ...goal, hold: true } : goal, dt, t, room.desk);
+          if (look) Object.assign(at, { face: look, low: false, mark: "greet" });
           if (goal.out && at.arrived) at = null;
         }
         replace = false;
@@ -352,7 +359,7 @@ export function createWorkroom({
     opened ??= now;
     if (plan.views !== views || plan.round !== round) plan = { views, round, actions: activities(views, round, personalities) };
     const goals = roaming(views, owner, room, plan.actions, round, elapsed);
-    for (const seat of order) seat.move(goals.get(seat.view.id), dt, elapsed, now - opened < ARRIVING_MS);
+    for (const seat of order) seat.move(goals.get(seat.view.id), dt, elapsed, now - opened < ARRIVING_MS, greetings.step(seat.view, dt));
   }
 
   function setMachines(machines) {

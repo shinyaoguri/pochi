@@ -241,6 +241,7 @@
   justify-content: flex-end;
   gap: 0.5em;
   overflow: hidden;
+  pointer-events: none; /* 透けた所の奥にいる子にも触れられるように */
 }
 .say .layer { position: static; }
 .say .cards, .say .doctor-mark {
