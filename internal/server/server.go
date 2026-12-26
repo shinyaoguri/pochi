@@ -6,7 +6,8 @@
 //   - GET /v1/peers/events — この Mac と仲間の状態を 1 本で送る SSE (一覧のページが読む。peers.go)
 //   - GET /peers/<マシン ID>/v1/display/... — 仲間の display/ の中継 (peers.go)
 //
-// 読み取り専用で、操作の入口は無い。誰に読ませるかは次の 3 つで絞る (docs/decisions/0023)。
+// ランナーやジョブを操作する入口は無い。書き込みは、別の端末向けの待ち受けのおやつ (POST /v1/room/treat。画面の演出だけ) に限る。
+// 誰に読ませるかは次の 3 つで絞る (docs/decisions/0023)。
 //
 //   - 待ち受けるアドレス (呼ぶ側が決める。既定は 127.0.0.1)
 //   - Host ヘッダー: 自分のアドレス宛てのリクエストだけを受ける (DNS rebinding で別の名前から向けさせない)
@@ -45,6 +46,8 @@ const (
 	ActivityPath = "/v1/agent/activity"
 	// StatsPath は、ジョブと稼働の期間ごとの集計 (この Mac の中の待ち受けだけ)。
 	StatsPath = "/v1/agent/stats"
+	// TreatPath は、部屋におやつをあげる POST (別の端末向けの待ち受けだけ)。
+	TreatPath = "/v1/room/treat"
 
 	// DefaultKeepAlive は、SSE の接続に何も送らないまま過ぎたらコメント行を送る間隔。
 	// 途中の機器や ブラウザ が、黙った接続を切らないようにする。
@@ -100,6 +103,9 @@ type Options struct {
 	// Stats は、期間 [from, to) のジョブと稼働の集計を返す (JSON にして返す。docs/decisions/0052)。
 	// `pochi stats` と標準 renderer が読む。リクエストのたびに呼ぶ。nil なら StatsPath は 404。LAN の待ち受けでは使わない。
 	Stats func(from, to time.Time) (any, error)
+	// Treat は、部屋におやつをあげる (docs/decisions/0071)。間隔が空いていなければ何もせず、待つ長さを返す。
+	// 別の端末向けの待ち受けだけが使う。認証の無い、この Mac の中の待ち受けでは受け付けない (ジョブからも書けてしまう)。nil なら TreatPath は 404。
+	Treat func() (wait time.Duration)
 	// Peers は仲間の名簿 (docs/decisions/0064)。nil なら、仲間の口 (/v1/peers/events・/peers/...) はこの Mac だけを見せる。
 	// この Mac の中の待ち受けでは、仲間の snapshot を要約して出す (docs/decisions/0065)。名簿 (/v1/peers) と名乗りは、別の端末向けの待ち受けだけ。
 	Peers Peers
@@ -126,6 +132,7 @@ type Server struct {
 	displayDir    func() string
 	activity      func(string) string
 	stats         func(from, to time.Time) (any, error)
+	treat         func() time.Duration
 	keepAlive     time.Duration
 	writeTimeout  time.Duration
 	newTicker     func(time.Duration) (<-chan time.Time, func())
@@ -150,6 +157,7 @@ func New(opts Options) (*Server, error) {
 		displayDir:   opts.DisplayDir,
 		activity:     opts.Activity,
 		stats:        opts.Stats,
+		treat:        opts.Treat,
 		keepAlive:    opts.KeepAlive,
 		writeTimeout: opts.WriteTimeout,
 		newTicker:    opts.NewTicker,

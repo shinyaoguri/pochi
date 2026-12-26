@@ -7,7 +7,7 @@
 //   - ApplyRunners — API で見たランナーの idle / busy / offline (internal/jobinfo)。hook が届かないときの最低限の状態
 //   - WatchRunners — API でランナーを見始めたこと。これより後は、API で確かめていないランナーを unknown にする
 //   - SetQueue — 研究室の待ち候補
-//   - SetRoom — 研究室に集まった台数の記録
+//   - SetRoom — 研究室の成長とおやつ
 //   - SetHost — マシンの負荷 (internal/host)
 //   - SetSync・SetMachine・SetRunners — 設定リポジトリから決まるもの (internal/configsync・#11)
 //   - SetDoctor — 設定の抜けの検査の結果 (internal/doctor)
@@ -143,7 +143,7 @@ type Model struct {
 	mu      sync.Mutex
 	machine protocol.Machine
 	queue   []string
-	room    int // 0 は覚えていない
+	room    *protocol.Room
 	// update は snapshot の agent.update。agent が無ければ載らない。
 	update *protocol.Update
 	// configured は設定で決まっているランナー。known が false の間は、hook と API で見えたランナーを出す。
@@ -397,15 +397,27 @@ func (m *Model) SetQueue(names []string) {
 	m.notify()
 }
 
-// SetRoom は、研究室にいちばん多く集まった台数を入れる。
-func (m *Model) SetRoom(machines int) {
+// SetRoom は、研究室の成長とおやつを入れる。
+func (m *Model) SetRoom(room protocol.Room) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if machines == m.room {
+	if m.room != nil && m.room.Machines == room.Machines && equalTime(m.room.TreatAt, room.TreatAt) {
 		return
 	}
-	m.room = machines
+	m.room = cloneRoom(room)
 	m.notify()
+}
+
+func equalTime(a, b *time.Time) bool {
+	return a == b || a != nil && b != nil && a.Equal(*b)
+}
+
+func cloneRoom(room protocol.Room) *protocol.Room {
+	if room.TreatAt != nil {
+		at := *room.TreatAt
+		room.TreatAt = &at
+	}
+	return &room
 }
 
 // SetHost はマシンの負荷を入れる。値が無いときは nil (snapshot の host が null になる)。
@@ -801,8 +813,8 @@ func (m *Model) Snapshot() protocol.Snapshot {
 		q := slices.Clone(m.queue)
 		snap.Queue = &q
 	}
-	if m.room > 0 {
-		snap.Room = &protocol.Room{Machines: m.room}
+	if m.room != nil {
+		snap.Room = cloneRoom(*m.room)
 	}
 	snap.Sync = m.syncInfo
 	if m.syncInfo.Revision != nil {

@@ -13,6 +13,9 @@ test("ローカルは任意のポートで自分の集計を読み、LAN はル�
     const lan = browserSource(new URL("/index.html?agent=/", page));
     assert.equal(lan.stats, false);
     assert.equal(lan.login, true);
+    assert.equal(lan.treat, true);
+    assert.equal(local.treat, false, "この Mac の画面からはあげられない");
+    assert.equal(browserSource(new URL("/index.html?agent=/peers/x/", page)).treat, false);
     assert.equal(lan.focus, false);
   }
 });

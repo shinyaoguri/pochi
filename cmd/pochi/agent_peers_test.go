@@ -56,6 +56,7 @@ func startPeerAgent(t *testing.T, id, token string, seed ...*peerAgent) *peerAge
 	if id == "mac-mini-1" {
 		f.gh.push(t, commitSHA("a"), wiredConfig(mylabRunners(1)))
 	}
+	f.roomFile = roomFilePath(f.layout)
 	p := &peerAgent{id: id, f: f, client: &lanClient{t: t}}
 	f.listenLAN = func(string) (net.Listener, error) {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")

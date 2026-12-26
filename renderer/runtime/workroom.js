@@ -119,7 +119,7 @@ function absence(view) {
 export function createWorkroom({
   root, document: doc, focus = false, agent = "/", registry = plugins,
   log = console, load = m => loadMachine(agent, m), clock = Date.now,
-  labRenderer = { loadLab, mountLab },
+  labRenderer = { loadLab, mountLab }, giveTreat = null,
 }) {
   function add(parent, cls, tag = "div") {
     const el = doc.createElement(tag);
@@ -407,7 +407,7 @@ export function createWorkroom({
       if (images && seats.has(owner) && order.every(s => s.standardLab)) {
         if (!lab) {
           roomEl.style.display = "none";
-          lab = labRenderer.mountLab(root, images);
+          lab = labRenderer.mountLab(root, images, { giveTreat });
         }
         lab.update(seats.get(owner).localView(now), dt, views, personalities);
         return;
