@@ -178,6 +178,14 @@ Homebrew (`/opt/homebrew/bin`) や `go install` で入れた pochi では、初�
 作成のあと、ブラウザがこの Mac の pochi に戻ってくるためです。owner でなければ、作成画面が開かないか、インストールが owner の承認待ちになることがあります。
 そのときは owner に、この Mac のブラウザでログインして操作してもらいます。
 
+GitHub の「Confirm access」が出たら、パスキーなどで本人確認をすると続きに進みます。
+
+1. **作成**: 名前は pochi が入れてあるので、作り先の organization を確かめて緑のボタンを押します
+
+   ![GitHub App の作成画面。名前の欄に pochi-example-org-my-mac が入っていて、その下に「Create GitHub App for example-org」のボタンがある](https://i.gyazo.com/b80f3e8cf9561883358583e076ba0c4e.png)
+
+2. **インストール**: 続けて開く画面で、読ませるリポジトリを選びます ([App をインストールするリポジトリ](#app-をインストールするリポジトリ))
+
 待つのは `--timeout` (既定 15 分) までです。作成を見届けられないまま期限が切れたときは、`https://github.com/organizations/<org>/settings/apps` で同じ名前の App ができているかを確かめます。
 
 - 無ければ、同じコマンドをやり直します (済んだ段は飛ばし、App の作成から続けます)
@@ -220,6 +228,8 @@ App のインストール画面では、"All repositories" でなく **"Only sel
 
 - この Mac の設定リポジトリ (必須。init が App より先に作るので、一覧から選べます。選び忘れても、管理者の認証が使えれば init が足します)
 - ジョブ名・URL・結果を画面に出したい、このランナーを使うリポジトリ (任意。入れないと、そのジョブは誰の・どのリポジトリかだけが出ます)
+
+![リポジトリの選択欄。「Only select repositories」が選ばれ、example-org/pochi-config-my-mac だけが入っている](https://i.gyazo.com/67e271ceb3a9e430178bbfde37c7236a.png)
 
 設定リポジトリを手で作る流れになったときは、作ったあとで、init が表示するインストールの設定画面
 (`https://github.com/organizations/<org>/settings/installations/<番号>`) で、インストール先に足してください。
