@@ -526,7 +526,7 @@ func (c *Checker) checkUpdateHeld(ctx context.Context) finding {
 	case u.Mode == protocol.UpdateManual:
 		return ok("自動では更新しない設定")
 	case u.Status == protocol.UpdateHeld:
-		return ok("この pochi は自動では更新しない (手元でビルドした版)")
+		return ok("選んだ版へは自動で更新しない (手元でビルドした版か、適用したあと手で前の版に戻した)")
 	case u.Target != nil:
 		return ok("v%s へ向かっている (%s)", *u.Target, u.Status)
 	}

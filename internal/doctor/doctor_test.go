@@ -692,6 +692,10 @@ func TestChecks(t *testing.T) {
 			f.update = heldAfter("")
 			f.update.Last.Outcome, f.update.Last.Reason = "applied", nil
 		}, OK, "手元でビルド", ""},
+		{"適用したあと、手で前の版に戻した", UpdateHeld, func(_ *testing.T, f *fixture) {
+			f.update = heldAfter("")
+			f.update.Last.Outcome, f.update.Last.Reason = "applied", nil
+		}, OK, "手で前の版に戻した", ""},
 		{"署名が合わずに止まった", UpdateHeld, func(_ *testing.T, f *fixture) { f.update = heldAfter("broken") }, Warning, "v0.4.0 への更新が broken で失敗", "pochi update status"},
 		{"起動できずに戻した", UpdateHeld, func(_ *testing.T, f *fixture) { f.update = heldAfter("rolled-back") }, Warning, "rolled-back", "sudo pochi setup"},
 		{"理由が無い失敗", UpdateHeld, func(_ *testing.T, f *fixture) {

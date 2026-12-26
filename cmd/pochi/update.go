@@ -583,7 +583,7 @@ func updateStatusText(s protocol.UpdateStatus) string {
 	case protocol.UpdateApplying:
 		return "更新を要求しました。更新ジョブの結果を待っています"
 	case protocol.UpdateHeld:
-		return "この版では自動で更新しません (下の結果か、手元でビルドした pochi であることが理由です)"
+		return "この版では自動で更新しません (下の結果か、適用したあと手で前の版に戻したこと、手元でビルドした pochi であることのどれかが理由です)"
 	case protocol.UpdateUnknown:
 		return "適用する版か前の結果がまだ分かりません"
 	}

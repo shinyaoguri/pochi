@@ -28,9 +28,28 @@ func TestDecide(t *testing.T) {
 		"固定した古い版へ戻す":   {in: pinned("0.2.9"), status: StatusApplying, target: "0.2.9", request: true},
 		"最新へ追従する":      {in: latest("0.4.0"), status: StatusApplying, target: "0.4.0", request: true},
 		"別の版の失敗は気にしない": {in: with(pinned("0.3.2"), func(in *Input) { in.Result = failed(ReasonBroken, 1, time.Minute) }), status: StatusApplying, target: "0.3.2", request: true},
-		"適用済みの結果があっても、版が違えば要求する (手で戻された)": {
-			in:     with(pinned("0.3.1"), func(in *Input) { in.Result = &Result{Target: "0.3.1", Outcome: Applied, FinishedAt: ago(time.Hour)} }),
+		"適用済みの版より新しい版を手で入れたら、固定した版へ戻す": {
+			in: with(pinned("0.3.1"), func(in *Input) {
+				in.Current = "0.3.2"
+				in.Result = &Result{Target: "0.3.1", Outcome: Applied, FinishedAt: ago(time.Hour)}
+			}),
 			status: StatusApplying, target: "0.3.1", request: true,
+		},
+		"手で前の版に戻しても、別の版は要求する": {
+			in:     with(pinned("0.3.2"), func(in *Input) { in.Result = &Result{Target: "0.3.1", Outcome: Applied, FinishedAt: ago(time.Hour)} }),
+			status: StatusApplying, target: "0.3.2", request: true,
+		},
+
+		// 適用した版から、人が手で前の版に戻した。設定を同期できないままでも、同じ版へ上げ直さない (#333)
+		"適用済みの版から手で戻したら、固定していても上げ直さない": {
+			in:     with(pinned("0.3.1"), func(in *Input) { in.Result = &Result{Target: "0.3.1", Outcome: Applied, FinishedAt: ago(time.Minute)} }),
+			status: StatusHeld, target: "0.3.1",
+		},
+		"適用済みの版から手で戻したら、最新でも上げ直さない": {
+			in: with(latest("0.3.1"), func(in *Input) {
+				in.Result = &Result{Target: "0.3.1", Outcome: Applied, FinishedAt: ago(24 * time.Hour)}
+			}),
+			status: StatusHeld, target: "0.3.1",
 		},
 
 		// 見送り
