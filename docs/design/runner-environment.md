@@ -80,7 +80,7 @@ job() { sudo -u _pochirunner -H env PATH=/opt/homebrew/bin:/opt/homebrew/sbin:/u
 
 | ID | 項目 | 公式イメージ | 素の Mac | 根拠 | 確認方法 |
 |---|---|---|---|---|---|
-| `containers` | コンテナ (`container:`・`services:`・Docker) | 無い | 無い | `container:`・`services:` は Linux のランナーだけの機能。Linux のコンテナが要るジョブは GitHub ホストの Linux で動かす (Apple Container での検証は #139) | — |
+| `containers` | コンテナ (`container:`・`services:`・Docker) | 無い | 無い | `container:`・`services:` は Linux のランナーだけの機能。Linux のコンテナが要るジョブは GitHub ホストの Linux で動かす (Apple Container は見送り。[ADR-0139](../decisions/0139-defer-apple-container.md)) | — |
 | `sudo` | 管理者権限 (`sudo`) | パスワード無しで使える | — | ジョブには sudo を与えない ([0036](../decisions/0036-separate-runner-user.md))。sudo が要る準備は管理者が先に済ませる | `job sudo -n true` が失敗する |
 | `apt` | apt-get | 無い (Linux のもの) | 無い | ubuntu のランナーから移すときに残りやすい。`if: runner.os == 'Linux'` を付けるか、管理者が Homebrew で入れておく | — |
 | `brew-install-in-job` | ジョブの中での `brew install` | 動く (`runner` が Homebrew の持ち主) | — | pochi では Homebrew は管理者の持ち物で、ジョブから書けない。要るものは管理者が入れる (この表の「管理者が選択」) | — |
