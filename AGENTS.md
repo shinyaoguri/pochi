@@ -114,6 +114,9 @@ cd website && npm ci && npm test && npm run build && npm run check
   gh api -X PUT repos/shinyaoguri/pochi/pulls/<番号>/merge -f merge_method=squash -f sha=<確かめたコミットの SHA>
   ```
 
+- **セッションへのリンク**: コミットメッセージと PR 本文に、Claude のセッションへのリンク (`Claude-Session:` 行・`claude.ai/code/session_…`・
+  「project thread」の `claude.ai/code/project/…`) を入れない。エージェントとモデルの署名は残す。
+  `.claude/settings.json` の `attribution.sessionUrl` でも止めているが、Project のスレッドなど、この設定の一部しか読まれないセッションがある
 - **衝突**: main が進んで起きた衝突は通知されない。マージの前に見て、main を merge で取り込んで解く
 - **中断する前に push する**: 環境は回収されることがあり、push していない変更は消える
 - **実機の確認は人に渡す**: `pochi setup` など、Mac を変えるコマンドは動かさない。PR か Issue に、[real-machine-check.md](docs/guide/real-machine-check.md) の節・打つコマンド・期待する結果を書いて頼む。
