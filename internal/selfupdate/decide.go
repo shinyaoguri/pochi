@@ -31,7 +31,7 @@ const (
 	StatusWaiting Status = "waiting"
 	// StatusApplying は、要求した・更新ジョブが動いている。
 	StatusApplying Status = "applying"
-	// StatusHeld は、この版では自動で要求しない (やり直さない失敗・手元のビルド)。人の操作か、設定で別の版を選ぶのを待つ。
+	// StatusHeld は、この版では自動で要求しない (やり直さない失敗・手で前の版に戻した・手元のビルド)。人の操作か、設定で別の版を選ぶのを待つ。
 	StatusHeld Status = "held"
 	// StatusUnknown は、適用する版がまだ分からない (latest で、最新をまだ調べられていない)。
 	StatusUnknown Status = "unknown"
@@ -141,6 +141,13 @@ func Decide(in Input) Decision {
 		case Deferred:
 			if at := res.FinishedAt.Add(BusyRetry); in.Now.Before(at) {
 				d.Status, d.RetryAt, d.Why = StatusWaiting, at, "更新ジョブがジョブの実行中で見送ったので、少し待っている"
+				return d
+			}
+		case Applied:
+			// 適用した版より古い版が動いているのは、人が --allow-downgrade で戻したとき。設定を同期できずに戻したなら、
+			// 手元の設定は戻す前の版を指したままなので、要求すると不良版へ上げ直してしまう (#333)
+			if older, err := dist.Older(in.Current, d.Target); err == nil && older {
+				d.Status, d.Why = StatusHeld, "この版を適用したあと、手で前の版に戻されたので、もう自動では試さない"
 				return d
 			}
 		}
