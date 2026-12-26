@@ -231,7 +231,16 @@ func updateStart(ctx context.Context, deps updateDeps, arg string, stdout, stder
 		fmt.Fprintf(stderr, "pochi update start: 更新ジョブ (%s) を起こせません: %v\n更新ジョブが入っていなければ、sudo pochi setup で入れ直してください\n", service.UpdateLabel(), err)
 		return exitError
 	}
-	if err := waitUpdateStart(ctx, deps.layout.UpdateResultPath(), req); err != nil {
+	err = waitUpdateStart(ctx, deps.layout.UpdateResultPath(), req)
+	if err != nil && ctx.Err() == nil && launchConstraintRejected(ctx, deps) {
+		// pochi を置き換えたあとの最初の起動だけが拒まれ、次は通る (#404)。同じ要求のまま、1 回だけ起こし直す。
+		// 遅れて始まっていても、動いている間の kickstart は何もしない
+		fmt.Fprintln(stderr, "macOS が更新ジョブの起動を拒んだようなので、1 回だけ起こし直します")
+		if err = deps.kickstart(ctx); err == nil {
+			err = waitUpdateStart(ctx, deps.layout.UpdateResultPath(), req)
+		}
+	}
+	if err != nil {
 		fmt.Fprintf(stderr, "pochi update start: v%s の更新ジョブの開始を確認できません: %v\n", target, err)
 		if ctx.Err() == nil {
 			showUpdateLaunchHint(ctx, deps, stderr)
@@ -270,12 +279,17 @@ func waitUpdateStart(ctx context.Context, path string, req selfupdate.Request) e
 	}
 }
 
-// 前回の終了理由は今回の要求と結び付けられないので、診断の補助にだけ使う。
-func showUpdateLaunchHint(ctx context.Context, deps updateDeps, w io.Writer) {
+// launchConstraintRejected は、launchd の前回の起動失敗が起動制約 (コード署名) によるものかを返す。
+// 前回の終了理由は今回の要求と結び付けられないので、開始の判定には使わず、起こし直すかと診断の補助にだけ使う。
+func launchConstraintRejected(ctx context.Context, deps updateDeps) bool {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	st, err := deps.jobStatus(ctx)
-	if err == nil && st.SpawnFailure == "OS_REASON_CODESIGNING" {
+	return err == nil && st.SpawnFailure == "OS_REASON_CODESIGNING"
+}
+
+func showUpdateLaunchHint(ctx context.Context, deps updateDeps, w io.Writer) {
+	if launchConstraintRejected(ctx, deps) {
 		fmt.Fprintf(w, "  launchd の前回の起動失敗: OS_REASON_CODESIGNING (コード署名・起動制約)。今回の原因とは限りません。codesign --verify --strict %s と要求時刻のシステムログを確認してください\n", deps.layout.BinPath)
 	}
 }
