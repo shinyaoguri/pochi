@@ -193,6 +193,35 @@ gh workflow run release.yml -f bump=minor -f dry_run=false
 - 配布物の組み立ては手元の Mac でも試せる: `./scripts/build-release.sh 0.0.1`、`./scripts/sign-release.sh --ephemeral` (使い捨ての鍵で署名)、
   続けて `./scripts/verify-release.sh 0.0.1 <sign-release.sh が示した allowed_signers>` (`dist/` にできる)
 
+### 先行版を出す
+
+1 台で確かめてから広げたい版は、先行版 (GitHub の prerelease) として出す ([ADR-0333](docs/decisions/0333-candidate-release.md))。
+版を固定した Mac にだけ届き、`latest` の Mac・公式サイト・設定リポジトリの検査には届かない。
+
+1. 先行機で、いまの版の[更新前の検査](templates/update-probe/README.md#観測を集める)を済ませる
+2. 先行版として出す (`dry_run` で確かめてから)
+
+   ```bash
+   gh workflow run release.yml -f bump=minor -f prerelease=true -f dry_run=false
+   ```
+
+3. 先行機の設定リポジトリで `update.version` をその版に固定し、更新後の検査を通す
+4. 正常なら、同じ配布物のまま正式版に切り替え、公式サイトを作り直す。先行機の設定も `latest` に戻す
+
+   ```bash
+   gh release edit <先行版のタグ> --prerelease=false --latest
+   gh workflow run website.yml --ref main
+   ```
+
+   異常か未確認なら切り替えない。先行機を前の版に固定し直し、直したものは次の版で出す
+
+切り替えたあとで止めるときは、先行版に戻し、前の版を latest にする。更新済みの Mac は戻らないので、設定で前の版に固定する。
+
+```bash
+gh release edit <止める版のタグ> --prerelease
+gh release edit <前の版のタグ> --latest
+```
+
 ### 公式サイトの更新
 
 正式リリースに成功すると、Website が公開タグから導入コマンドとガイドのリンクを取り直し、検査して GitHub Pages に反映する

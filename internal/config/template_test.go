@@ -29,12 +29,16 @@ func TestTemplateIsValid(t *testing.T) {
 	if !strings.Contains(string(workflow), `--org "${{ github.repository_owner }}"`) {
 		t.Errorf("雛形のワークフローが --org にリポジトリの owner を渡していない")
 	}
-	// 検査の前に pochi の版を出す (#277)。@latest は実行のたびに変わり得るので、検査が失敗しても版を追えるようにする。
+	// 検査の前に pochi の版を出す (#277)。最新のリリースは実行のたびに変わり得るので、検査が失敗しても版を追えるようにする。
 	// Go の版は setup-go が出すので、ここでは見ない
 	versionAt := strings.Index(string(workflow), "pochi --version\n")
 	validateAt := strings.Index(string(workflow), "run: pochi validate")
 	if versionAt < 0 || versionAt > validateAt {
 		t.Errorf("雛形のワークフローが pochi validate の前に pochi --version を出していない")
+	}
+	// go install の @latest は最も新しいタグを選び、先行版まで入る。壊れた先行版が、設定を前の版へ戻す PR の検査を止めてしまう (#333)
+	if strings.Contains(string(workflow), "cmd/pochi@latest") || !strings.Contains(string(workflow), "/pochi/releases/latest)") {
+		t.Errorf("雛形のワークフローが、公開中の最新のリリースの pochi を入れていない")
 	}
 	// 検査するランナーは変数で切り替えられ、既定は GitHub ホストのランナー (#104)。
 	// 変数の名前は利用者が organization に設定する約束なので変えない。既定を自分のランナーにすると、

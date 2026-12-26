@@ -169,10 +169,10 @@ function fake() {
 }
 
 // publish ジョブの段を順に通す (release.yml と同じ順)。失敗した段の名前を返す (通れば null)。失敗したら片付けの段を回す
-function runPublishJob(gh, ws, deps = gh.deps()) {
+function runPublishJob(gh, ws, deps = gh.deps(), flags = []) {
   const steps = [
     ["check-free", () => main(["check-free", TAG], deps)],
-    ["create-draft", () => main(["create-draft", TAG, ws.notes, ws.record, ...ws.files], deps)],
+    ["create-draft", () => main(["create-draft", ...flags, TAG, ws.notes, ws.record, ...ws.files], deps)],
     ["verify-draft", () => main(["verify-draft", ws.record, ...ws.files], deps)],
     ["publish", () => main(["publish", ws.record], deps)],
     ["check-immutable", () => main(["check-immutable", ws.record], deps)],
@@ -202,6 +202,45 @@ test("正常なら、予定のコミットを指す下書きに配布物を載�
   assert.deepEqual(JSON.parse(readFileSync(ws.record, "utf8")), { id: release.id, tag: TAG, sha: SHA });
   assert.deepEqual(gh.writes("PATCH"), [`repos/${REPO}/releases/${release.id}`]);
   assert.deepEqual(gh.writes("DELETE"), []);
+});
+
+test("先行版は prerelease のまま公開し、latest にしない。指定しなければ正式版になる", () => {
+  for (const flags of [["--prerelease"], []]) {
+    const gh = fake();
+    const ws = workspace();
+    assert.equal(runPublishJob(gh, ws, gh.deps(), flags), null, gh.log.join("\n"));
+    const [release] = gh.releases;
+    assert.deepEqual([release.draft, release.prerelease, release.make_latest], flags.length ? [false, true, "false"] : [false, false, undefined]);
+  }
+  assert.equal(main(["create-draft", "--prerelase", TAG, "a", "b", "c"], fake().deps()), 1);
+});
+
+test("下書きの prerelease が記録と違えば公開しない。公開の応答が違えば失敗にする", () => {
+  for (const flags of [["--prerelease"], []]) {
+    const gh = fake();
+    const ws = workspace();
+    const deps = gh.deps();
+    assert.equal(main(["create-draft", ...flags, TAG, ws.notes, ws.record, ...ws.files], deps), 0);
+    const [release] = gh.releases;
+    release.prerelease = !release.prerelease;
+    assert.throws(() => publish(deps, ws.record), /prerelease が .*記録と違う/);
+    assert.deepEqual(gh.writes("PATCH"), []);
+    release.prerelease = !release.prerelease;
+    gh.fail = (c) => (c.method === "PATCH" ? ok(JSON.stringify({ ...release, draft: false, prerelease: !release.prerelease })) : undefined);
+    assert.throws(() => publish(deps, ws.record), /すぐに Release の画面で直す/);
+  }
+});
+
+test("release.yml は、選んだときだけ先行版として下書きを作る", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8");
+  assert.match(workflow, /^      prerelease:\n        description: .*\n        type: boolean\n        default: false$/m);
+  const step = /PRERELEASE: \$\{\{ inputs\.prerelease \}\}\n        run: \|\n((?: {10}.*\n)+)/.exec(workflow)[1];
+  for (const [value, want] of [["true", "create-draft --prerelease v1.2.3"], ["false", "create-draft v1.2.3"]]) {
+    const r = spawnSync("bash", ["-eo", "pipefail", "-c", `node() { echo "$*"; }\n${step}`], {
+      encoding: "utf8", env: { PATH: process.env.PATH, PRERELEASE: value, TAG: "v1.2.3", RUNNER_TEMP: "/tmp" },
+    });
+    assert.ok(r.stdout.includes(`${want} notes.md`), r.stdout + r.stderr);
+  }
 });
 
 test("ビルドの間に main が進んだら公開せず、この実行の下書きだけを消す", () => {

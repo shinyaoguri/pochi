@@ -3,8 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
+	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"slices"
 	"strings"
@@ -12,6 +15,7 @@ import (
 	"time"
 
 	"github.com/shinyaoguri/pochi/internal/config"
+	"github.com/shinyaoguri/pochi/internal/dist"
 	"github.com/shinyaoguri/pochi/internal/protocol"
 	"github.com/shinyaoguri/pochi/internal/selfupdate"
 	"github.com/shinyaoguri/pochi/internal/service"
@@ -392,4 +396,64 @@ func (c *updateCommander) Run(_ context.Context, argv []string) ([]byte, error) 
 		return nil, &service.ExitError{Argv: argv, Code: 1}
 	}
 	return nil, nil
+}
+
+// 先行版 (GitHub の prerelease) は、その版に固定した Mac だけが要求する。latest に追従する Mac には、正式版に切り替えるまで届かない
+// (docs/decisions/0333)。版を調べるところまで、実物の dist.Client で通す。
+func TestSelfUpdaterCandidateIsolation(t *testing.T) {
+	type release struct {
+		TagName    string `json:"tag_name"`
+		Prerelease bool   `json:"prerelease"`
+	}
+	stable, candidate := &release{TagName: "v0.3.0"}, &release{TagName: "v0.4.0", Prerelease: true}
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		if !strings.HasSuffix(r.URL.Path, "/releases/latest") {
+			http.NotFound(w, r)
+			return
+		}
+		// GitHub の latest は、prerelease と下書きを除いた最新
+		for _, rel := range []*release{candidate, stable} {
+			if !rel.Prerelease {
+				json.NewEncoder(w).Encode(rel)
+				return
+			}
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	client := &dist.Client{APIBaseURL: srv.URL}
+	follow := func(version string) *updaterFixture {
+		f := newUpdaterFixture(t, version)
+		f.u.deps.latest = func(ctx context.Context) (string, error) {
+			rel, err := client.Latest(ctx)
+			return rel.Version, err
+		}
+		return f
+	}
+
+	canary, other := follow("v0.4.0"), follow(config.UpdateLatest)
+	canary.wantUpdate(canary.tick(), protocol.UpdatePinned, "0.4.0", protocol.UpdateApplying)
+	other.wantUpdate(other.tick(), protocol.UpdateLatest, "0.3.0", protocol.UpdateIdle)
+	if len(canary.requests) != 1 || len(other.requests) != 0 {
+		t.Fatalf("要求: 先行機 %q、追従機 %q", canary.requests, other.requests)
+	}
+
+	// 正式版に切り替えると、次の照会で届く
+	candidate.Prerelease = false
+	other.now = other.now.Add(updateLatestEvery)
+	other.wantUpdate(other.tick(), protocol.UpdateLatest, "0.4.0", protocol.UpdateApplying)
+
+	// 切り替えたあとで先行版に戻すと、まだ要求していない Mac には届かない (緊急停止)
+	waiting := follow(config.UpdateLatest)
+	waiting.busy = true
+	waiting.result = &selfupdate.Result{Target: "0.4.0", Outcome: selfupdate.Deferred, Reason: selfupdate.ReasonBusy, FinishedAt: waiting.now.Add(-time.Hour)}
+	waiting.wantUpdate(waiting.tick(), protocol.UpdateLatest, "0.4.0", protocol.UpdateWaiting)
+	candidate.Prerelease = true
+	waiting.busy, waiting.now = false, waiting.now.Add(time.Minute)
+	waiting.wantUpdate(waiting.tick(), protocol.UpdateLatest, "0.3.0", protocol.UpdateIdle)
+	if len(waiting.requests) != 0 {
+		t.Errorf("止めた版を要求した: %q", waiting.requests)
+	}
 }

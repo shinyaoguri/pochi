@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { guideNames, latestTag, setupCommand } from "../lib/guide.mjs";
+import { guideNames, latestTag, publishedTag, setupCommand } from "../lib/guide.mjs";
 
 const GH = "https://github.com/shinyaoguri/pochi";
 
@@ -21,6 +21,19 @@ test("取り込むページは docs/guide/ 直下の Markdown から、開発者
     ]),
     ["install"],
   );
+});
+
+test("公開中の最新版は GitHub に聞く。先行版のタグが新しくても使わず、調べられなければ止まる", async () => {
+  const calls = [];
+  const fetcher = (status) => async (url, { headers }) => {
+    calls.push([url, headers.authorization]);
+    return { ok: status === 200, status, json: async () => ({ tag_name: "v0.9.0" }) };
+  };
+  assert.equal(await publishedTag(fetcher(200), "t"), "v0.9.0");
+  assert.equal(await publishedTag(fetcher(200), ""), "v0.9.0");
+  const url = "https://api.github.com/repos/shinyaoguri/pochi/releases/latest";
+  assert.deepEqual(calls, [[url, "Bearer t"], [url, undefined]]);
+  await assert.rejects(publishedTag(fetcher(403), ""), /HTTP 403/);
 });
 
 const line = `curl -fsSL -o pochi-setup.sh ${GH}/releases/latest/download/setup.sh && sh pochi-setup.sh --org <org>`;

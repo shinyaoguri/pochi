@@ -95,6 +95,8 @@ jobs:
       - name: スクリプトのテスト
         run: npm test
       - name: ビルド (導入コマンドの取得とデモの写しを含む)
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # 公開中の最新版を調べる (認証なしだと回数制限にかかりうる)
         run: npm run build
       - name: 検査 (内部リンク・案内する版と配布物・デモの隔離)
         env:

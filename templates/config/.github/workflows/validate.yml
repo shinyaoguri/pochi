@@ -31,9 +31,13 @@ jobs:
           cache: false
       - name: pochi を入れる
         # validate は負荷を取らないので cgo は要らない。macOS のランナーに C コンパイラ (Command Line Tools) が無くても入る。
-        # @latest は実行のたびに解決し直すので、検査が失敗しても追えるよう、入った版をこの段で出しておく
+        # 版は公開中の最新のリリース。go install の @latest は最も新しいタグを選ぶので、先行版 (prerelease) まで入ってしまう。
+        # 実行のたびに調べ直すので、検査が失敗しても追えるよう、入った版をこの段で出しておく
         run: |
-          CGO_ENABLED=0 go install github.com/shinyaoguri/pochi/cmd/pochi@latest
+          url=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/shinyaoguri/pochi/releases/latest)
+          tag=${url##*/tag/}
+          case "$tag" in v[0-9]*) ;; *) echo "::error::pochi の最新のリリースを調べられない: $url"; exit 1 ;; esac
+          CGO_ENABLED=0 go install "github.com/shinyaoguri/pochi/cmd/pochi@$tag"
           pochi --version
       - name: 設定を検査する (pochi validate)
         # ランナーを登録できるのは、このリポジトリの owner (pochi init で決めた organization) だけ
