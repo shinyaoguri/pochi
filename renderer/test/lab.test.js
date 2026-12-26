@@ -148,7 +148,10 @@ function stage() {
     addEventListener(type, fn) { canvas[type] = fn; },
     getBoundingClientRect: () => ({ left: 100, top: 50, width: 640, height: 360 }),
   };
-  const lab = mountLab({ ownerDocument: { createElement: () => canvas }, appendChild() {} }, [{}, {}]);
+  // 塗り替えの 1 枚ごとの canvas は別に作られる
+  let made = 0;
+  const sheet = () => ({ getContext: () => ({ drawImage() {}, getImageData: () => ({ data: [] }), putImageData() {} }) });
+  const lab = mountLab({ ownerDocument: { createElement: () => made++ ? sheet() : canvas }, appendChild() {} }, [{}, {}]);
   const click = (x, y) => canvas.click({ clientX: 100 + x * 2, clientY: 50 + y * 2 });
   return { lab, canvas, click, where: name => drawn.findLast(([text]) => text === name)?.slice(1, 3) };
 }
