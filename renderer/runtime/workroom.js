@@ -9,6 +9,7 @@ import { createPacer } from "./pacer.js";
 import { buildView } from "./view.js";
 import { STATES } from "./vocab.js";
 import { activities } from "./activities.js";
+import { coats, coatFilter } from "./lab/coat.js";
 import { createGreetings } from "./greeting.js";
 import { ACTOR, advance, roaming, roomLayout, roundAt } from "./roaming.js";
 import { registry as plugins } from "../plugins/registry.js";
@@ -157,6 +158,7 @@ export function createWorkroom({
   let opened = null;
   let plan = { views: null, round: null, actions: new Map() };
   const greetings = createGreetings();
+  let looks = new Map(); // マシン ID → 毛色とバンダナ
   const personalities = new Map(); // マシン ID → display.json の personality。指定の無い子は入れない
   let builtin;
   const fallback = () => builtin ??= load(null);
@@ -256,6 +258,8 @@ export function createWorkroom({
       el, show, get view() { return view; },
       get standardLab() { return current?.lab; },
       localView(now) { return { ...buildView(snapshot, { connected: view.connected, now }), machine: { id: view.id } }; },
+      // 標準の柴犬だけ毛色を変える。独自のキャラクターはパックの色のまま
+      dress(coat) { write(body, "filter", current?.standard || current?.lab ? coatFilter(coat) : ""); },
       resize() {
         details?.resize(room.width, room.height);
         replace = true;
@@ -374,6 +378,7 @@ export function createWorkroom({
       if (!seats.has(m.id)) seats.set(m.id, createSeat(m));
       return seats.get(m.id);
     });
+    looks = coats(machines.map(m => m.id));
     owner = machines.find(m => m.self)?.id;
     layout();
     summarize();
@@ -422,7 +427,10 @@ export function createWorkroom({
       print(time, text.time);
       print(date, text.date);
       move(now, dt);
-      for (const seat of order) seat.update(now, dt);
+      for (const seat of order) {
+        seat.dress(looks.get(seat.view.id));
+        seat.update(now, dt);
+      }
     },
     destroy() {
       for (const seat of order) seat.destroy();

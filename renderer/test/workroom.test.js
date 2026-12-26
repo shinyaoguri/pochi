@@ -546,3 +546,15 @@ test("触れている途中で仕事が入ったら切り上げ、仕事中の�
   assert.notEqual(r.part(0, "mark").textContent, "♥", "仕事の前や途中に触れた分が、あとから出ない");
   r.room.destroy();
 });
+
+test("仕事部屋では標準の柴犬だけ毛色を変え、独自のキャラクターの色は変えない", async () => {
+  const machines = [self, peer, { id: "c" }, { id: "d" }];
+  const r = enter({ machines, load: async m => ({ ...config(m?.id ?? "shiba"), standardLab: m?.id !== "b" }),
+    labRenderer: { loadLab: async () => ({}), mountLab() { throw Error("独自の子がいるので使わない"); } } });
+  await settle();
+  r.run(1);
+  const colors = [0, 1, 2, 3].map(i => r.part(i, "body").style.filter ?? "");
+  assert.equal(colors[1], "");
+  assert.equal(new Set([colors[0], colors[2], colors[3]]).size, 3);
+  r.room.destroy();
+});

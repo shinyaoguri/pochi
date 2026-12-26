@@ -1,4 +1,5 @@
 import { activities } from "../activities.js";
+import { coats, dyer } from "./coat.js";
 import { createPup, sheets, caption, stepFrame } from "./behavior.js";
 import { createGreetings } from "../greeting.js";
 import { history, monitor, laptop, pup, heart, inbox, note, talk } from "./art.js";
@@ -85,6 +86,8 @@ export function mountLab(root, [room, atlas]) {
   const record = history();
   const actors = new Map();
   const greetings = createGreetings();
+  const dyed = dyer(atlas, root.ownerDocument);
+  let roster, looks;
   let figures = []; // 最後に描いた子。奥から順
   canvas.addEventListener("click", (ev) => {
     const box = canvas.getBoundingClientRect();
@@ -113,6 +116,13 @@ export function mountLab(root, [room, atlas]) {
       const round = Math.floor(now / 60000);
       const actions = peers.length ? activities([self, ...peers], round, personalities) : new Map();
       const goals = peers.length ? visits([self, ...peers], actions, now) : new Map();
+      const ids = [owner, ...peers.map((p) => p.id)];
+      if (roster !== ids.join("\n")) {
+        roster = ids.join("\n");
+        looks = coats(ids);
+        dyed.keep(looks.values());
+        previous = undefined;
+      }
       figures = [];
       const away = [];
       for (const id of actors.keys()) {
@@ -176,8 +186,8 @@ export function mountLab(root, [room, atlas]) {
       inbox(g, queue, now);
       if (working) laptop(g, blink);
       notes.forEach((name, i) => note(g, i, name));
-      for (const { pose, size, name } of figures.sort((a, b) => a.pose.y - b.pose.y)) {
-        pup(g, atlas, pose, size);
+      for (const { id, pose, size, name } of figures.sort((a, b) => a.pose.y - b.pose.y)) {
+        pup(g, dyed.sheet(looks.get(id)), pose, size);
         if (pose.greeting) heart(g, pose.x, pose.y - size * 1.15);
         if (name) {
           g.font = "bold 4px sans-serif";
