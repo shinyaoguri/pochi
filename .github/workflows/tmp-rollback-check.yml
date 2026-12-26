@@ -1,0 +1,21 @@
+# 一時的な検査 (main には入れない)。起動しない版からの自動の巻き戻しを、使い捨ての macOS で確かめる (#66)
+name: tmp-rollback-check
+on:
+  push:
+    branches: [claude/project-thread-z5sn6p]
+permissions:
+  contents: read
+jobs:
+  rollback:
+    runs-on: macos-26
+    # 3 つの版のビルド・更新 2 回・10 分の観察で 25 分ほどの見込み
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: ./scripts/tmp-rollback-check.sh
