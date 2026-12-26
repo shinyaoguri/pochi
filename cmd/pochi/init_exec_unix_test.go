@@ -5,8 +5,27 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
+
+// setgroups(2) は macOS では 16 個までで、超えると EINVAL になる (#430)。
+func TestLimitGroups(t *testing.T) {
+	many := []uint32{20, 12, 61, 79, 80, 81, 98, 33, 100, 204, 250, 395, 398, 399, 400, 701, 702, 703}
+	got := limitGroups(20, many)
+	if want := []uint32{20, 80, 12, 61, 79, 81, 98, 33, 100, 204, 250, 395, 398, 399, 400, 701}; !slices.Equal(got, want) {
+		t.Errorf("16 個までに収まっていない: %v (期待 %v)", got, want)
+	}
+	// 主グループと admin が 17 個目より後ろにあっても残る
+	last := append(slices.Clone(many[5:]), 501, 502, 503, 504, 80, 20)
+	if got := limitGroups(20, last); len(got) != 16 || got[0] != 20 || got[1] != 80 {
+		t.Errorf("主グループと admin を残していない: %v", got)
+	}
+	// 入っていない admin は足さない
+	if got := limitGroups(451, []uint32{12, 451, 450}); !slices.Equal(got, []uint32{451, 12, 450}) {
+		t.Errorf("入っていないグループを足したか、落とした: %v", got)
+	}
+}
 
 // root が chown してよいのは、期待する所有者の、ほかに名前を持たない通常のファイルだけ。
 func TestOwnedSingleFile(t *testing.T) {

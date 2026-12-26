@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"slices"
 	"sort"
 	"strconv"
 	"syscall"
@@ -67,7 +68,14 @@ func execAsWithInput(layout service.Layout) func(ctx context.Context, username s
 	}
 }
 
-// supplementaryGroups は、u が属するグループの gid を返す (initgroups(3) と同じく、ディレクトリサービスに問い合わせる)。
+// maxGroups は、macOS の setgroups(2) が受け取るグループの数 (NGROUPS_MAX)。超えると EINVAL で起動できない。
+const maxGroups = 16
+
+// adminGroup は macOS の admin グループの gid。
+const adminGroup = 80
+
+// supplementaryGroups は、u として動かすときに渡すグループの gid を返す (ディレクトリサービスに問い合わせる)。
+// 多すぎる分は limitGroups が落とす。
 func supplementaryGroups(u *user.User) ([]uint32, error) {
 	ids, err := u.GroupIds()
 	if err != nil {
@@ -81,7 +89,29 @@ func supplementaryGroups(u *user.User) ([]uint32, error) {
 		}
 		groups = append(groups, uint32(gid))
 	}
-	return groups, nil
+	primary, err := strconv.ParseUint(u.Gid, 10, 32)
+	if err != nil {
+		return nil, fmt.Errorf("ユーザー %s の gid %q を読めない", u.Username, u.Gid)
+	}
+	return limitGroups(uint32(primary), groups), nil
+}
+
+// limitGroups は groups を maxGroups 個までにする。macOS の管理者は初めから十数個のグループに入っていて、超えうる。
+// 主グループと admin を先頭に置いて必ず残し、ほかは元の順のまま後ろを落とす。
+func limitGroups(primary uint32, groups []uint32) []uint32 {
+	limited := []uint32{primary}
+	if primary != adminGroup && slices.Contains(groups, adminGroup) {
+		limited = append(limited, adminGroup)
+	}
+	for _, gid := range groups {
+		if len(limited) == maxGroups {
+			break
+		}
+		if !slices.Contains(limited, gid) {
+			limited = append(limited, gid)
+		}
+	}
+	return limited
 }
 
 // rootOwnedFile は、path が root の所有で、ほかに名前 (ハードリンク) を持たない通常のファイルかを返す。
