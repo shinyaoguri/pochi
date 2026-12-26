@@ -39,11 +39,11 @@ func sampleSummary() jobstats.Summary {
 		Load: jobstats.LoadSummary{
 			Measured: 85380, Unmeasured: 1200,
 			LoadFigures: jobstats.LoadFigures{CPUMean: fp(0.352), CPUHigh: fp(0.021), MemMean: fp(0.61), MemMax: fp(0.883), MemHigh: fp(0),
-				SwapOut: fp(1.5 * (1 << 30)), SwapOutPerHour: fp(64 * (1 << 20)), ThermalElevated: fp(0.01), ThermalSerious: fp(0)},
-			SwapMeasured: 85380, SwapUsedMax: up(2 << 30), WorkMeasured: 85380, WorkAvailMin: up(120 << 30),
+				SwapOut: fp(1.5 * (1 << 30)), SwapOutPerHour: fp(64 * (1 << 20)), SwapIn: fp(768 * (1 << 20)), SwapInPerHour: fp(32 * (1 << 20)), ThermalElevated: fp(0.01), ThermalSerious: fp(0)},
+			SwapMeasured: 85380, SwapInMeasured: 85380, SwapUsedMax: up(2 << 30), WorkMeasured: 85380, WorkAvailMin: up(120 << 30),
 			ByBusy: []jobstats.LoadByBusy{
-				{Busy: 0, Measured: 51300, SwapMeasured: 51300, LoadFigures: jobstats.LoadFigures{CPUMean: fp(0.12), CPUHigh: fp(0), MemMean: fp(0.5), MemMax: fp(0.55), MemHigh: fp(0),
-					SwapOut: fp(0), SwapOutPerHour: fp(0), ThermalElevated: fp(0), ThermalSerious: fp(0)}},
+				{Busy: 0, Measured: 51300, SwapMeasured: 51300, SwapInMeasured: 51300, LoadFigures: jobstats.LoadFigures{CPUMean: fp(0.12), CPUHigh: fp(0), MemMean: fp(0.5), MemMax: fp(0.55), MemHigh: fp(0),
+					SwapOut: fp(0), SwapOutPerHour: fp(0), SwapIn: fp(0), SwapInPerHour: fp(0), ThermalElevated: fp(0), ThermalSerious: fp(0)}},
 				{Busy: 1, Measured: 25620, SwapMeasured: 25620, LoadFigures: jobstats.LoadFigures{CPUMean: fp(0.55), CPUHigh: fp(0.01), MemMean: fp(0.7), MemMax: fp(0.8), MemHigh: fp(0),
 					SwapOut: fp(0), SwapOutPerHour: fp(0), ThermalElevated: fp(0.005), ThermalSerious: fp(0)}},
 				{Busy: 2, Measured: 8460, LoadFigures: jobstats.LoadFigures{CPUMean: fp(0.93), CPUHigh: fp(0.18), MemMean: fp(0.8), MemMax: fp(0.883), MemHigh: fp(0),
@@ -117,13 +117,13 @@ func TestStatsText(t *testing.T) {
 負荷 (計測できた 23 時間 43 分 / 1 日 0 時間)
   CPU: 平均 35.2%・90% 以上だった時間 2.1%
   メモリ: 平均 61.0%・最大 88.3%・90% 以上だった時間 0.0%
-  スワップ: 書き出し 1.5 GiB (1 時間あたり 64.0 MiB)・使用の最大 2.0 GiB (計測できた 23 時間 43 分)
+  スワップ: 書き出し 1.5 GiB (1 時間あたり 64.0 MiB)・読み込み 768.0 MiB (1 時間あたり 32.0 MiB)・使用の最大 2.0 GiB (計測できた 23 時間 43 分)
   熱状態: fair 以上だった時間 1.0% (serious 以上 0.0%)
   作業先の空き: 最小 120.0 GiB (計測できた 23 時間 43 分)
-  同時に busy だった数ごと (負荷を計測できた時間・CPU・メモリ・1 時間あたりのスワップの書き出し・熱状態 fair 以上):
-    0 台  14 時間 15 分  CPU 平均 12.0%・90% 以上 0.0%  メモリ 最大 55.0%・90% 以上 0.0%  書き出し 0 B/時  fair 以上 0.0%
-    1 台  7 時間 7 分  CPU 平均 55.0%・90% 以上 1.0%  メモリ 最大 80.0%・90% 以上 0.0%  書き出し 0 B/時  fair 以上 0.5%
-    2 台  2 時間 21 分  CPU 平均 93.0%・90% 以上 18.0%  メモリ 最大 88.3%・90% 以上 0.0%  書き出し 未確認  fair 以上 5.0%
+  同時に busy だった数ごと (負荷を計測できた時間・CPU・メモリ・1 時間あたりのスワップの書き出しと読み込み・熱状態 fair 以上):
+    0 台  14 時間 15 分  CPU 平均 12.0%・90% 以上 0.0%  メモリ 最大 55.0%・90% 以上 0.0%  書き出し 0 B/時・読み込み 0 B/時  fair 以上 0.0%
+    1 台  7 時間 7 分  CPU 平均 55.0%・90% 以上 1.0%  メモリ 最大 80.0%・90% 以上 0.0%  書き出し 0 B/時・読み込み 未確認  fair 以上 0.5%
+    2 台  2 時間 21 分  CPU 平均 93.0%・90% 以上 18.0%  メモリ 最大 88.3%・90% 以上 0.0%  書き出し 未確認・読み込み 未確認  fair 以上 5.0%
 
 構成 (設定のリビジョンと枠数 = runners[].count の合計)
   期間の始まり: 枠 2 (リビジョン aaaaaaa)
@@ -305,9 +305,9 @@ func adviceSummary(change func(s *jobstats.Summary)) jobstats.Summary {
 		Jobs:    jobstats.Jobs{Completed: 120},
 		Runners: jobstats.Usage{Span: 86400, Measured: 86400, Concurrency: []float64{21600, 21600, 43200}},
 		Load: jobstats.LoadSummary{Measured: 86400, WorkMeasured: 86400, WorkAvailMin: up(80 << 30),
-			ByBusy: []jobstats.LoadByBusy{{Busy: 2, Measured: 43200, SwapMeasured: 43200, LoadFigures: jobstats.LoadFigures{
+			ByBusy: []jobstats.LoadByBusy{{Busy: 2, Measured: 43200, SwapMeasured: 43200, SwapInMeasured: 43200, LoadFigures: jobstats.LoadFigures{
 				CPUMean: fp(0.45), CPUHigh: fp(0.03), MemMean: fp(0.6), MemMax: fp(0.8), MemHigh: fp(0.02),
-				SwapOut: fp(0), SwapOutPerHour: fp(0), ThermalElevated: fp(0.01), ThermalSerious: fp(0)}}}},
+				SwapOut: fp(0), SwapOutPerHour: fp(0), SwapIn: fp(0), SwapInPerHour: fp(0), ThermalElevated: fp(0.01), ThermalSerious: fp(0)}}}},
 		Config: jobstats.Config{AtStart: &jobstats.ConfigState{At: from.Add(-time.Hour), Revision: "abc", Slots: 2}, Changes: []jobstats.ConfigState{}},
 		Notes:  []string{},
 	}
@@ -333,9 +333,11 @@ func TestStatsAdviceText(t *testing.T) {
 			"GitHub の Actions Performance Metrics で待ち時間を確かめてください",
 			"    - count を変えると、ランナーが登録し直されます",
 		}, []string{"--since 7d"}},
-		{"減枠", adviceSummary(func(s *jobstats.Summary) { s.Load.ByBusy[0].SwapOutPerHour = fp(40 << 30) }), "", []string{
+		{"減枠", adviceSummary(func(s *jobstats.Summary) {
+			s.Load.ByBusy[0].SwapOutPerHour, s.Load.ByBusy[0].SwapInPerHour = fp(40<<30), fp(36<<30)
+		}), "", []string{
 			"  判断: 減枠 — 1 枠減らすことを勧めます\n  枠数: 2 → 1\n",
-			"    - 全部の枠が busy だった間、スワップへの書き出しが 1 時間あたり 40.0 GiB です (32.0 GiB 以上。メモリが足りていません)",
+			"    - 全部の枠が busy だった間、スワップへの書き出しが 1 時間あたり 40.0 GiB、読み込みが 36.0 GiB です (どちらも 32.0 GiB 以上。メモリが足りず、書き出しと読み戻しを繰り返しています)",
 		}, []string{"Actions Performance Metrics"}},
 		{"枠が 1 つで逼迫", adviceSummary(func(s *jobstats.Summary) {
 			s.Config.AtStart.Slots = 1

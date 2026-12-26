@@ -105,6 +105,8 @@ type LoadSummary struct {
 	// SwapMeasured はスワップを測れた長さ。SwapUsedMax はその間のスワップの使用の最大 (バイト)。測れていなければ null。
 	SwapMeasured float64 `json:"swapMeasuredSeconds"`
 	SwapUsedMax  *uint64 `json:"swapUsedMaxBytes"`
+	// SwapInMeasured はスワップからの読み込みを測れた長さ。読み込みを記録しない版の間は入らないので、SwapMeasured より短いことがある。
+	SwapInMeasured float64 `json:"swapInMeasuredSeconds"`
 	// WorkMeasured はジョブの作業先の空きを測れた長さ。WorkAvailMin はその間の空きの最小 (バイト)。測れていなければ null。
 	WorkMeasured float64 `json:"workMeasuredSeconds"`
 	WorkAvailMin *uint64 `json:"workAvailMinBytes"`
@@ -115,13 +117,14 @@ type LoadSummary struct {
 // LoadByBusy は、同時に busy だったランナーの数が Busy だった間の負荷。
 type LoadByBusy struct {
 	Busy int `json:"busy"`
-	// Measured はその間に負荷を測れた長さ。SwapMeasured はそのうちスワップを測れた長さ。
-	Measured     float64 `json:"measuredSeconds"`
-	SwapMeasured float64 `json:"swapMeasuredSeconds"`
+	// Measured はその間に負荷を測れた長さ。SwapMeasured はそのうちスワップを測れた長さ、SwapInMeasured はスワップからの読み込みを測れた長さ。
+	Measured       float64 `json:"measuredSeconds"`
+	SwapMeasured   float64 `json:"swapMeasuredSeconds"`
+	SwapInMeasured float64 `json:"swapInMeasuredSeconds"`
 	LoadFigures
 }
 
-// LoadFigures は、負荷を測れた間の CPU・メモリ・スワップの書き出し・熱状態。分母が 0 なら null。
+// LoadFigures は、負荷を測れた間の CPU・メモリ・スワップの書き出しと読み込み・熱状態。分母が 0 なら null。
 type LoadFigures struct {
 	// CPUMean は CPU の使用率の平均 (0〜1)。CPUHigh は使用率が HighLoad 以上だった時間の割合。
 	CPUMean *float64 `json:"cpuMean"`
@@ -133,6 +136,9 @@ type LoadFigures struct {
 	// SwapOut はスワップを測れた間にスワップへ書き出した量 (バイト)、SwapOutPerHour はその 1 時間あたり。
 	SwapOut        *float64 `json:"swapOutBytes"`
 	SwapOutPerHour *float64 `json:"swapOutBytesPerHour"`
+	// SwapIn は読み込みを測れた間にスワップから読み込んだ量 (バイト)、SwapInPerHour はその 1 時間あたり。
+	SwapIn        *float64 `json:"swapInBytes"`
+	SwapInPerHour *float64 `json:"swapInBytesPerHour"`
 	// ThermalElevated は熱状態が fair 以上だった時間の割合、ThermalSerious は serious 以上だった時間の割合。
 	ThermalElevated *float64 `json:"thermalElevatedShare"`
 	ThermalSerious  *float64 `json:"thermalSeriousShare"`
@@ -561,12 +567,13 @@ func sumLoad(recs []record, from, to time.Time, span time.Duration) LoadSummary 
 		if b.S <= 0 {
 			continue
 		}
-		l.ByBusy = append(l.ByBusy, LoadByBusy{Busy: i, Measured: roundMilli(b.S), SwapMeasured: roundMilli(b.SS), LoadFigures: loadFigures(b)})
+		l.ByBusy = append(l.ByBusy, LoadByBusy{Busy: i, Measured: roundMilli(b.S), SwapMeasured: roundMilli(b.SS), SwapInMeasured: roundMilli(b.IS), LoadFigures: loadFigures(b)})
 	}
 	l.LoadFigures = loadFigures(total)
 	l.Measured = roundMilli(min(total.S, span.Seconds()))
 	l.Unmeasured = roundMilli(max(span.Seconds()-l.Measured, 0))
 	l.SwapMeasured = roundMilli(min(total.SS, span.Seconds()))
+	l.SwapInMeasured = roundMilli(min(total.IS, span.Seconds()))
 	l.WorkMeasured = roundMilli(min(l.WorkMeasured, span.Seconds()))
 	if swapSeen {
 		l.SwapUsedMax = &swapMax
@@ -577,7 +584,7 @@ func sumLoad(recs []record, from, to time.Time, span time.Duration) LoadSummary 
 	return l
 }
 
-// loadFigures は積算 b から、平均と割合を出す。分母 (負荷・スワップを測れた秒) が 0 のものは nil。
+// loadFigures は積算 b から、平均と割合を出す。分母 (負荷・スワップ・読み込みを測れた秒) が 0 のものは nil。
 func loadFigures(b loadBin) LoadFigures {
 	var f LoadFigures
 	if b.S > 0 {
@@ -589,6 +596,10 @@ func loadFigures(b loadBin) LoadFigures {
 	if b.SS > 0 {
 		f.SwapOut = ptr(math.Round(b.SO))
 		f.SwapOutPerHour = ptr(math.Round(b.SO / (b.SS / 3600)))
+	}
+	if b.IS > 0 {
+		f.SwapIn = ptr(math.Round(b.SI))
+		f.SwapInPerHour = ptr(math.Round(b.SI / (b.IS / 3600)))
 	}
 	return f
 }

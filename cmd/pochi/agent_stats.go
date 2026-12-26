@@ -115,7 +115,8 @@ func hostLoad(h *protocol.Host) *jobstats.Load {
 	}
 	l := &jobstats.Load{CPU: h.CPU, Mem: h.Mem, Thermal: string(h.Thermal)}
 	if h.Swap != nil {
-		l.SwapMeasured, l.SwapUsedBytes, l.SwapOutBytesPerSec = true, h.Swap.UsedBytes, h.Swap.OutBytesPerSec
+		l.SwapMeasured, l.SwapUsedBytes = true, h.Swap.UsedBytes
+		l.SwapOutBytesPerSec, l.SwapInBytesPerSec = h.Swap.OutBytesPerSec, h.Swap.InBytesPerSec
 	}
 	if h.Work != nil {
 		l.WorkMeasured, l.WorkAvailBytes = true, h.Work.AvailBytes

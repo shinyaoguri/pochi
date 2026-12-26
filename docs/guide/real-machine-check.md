@@ -430,8 +430,8 @@ sudo tail -n 20 /var/pochi/home/stats/stats.jsonl
 - [ ] 10 分ごとに `slots` の行の直後に `load` の行が書かれ、`pochi stats --since 1h` に「負荷」の節と、同時に busy だった数ごとの行が出る。
   ジョブを 2 つ同時に流した時間があれば「2 台」の行が出る `[0052]`
 - [ ] ジョブを流しながらアクティビティモニタを開いておき、`pochi stats` の CPU の平均とメモリの最大が、その間のアクティビティモニタの CPU 使用率 (ユーザ + システム) と
-  「使用済みメモリ」÷ 物理メモリにおおむね合う。スワップを使う Mac では、スワップの書き出しが `vm_stat` の Swapouts の増え (× ページの大きさ) とおおむね合う `[0052]`・`[0051]`
-- [ ] 1 日分の `load` の行の大きさを測る (`sudo grep '"k":"load"' /var/pochi/home/stats/stats.jsonl | tail -n 144 | wc -c` が 50 KB 前後まで) `[0052]`
+  「使用済みメモリ」÷ 物理メモリにおおむね合う。スワップを使う Mac では、スワップの書き出しと読み込みが、`vm_stat` の Swapouts と Swapins の増え (× ページの大きさ) とおおむね合う `[0052]`・`[0051]`
+- [ ] 1 日分の `load` の行の大きさを測る (`sudo grep '"k":"load"' /var/pochi/home/stats/stats.jsonl | tail -n 144 | wc -c` が 60 KB 前後まで) `[0052]`
 - [ ] 入れた直後 (計測が 6 時間未満) は、`pochi stats` の最後の「推奨 (参考)」が「保留」になり、理由に計測の短さと `pochi stats --since 7d` の案内が出る。
   どの判断でも、pochi は枠数を自動では変えないことと、`runners[].count` の変え方・戻し方が書かれる `[0062]`
 - [ ] 7 日ほど動かしたあとで、`pochi stats --since 7d` の推奨の判断・枠数・理由が、`pochi stats --since 7d --json` の `advice` と合う。

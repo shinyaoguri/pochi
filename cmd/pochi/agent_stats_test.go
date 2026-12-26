@@ -268,7 +268,7 @@ func TestHostLoad(t *testing.T) {
 	h.Swap = &protocol.HostSwap{UsedBytes: 10, InBytesPerSec: 1, OutBytesPerSec: 2}
 	h.Work = &protocol.HostWork{AvailBytes: 30, TotalBytes: 40}
 	want := jobstats.Load{CPU: 0.5, Mem: 0.25, Thermal: "serious",
-		SwapMeasured: true, SwapUsedBytes: 10, SwapOutBytesPerSec: 2, WorkMeasured: true, WorkAvailBytes: 30}
+		SwapMeasured: true, SwapUsedBytes: 10, SwapInBytesPerSec: 1, SwapOutBytesPerSec: 2, WorkMeasured: true, WorkAvailBytes: 30}
 	if got := *hostLoad(h); got != want {
 		t.Errorf("hostLoad = %+v, want %+v", got, want)
 	}

@@ -16,10 +16,10 @@ func adviceBase() Summary {
 		Load: LoadSummary{
 			Measured: 86400, WorkMeasured: 86400, WorkAvailMin: u64(100 * gib),
 			ByBusy: []LoadByBusy{
-				{Busy: 0, Measured: 36000, SwapMeasured: 36000, LoadFigures: LoadFigures{CPUMean: f(0.05), SwapOut: f(0), SwapOutPerHour: f(0)}},
-				{Busy: 2, Measured: 43200, SwapMeasured: 43200, LoadFigures: LoadFigures{
+				{Busy: 0, Measured: 36000, SwapMeasured: 36000, SwapInMeasured: 36000, LoadFigures: LoadFigures{CPUMean: f(0.05), SwapOut: f(0), SwapOutPerHour: f(0), SwapIn: f(0), SwapInPerHour: f(0)}},
+				{Busy: 2, Measured: 43200, SwapMeasured: 43200, SwapInMeasured: 43200, LoadFigures: LoadFigures{
 					CPUMean: f(0.5), CPUHigh: f(0.05), MemMean: f(0.6), MemMax: f(0.8), MemHigh: f(0.05),
-					SwapOut: f(0), SwapOutPerHour: f(0), ThermalElevated: f(0.01), ThermalSerious: f(0)}},
+					SwapOut: f(0), SwapOutPerHour: f(0), SwapIn: f(0), SwapInPerHour: f(0), ThermalElevated: f(0.01), ThermalSerious: f(0)}},
 			},
 		},
 		Config: Config{AtStart: &ConfigState{At: t0, Revision: "abc", Slots: 2}, Changes: []ConfigState{}},
@@ -28,6 +28,11 @@ func adviceBase() Summary {
 
 // full は adviceBase の、全部の枠 (2 台) が busy だった行。
 func full(s *Summary) *LoadByBusy { return &s.Load.ByBusy[len(s.Load.ByBusy)-1] }
+
+// swapRates は、全部の枠が busy だった間のスワップの書き出しと読み込み (バイト/時) を決める。
+func swapRates(s *Summary, out, in float64) {
+	full(s).SwapOutPerHour, full(s).SwapInPerHour = f(out), f(in)
+}
 
 func TestAdvise(t *testing.T) {
 	increase := []string{ReasonSaturated, ReasonHeadroom, ReasonQueueUnobserved, ReasonReregisters}
@@ -71,19 +76,39 @@ func TestAdvise(t *testing.T) {
 		{"終わったジョブが 20 件ちょうど", func(s *Summary) { s.Jobs.Completed = 20 }, VerdictIncrease, 2, 3, increase},
 		{"材料が足りなければ、逼迫していても保留", func(s *Summary) {
 			s.Jobs.Completed = 5
-			full(s).SwapOutPerHour = f(100 * gib)
+			swapRates(s, 100*gib, 100*gib)
 		}, VerdictHold, 2, -1, []string{ReasonFewJobs}},
 		{"全部の枠が busy だった間の負荷が 1 時間に足りない", func(s *Summary) { full(s).Measured = 3599 }, VerdictHold, 2, -1, []string{ReasonShortAllBusyLoad}},
 		{"全部の枠が busy だった間の負荷が 1 時間ちょうど", func(s *Summary) { full(s).Measured = 3600 }, VerdictIncrease, 2, 3, increase},
 		{"全部の枠が busy だった間の負荷が無い", func(s *Summary) { s.Load.ByBusy = s.Load.ByBusy[:1] }, VerdictHold, 2, -1, []string{ReasonShortAllBusyLoad}},
 
 		// 減枠: 逼迫が続いた
-		{"スワップへの書き出しが 32 GiB/時", func(s *Summary) { full(s).SwapOutPerHour = f(32 * gib) }, VerdictDecrease, 2, 1,
+		{"スワップへの書き出しと読み込みが、どちらも 32 GiB/時", func(s *Summary) { swapRates(s, 32*gib, 32*gib) }, VerdictDecrease, 2, 1,
 			[]string{ReasonSwapPressure, ReasonReregisters}},
-		{"実機でふだんのジョブが出している書き出し (2.8 GiB/時) では減らさない", func(s *Summary) { full(s).SwapOutPerHour = f(2.8 * gib) }, VerdictKeep, 2, 2,
+		{"実機で遅くなった 3 枠 (書き出し 158・読み込み 156 MiB/秒)", func(s *Summary) { swapRates(s, 158*3600*mib, 156*3600*mib) }, VerdictDecrease, 2, 1,
+			[]string{ReasonSwapPressure, ReasonReregisters}},
+		{"実機で遅くならなかった 2 枠 (書き出し 28.6・読み込み 4.2 MiB/秒) では減らさない", func(s *Summary) { swapRates(s, 28.6*3600*mib, 4.2*3600*mib) }, VerdictKeep, 2, 2,
 			[]string{ReasonSaturated, ReasonSwapActive}},
-		{"スワップへの書き出しが 32 GiB/時 に少し足りない", func(s *Summary) { full(s).SwapOutPerHour = f(32*gib - 1) }, VerdictKeep, 2, 2,
+		{"実機でふだんのジョブが出している書き出し (2.8 GiB/時) では減らさない", func(s *Summary) { swapRates(s, 2.8*gib, 32*gib) }, VerdictKeep, 2, 2,
 			[]string{ReasonSaturated, ReasonSwapActive}},
+		{"スワップへの書き出しが 32 GiB/時 に少し足りない", func(s *Summary) { swapRates(s, 32*gib-1, 32*gib) }, VerdictKeep, 2, 2,
+			[]string{ReasonSaturated, ReasonSwapActive}},
+		{"スワップからの読み込みが 32 GiB/時 に少し足りない", func(s *Summary) { swapRates(s, 32*gib, 32*gib-1) }, VerdictKeep, 2, 2,
+			[]string{ReasonSaturated, ReasonSwapActive}},
+		{"読み込みを計測していない古い記録では、書き出しだけで減らさず、増やしもしない", func(s *Summary) {
+			swapRates(s, 200*gib, 0)
+			r := full(s)
+			r.SwapInMeasured, r.SwapIn, r.SwapInPerHour = 0, nil, nil
+		}, VerdictKeep, 2, 2, []string{ReasonSaturated, ReasonSwapActive}},
+		{"読み込みを計測できたのが 30 分に足りなければ、逼迫に数えない", func(s *Summary) {
+			swapRates(s, 200*gib, 200*gib)
+			full(s).SwapInMeasured = 1799
+		}, VerdictKeep, 2, 2, []string{ReasonSaturated, ReasonSwapActive}},
+		{"読み込みを計測できたのが 30 分ちょうど", func(s *Summary) {
+			swapRates(s, 200*gib, 200*gib)
+			full(s).SwapInMeasured = 1800
+		}, VerdictDecrease, 2, 1, []string{ReasonSwapPressure, ReasonReregisters}},
+		{"読み込みだけでは、増やさない理由にしない", func(s *Summary) { swapRates(s, 0, 40*gib) }, VerdictIncrease, 2, 3, increase},
 		{"熱状態が serious 以上の割合が 10%", func(s *Summary) { full(s).ThermalSerious, full(s).ThermalElevated = f(0.10), f(0.10) }, VerdictDecrease, 2, 1,
 			[]string{ReasonThermalPressure, ReasonReregisters}},
 		{"熱状態が serious 以上の割合が 10% に足りない", func(s *Summary) { full(s).ThermalSerious, full(s).ThermalElevated = f(0.0999), f(0.0999) }, VerdictKeep, 2, 2,
@@ -98,17 +123,20 @@ func TestAdvise(t *testing.T) {
 		{"作業先の空きが 20 GiB ちょうど", func(s *Summary) { s.Load.WorkAvailMin = u64(20 * gib) }, VerdictIncrease, 2, 3, increase},
 		{"逼迫が重なった (続く逼迫)", func(s *Summary) {
 			r := full(s)
-			r.SwapOutPerHour, r.SwapOut, r.MemHigh, r.ThermalSerious, r.ThermalElevated = f(40*gib), f(480*gib), f(0.8), f(0.4), f(0.9)
+			swapRates(s, 40*gib, 40*gib)
+			r.SwapOut, r.MemHigh, r.ThermalSerious, r.ThermalElevated = f(480*gib), f(0.8), f(0.4), f(0.9)
 			s.Load.WorkAvailMin = u64(5 * gib)
 		}, VerdictDecrease, 2, 1, []string{ReasonSwapPressure, ReasonThermalPressure, ReasonMemoryPressure, ReasonDiskPressure, ReasonReregisters}},
 		{"枠がいっぱいでなくても、逼迫していれば減枠 (増枠より先)", func(s *Summary) {
 			s.Runners.Concurrency = []float64{70000, 10000, 6400}
-			full(s).Measured, full(s).SwapMeasured, full(s).SwapOutPerHour = 6400, 6400, f(40*gib)
+			swapRates(s, 40*gib, 40*gib)
+			full(s).Measured, full(s).SwapMeasured, full(s).SwapInMeasured = 6400, 6400, 6400
 		}, VerdictDecrease, 2, 1, []string{ReasonSwapPressure, ReasonReregisters}},
 		{"枠が 1 つで逼迫している", func(s *Summary) {
 			s.Config.AtStart.Slots = 1
 			s.Runners.Concurrency = []float64{36000, 50400}
-			full(s).Busy, full(s).SwapOutPerHour = 1, f(40*gib)
+			full(s).Busy = 1
+			swapRates(s, 40*gib, 40*gib)
 		}, VerdictKeep, 1, 1, []string{ReasonSwapPressure, ReasonAtMinimum}},
 		{"枠が 1 つで作業先の空きが足りない", func(s *Summary) {
 			s.Config.AtStart.Slots = 1
@@ -121,10 +149,12 @@ func TestAdvise(t *testing.T) {
 		{"全部の枠が busy だった間の負荷が 30 分に足りなければ、山を逼迫に数えない", func(s *Summary) {
 			s.Runners.Concurrency = []float64{80000, 5000, 1400}
 			r := full(s)
-			r.Measured, r.SwapMeasured, r.SwapOutPerHour, r.ThermalSerious, r.MemHigh, r.SwapOut = 1799, 1799, f(200*gib), f(1), f(1), f(gib)
+			swapRates(s, 200*gib, 200*gib)
+			r.Measured, r.SwapMeasured, r.SwapInMeasured, r.ThermalSerious, r.MemHigh, r.SwapOut = 1799, 1799, 1799, f(1), f(1), f(gib)
 		}, VerdictKeep, 2, 2, []string{ReasonNotSaturated}},
 		{"スワップを計測できたのが 30 分に足りなければ、書き出しを逼迫に数えない", func(s *Summary) {
-			full(s).SwapMeasured, full(s).SwapOutPerHour = 1799, f(200*gib)
+			swapRates(s, 200*gib, 200*gib)
+			full(s).SwapMeasured = 1799
 		}, VerdictKeep, 2, 2, []string{ReasonSaturated, ReasonSwapUnmeasured}},
 
 		// 維持
@@ -185,15 +215,15 @@ func eqInt(p *int, want int) bool {
 func TestAdviseBasis(t *testing.T) {
 	s := adviceBase()
 	s.Runners.Concurrency = []float64{36000, 7200, 36000, 7200}
-	s.Load.ByBusy = append(s.Load.ByBusy, LoadByBusy{Busy: 3, Measured: 7200, SwapMeasured: 3600, LoadFigures: LoadFigures{
+	s.Load.ByBusy = append(s.Load.ByBusy, LoadByBusy{Busy: 3, Measured: 7200, SwapMeasured: 3600, SwapInMeasured: 1800, LoadFigures: LoadFigures{
 		CPUMean: f(0.2), CPUHigh: f(0.35), MemMean: f(0.6), MemMax: f(0.9), MemHigh: f(0.4),
-		SwapOut: f(512 * mib), SwapOutPerHour: f(512 * mib), ThermalElevated: f(0.08), ThermalSerious: f(0.01)}})
+		SwapOut: f(512 * mib), SwapOutPerHour: f(512 * mib), SwapIn: f(256 * mib), SwapInPerHour: f(512 * mib), ThermalElevated: f(0.08), ThermalSerious: f(0.01)}})
 	a := Advise(s)
 	want := AdviceBasis{
 		RunnerMeasured: 86400, LoadMeasured: 86400, CompletedJobs: 100, AllBusy: 43200, AllBusyShare: f(0.5), WorkAvailMin: u64(100 * gib),
-		AllBusyLoad: &LoadByBusy{Busy: 2, Measured: 50400, SwapMeasured: 46800, LoadFigures: LoadFigures{
+		AllBusyLoad: &LoadByBusy{Busy: 2, Measured: 50400, SwapMeasured: 46800, SwapInMeasured: 45000, LoadFigures: LoadFigures{
 			CPUMean: f(0.4571), CPUHigh: f(0.0929), MemMean: f(0.6), MemMax: f(0.9), MemHigh: f(0.1),
-			SwapOut: f(512 * mib), SwapOutPerHour: f(41297762), ThermalElevated: f(0.02), ThermalSerious: f(0.0014)}},
+			SwapOut: f(512 * mib), SwapOutPerHour: f(41297762), SwapIn: f(256 * mib), SwapInPerHour: f(21474836), ThermalElevated: f(0.02), ThermalSerious: f(0.0014)}},
 	}
 	if !reflect.DeepEqual(a.Basis, want) {
 		t.Errorf("Basis = %s,\nwant %s", showJSON(a.Basis), showJSON(want))

@@ -590,6 +590,8 @@ func (s *slotAcc) addLoad(busy int, secs float64, l *Load) {
 	if l.SwapMeasured {
 		b.SS += secs
 		b.SO += float64(l.SwapOutBytesPerSec) * secs
+		b.IS += secs
+		b.SI += float64(l.SwapInBytesPerSec) * secs
 		s.swapMax = max(s.swapMax, l.SwapUsedBytes)
 	}
 	if l.WorkMeasured {
