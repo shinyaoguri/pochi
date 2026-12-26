@@ -111,6 +111,7 @@ v1 として確定しています。実装は `internal/protocol` (型)・`inter
 | `GET /v1/...` | Cookie | 上の表と同じ |
 | `GET /v1/peers` | Cookie | 仲間 (閲覧のトークンを共有する pochi) の名簿。`{"peers": [{"id": "<マシン ID>", "url": "http://<アドレス>:<ポート>/", "connected": true}]}`。`connected` は、この Mac がいまその仲間を読めているか。仲間の名簿を持たない (マシン ID が分からない) ときは `404` ([ADR-0064](../decisions/0064-lan-peers.md)) |
 | `GET /v1/peers/events` | Cookie | 一覧のページが読む SSE (仲間の `snapshot` は要約しない)。`event: peers` で並べるマシン (`{"machines": [{"id": "<マシン ID>", "self": true}]}`。この Mac を含めてマシン ID の順) を、`event: peer` で 1 台の状態 (`{"id", "self", "connected", "snapshot"}`。`snapshot` は `/v1/events` と同じ形で、1 度も読めていなければ `null`) を送る。最初に全部、以降は変わったものだけ。名簿を持たなければこの Mac だけ。ブラウザの 32 本で数える |
+| `POST /v1/room/treat` | Cookie | 部屋におやつをあげる。`204`。部屋の誰かがあげてから 60 秒たっていなければ `429` と `Retry-After`。この Mac の中の待ち受けには無い ([ADR-0071](../decisions/0071-room-activities.md)) |
 | `GET /peers/<マシン ID>/v1/display/<パス>` | Cookie | 名簿の仲間の `display/` の中継 (条件付き GET のヘッダーだけを渡す)。名簿に無い仲間は `404`、仲間が答えなければ `502`。ヘッダーは `/v1/display/` と同じ |
 | `GET /`・そのほか | Cookie | 標準 renderer。`/` (と `?agent=` の無い `/index.html`) は一覧のページ `/peers.html` へ送る。認証が無ければ、`/` と `/peers.html` は `/login` へ送る |
 
@@ -121,7 +122,7 @@ v1 として確定しています。実装は `internal/protocol` (型)・`inter
 - SSE の上限 (32 本) は、この Mac の中への配信とは別に数える
 - 仲間の pochi は、`/v1/events` を読むときにヘッダー `Pochi-Peer-Id` (マシン ID) と `Pochi-Peer-Port` (待ち受けのポート) で名乗る。
   受けた側は接続元のアドレスとそのポートへつなぎ返し、同じトークンで入れて `machine.id` が合ったときだけ仲間にする。名乗った SSE は、ブラウザの 32 本とは別の 16 本で数える
-- 操作の入口は無い。`POST /login` は Cookie を渡すだけで、エージェントの状態を変えない
+- ランナーやジョブを操作する入口は無い。書き込めるのはおやつの時刻だけで、`POST /login` は Cookie を渡すだけ
 - 平文の HTTP なので、同じネットワークで通信を見られる相手には、状態も Cookie も読まれうる
 
 ## メッセージ
@@ -220,6 +221,7 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
   [ADR-0370](../decisions/0370-lab.md) の対象範囲と制約を参照。
 - `room.machines` は、研究室にこれまでいちばん多く集まった Mac の数 (自分を含む 1〜16)。仲間の値と大きいほうに揃え、仲間が減っても小さくならない。
   研究室の家具を増やすのに使う。覚えない動かし方と旧版ではキーなしで、renderer は 1 とみなす ([ADR-0071](../decisions/0071-room-activities.md))
+- `room.treatAt` は、部屋の誰かが最後におやつをあげた時刻。仲間と新しいほうに揃える。まだ無ければキーなし
 - `runners[].job` と `recent[]` の `actor`・`event`・`ref` は、誰が・何をきっかけに・どのブランチで起こしたジョブかを表す ([誰のジョブか](#誰のジョブか))。
   hook が値を取れなかったときは空文字列
 - `host.cpu`・`host.mem` は 0〜1、`host.thermal` は macOS の `ProcessInfo.ThermalState` に合わせて `nominal` / `fair` / `serious` / `critical`

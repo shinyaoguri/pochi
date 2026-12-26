@@ -29,11 +29,12 @@
       "type": "array", "items": { "type": "string" }
     },
     "room": {
-      "description": "研究室の成長。覚えない動かし方と古いエージェントでは省略",
+      "description": "研究室の成長とおやつ。覚えない動かし方と古いエージェントでは省略",
       "type": "object",
       "required": ["machines"],
       "properties": {
-        "machines": { "type": "integer", "minimum": 1, "description": "これまでにいちばん多く集まった Mac の数 (自分を含む。16 まで)。仲間が減っても小さくならない" }
+        "machines": { "type": "integer", "minimum": 1, "description": "これまでにいちばん多く集まった Mac の数 (自分を含む。16 まで)。仲間が減っても小さくならない" },
+        "treatAt": { "type": "string", "format": "date-time", "description": "部屋の誰かが最後におやつをあげた時刻。まだ無ければ省略" }
       }
     },
     "recent": {

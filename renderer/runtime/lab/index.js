@@ -1,6 +1,7 @@
 import { activities } from "../activities.js";
 import { coats, dyer } from "./coat.js";
 import { createPup, sheets, caption, stepFrame } from "./behavior.js";
+import { bowl, eating, gather, treatButton } from "./treat.js";
 import { furniture } from "./furniture.js";
 import { createGreetings } from "../greeting.js";
 import { history, monitor, laptop, pup, heart, inbox, note, talk } from "./art.js";
@@ -78,7 +79,8 @@ export function visits(views, actions, now, beds = []) {
 
 // 同じ舞台を単独表示と共有の部屋で使う。仲間から受けるのは seatView の要約だけ。
 // personalities はマシン ID ごとの性格の指定 (display.json の personality)。
-export function mountLab(root, [room, atlas]) {
+// giveTreat を渡すと、おやつをあげるボタンを出す。
+export function mountLab(root, [room, atlas], { giveTreat = null } = {}) {
   const canvas = root.ownerDocument.createElement("canvas");
   canvas.className = "lab";
   canvas.width = 1280;
@@ -86,6 +88,8 @@ export function mountLab(root, [room, atlas]) {
   const g = canvas.getContext("2d");
   g.scale(4, 4);
   root.appendChild(canvas);
+  const button = giveTreat && treatButton(root.ownerDocument, giveTreat);
+  if (button) root.appendChild(button.el);
   const record = history();
   const actors = new Map();
   const greetings = createGreetings();
@@ -107,6 +111,7 @@ export function mountLab(root, [room, atlas]) {
   return {
     destroy() {
       canvas.remove();
+      button?.el.remove();
     },
     update(view, dt, views = [], personalities = new Map()) {
       accumulated += dt;
@@ -116,13 +121,16 @@ export function mountLab(root, [room, atlas]) {
       const { now, host } = view;
       owner = view.machine?.id ?? owner;
       machines = view.room ?? machines;
+      const treatAt = view.treatAt ?? null;
+      const treat = eating(treatAt, now);
+      button?.update(view.connected, treatAt, now);
       const items = furniture(machines);
       const beds = items.map((item) => item.id).filter((id) => id.startsWith("bed")).sort();
       const self = { id: owner, state: view.state, jobs: view.jobs, connected: view.connected };
       const peers = views.filter((v) => v.id !== owner);
       const round = Math.floor(now / 60000);
       const actions = peers.length ? activities([self, ...peers], round, personalities) : new Map();
-      const goals = peers.length ? visits([self, ...peers], actions, now, beds) : new Map();
+      const goals = treat ? gather([self, ...peers], treatAt, now) : peers.length ? visits([self, ...peers], actions, now, beds) : new Map();
       const ids = [owner, ...peers.map((p) => p.id)];
       if (roster !== ids.join("\n")) {
         roster = ids.join("\n");
@@ -146,7 +154,7 @@ export function mountLab(root, [room, atlas]) {
         const action = actions.get(v.id);
         const social = out
           ? { dest: "exit", run: true, face: -1, clip: "wag" }
-          : own && !action?.partner
+          : own && !treat && !action?.partner
             ? null
             : goals.get(v.id);
         const pose = actors.get(v.id)(out ? { connected: true, jobs: 0, state: "idle" } : v, dt, social, personalities.get(v.id), greetings.step(v, dt),
@@ -177,6 +185,7 @@ export function mountLab(root, [room, atlas]) {
       const key = JSON.stringify([
         Math.floor(now / 1000),
         machines,
+        treat && Math.floor((now - treatAt) / 1000),
         host?.cpu,
         host?.mem,
         working && blink,
@@ -206,6 +215,7 @@ export function mountLab(root, [room, atlas]) {
           g.fillText(name, pose.x, pose.y + 5, 34);
         }
       }
+      if (treat) bowl(g, treatAt, now);
       if (away.length) {
         const guest = away[Math.floor(now / 4000) % away.length];
         g.font = "bold 4.2px sans-serif";
@@ -226,6 +236,7 @@ export function mountLab(root, [room, atlas]) {
         talk(g, body.x, Math.max(24, tail), text);
       }
       canvas.dataset.action = body.clip;
+      canvas.dataset.treat = String(treat);
       canvas.dataset.furniture = items.map((item) => item.id).join(" ");
       canvas.dataset.greeting = figures.filter((f) => f.pose.greeting).map((f) => f.id).join(" ");
       canvas.setAttribute(

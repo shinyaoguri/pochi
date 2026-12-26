@@ -61,6 +61,8 @@ export function buildView(snapshot, { connected, now }) {
     queue: Array.isArray(snapshot.queue) ? snapshot.queue : null,
     // 研究室にいちばん多く集まった台数。値の無い古いエージェントでは 1 台とみなす
     room: Number.isInteger(snapshot.room?.machines) ? snapshot.room.machines : 1,
+    // 部屋の誰かが最後におやつをあげた時刻 (ms)。まだ無ければ null
+    treatAt: Date.parse(snapshot.room?.treatAt) || null,
     running: busy.map(r => ({ actor: str(r.job?.actor), started: Date.parse(r.job?.startedAt) || 0 }))
       .sort((a, b) => a.started - b.started),
     finished: recent.filter(j => j && doneVisible(j, now))

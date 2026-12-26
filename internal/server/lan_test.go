@@ -634,3 +634,54 @@ func TestLANDoesNotServeActivity(t *testing.T) {
 		t.Errorf("Cookie あり: GET %s = %d %q", ActivityPath, resp.StatusCode, body)
 	}
 }
+
+// おやつをあげられるのは、入っている相手の、このページからだけ。
+func TestLANTreat(t *testing.T) {
+	var wait time.Duration
+	given := 0
+	f := startLAN(t, Options{Treat: func() time.Duration { given++; return wait }})
+	post := func(headers map[string]string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, "http://"+f.addr+TreatPath, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+	cookie := f.cookie()
+	for name, headers := range map[string]map[string]string{
+		"Cookie が無い": {},
+		"違う Cookie":  {"Cookie": cookieName + "=1.x"},
+		"よそのページから":   {"Cookie": cookie, "Origin": "http://evil.example"},
+	} {
+		if resp := post(headers); resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%s = %d", name, resp.StatusCode)
+		}
+	}
+	if given != 0 {
+		t.Fatal("断った相手のおやつを受け付けた")
+	}
+	ok := map[string]string{"Cookie": cookie, "Origin": "http://" + f.addr}
+	if resp := post(ok); resp.StatusCode != http.StatusNoContent || given != 1 {
+		t.Errorf("おやつ = %d (%d 回)", resp.StatusCode, given)
+	}
+	wait = 1500 * time.Millisecond
+	if resp := post(ok); resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") != "2" {
+		t.Errorf("間隔が空いていない = %d %v", resp.StatusCode, resp.Header)
+	}
+	if resp, _ := f.get(TreatPath, ok); resp.StatusCode != http.StatusNotFound || given != 2 {
+		t.Errorf("GET = %d (%d 回)", resp.StatusCode, given)
+	}
+	f.setToken(otherToken)
+	if resp := post(ok); resp.StatusCode != http.StatusUnauthorized || given != 2 {
+		t.Errorf("トークンを作り直したあと = %d", resp.StatusCode)
+	}
+}

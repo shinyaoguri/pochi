@@ -282,3 +282,66 @@ test("ひとりの子も、ベッドがあるときだけベッドで休む", ()
   assert.ok(visited(["bed1", "bed2"]).has("bed1"));
   assert.deepEqual([...visited([])], ["sofa"]);
 });
+
+import { gather, waitSeconds, treatButton, COOLDOWN_MS, EATING_MS } from "../runtime/lab/treat.js";
+test("おやつには休んでいる子だけが、どの画面でも同じ席に集まる", () => {
+  const seats = Array.from({ length: 16 }, (_, i) => ({ ...idle, id: "mac" + i }));
+  const goals = gather(seats, 5000, 6000);
+  assert.equal(new Set([...goals.values()].map(v => v.dest)).size, 16, "場所が重ならない");
+  const reversed = gather([...seats].reverse(), 5000, 6000);
+  for (const [id, goal] of goals) assert.deepEqual(reversed.get(id), goal);
+  assert.notDeepEqual([...gather(seats, 9000, 9500).keys()], [...goals.keys()], "近い席はあげるたびに変わる");
+  const some = gather([{ ...idle, id: "a", jobs: 1 }, { ...idle, id: "b", connected: false }, { ...idle, id: "c", state: "offline" }, { ...idle, id: "d" }], 5000, 6000);
+  assert.deepEqual([...some.keys()], ["d"]);
+});
+
+test("研究室は、おやつの間だけ集まり、仕事が入った子はすぐ帰る", () => {
+  const friend = { ...idle, id: "mac-5", name: "友" };
+  const { lab, canvas, where } = stage();
+  const start = 60000 * 1000;
+  let now = start;
+  const run = (seconds, seat = friend) => {
+    for (let i = 0; i < seconds * 10; i++) { now += 100; lab.update({ ...mine(now), treatAt: start }, 0.1, [seat]); }
+  };
+  run(12);
+  assert.equal(canvas.dataset.treat, "true");
+  const [x, name] = where("友");
+  assert.ok([109, 137].includes(x) && name === 163, `器のそばにいる: ${x}, ${name}`);
+  run(2, { ...friend, jobs: 1, state: "working" });
+  assert.notEqual(where("友")[0], x);
+  run(EATING_MS / 1000);
+  assert.equal(canvas.dataset.treat, "false");
+});
+
+test("ひとりのときも、おやつを食べに来る", () => {
+  const { lab, canvas } = stage();
+  const seen = new Set();
+  for (let i = 0; i < 150; i++) {
+    lab.update({ ...mine(1e6 + i * 100), treatAt: 1e6 }, 0.1);
+    seen.add(canvas.dataset.action);
+  }
+  assert.ok(seen.has("run") && seen.has("hop"));
+});
+
+test("おやつのボタンは、間隔が空くまで押せない。時計がずれていても待たせすぎない", async () => {
+  assert.equal(waitSeconds(null, 0), 0);
+  assert.equal(waitSeconds(1000, 1000), COOLDOWN_MS / 1000);
+  assert.equal(waitSeconds(1000, 1000 + COOLDOWN_MS), 0);
+  assert.equal(waitSeconds(9e9, 1000), COOLDOWN_MS / 1000);
+  let click, given = 0, done;
+  const el = { addEventListener: (_, fn) => { click = fn; } };
+  const button = treatButton({ createElement: () => el }, () => { given++; return new Promise(r => { done = r; }); });
+  button.update(true, null, 0);
+  assert.equal(el.disabled, false);
+  const first = click();
+  click();
+  assert.equal(given, 1, "送っている間は重ねて送らない");
+  done();
+  await first;
+  button.update(true, 0.5, 30_000);
+  assert.deepEqual([el.disabled, el.textContent], [true, "つぎのおやつまで 31 秒"]);
+  await click();
+  assert.equal(given, 1);
+  button.update(false, null, 0);
+  assert.equal(el.disabled, true, "切断中は押せない");
+});

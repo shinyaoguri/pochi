@@ -1,14 +1,16 @@
 // 一覧のページの入口。複数台なら仕事部屋、?layout=classic なら格子・帯 (ADR-0069)。
-import { browserSource } from "./runtime/browser.js";
+import { browserSource, treatGiver } from "./runtime/browser.js";
 import { connectPeerEvents, under } from "./runtime/peers-page.js";
 import { createPeersDisplay } from "./runtime/peers-display.js";
 
 const params = new URLSearchParams(location.search);
 const agent = params.get("agent") ?? "/";
-const { focus, login } = browserSource(new URL(location.href), "/");
+const source = browserSource(new URL(location.href), "/");
+const { focus, login } = source;
 const page = createPeersDisplay({
   root: document.getElementById("peers"), document, origin: location.origin, agent, focus,
   version: document.getElementById("version"),
+  giveTreat: treatGiver(source),
   classic: params.get("layout") === "classic",
 });
 window.addEventListener("message", page.onMessage);

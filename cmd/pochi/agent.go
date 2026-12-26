@@ -266,6 +266,17 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 	stats := openStats(deps, stateOptions.BootTime, logger)
 	options := server.Options{Source: model, DisplayDir: displayDir, Logf: logger.Printf}
 	lanOptions := options
+	var room *roomKeeper
+	if deps.roomFile != "" {
+		path := deps.roomFile
+		if *configDir != "" {
+			// 手元で試すエージェントは、この Mac で動いているエージェントの記録に触らない
+			path = ""
+		}
+		room = openRoom(path, model, deps.clock, logger)
+		// おやつは、閲覧のトークンで入った端末からだけ受け付ける。この Mac の中の待ち受けは、ジョブも書けてしまうので渡さない
+		lanOptions.Treat = room.treat
+	}
 	options.LocalRenderer = pochi.Renderer()
 	// ランナーを入れ直す前の pochi setup に、設定の同期と同じ判定を返す (#248)。別の端末には見せない
 	options.Activity = wiredActivity(&wire)
@@ -349,13 +360,8 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 		lan.serve(ctx, run, logger)
 	}
 	run(func() { model.Run(ctx) })
-	if deps.roomFile != "" {
-		roomFile := deps.roomFile
-		if *configDir != "" {
-			// 手元で試すエージェントは、この Mac で動いているエージェントの記録に触らない
-			roomFile = ""
-		}
-		run(func() { watchRoom(ctx, roomFile, options.Peers, model, roomInterval, logger) })
+	if room != nil {
+		run(func() { room.run(ctx, options.Peers, roomInterval) })
 	}
 	if stats != nil {
 		run(func() { stats.run(ctx, model, &wire) })

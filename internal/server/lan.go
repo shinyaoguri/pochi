@@ -191,6 +191,10 @@ func (s *Server) serveLAN(w http.ResponseWriter, r *http.Request) {
 			l.serveLogin(w, r)
 			return
 		}
+		if r.URL.Path == TreatPath {
+			s.serveTreat(w, r)
+			return
+		}
 		fallthrough
 	default:
 		allow := "GET, HEAD"
@@ -301,7 +305,7 @@ func (l *lan) hostAllowed(r *http.Request) bool {
 	return false
 }
 
-// serveLogin は、トークンを Cookie に替える。状態を変えない (Cookie を渡すだけの) 唯一の POST。
+// serveLogin は、トークンを Cookie に替える。Cookie を渡すだけで、状態を変えない。
 //
 // Content-Type を JSON に限るので、ほかのサイトのフォームからは送れず、fetch なら preflight が要る (答えない)。
 // トークンは 1 台に 1 つで利用者の区別が無いから、よそから叩かせて別人として入れる (login CSRF) ことも起きない。
@@ -330,6 +334,29 @@ func (l *lan) serveLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	l.setCookie(w, token)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// serveTreat は、部屋におやつをあげる。入っている相手だけが使え、変わるのは画面の演出だけ (docs/decisions/0071)。
+//
+// よそのページからは、Origin の検査 (serveLAN) と Cookie の SameSite=Strict で送れない。間隔が空いていなければ 429 と、待つ秒数を返す。
+// 本文は読まない。
+func (s *Server) serveTreat(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	if _, _, ok := s.lan.authenticated(r, s.lan.Token()); !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if s.treat == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if wait := s.treat(); wait > 0 {
+		h.Set("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
+		http.Error(w, "too soon", http.StatusTooManyRequests)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
