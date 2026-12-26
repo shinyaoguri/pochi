@@ -218,6 +218,8 @@ SSE の `event: snapshot`、`data:` に次の JSON を 1 行で載せます (`GE
   依頼者不明は空文字、確認済みの 0 件は空配列、未確認と旧版はキーなし。
   未割り当ての依頼者名は同じ研究室で共有される。リポジトリ名、ジョブ名、URL はこの一覧に入れない。
   [ADR-0370](../decisions/0370-lab.md) の対象範囲と制約を参照。
+- `room.machines` は、研究室にこれまでいちばん多く集まった Mac の数 (自分を含む 1〜16)。仲間の値と大きいほうに揃え、仲間が減っても小さくならない。
+  研究室の家具を増やすのに使う。覚えない動かし方と旧版ではキーなしで、renderer は 1 とみなす ([ADR-0071](../decisions/0071-room-activities.md))
 - `runners[].job` と `recent[]` の `actor`・`event`・`ref` は、誰が・何をきっかけに・どのブランチで起こしたジョブかを表す ([誰のジョブか](#誰のジョブか))。
   hook が値を取れなかったときは空文字列
 - `host.cpu`・`host.mem` は 0〜1、`host.thermal` は macOS の `ProcessInfo.ThermalState` に合わせて `nominal` / `fair` / `serious` / `critical`

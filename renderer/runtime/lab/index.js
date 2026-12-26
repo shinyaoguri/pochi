@@ -1,6 +1,7 @@
 import { activities } from "../activities.js";
 import { coats, dyer } from "./coat.js";
 import { createPup, sheets, caption, stepFrame } from "./behavior.js";
+import { furniture } from "./furniture.js";
 import { createGreetings } from "../greeting.js";
 import { history, monitor, laptop, pup, heart, inbox, note, talk } from "./art.js";
 
@@ -31,7 +32,8 @@ export function notesFor(previous, names, now) {
 }
 
 // おしゃべりは隣同士、追いかけっこは時間差で同じ通路を走る。
-export function visits(views, actions, now) {
+// 昼寝の子は、beds (犬用ベッドの居場所) が空いていればそこで眠る。
+export function visits(views, actions, now, beds = []) {
   const goals = new Map();
   const ids = views
     .filter((v) => v.connected && !v.jobs && v.state !== "offline")
@@ -58,10 +60,11 @@ export function visits(views, actions, now) {
     cursor += 2;
   }
   const solo = ids.filter((id) => !goals.has(id));
+  const free = [...beds];
   const walking = solo.filter((id) => actions.get(id)?.action !== "nap");
   for (const id of solo) {
     if (walking.includes(id)) continue;
-    goals.set(id, { dest: slot(cursor++), face: 1, clip: "sleep" });
+    goals.set(id, { dest: free.shift() ?? slot(cursor++), face: 1, clip: "sleep" });
   }
   walking.forEach((id, i) =>
     goals.set(id, {
@@ -97,6 +100,7 @@ export function mountLab(root, [room, atlas]) {
     if (hit) greetings.greet(hit.id, x < hit.pose.x ? -1 : 1);
   });
   let owner = "";
+  let machines = 1; // 切断している間も、育った部屋のまま
   let notes = [null, null],
     previous,
     accumulated = 0;
@@ -111,11 +115,14 @@ export function mountLab(root, [room, atlas]) {
       accumulated = 0;
       const { now, host } = view;
       owner = view.machine?.id ?? owner;
+      machines = view.room ?? machines;
+      const items = furniture(machines);
+      const beds = items.map((item) => item.id).filter((id) => id.startsWith("bed")).sort();
       const self = { id: owner, state: view.state, jobs: view.jobs, connected: view.connected };
       const peers = views.filter((v) => v.id !== owner);
       const round = Math.floor(now / 60000);
       const actions = peers.length ? activities([self, ...peers], round, personalities) : new Map();
-      const goals = peers.length ? visits([self, ...peers], actions, now) : new Map();
+      const goals = peers.length ? visits([self, ...peers], actions, now, beds) : new Map();
       const ids = [owner, ...peers.map((p) => p.id)];
       if (roster !== ids.join("\n")) {
         roster = ids.join("\n");
@@ -142,14 +149,15 @@ export function mountLab(root, [room, atlas]) {
           : own && !action?.partner
             ? null
             : goals.get(v.id);
-        const pose = actors.get(v.id)(out ? { connected: true, jobs: 0, state: "idle" } : v, dt, social, personalities.get(v.id), greetings.step(v, dt));
+        const pose = actors.get(v.id)(out ? { connected: true, jobs: 0, state: "idle" } : v, dt, social, personalities.get(v.id), greetings.step(v, dt),
+          peers.length ? [] : beds); // 仲間が来ている間、ベッドは仲間に譲る
         if (out && pose.node === "exit") {
           actors.delete(v.id);
           continue;
         }
         const size = !own
           ? Math.min(22, 47 / Math.sqrt(peers.length))
-          : pose.node === "sofa"
+          : pose.node === "sofa" || beds.includes(pose.node)
             ? 24
             : pose.atDesk
               ? 27
@@ -168,6 +176,7 @@ export function mountLab(root, [room, atlas]) {
       // 静止中はキャンバスを書き直さない。時間だけの変化はグラフと点滅に合わせる。
       const key = JSON.stringify([
         Math.floor(now / 1000),
+        machines,
         host?.cpu,
         host?.mem,
         working && blink,
@@ -182,6 +191,7 @@ export function mountLab(root, [room, atlas]) {
       previous = key;
       g.imageSmoothingEnabled = false;
       g.drawImage(room, 0, 0);
+      for (const item of items) item.draw(g);
       monitor(g, points);
       inbox(g, queue, now);
       if (working) laptop(g, blink);
@@ -216,6 +226,7 @@ export function mountLab(root, [room, atlas]) {
         talk(g, body.x, Math.max(24, tail), text);
       }
       canvas.dataset.action = body.clip;
+      canvas.dataset.furniture = items.map((item) => item.id).join(" ");
       canvas.dataset.greeting = figures.filter((f) => f.pose.greeting).map((f) => f.id).join(" ");
       canvas.setAttribute(
         "aria-label",

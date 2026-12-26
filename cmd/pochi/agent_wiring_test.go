@@ -553,6 +553,8 @@ type wiredFixture struct {
 	doctor func(context.Context) []doctor.Result
 	// listenLAN は、別の端末から見せるための待ち受けの代わり (実際には LAN へ公開しない)。
 	listenLAN func(address string) (net.Listener, error)
+	// roomFile は、start の前に入れると、研究室の成長の記録になる。
+	roomFile string
 }
 
 func newWiredFixture(t *testing.T) *wiredFixture {
@@ -614,6 +616,7 @@ func (f *wiredFixture) deps() agentDeps {
 		services:       f.services,
 		doctor:         f.doctor,
 		listenLAN:      f.listenLAN,
+		roomFile:       f.roomFile,
 	}
 }
 

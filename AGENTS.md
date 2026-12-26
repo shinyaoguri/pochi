@@ -155,6 +155,8 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `cmd/pochi/install.go` — `pochi install` (自分を `service.Layout.BinPath` へ置く) と `pochi uninstall` (`pochi init` の逆) ([0028](docs/decisions/0028-distribution-and-uninstall.md))
 - `cmd/pochi/maintenance.go` — `pochi maintenance on|off|status` ([0060](docs/decisions/0060-maintenance-drain.md))。root で動き、GitHub と記録に触る段は同じコマンドを `_pochi` として起こし直す。
   `on` は空いたと確かめられたときだけランナーを止めて 0 で終わる。`pochi init` と同じ鍵を取る。`pochi setup`・`pochi init` は、休止中なら `refuseDuringMaintenance` で止まる
+- `cmd/pochi/agent_room.go` — 研究室にいちばん多く集まった台数の記録 (`/var/pochi/room.json`)。仲間の snapshot と大きいほうに揃えて、snapshot の `room` へ写す
+  ([0071](docs/decisions/0071-room-activities.md) の追記)。`agentDeps.roomFile` のゼロ値は「覚えない」。何台で何が増えるかは `renderer/runtime/lab/furniture.js` が決め、変えるときは ADR と `docs/guide/display-app.md` の表と一緒に直す
 - `cmd/pochi/runner_reload.go` — 定義の変わったランナーを、半数ずつ受付を止めて完走を待ってから入れ直す ([0314](docs/decisions/0314-rolling-runner-reload.md))。`pochi init` の 6 の段 (root) が進め、
   GitHub と記録に触る段は隠しサブコマンド `pochi runner-reload prepare|drain|resume|restore` を `_pochi` として起こす (sudoers には載せない)。
   ジョブは中断しない。どこで止まっても受付を戻し、戻せなければ `/var/pochi/reload.json` が残って、次の setup が最初に戻す。

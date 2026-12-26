@@ -32,12 +32,15 @@ const points = {
   center: [114, 157],
   seat: [192, 106],
   desk: [211, 106],
+  bed1: [22, 103],
+  bed2: [22, 80],
 };
 const paths = [
   "door tv window corner side right chair friend center door",
   "door exit",
   "side sofa",
   "chair seat desk",
+  "door bed1 tv bed2",
 ];
 // 来訪者用の小さな居場所を、上と下の通路から8か所ずつ取る。
 for (let i = 0; i < 16; i++) {
@@ -78,9 +81,11 @@ const rests = {
   right: ["stretch", "tilt"],
   sofa: ["yawn", "sleep", "stretch"],
 };
+// 部屋が育つと増える居場所 (furniture.js の id)
+const grown = { bed1: ["yawn", "sleep"], bed2: ["yawn", "sleep"] };
 
 export function createPup(id, initial = "door") {
-  let trait;
+  let trait, spots;
   let node = initial,
     [x, y] = points[node],
     face = 1;
@@ -110,19 +115,21 @@ export function createPup(id, initial = "door") {
     path = next;
   }
   function stroll() {
-    const options = Object.keys(rests).filter((key) => key !== visit && key !== node);
+    const options = [...Object.keys(rests), ...spots].filter((key) => key !== visit && key !== node);
     if (trait === "curious") options.push("window");
     if (trait === "playful") options.push("center");
     const pool = options.filter((key) => key !== visit && key !== node && (key !== "sofa" || idleFor > 15));
     const seed = draw(id + ":" + turn++);
     visit = idleFor > (trait === "quiet" ? 25 : 47) && visit !== "sofa" ? "sofa" : pool[seed % pool.length];
     if (turn % 5 === 1 && node !== "window" && visit !== "sofa") visit = "window";
-    program = [...rests[visit]];
+    program = [...(rests[visit] ?? grown[visit])];
     go(visit);
   }
   // override は性格の指定。途中で変わっても、いる場所と向かう先はそのまま続ける。
+  // beds は休みに行ける犬用ベッド。
   // look は触れた人のいる側 (1 は右)。応える間は時間を止め、終わったら続きから過ごす
-  return (view, dt, social = null, override, look) => {
+  return (view, dt, social = null, override, look, beds = []) => {
+    spots = beds;
     trait = personality(id, override);
     const state = view.connected ? view.state : "offline";
     const busy = view.jobs > 0 || state === "working" || state === "picking_up";

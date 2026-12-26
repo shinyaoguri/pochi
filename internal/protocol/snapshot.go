@@ -30,6 +30,8 @@ type Snapshot struct {
 	Recent []RecentJob `json:"recent"`
 	// Queue は研究室で待機中のジョブの依頼者。未確認なら省略、0件なら空配列。
 	Queue *[]string `json:"queue,omitempty"`
+	// Room は研究室の成長 (docs/decisions/0071)。覚えない動かし方と古いエージェントでは省略。
+	Room *Room `json:"room,omitempty"`
 	// Host はマシンの負荷。値が無いときは null。
 	Host *Host `json:"host"`
 	// Sync は設定リポジトリとの同期の状態。
@@ -42,6 +44,12 @@ type Snapshot struct {
 	// RunnerList は、organization のランナーの一覧を GitHub API で読んでいる様子。API でランナーを見ない動かし方
 	// (マシン側の設定が無い) のときは null。v1 を確定させたあとに足したもので、古いエージェントの snapshot にはキーが無い。
 	RunnerList *RunnerList `json:"runnerList"`
+}
+
+// Room は研究室の成長。
+type Room struct {
+	// Machines は、これまでにいちばん多く集まった Mac の数 (自分を含む。1〜16)。仲間が減っても小さくならない。
+	Machines int `json:"machines"`
 }
 
 // RunnerList は、ランナーの一覧を GitHub API で読んでいる様子。設定リポジトリの同期 (Sync) とは別に数える。

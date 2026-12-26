@@ -28,6 +28,14 @@
       "description": "研究室で待つジョブの依頼者。未確認なら省略、依頼者不明は空文字",
       "type": "array", "items": { "type": "string" }
     },
+    "room": {
+      "description": "研究室の成長。覚えない動かし方と古いエージェントでは省略",
+      "type": "object",
+      "required": ["machines"],
+      "properties": {
+        "machines": { "type": "integer", "minimum": 1, "description": "これまでにいちばん多く集まった Mac の数 (自分を含む。16 まで)。仲間が減っても小さくならない" }
+      }
+    },
     "recent": {
       "description": "最近終わったジョブ (新しい順)",
       "type": "array",
