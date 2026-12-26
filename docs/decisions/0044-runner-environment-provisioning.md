@@ -93,11 +93,20 @@ root として動く setup は、終わるまで `/var/run/pochi-setup.lock` の
 - **揃わなくても初期設定に進む**: 不採用。Git の使えないランナーが online になり、ジョブが checkout で `.git` を失う (#103)
 - **`pochi doctor` に揃える機能を持たせる**: 不採用。doctor は読むだけ ([0032](0032-doctor.md))
 
+## 確かめたこと
+
+GitHub の使い捨ての macOS 26.7.3 (`macos-26`) から道具を外し、GUI にいる管理者として導入した (2026-12-26、[#66](https://github.com/shinyaoguri/pochi/issues/66))。
+
+- Homebrew が無いとき: 公式の pkg・gh・git-lfs・GNU tar が入り、`/opt/homebrew` の持ち主は sudo した管理者になった。`/var/tmp/.homebrew_pkg_user.plist` は残らない。
+  2 回目は「揃っています」で終わり、`brew list --versions` は変わらない
+- Command Line Tools が無いとき: インストール画面のプロセスが起き、入り終わると、同じコマンドのまま初期設定の段へ進んだ。待ち時間を過ぎると、続け方を表示して 1 で終わる
+- 別の管理者が GUI にいるとき: 画面を出さず、GUI から打つよう表示して 1 で終わった
+- 17 以上のグループに入っている管理者では v0.11.0 まで止まった。[#430](https://github.com/shinyaoguri/pochi/issues/430) で直した
+
 ## まだ確かめていないこと
 
-- Command Line Tools も Homebrew も無い新しい Mac で、`sudo pochi setup` が画面を出し、pkg と brew で揃え、2 回目に何もしないこと
-- SSH から打ったとき・別の人が GUI にいるときに、画面を出さずに止まり、GUI からのやり直しで続くこと
-- `/var/tmp/.homebrew_pkg_user.plist` で、Homebrew の持ち主が `SUDO_USER` になること (Homebrew の pkg の postinstall はそう読む)
+- Apple のインストール画面で、人が「インストール」やキャンセルを押したとき (下の確認では、画面は出たが、`softwareupdate` で入れた)
+- 本物の SSH から打ったとき (画面の持ち主と同じ人なら、その人の画面にインストール画面が出るはず)
 - 新しく入れる formula の依存に古いものがあるとき、Homebrew が依存を上げるか (上げるなら、既にある版を変えないという約束の限界として残す)
 - 新しい Mac のジョブで、`actions/checkout` のあとの `git rev-parse --is-inside-work-tree` が `true`、`git diff` が差分を出すこと
 - Command Line Tools を外した Mac で、増やしたランナーが登録されず、setup の 4/4 の段が × で終わること
