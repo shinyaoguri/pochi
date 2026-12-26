@@ -60,7 +60,7 @@ function stop(plan, applied, failures, blocked) {
 }
 
 // applied は管理側の適用履歴。検査結果がまだ届かない Mac も必ず含める。
-// next は次に検査する組を示すだけで、適用直前の稼働状況の確認は呼び出し側が行う。
+// next は次に検査する組を示すだけ。適用の直前に、呼び出し側が台帳の permit に step を渡して許可を取り、稼働状況も確かめる。
 export function evaluate(plan, applied, blocked) {
   if (plan?.status !== "planned" || !Array.isArray(applied)) return hold;
   const seen = new Set(), runs = new Map(), reused = new Set(), failures = [];
@@ -99,8 +99,8 @@ export function evaluate(plan, applied, blocked) {
   if (incomplete) return hold;
 
   // 一部だけ更新した組や、順番を飛ばした適用を成功として扱わない。
-  for (const wave of plan.waves) {
-    if (!seen.size) return { status: "next", ids: [...wave] };
+  for (const [i, wave] of plan.waves.entries()) {
+    if (!seen.size) return { status: "next", step: i + 1, ids: [...wave] };
     for (const id of wave) if (!seen.delete(id)) return hold;
   }
   return { status: "complete" };

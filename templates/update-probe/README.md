@@ -254,6 +254,29 @@ POCHI_PROBE_LEDGER="$ledger_dir" node templates/update-probe/ledger.mjs blocked
 - 台帳がまだ無ければ `probe ledger missing`、観測が上限に達していれば `probe ledger full` で拒みます（終了コード 2）。**拒まれたら配信を進めないでください。** 場所の取り違えや記録の漏れを「不良版なし」と読まないためです。新しい台帳を使い始めるときは、先に `list` を 1 回実行します。
 - 保管先を切り替えても、以前の不良版は引き継がれません。古い台帳を残し、両方の版を合わせて判定に渡します。上限に達した台帳では `list` から `state` が `watching` 以外の `version` を写します。
 
+### 配信の開始と適用の許可
+
+同じ台帳で、配信を 1 つに絞り、組ごとに適用の直前の許可を取ります。台帳は記録と判断だけを行い、Mac には何もしません。
+
+```sh
+POCHI_PROBE_LEDGER="$ledger_dir" node templates/update-probe/ledger.mjs open 0.5.1
+POCHI_PROBE_LEDGER="$ledger_dir" node templates/update-probe/ledger.mjs permit 1 1
+POCHI_PROBE_LEDGER="$ledger_dir" node templates/update-probe/ledger.mjs close 1
+```
+
+| コマンド | 内容 |
+|---|---|
+| `open <版>` | 配信を始め、`{"rollout":1}` のように番号を返す。閉じていない配信があれば `running`、不良版なら `blocked` で拒む |
+| `permit <番号> <組>` | 組を適用してよければ `{"step":1}` のように返す。不良版の一覧を同じトランザクションの中で読み直し、載っていれば `blocked` で拒む。組は 1 から順に 1 回ずつで、飛ばしや 2 回目は `step`、閉じた配信は `closed` で拒む |
+| `close <番号>` | 配信を閉じる。同じ番号なら何度送っても `duplicate` |
+| `rollouts` | 配信の番号・版・最後に許可した組・開始と終了の時間帯を返す |
+
+- **値が返ったときだけ進めてください。** 拒んだときは終了コード 2 で、標準エラーに `probe ledger rollout running` のように理由が出ます。台帳が無ければ `missing`、上限に達していれば `full` です。
+- 許可した組の Mac は、その時点から `applied` に観測待ちとして含めます。許可の後で不良版と分かった場合、適用が済んだかどうかは台帳からは分かりません。実機で確かめ、適用済みなら復旧の対象に入れます。
+- `open` や `permit` の応答を失ったら `rollouts` で確かめます。許可済みの組は出し直せません。適用したかどうかを Mac ごとに確かめ、続けられなければ閉じて計画からやり直します。
+- 閉じるのは、全台が正常と確かめた後か、止めて復旧の扱いを決めた後です。台帳はどちらかを確かめず、放置された配信も自動では閉じません。
+- 1 つに絞れるのは同じ台帳を使う配信だけです。同じ Mac を対象にする配信では必ず同じ台帳を使い、保管先は配信を閉じてから切り替えます。`permit` は以前の台帳の不良版を見ないので、計画と判定には引き続き合わせて渡します。
+
 試行の結果は [ADR-0067](../../docs/decisions/0067-probe-incidents.md) にあります。実機では管理者が候補と実際の障害を照合し、誤報と重複の件数を別に記録してください。
 
 ## 段階配信を模擬する
@@ -268,6 +291,7 @@ POCHI_PROBE_LEDGER="$ledger_dir" node templates/update-probe/ledger.mjs blocked
    更新前の版が不良版の Mac が混じると、自動で戻す先がありません。`approved` が true でなければ `approval` を返します。
 2. `planned` のとき、返された計画を固定して `evaluate(plan, applied, blocked)` に渡します。一覧は呼ぶたびに読み直します。`applied` は適用済みの全台で、観測待ちの台も含めます。
    各行に仮名、照合したコミットと配布物、適用時に決めた各組の開始と期限（`window`。期待値と同じ形）、上記の検査入力（`probe`）を持たせます。[先行検査の照合](#先行検査の異常を記録する) と同じ条件で確かめ、合わない行は未確認にします。`next` は次に検査する組、`complete` は全台正常、`hold` は保留です。
+   計画が決まったら台帳の [`open`](#配信の開始と適用の許可) で配信を始め、`next` のたびに、返された `step` を `permit` に渡して許可が出た組だけを適用します。判定から適用までの間に見つかった不良版を、ここで止めます。
    配信中の版が不良版の一覧に載ると、行に異常が無くても `blocked` を返します。前の版へ戻して `applied` が空になっても配り直しません。戻す範囲は示さないので、管理者が決めます。次の組の稼働状況は適用前に改めて確認します。
 3. `stop` では異常のあった `investigate`、自動復旧候補の `rollback`、管理者の対応が必要な `manual` を分けます。
    `cause` は管理側が個体（`machine`）か同じ条件（`group`）に限定できたときだけ範囲を狭めます。入力の `rollback` が `ready` で安全を確認した台だけが自動復旧候補です。戻す先が不良版か、一覧を読めない台は `manual` にします。`restored` は復旧確認済み、`failed` は復旧失敗で、自動では再試行しません。
