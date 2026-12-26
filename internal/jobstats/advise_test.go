@@ -46,7 +46,15 @@ func TestAdvise(t *testing.T) {
 			[]string{ReasonSlotsUnknown, ReasonShortObservation, ReasonNoLoad, ReasonFewJobs}},
 		{"枠数の記録が無い", func(s *Summary) { s.Config.AtStart = nil }, VerdictHold, -1, -1, []string{ReasonSlotsUnknown}},
 		{"枠数が 0", func(s *Summary) { s.Config.AtStart.Slots = 0 }, VerdictHold, 0, -1, []string{ReasonNoSlots}},
-		{"期間の途中で構成が変わった", func(s *Summary) {
+		{"設定のリビジョンが変わっても、枠数が同じなら保留にしない", func(s *Summary) {
+			s.Config.Changes = []ConfigState{{At: t0.Add(time.Hour), Revision: "def", Slots: 2}, {At: t0.Add(2 * time.Hour), Revision: "ghi", Slots: 2}}
+			s.Config.Mixed = true
+		}, VerdictIncrease, 2, 3, increase},
+		{"枠数を変えて元に戻した", func(s *Summary) {
+			s.Config.Changes = []ConfigState{{At: t0.Add(time.Hour), Revision: "def", Slots: 3}, {At: t0.Add(2 * time.Hour), Revision: "ghi", Slots: 2}}
+			s.Config.Mixed = true
+		}, VerdictHold, 2, -1, []string{ReasonConfigChanged}},
+		{"期間の途中で枠数が変わった", func(s *Summary) {
 			s.Config.Changes = []ConfigState{{At: t0.Add(time.Hour), Revision: "def", Slots: 3}}
 			s.Config.Mixed = true
 		}, VerdictHold, 3, -1, []string{ReasonConfigChanged}},
