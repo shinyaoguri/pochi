@@ -15,6 +15,9 @@
 - その organization の中の、試験用のリポジトリ 1 つ。ワークフローを置いてジョブを流すのに使う
 - 研究室などほかの人も使う organization を試験に使うときは、**試験用のリポジトリだけに絞った runner group** を作り、
   設定リポジトリの `pochi.yaml` の `group:` に指定する。既定の `Default` のままだと、ほかのリポジトリのジョブが実機に来る
+- 新しい Mac が無くても、道具を揃える段・置き場と sudoers・ログ・設定の抜けの検査・メニューバーの起動・取り除きは、
+  GitHub の使い捨ての macOS (`macos-26`) で確かめられる。先に `/usr/local/bin` を root の所有・0755 にする (初めは root の所有でなく、sudoers を置けない)。
+  organization の要る段 (App の作成から先) と、再ログイン・再起動は確かめられない
 - 実機で pochi をビルドできること (Go と Xcode Command Line Tools)。または別の Mac でビルドしたバイナリ ([install.md](install.md))
 
 記録には、各段のコマンドの出力の要点と、期待と違ったところを残す。秘密鍵・トークン・`machine.json` の中身は貼らない。
@@ -55,7 +58,8 @@ GUI に管理者としてログインし、その画面のターミナルから 
 - [ ] 打つ前に `sudo ./pochi setup --org <試験用の org> --dry-run` が、Command Line Tools・Homebrew・gh・git-lfs・GNU tar・jq を「行うこと」に並べ、何も変えない `[0044]`
 - [ ] 2/4 の段が Apple のインストール画面を出し、入り終わるまで待って先へ進む (画面を出してから入り終わるまでの長さを記録する) `[0044]`
 - [ ] 画面でキャンセルすると、要る操作と「同じコマンドで続きから」を表示して終了コード 1 で止まり、初期設定の段に進まない。やり直すと画面がもう一度出る `[0044]`
-- [ ] SSH から打つと、画面を出さずに、GUI から打つよう表示して止まる。別の人が GUI にログインしているときも同じ `[0044]`
+- [ ] 打った管理者が GUI にログインしていないとき (SSH だけ・別の人が GUI にいる) は、画面を出さずに、GUI から打つよう表示して止まる。
+  その管理者が GUI にもいれば、SSH から打っても、その人の画面にインストール画面を出して待つ `[0044]`
 - [ ] Homebrew が公式の pkg で入り、`ls -ld /opt/homebrew` の持ち主が `sudo` した管理者になる (`/var/tmp/.homebrew_pkg_user.plist` で持ち主を決めている)。
   入れたあと、その plist が残っていない `[0044]`
 - [ ] gh・git-lfs・GNU tar・jq が `brew install` で入り、`brew list --versions` に出る。Homebrew 自身 (`brew --version`) は入れる前と同じ版のまま `[0044]`
