@@ -436,7 +436,7 @@ func TestUpdateStartWithoutReceipt(t *testing.T) {
 		var out, diag bytes.Buffer
 		start := time.Now()
 		code := updateStart(t.Context(), f.deps, "v"+updateCurrent, &out, &diag)
-		if code != exitError || out.Len() != 0 || !strings.Contains(diag.String(), "pochi update status") || time.Since(start) != updateStartTimeout {
+		if code != exitError || out.Len() != 0 || !strings.Contains(diag.String(), "pochi update status") || time.Since(start) != 2*updateStartTimeout {
 			t.Errorf("開始記録なしで code %d, stdout %q, stderr %q", code, out.String(), diag.String())
 		}
 		updateStatus(t.Context(), f.deps, &out, &diag)
@@ -449,6 +449,51 @@ func TestUpdateStartWithoutReceipt(t *testing.T) {
 			t.Errorf("前の結果を変更した: %+v %v", after, err)
 		}
 	})
+}
+
+// pochi を置き換えたあとの最初の起動は、launchd が覚えた前の版の起動制約で拒まれ、次の起動は通る (#404)。
+func TestUpdateStartRetriesLaunchConstraint(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		failure string
+		kicks   int
+		code    int
+	}{
+		{"起動制約で拒まれたら 1 回だけ起こし直す", "OS_REASON_CODESIGNING", 2, exitOK},
+		{"ほかの理由なら起こし直さない", "OS_REASON_EXEC", 1, exitError},
+		{"失敗が見えなければ起こし直さない", "", 1, exitError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newUpdateFixture(t)
+				f.deps.now = time.Now
+				f.deps.jobStatus = func(context.Context) (service.Status, error) {
+					return service.Status{SpawnFailure: tc.failure}, nil
+				}
+				var requests []selfupdate.Request
+				f.deps.kickstart = func(ctx context.Context) error {
+					f.kicked++
+					req, err := selfupdate.ReadRequest(f.layout.UpdateRequestPath())
+					if err != nil {
+						return err
+					}
+					requests = append(requests, req)
+					if f.kicked == 1 {
+						return nil // launchctl は 0 で返るが、更新ジョブは始まらない
+					}
+					updateRun(ctx, f.deps, io.Discard, io.Discard)
+					return nil
+				}
+				var out, diag bytes.Buffer
+				if code := updateStart(t.Context(), f.deps, "v"+updateCurrent, &out, &diag); code != tc.code || f.kicked != tc.kicks {
+					t.Fatalf("code %d, kickstart %d 回: %s", code, f.kicked, diag.String())
+				}
+				if len(requests) == 2 && requests[0] != requests[1] {
+					t.Errorf("要求を書き直した: %+v", requests)
+				}
+			})
+		})
+	}
 }
 
 func TestUpdateStartFastFinish(t *testing.T) {
