@@ -91,7 +91,8 @@ CI の `go-coverage` ジョブは、Go の文カバレッジと比較元から�
 ワークフローのジョブには `timeout-minutes` を付け、横に根拠 (実績と内側の期限) を 1 行書く。上限は `go test` の期限 (既定の 10 分) などの内側の期限より長くする ([0056](docs/decisions/0056-job-timeouts.md))。
 
 `website/` か `renderer/` を変えたときは、公式サイトのビルドと検査も通す (CI の Website ワークフローの `build` ジョブ。必須チェックではない)。
-導入コマンドとガイドの一覧は公開中の最新版のタグから読むので、タグを取ってある (`git fetch --tags`) こと。網が無ければ `CHECK_OFFLINE=1` で版の照合を飛ばせる:
+導入コマンドとガイドの一覧は公開中の最新版のタグから読むので、タグを取ってある (`git fetch --tags`) こと。網が無ければ `CHECK_OFFLINE=1` で最も新しいタグを使い、版の照合を飛ばせる
+(クラウドでは、プロキシを通すために `NODE_USE_ENV_PROXY=1` を前に付ける):
 
 ```bash
 cd website && npm ci && npm test && npm run build && npm run check
@@ -304,6 +305,7 @@ cd website && npm ci && npm test && npm run build && npm run check
 - `.github/workflows/ci.yml` — Go のジョブは `setup-go` のキャッシュを切り、ビルドキャッシュをジョブごと・日ごとのキーで持つ (保存は main だけ。[0057](docs/decisions/0057-go-build-cache.md))。
   `go test` には `-count=1` を付ける。Go のジョブを足したら同じ段を置く (`scripts/test/ci-go-cache.test.mjs` が確かめる)
 - `.github/workflows/release.yml` — 人が起こすリリース (既定は `dry_run`)。版の正本は git のタグで、リリースはリポジトリのファイルを変えない。
+  `prerelease` を選ぶと先行版になり、版を固定した Mac にだけ届く ([0333](docs/decisions/0333-candidate-release.md))。版を選ぶ処理を足すときは、最も新しいタグではなく `releases/latest` を見る。
   タグを手で打たない。**人に頼まれずに起こさない**。`CHANGELOG.md` には書き足さない (変更履歴はリリースノート)
 - `.github/workflows/freshness.yml` — 週次のリンク切れ検知、`templates/config/` と template リポジトリのずれの検知 (`scripts/check-template-drift.sh`。template が SHA-1 形式であることも見る)、公式の macOS ランナーの道具の増減の検知 (`scripts/runner-image-tools.mjs`)。
   検知結果は label:freshness の Issue に起票される。`templates/config/` を変えたら template リポジトリへ写す。

@@ -3,7 +3,7 @@
 # 版の計算とノートは scripts/release.mjs、出してよいコミットかの確認と Release の読み書きは scripts/release-github.mjs、
 # 配布物は scripts/build-release.sh、その確認は scripts/verify-release.sh、SHA256SUMS の署名は scripts/sign-release.sh が行う (docs/decisions/0045)。
 name: Release
-run-name: Release (${{ inputs.bump }}${{ inputs.dry_run && '・dry_run' || '' }})
+run-name: Release (${{ inputs.bump }}${{ inputs.prerelease && '・先行版' || '' }}${{ inputs.dry_run && '・dry_run' || '' }})
 
 on:
   workflow_dispatch:
@@ -17,6 +17,10 @@ on:
         description: 試すだけ (タグも Release も作らない。配布物は artifact で確かめる)
         type: boolean
         default: true
+      prerelease:
+        description: 先行版として出す (版を固定した Mac にだけ届く。正式版へは Release の指定を変えて切り替える)
+        type: boolean
+        default: false
 
 # 権限はジョブごとに渡す。書き込みは publish だけ。署名の秘密鍵は environment release の secret で、読むのは sign だけ
 permissions: {}
@@ -193,8 +197,14 @@ jobs:
           fi
           node scripts/release-github.mjs check-free "$TAG"
       - name: 下書きを作る
-        # 作れたらすぐ id を記録に書き、そのあとで配布物を載せる
-        run: node scripts/release-github.mjs create-draft "$TAG" notes.md "$RUNNER_TEMP/release-draft.json" dist/*
+        # 作れたらすぐ id を記録に書き、そのあとで配布物を載せる。
+        # 先行版 (docs/decisions/0333) は prerelease として出す。GitHub の latest にならないので、latest に追従する Mac には届かない
+        env:
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          flags=()
+          if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
+          node scripts/release-github.mjs create-draft "${flags[@]}" "$TAG" notes.md "$RUNNER_TEMP/release-draft.json" dist/*
       - name: 載せた配布物を取り直して確かめる
         run: node scripts/release-github.mjs verify-draft "$RUNNER_TEMP/release-draft.json" dist/*
       - name: 公開する

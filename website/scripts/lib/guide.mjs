@@ -8,7 +8,7 @@ export const EXCLUDED = new Set(["real-machine-check"]);
 const SEMVER = /^v(\d+)\.(\d+)\.(\d+)$/;
 
 // latestTag は、vX.Y.Z の形のタグのうち最も新しいものを返す (無ければ null)。
-// 版の正本はタグで、公開と同時に作られ打ち直さない (docs/decisions/0031) ので、最も新しいタグ = 公開中の最新版。
+// 先行版のタグも含むので、公開中の最新版とは限らない (docs/decisions/0333)。網の無い手元でだけ使う。
 export function latestTag(tags) {
   let best = null;
   let bestKey = null;
@@ -27,6 +27,15 @@ export function latestTag(tags) {
 function compare(a, b) {
   for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] - b[i];
   return 0;
+}
+
+// publishedTag は、公開中の最新版 (下書きと先行版を除く) のタグを GitHub に聞く。
+export async function publishedTag(fetcher = fetch, token = process.env.GITHUB_TOKEN) {
+  const headers = { accept: "application/vnd.github+json", "user-agent": "pochi-website" };
+  if (token) headers.authorization = `Bearer ${token}`;
+  const res = await fetcher(`https://api.github.com/repos/${REPO}/releases/latest`, { headers });
+  if (!res.ok) throw new Error(`公開中の最新版を調べられませんでした: HTTP ${res.status}`);
+  return (await res.json()).tag_name;
 }
 
 export function guideNames(files) {

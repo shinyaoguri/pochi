@@ -3,7 +3,7 @@
 //
 //   node scripts/release-github.mjs check-commit [--level error|warning]   GITHUB_SHA が main の先端で、その push の CI が通っていること
 //   node scripts/release-github.mjs check-free   <tag>                     そのタグの Release (下書きを含む) がまだ無いこと
-//   node scripts/release-github.mjs create-draft <tag> <ノート> <記録> <配布物...>   下書きを作り、その id を記録に書いてから配布物を載せる
+//   node scripts/release-github.mjs create-draft [--prerelease] <tag> <ノート> <記録> <配布物...>   下書きを作り、その id を記録に書いてから配布物を載せる。--prerelease は先行版 (docs/decisions/0333)
 //   node scripts/release-github.mjs verify-draft <記録> <配布物...>        記録の下書きから配布物を取り直して、手元と比べる
 //   node scripts/release-github.mjs publish      <記録>                    出してよいコミットかを確かめ直してから、記録の下書きを公開する
 //   node scripts/release-github.mjs check-immutable <記録>                 公開した Release を、もう変えられないこと (Immutable releases。docs/decisions/0058)
@@ -153,14 +153,18 @@ function ownDraft(deps, record) {
   if (record.sha !== sha || release.target_commitish !== sha) {
     throw new ReleaseError(`id=${record.id} の対象が ${release.target_commitish} で、このコミット ${sha} と違う`);
   }
+  // 先行版のつもりの下書きを正式版として公開すると、latest に追従するすべての Mac に届く。逆も止める
+  if (Boolean(release.prerelease) !== Boolean(record.prerelease)) {
+    throw new ReleaseError(`id=${record.id} の prerelease が ${release.prerelease} で、記録と違う`);
+  }
   return release;
 }
 
-export function createDraft(deps, tag, notesPath, recordPath, files) {
+export function createDraft(deps, tag, notesPath, recordPath, files, prerelease = false) {
   const { repo, sha } = context(deps);
   if (files.length === 0) throw new ReleaseError("載せる配布物が無い");
   for (const file of files) if (!statSync(file).isFile()) throw new ReleaseError(`通常のファイルではない: ${file}`);
-  const body = JSON.stringify({ tag_name: tag, target_commitish: sha, name: tag, body: readFileSync(notesPath, "utf8"), draft: true });
+  const body = JSON.stringify({ tag_name: tag, target_commitish: sha, name: tag, body: readFileSync(notesPath, "utf8"), draft: true, prerelease });
   const res = api(deps, ["-X", "POST", `repos/${repo}/releases`, "--input", "-"], { input: body });
   if (!res.ok) {
     // 応答が届かなかっただけで、作れていることもある。それは id が分からないので消さない
@@ -171,8 +175,8 @@ export function createDraft(deps, tag, notesPath, recordPath, files) {
     throw new ReleaseError("下書きの作成の応答に id か upload_url が無い。片付けられないので、同じタグの下書きがあれば確かめて手で消す");
   }
   // 配布物を載せる前に書く。載せる途中で止まっても、片付けの段がこの id だけを消せるように
-  writeFileSync(recordPath, JSON.stringify({ id: release.id, tag, sha }) + "\n");
-  deps.log(`下書きを作った: id=${release.id} (${tag}、${sha})`);
+  writeFileSync(recordPath, JSON.stringify({ id: release.id, tag, sha, ...(prerelease && { prerelease }) }) + "\n");
+  deps.log(`${prerelease ? "先行版の" : ""}下書きを作った: id=${release.id} (${tag}、${sha})`);
 
   const uploadBase = release.upload_url.replace(/\{[^}]*\}$/, "");
   for (const file of files) {
@@ -222,11 +226,14 @@ export function publish(deps, recordPath) {
   if (others.length > 0) throw new ReleaseError(`${record.tag} は既に公開されている (id=${others.map((r) => r.id).join(",")})。公開しない`);
 
   const released = must(
-    api(deps, ["-X", "PATCH", `repos/${repo}/releases/${record.id}`, "--input", "-"], { input: JSON.stringify({ draft: false }) }),
+    api(deps, ["-X", "PATCH", `repos/${repo}/releases/${record.id}`, "--input", "-"], { input: JSON.stringify({ draft: false, ...(record.prerelease && { prerelease: true, make_latest: "false" }) }) }),
     `下書き (id=${record.id}) の公開`,
   );
   if (released.draft !== false) throw new ReleaseError(`id=${record.id} が下書きのまま`);
-  deps.log(`公開した: ${released.html_url ?? record.tag} (id=${record.id})`);
+  if (Boolean(released.prerelease) !== Boolean(record.prerelease)) {
+    throw new ReleaseError(`id=${record.id} (${record.tag}) を公開したが、prerelease が ${released.prerelease} になっている。すぐに Release の画面で直す`);
+  }
+  deps.log(`${record.prerelease ? "先行版として" : ""}公開した: ${released.html_url ?? record.tag} (id=${record.id})`);
 }
 
 // 公開した Release が immutable (配布物とタグを変えられない) になったことを確かめる。リポジトリの設定が外れていると false のままになる。
@@ -293,7 +300,7 @@ export function cleanup(deps, recordPath) {
   deps.log(`公開できなかった下書きを消した: id=${record.id} (${record.tag})`);
 }
 
-const USAGE = "使い方: node scripts/release-github.mjs <check-commit [--level error|warning]|check-free <tag>|create-draft <tag> <ノート> <記録> <配布物...>|verify-draft <記録> <配布物...>|publish <記録>|check-immutable <記録>|cleanup <記録>>";
+const USAGE = "使い方: node scripts/release-github.mjs <check-commit [--level error|warning]|check-free <tag>|create-draft [--prerelease] <tag> <ノート> <記録> <配布物...>|verify-draft <記録> <配布物...>|publish <記録>|check-immutable <記録>|cleanup <記録>>";
 
 // 終了コードを返す
 export function main(argv, deps = defaultDeps()) {
@@ -312,10 +319,13 @@ export function main(argv, deps = defaultDeps()) {
         if (args.length !== 1) throw new ReleaseError(USAGE);
         checkFree(deps, args[0]);
         return 0;
-      case "create-draft":
-        if (args.length < 4) throw new ReleaseError(USAGE);
-        createDraft(deps, args[0], args[1], args[2], args.slice(3));
+      case "create-draft": {
+        const prerelease = args[0] === "--prerelease";
+        if (prerelease) args.shift();
+        if (args.length < 4 || args[0].startsWith("-")) throw new ReleaseError(USAGE);
+        createDraft(deps, args[0], args[1], args[2], args.slice(3), prerelease);
         return 0;
+      }
       case "verify-draft":
         if (args.length < 2) throw new ReleaseError(USAGE);
         verifyDraft(deps, args[0], args.slice(1));
