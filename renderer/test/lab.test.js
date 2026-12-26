@@ -142,9 +142,15 @@ function stage() {
     get: (own, key) => own[key] ?? ((...args) => { if (key === "fillText") drawn.push(args); }),
     set: (own, key, value) => { own[key] = value; return true; },
   });
-  const canvas = { dataset: {}, getContext: () => g, setAttribute() {}, remove() {} };
+  // 画面上では 2 倍の大きさで、左上が (100, 50) にあることにする
+  const canvas = {
+    dataset: {}, getContext: () => g, setAttribute() {}, remove() {},
+    addEventListener(type, fn) { canvas[type] = fn; },
+    getBoundingClientRect: () => ({ left: 100, top: 50, width: 640, height: 360 }),
+  };
   const lab = mountLab({ ownerDocument: { createElement: () => canvas }, appendChild() {} }, [{}, {}]);
-  return { lab, canvas, where: name => drawn.findLast(([text]) => text === name)?.slice(1, 3) };
+  const click = (x, y) => canvas.click({ clientX: 100 + x * 2, clientY: 50 + y * 2 });
+  return { lab, canvas, click, where: name => drawn.findLast(([text]) => text === name)?.slice(1, 3) };
 }
 const mine = now => ({ ...buildView(null, { connected: true, now }), state: "idle", jobs: 0, connected: true, machine: { id: "mac-2" } });
 
@@ -182,4 +188,44 @@ test("研究室に来た仲間も、指定した性格で過ごす", () => {
   };
   assert.equal(places("quiet"), 1, "昼寝の場所から動かない");
   assert.ok(places(undefined) > 1, "散歩で歩き回る");
+});
+
+test("触れた子は足を止めて向き直り、終わると続きから歩く。仕事が入ればすぐ切り上げる", () => {
+  const touched = createPup("mac-2"), alone = createPup("mac-2");
+  const step = (pup, look, view = idle) => pup(view, 0.1, null, undefined, look);
+  let p, q;
+  for (let i = 0; i < 20 || p.clip !== "walk"; i++) { p = step(touched); q = step(alone); }
+  for (const face of [-1, 1]) {
+    for (let i = 0; i < 10; i++) {
+      const g = step(touched, face);
+      assert.deepEqual([g.x, g.y, g.face, g.clip, g.greeting], [p.x, p.y, face, "wag", true]);
+    }
+  }
+  for (let i = 0; i < 1500; i++) assert.deepEqual(step(touched), step(alone), "触れなかったときと同じ続き");
+  const g = step(touched, 1, { ...idle, jobs: 1, state: "working" });
+  assert.ok(!g.greeting && g.clip !== "wag");
+});
+
+test("研究室では、押した所にいるいちばん手前の子だけが応え、少したつと元に戻る", () => {
+  const friend = { ...idle, id: "mac-5", name: "友" };
+  const { lab, canvas, click, where } = stage();
+  // 2 匹が走り続ける追いかけっこの区間で、止まったことを見分ける
+  const chase = Array.from({ length: 1000 }, (_, n) => n).find(n => activities([{ ...idle, id: "mac-2" }, friend], n).get("mac-5").action === "chase");
+  let now = chase * 60000;
+  const run = (seconds) => {
+    for (let i = 0; i < seconds * 10; i++) { now += 100; lab.update(mine(now), 0.1, [friend]); }
+  };
+  run(20);
+  const [x, foot] = where("友");
+  click(160, 20); // 壁
+  run(1);
+  assert.notDeepEqual(where("友"), [x, foot], "誰もいない所を押しても歩き続ける");
+  const at = where("友");
+  click(at[0], at[1] - 10);
+  run(2);
+  assert.deepEqual(where("友"), at, "足を止める");
+  assert.equal(canvas.dataset.greeting, "mac-5", "この Mac の子は応えない");
+  run(2);
+  assert.notDeepEqual(where("友"), at);
+  assert.equal(canvas.dataset.greeting, "");
 });

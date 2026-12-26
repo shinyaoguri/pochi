@@ -495,3 +495,54 @@ test("研究室には、この Mac と仲間の性格の指定を ID ごとに�
   assert.deepEqual([self, peer, c].map(m => traits.get(m.id)), ["curious", "quiet", undefined]);
   room.destroy();
 });
+
+test("触れた子だけが足を止めて押した側を向き、終わるとまた動き出す", async () => {
+  const r = enter({ machines: [self, lively], start: wanderRound() * 60000 + 2000 });
+  await settle();
+  r.run(1);
+  const touch = (i, clientX) => {
+    r.part(i, "actor").getBoundingClientRect = () => ({ left: 100, top: 0, width: 50, height: 50 });
+    r.pals()[i].listeners.click({ clientX });
+  };
+  const turned = i => r.part(i, "body").style.transform;
+  r.run(20, () => { const before = r.at(1); r.run(0.1); return r.at(1) !== before; });
+  const at = r.at(1);
+  touch(1, 110);
+  r.run(1);
+  assert.equal(r.at(1), at);
+  assert.equal(r.part(1, "mark").textContent, "♥");
+  assert.match(turned(1), /scale\(-1, 1\)/);
+  assert.notEqual(r.part(0, "mark").textContent, "♥");
+  touch(1, 140);
+  r.run(2);
+  assert.match(turned(1), /scale\(1, 1\)/, "押し直すと、その側を向いて延びる");
+  assert.equal(r.part(1, "mark").textContent, "♥");
+  r.run(10, () => r.at(1) !== at);
+  assert.notEqual(r.at(1), at);
+  assert.equal(r.part(1, "mark").textContent, "");
+  r.room.destroy();
+});
+
+test("触れている途中で仕事が入ったら切り上げ、仕事中の子は応えない", async () => {
+  const r = enter();
+  await settle();
+  r.run(1);
+  const touch = i => r.pals()[i].listeners.click({ clientX: 0 });
+  touch(0);
+  touch(1);
+  r.run(0.5);
+  assert.deepEqual([0, 1].map(i => r.part(i, "mark").textContent), ["♥", "♥"]);
+  r.room.setState(state(self, 1));
+  r.room.setState(state(peer, 1));
+  r.run(0.1);
+  assert.deepEqual([0, 1].map(i => r.part(i, "mark").textContent), ["", ""]);
+  r.run(6);
+  assert.equal(r.shown(1), false);
+  touch(0);
+  r.run(0.1);
+  assert.notEqual(r.part(0, "mark").textContent, "♥");
+  r.room.setState(state(self, 0));
+  r.run(0.1);
+  assert.notEqual(r.part(0, "mark").textContent, "♥", "仕事の前や途中に触れた分が、あとから出ない");
+  r.room.destroy();
+});
