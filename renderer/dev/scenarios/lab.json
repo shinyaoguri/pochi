@@ -1,7 +1,7 @@
 {
   "loop": true,
   "steps": [
-    {"after": 5, "state": "idle", "queue": ["sora", "mugi", "hina", "ren", "yuki"]},
+    {"after": 5, "state": "idle", "machines": 16, "queue": ["sora", "mugi", "hina", "ren", "yuki"]},
     {"after": 7, "state": "picking_up", "queue": ["mugi", "hina", "ren", "yuki"], "jobs": [{"actor":"sora"}]},
     {"after": 4, "state": "working", "queue": ["mugi", "hina", "ren", "yuki"], "jobs": [{"actor":"sora","startedAgo":4}], "host":{"cpu":0.48,"mem":0.56,"thermal":"nominal"}},
     {"after": 3, "state": "working", "queue": ["hina", "ren", "yuki"], "jobs": [{"actor":"sora","startedAgo":7},{"actor":"mugi"}], "host":{"cpu":0.87,"mem":0.64,"thermal":"nominal"}},

@@ -5,7 +5,7 @@
 //       "host": {...} | null, "jobs": [ { "repo", "workflow", "actor", "event", "ref", "job", "startedAgo": 秒 } ],
 //       "recent": [ { ..., "conclusion", "finishedAgo": 秒, "concludedAgo": 秒 } ], "sync": {...},
 //       "doctor": { "warnings": [ 項目の id ] } | null,
-//       "spare": [ "idle" | "offline" | "unknown" ], "runnerList": { "checkedAgo": 秒 | null } | null } ] }
+//       "machines": 研究室にいちばん多く集まった台数, "spare": [ "idle" | "offline" | "unknown" ], "runnerList": { "checkedAgo": 秒 | null } | null } ] }
 // after は前の手順からの秒数。startedAgo・finishedAgo・concludedAgo・checkedAgo はその手順を流した時刻からの秒数で、時刻に直して載せる。
 // spare は実行中でない枠の status (省くと idle の 1 枠)。runnerList を省くと、キーの無い古いエージェントの snapshot になる。
 // concludedAgo (結果が分かった時刻) を省くと concludedAt は null。
@@ -35,6 +35,7 @@ export function scenarioSnapshot(step, now) {
     state: step.state ?? (jobs.length > 0 ? "working" : "idle"),
     runners,
     ...(Array.isArray(step.queue) ? { queue: step.queue } : {}),
+    ...(step.machines ? { room: { machines: step.machines } } : {}),
     recent: (step.recent ?? []).map((r) => ({
       repo: r.repo ?? "", workflow: r.workflow ?? "", actor: r.actor ?? "", event: r.event ?? "", ref: r.ref ?? "",
       conclusion: r.conclusion ?? null, finishedAt: iso(r.finishedAgo),

@@ -91,6 +91,8 @@ type agentDeps struct {
 	// statsDir は、ジョブと稼働の記録 (agent_stats.go。docs/decisions/0052) の置き場。空なら記録しない
 	// (テストがこの Mac の /var/pochi に書かないように、ゼロ値を「記録しない」にしてある)。
 	statsDir string
+	// roomFile は、研究室の成長の記録 (agent_room.go。docs/decisions/0071)。空なら覚えず、snapshot の room も出さない。
+	roomFile string
 
 	// 以下は、別の端末からの閲覧 (agent_lan.go) が使う。
 
@@ -143,6 +145,7 @@ func runAgent(args []string, stdout, stderr io.Writer) int {
 		doctor:     agentDoctor(runtime.GOOS, layout),
 		selfUpdate: agentSelfUpdate(runtime.GOOS, version, layout),
 		statsDir:   defaultStatsDir(layout),
+		roomFile:   roomFilePath(layout),
 	}
 	return agentMain(ctx, deps, args, stdout, stderr)
 }
@@ -346,6 +349,14 @@ func agentMain(ctx context.Context, deps agentDeps, args []string, stdout, stder
 		lan.serve(ctx, run, logger)
 	}
 	run(func() { model.Run(ctx) })
+	if deps.roomFile != "" {
+		roomFile := deps.roomFile
+		if *configDir != "" {
+			// 手元で試すエージェントは、この Mac で動いているエージェントの記録に触らない
+			roomFile = ""
+		}
+		run(func() { watchRoom(ctx, roomFile, options.Peers, model, roomInterval, logger) })
+	}
 	if stats != nil {
 		run(func() { stats.run(ctx, model, &wire) })
 	}

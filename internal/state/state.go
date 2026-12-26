@@ -7,6 +7,7 @@
 //   - ApplyRunners — API で見たランナーの idle / busy / offline (internal/jobinfo)。hook が届かないときの最低限の状態
 //   - WatchRunners — API でランナーを見始めたこと。これより後は、API で確かめていないランナーを unknown にする
 //   - SetQueue — 研究室の待ち候補
+//   - SetRoom — 研究室に集まった台数の記録
 //   - SetHost — マシンの負荷 (internal/host)
 //   - SetSync・SetMachine・SetRunners — 設定リポジトリから決まるもの (internal/configsync・#11)
 //   - SetDoctor — 設定の抜けの検査の結果 (internal/doctor)
@@ -142,6 +143,7 @@ type Model struct {
 	mu      sync.Mutex
 	machine protocol.Machine
 	queue   []string
+	room    int // 0 は覚えていない
 	// update は snapshot の agent.update。agent が無ければ載らない。
 	update *protocol.Update
 	// configured は設定で決まっているランナー。known が false の間は、hook と API で見えたランナーを出す。
@@ -392,6 +394,17 @@ func (m *Model) SetQueue(names []string) {
 		return
 	}
 	m.queue = slices.Clone(names)
+	m.notify()
+}
+
+// SetRoom は、研究室にいちばん多く集まった台数を入れる。
+func (m *Model) SetRoom(machines int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if machines == m.room {
+		return
+	}
+	m.room = machines
 	m.notify()
 }
 
@@ -787,6 +800,9 @@ func (m *Model) Snapshot() protocol.Snapshot {
 	if m.queue != nil {
 		q := slices.Clone(m.queue)
 		snap.Queue = &q
+	}
+	if m.room > 0 {
+		snap.Room = &protocol.Room{Machines: m.room}
 	}
 	snap.Sync = m.syncInfo
 	if m.syncInfo.Revision != nil {

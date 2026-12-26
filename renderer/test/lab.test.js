@@ -139,7 +139,7 @@ test("性格が変わっても、いる場所から続けて歩く", () => {
 function stage() {
   const drawn = [];
   const g = new Proxy({}, {
-    get: (own, key) => own[key] ?? ((...args) => { if (key === "fillText") drawn.push(args); }),
+    get: (own, key) => own[key] ?? ((...args) => { if (key === "fillText") drawn.push(args); return { width: 0 }; }),
     set: (own, key, value) => { own[key] = value; return true; },
   });
   // 画面上では 2 倍の大きさで、左上が (100, 50) にあることにする
@@ -231,4 +231,54 @@ test("研究室では、押した所にいるいちばん手前の子だけが�
   run(2);
   assert.notDeepEqual(where("友"), at);
   assert.equal(canvas.dataset.greeting, "");
+});
+
+import { furniture } from "../runtime/lab/furniture.js";
+test("集まった台数が増えるほど家具が増え、減らない", () => {
+  assert.deepEqual(furniture(1), []);
+  for (let n = 2; n <= 16; n++) {
+    const now = furniture(n).map(f => f.id);
+    for (const { id } of furniture(n - 1)) assert.ok(now.includes(id), `${n} 台で ${id} が消えた`);
+  }
+  assert.equal(furniture(2).length, 1);
+  assert.equal(furniture(16).length, 6);
+});
+
+test("育った部屋は、1 匹になっても、エージェントと切れても残る", () => {
+  const { lab, canvas } = stage();
+  const snapshot = { runners: [], machine: { id: "mac-2" }, state: "idle", room: { machines: 8 } };
+  const items = (snap, connected, now) => {
+    lab.update({ ...buildView(snap, { connected, now }) }, 0.1);
+    return canvas.dataset.furniture.split(" ").filter(Boolean).sort();
+  };
+  assert.deepEqual(items(snapshot, true, 0), ["bed1", "bed2", "plant", "rug"]);
+  assert.deepEqual(items(null, false, 2000), ["bed1", "bed2", "plant", "rug"]);
+  const old = stage();
+  old.lab.update(buildView({ ...snapshot, room: undefined }, { connected: true, now: 0 }), 0.1);
+  assert.equal(old.canvas.dataset.furniture, "", "台数を配らない古いエージェント");
+});
+
+test("昼寝の仲間は、ベッドがあればベッドで、足りなければ床で眠る", () => {
+  const seats = ["a", "b", "c"].map(id => ({ ...idle, id }));
+  const actions = new Map(seats.map(({ id }) => [id, { action: "nap" }]));
+  const dests = beds => [...visits(seats, actions, 0, beds).values()].map(v => v.dest);
+  assert.deepEqual(dests(["bed1", "bed2"]), ["bed1", "bed2", "place0"]);
+  assert.deepEqual(dests([]), ["place0", "place1", "place2"]);
+});
+
+test("ひとりの子も、ベッドがあるときだけベッドで休む", () => {
+  const visited = beds => {
+    const pup = createPup("mini");
+    const nodes = new Set();
+    let prev;
+    for (let i = 0; i < 6000; i++) {
+      const p = pup(idle, 0.1, null, undefined, undefined, beds);
+      if (prev) assert.ok(Math.hypot(p.x - prev.x, p.y - prev.y) <= 12);
+      if (p.clip === "sleep") nodes.add(p.node);
+      prev = p;
+    }
+    return nodes;
+  };
+  assert.ok(visited(["bed1", "bed2"]).has("bed1"));
+  assert.deepEqual([...visited([])], ["sofa"]);
 });

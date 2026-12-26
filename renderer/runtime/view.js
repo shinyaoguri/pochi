@@ -59,6 +59,8 @@ export function buildView(snapshot, { connected, now }) {
     jobs: busy.length,
     // 依頼箱と付箋はカードの表示上限とは別。仕事名が分からない busy も1枚と数える。
     queue: Array.isArray(snapshot.queue) ? snapshot.queue : null,
+    // 研究室にいちばん多く集まった台数。値の無い古いエージェントでは 1 台とみなす
+    room: Number.isInteger(snapshot.room?.machines) ? snapshot.room.machines : 1,
     running: busy.map(r => ({ actor: str(r.job?.actor), started: Date.parse(r.job?.startedAt) || 0 }))
       .sort((a, b) => a.started - b.started),
     finished: recent.filter(j => j && doneVisible(j, now))
