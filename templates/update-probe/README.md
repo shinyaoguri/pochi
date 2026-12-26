@@ -241,6 +241,28 @@ POCHI_PROBE_LEDGER="$ledger_dir" node templates/update-probe/ledger.mjs finish h
 - `finish` は同じ番号と結果なら何度送っても `duplicate` になり、次の調査を閉じたり回数を増やしたりしません。閉じた結果は変えられません。
 - `handoff` の後も、管理者は自分で調べて `link` で修正を登録できます。回復した後に再発したら、回数は 0 から数え直します。以前の調査の記録は残ります。
 
+### 隔離環境で再現する
+
+`start` で番号が返ったら、使い捨ての Linux (クラウドのセッションなど) の root で、台帳の異常コード・正常版・対象版だけを渡します。リポジトリのタグと、Go・Git が要ります。
+
+```sh
+git fetch --tags
+POCHI_REPRODUCE=disposable templates/update-probe/reproduce.sh hooks 0.5.0 0.5.1
+```
+
+両方の版をビルドし、本物の hook と `pochi job-clean` を、続けて 2 つのジョブを受けた順に動かします。`updated` は hook を正常版のまま残した組 (自動更新のあと)、`installed` は hook も対象版にした組 (`sudo pochi setup` のあと) の結果です。
+
+| 終了コード | `result` | 次にすること |
+|---|---|---|
+| 0 | `reproduced` | `finish … reproduced` で閉じる。原因を直し、失敗する再現テストを含む PR を作る |
+| 1 | `unreproduced` | この範囲では起きない。macOS だけの原因などを別に調べる。分からなければ `finish … unreproduced` で閉じる |
+| 2 | `unknown`、または出力なし | 正常版でも通らない、開始の hook がジョブを止めた、環境や版が合わない。標準エラーを見て、条件を直してからやり直す |
+
+- 版の代わりにコミットの SHA (全桁) も渡せます。修正のコミットを対象にすると、直ったことを PR の前に確かめられます。版を出したあとの実機での回復の確認は省けません
+- 確かめるのは Linux でも動く hook と片付けだけです。launchd・sudoers・設定の同期・`actions/runner` そのものは動かしません
+- `/var/pochi` と `_pochirunner` を作って、終わったら消します。どちらかがすでにある環境と、root でない環境では何もせずに断ります。普段使う Mac やサーバーでは動かさないでください
+- 報告の文章やログは渡しません。受け付けるのは異常コードと版だけです
+
 ### 不良版の一覧
 
 `blocked` は、異常を確認した版を `["0.5.0"]` のように返します。段階配信の判定に渡し、同じ版を配り直さないようにします。
